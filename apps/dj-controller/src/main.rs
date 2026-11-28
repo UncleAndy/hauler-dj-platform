@@ -4599,7 +4599,8 @@ fn capture(
     // driver has not landed yet writes bytes alone — an honest capture is better than a guessed one.
     let mut driver: Box<dyn Driver> = match family {
         Family::S4Mk3 => Box::new(S4Mk3::new()),
-        _ => Box::new(dj_controller_core::NullDriver),
+        Family::F1 => Box::new(dj_controller_f1::F1::new()),
+        Family::Z1 => Box::new(dj_controller_core::NullDriver),
     };
     let mut buffer = [0_u8; 128];
     let mut taken = 0_usize;

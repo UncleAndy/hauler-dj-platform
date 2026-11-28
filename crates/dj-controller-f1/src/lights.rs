@@ -1,0 +1,182 @@
+//! The output report `0x80`: one 81-byte snapshot of the whole lighting.
+//!
+//! Facts from `docs/hardware/f1/protocol-notes.md` (public-source, not yet sent to a unit): 16 pads with three bytes
+//! each in the order blue, red, green (0…0x7f), two 7-segment indicators (a segment is `0x40` on, `0x00` off), and
+//! brightness bytes for the button group and the play keys.
+
+use super::REPORT_LIGHTS;
+
+/// The output report's length in bytes.
+pub const LIGHTS_LEN: usize = 81;
+
+/// Where the first pad's three colour bytes start.
+const PADS_AT: usize = 25;
+
+/// Where the first 7-segment indicator's bytes start (right, then left).
+const SEGMENTS_AT: usize = 1;
+const SEGMENTS_LEFT_AT: usize = 9;
+
+/// Where the button group's brightness bytes start: browse, size, type, reverse, shift, capture, quant, sync.
+const BUTTONS_AT: usize = 17;
+
+/// Where the play keys' brightness bytes start: play_4_1, play_4_2, play_3_1, play_3_2, play_2_1, play_2_2, play_1_1,
+/// play_1_2.
+const PLAYS_AT: usize = 73;
+
+/// The value a lit 7-segment element wears; `0x00` is the dark one.
+pub const SEGMENT_ON: u8 = 0x40;
+
+/// An RGB colour for one pad: every component is 0…0x7f (the device's range).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rgb {
+    /// Red component, 0…0x7f.
+    pub red: u8,
+    /// Green component, 0…0x7f.
+    pub green: u8,
+    /// Blue component, 0…0x7f.
+    pub blue: u8,
+}
+
+/// A colour, clamped into the device's 7-bit range.
+impl Rgb {
+    /// A colour with every component in range.
+    #[must_use]
+    pub fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self {
+            red: red.min(0x7f),
+            green: green.min(0x7f),
+            blue: blue.min(0x7f),
+        }
+    }
+
+    /// The three bytes go out in the device's order: **blue, red, green**.
+    #[must_use]
+    pub fn bytes_bgr(self) -> [u8; 3] {
+        [self.blue, self.red, self.green]
+    }
+}
+
+/// A fresh, all-dark output report.
+///
+/// The panel takes a full snapshot, so a change is made by setting a few bytes and sending the whole packet.
+#[must_use]
+pub fn lights_packet() -> [u8; LIGHTS_LEN] {
+    let mut packet = [0_u8; LIGHTS_LEN];
+    packet[0] = REPORT_LIGHTS;
+    packet
+}
+
+/// The colour of one pad (numbered 1..=16 as the panel prints them).
+///
+/// The pad index comes from the input report's `grid_N` — the same numbering the notes give. Clamping is the
+/// caller's job and `Rgb::new` already did it.
+pub fn paint_pad(packet: &mut [u8; LIGHTS_LEN], pad: usize, colour: Rgb) {
+    if !(1..=16).contains(&pad) {
+        return;
+    }
+    let start = PADS_AT + 3 * (pad - 1);
+    if start + 3 > LIGHTS_LEN {
+        return;
+    }
+    let bytes = colour.bytes_bgr();
+    packet[start] = bytes[0];
+    packet[start + 1] = bytes[1];
+    packet[start + 2] = bytes[2];
+}
+
+/// One of the two 7-segment indicators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Segment {
+    /// The right indicator (the units).
+    Right,
+    /// The left indicator (the tens).
+    Left,
+}
+
+/// Paints one 7-segment indicator: the decimal point and the seven segments, each lit or dark.
+pub fn paint_segment(packet: &mut [u8; LIGHTS_LEN], which: Segment, dp: bool, segments: [bool; 7]) {
+    let at = match which {
+        Segment::Right => SEGMENTS_AT,
+        Segment::Left => SEGMENTS_LEFT_AT,
+    };
+    packet[at] = if dp { SEGMENT_ON } else { 0 };
+    for (index, lit) in segments.iter().enumerate() {
+        packet[at + 1 + index] = if *lit { SEGMENT_ON } else { 0 };
+    }
+}
+
+/// The brightness of one button of the group (browse, size, type, reverse, shift, capture, quant, sync), 0…0x7f.
+pub fn paint_button(packet: &mut [u8; LIGHTS_LEN], index: usize, brightness: u8) {
+    packet[BUTTONS_AT.saturating_add(index.min(7))] = brightness.min(0x7f);
+}
+
+/// The brightness of one play key (play_4_1 … play_1_2 in the notes' order), 0…0x7f.
+pub fn paint_play(packet: &mut [u8; LIGHTS_LEN], index: usize, brightness: u8) {
+    packet[PLAYS_AT.saturating_add(index.min(7))] = brightness.min(0x7f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_packet_has_the_report_id_and_holds_eighty_bytes_of_dark() {
+        let packet = lights_packet();
+        assert_eq!(packet[0], REPORT_LIGHTS);
+        assert!(packet[1..].iter().all(|byte| *byte == 0));
+        assert_eq!(packet.len(), LIGHTS_LEN);
+    }
+
+    #[test]
+    fn a_pad_wears_its_colour_in_blue_red_green_order() {
+        let mut packet = lights_packet();
+        paint_pad(&mut packet, 1, Rgb::new(0x7f, 0x00, 0x00));
+        // Blue, red, green in that order at the pad's three bytes.
+        assert_eq!(packet[PADS_AT], 0x00);
+        assert_eq!(packet[PADS_AT + 1], 0x7f);
+        assert_eq!(packet[PADS_AT + 2], 0x00);
+
+        let mut packet = lights_packet();
+        paint_pad(&mut packet, 16, Rgb::new(0x00, 0x00, 0x7f));
+        assert_eq!(packet[PADS_AT + 45], 0x7f, "pad 16 starts at 25 + 45");
+        assert_eq!(packet[PADS_AT + 46], 0x00);
+        assert_eq!(packet[PADS_AT + 47], 0x00);
+    }
+
+    #[test]
+    fn colours_outside_the_seven_bit_range_are_clamped() {
+        assert_eq!(Rgb::new(0xff, 0x7f, 0x80).bytes_bgr(), [0x7f, 0x7f, 0x7f]);
+        assert_eq!(Rgb::new(0, 0, 0).bytes_bgr(), [0, 0, 0]);
+    }
+
+    #[test]
+    fn a_segment_element_is_forty_or_zero() {
+        let mut packet = lights_packet();
+        paint_segment(&mut packet, Segment::Right, true, [true; 7]);
+        assert_eq!(packet[SEGMENTS_AT], SEGMENT_ON);
+        assert_eq!(packet[SEGMENTS_AT + 3], SEGMENT_ON);
+        paint_segment(&mut packet, Segment::Left, false, [false; 7]);
+        assert_eq!(packet[SEGMENTS_LEFT_AT], 0);
+        assert_eq!(packet[SEGMENTS_LEFT_AT + 5], 0);
+    }
+
+    #[test]
+    fn the_brightness_bytes_are_clamped_to_bright() {
+        let mut packet = lights_packet();
+        paint_button(&mut packet, 0, 0xff);
+        paint_button(&mut packet, 7, 0x7f);
+        assert_eq!(packet[BUTTONS_AT], 0x7f);
+        assert_eq!(packet[BUTTONS_AT + 7], 0x7f);
+        let mut packet = lights_packet();
+        paint_play(&mut packet, 3, 200);
+        assert_eq!(packet[PLAYS_AT + 3], 0x7f);
+    }
+
+    #[test]
+    fn an_out_of_range_pad_changes_nothing() {
+        let mut packet = lights_packet();
+        paint_pad(&mut packet, 0, Rgb::new(0x7f, 0, 0));
+        paint_pad(&mut packet, 17, Rgb::new(0x7f, 0, 0));
+        assert!(packet[1..].iter().all(|byte| *byte == 0));
+    }
+}
