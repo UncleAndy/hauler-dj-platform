@@ -89,11 +89,44 @@ impl Family {
     }
 }
 
-/// The node that belongs to a family, when the caller did not name one of its own.
-fn find_family_device(devices: &[DeviceInfo], family: Family) -> Option<&DeviceInfo> {
-    devices
+/// The nodes a registered instance may use: the ones its physical path names, or every node of its family when the
+/// instance is the family's only one (validation guarantees the family appears once when `physical` is absent, so a
+/// lone instance can never argue over two hands).
+fn pick_instance_nodes<'a>(
+    devices: &'a [DeviceInfo],
+    instance: &dj_config::Device,
+) -> Result<Vec<&'a DeviceInfo>, String> {
+    let Some(family) = Family::by_name(instance.family.name()) else {
+        return Err(format!(
+            "{}: the family {} has no driver in this build",
+            instance.name,
+            instance.family.name()
+        ));
+    };
+    let ours: Vec<&DeviceInfo> = devices
         .iter()
-        .find(|device| device.is(Family::VENDOR, family.product()))
+        .filter(|device| device.is(Family::VENDOR, family.product()))
+        .collect();
+    match instance.physical.as_deref() {
+        Some(wanted) => {
+            let picked: Vec<&DeviceInfo> = ours
+                .iter()
+                .copied()
+                .filter(|device| device.physical.as_deref() == Some(wanted))
+                .collect();
+            if picked.is_empty() {
+                Err(format!(
+                    "{} ({}): no {} node at {wanted} is plugged in",
+                    instance.name,
+                    family.name(),
+                    family.name()
+                ))
+            } else {
+                Ok(picked)
+            }
+        }
+        None => Ok(ours),
+    }
 }
 
 /// The families that have a registered device — the devices this run should serve, one worker per instance.
@@ -136,14 +169,57 @@ mod family_tests {
         let f1 = DeviceInfo::from_parts(0x17cc, 0x1120, b"/dev/hidraw8".to_vec(), Some("F1"), 1);
         let stranger = DeviceInfo::from_parts(0x1234, 0x5678, b"/dev/hidraw9".to_vec(), None, 0);
         let devices = [s4, f1, stranger];
-        let picked = find_family_device(&devices, Family::F1);
+        let picked = devices
+            .iter()
+            .find(|device| device.is(Family::VENDOR, Family::F1.product()));
         assert_eq!(picked.map(|device| device.product), Some(0x1120));
-        let picked = find_family_device(&devices, Family::S4Mk3);
+        let picked = devices
+            .iter()
+            .find(|device| device.is(Family::VENDOR, Family::S4Mk3.product()));
         assert_eq!(picked.map(|device| device.product), Some(0x1720));
         assert!(
-            find_family_device(&devices, Family::Z1).is_none(),
+            devices
+                .iter()
+                .all(|device| !device.is(Family::VENDOR, Family::Z1.product())),
             "no Z1 node here"
         );
+    }
+
+    #[test]
+    fn an_instance_takes_the_nodes_its_physical_path_names() {
+        let mut f1a =
+            DeviceInfo::from_parts(0x17cc, 0x1120, b"/dev/hidraw8".to_vec(), Some("F1"), 1);
+        f1a.physical = Some("usb-0000:00:14.0-8/input0".to_string());
+        let mut f1b =
+            DeviceInfo::from_parts(0x17cc, 0x1120, b"/dev/hidraw9".to_vec(), Some("F1"), 1);
+        f1b.physical = Some("usb-0000:00:14.0-9/input0".to_string());
+        let nodes = [f1a, f1b];
+        let left = dj_config::Device {
+            name: "f1-left".to_string(),
+            family: dj_config::DeviceFamily::F1,
+            physical: Some("usb-0000:00:14.0-8/input0".to_string()),
+            profile: None,
+        };
+        let picked = pick_instance_nodes(&nodes, &left).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].path.display().to_string(), "/dev/hidraw8");
+        // The family's only instance without a physical path takes every node of its family.
+        let solo = dj_config::Device {
+            name: "f1".to_string(),
+            family: dj_config::DeviceFamily::F1,
+            physical: None,
+            profile: None,
+        };
+        let picked = pick_instance_nodes(&nodes, &solo).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(picked.len(), 2);
+        // A path that is not plugged in is an error, never a silent empty hand.
+        let missing = dj_config::Device {
+            name: "f1-away".to_string(),
+            family: dj_config::DeviceFamily::F1,
+            physical: Some("usb-0000:00:14.0-7/input0".to_string()),
+            profile: None,
+        };
+        assert!(pick_instance_nodes(&nodes, &missing).is_err());
     }
 
     #[test]
@@ -590,6 +666,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let mut inputs_map: Option<String> = None;
     let mut family: Option<Family> = None;
     let mut watch_seconds = 30.0_f32;
+    let mut device_name: Option<String> = None;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -652,6 +729,15 @@ fn run(arguments: &[String]) -> Result<(), String> {
                     return Err(format!("--engine wants an endpoint. {USAGE}"));
                 };
                 engine = Some(endpoint.clone());
+                index += 1;
+            }
+            "--device" => {
+                let Some(name) = arguments.get(index + 1) else {
+                    return Err(format!(
+                        "--device wants the name of a registered controller. {USAGE}"
+                    ));
+                };
+                device_name = Some(name.clone());
                 index += 1;
             }
             // The screens on Windows: the interface is a vendor bulk one, and Windows hands it to the vendor's driver.
@@ -1039,38 +1125,24 @@ fn run(arguments: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    // The F1's layout is a profile: the device's name picks the file, "default" is the compiled-in first layout.
-    // A profile that cannot be read is said out loud and the F1 stays idle — the same honesty as a missing node.
-    // Two F1 instances share one worker for now; the split into one worker per instance is the next step.
-    let f1_bindings: Option<std::collections::BTreeMap<String, String>> = match config
-        .controller
-        .devices()
-        .iter()
-        .find(|device| device.family.name() == "f1")
-    {
-        None => None,
-        Some(device) => {
-            let name = device.profile.as_deref().unwrap_or("default");
-            match dj_paths::profiles_dir() {
-                None => {
-                    println!("dj-controller: no data directory for profiles; the F1 stays idle");
-                    None
-                }
-                Some(root) => {
-                    let library = dj_profiles::Library::new(root);
-                    match library.load("f1", name) {
-                        Ok(profile) => Some(profile.bindings),
-                        Err(error) => {
-                            println!(
-                                "dj-controller: the F1's profile {name:?} cannot be read: {error}; the F1 stays idle"
-                            );
-                            None
-                        }
-                    }
-                }
-            }
-        }
-    };
+    // Profiles live in the data directory; the window and the command line both work with the same files, and the
+    // service loads one profile per registered instance at start (a profile change takes a restart, like every other
+    // controller setting).
+    let profiles: Option<dj_profiles::Library> =
+        dj_paths::profiles_dir().map(dj_profiles::Library::new);
+
+    // `--device` names a registered instance: status and capture then look at its node alone.
+    let chosen_device = device_name
+        .as_deref()
+        .map(|name| {
+            config
+                .controller
+                .devices()
+                .iter()
+                .find(|device| device.name == name)
+                .ok_or_else(|| format!("--device: no controller named {name:?} in the settings"))
+        })
+        .transpose()?;
 
     // The colours the panel shows are settings: the file decides, and `--rest` overrides one of them for a night of
     // trying colours out. Each family keeps its own settings in its own section; a run without the S4 section has no
@@ -1099,7 +1171,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
         .enumerate()
         .map_err(|error| format!("the HID nodes cannot be listed: {error}"))?;
     match mode {
-        Mode::Status => status(&devices, family.unwrap_or(Family::S4Mk3)),
+        Mode::Status => status(&devices, family.unwrap_or(Family::S4Mk3), chosen_device),
         Mode::ScreensDriver { check } => screens_driver(
             check,
             screens_elevated,
@@ -1116,6 +1188,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             &path,
             reports,
             family.unwrap_or(Family::S4Mk3),
+            chosen_device,
         ),
         Mode::Replay(path) => replay(&path, engine.as_deref()),
         Mode::ScreenPreview(path, panel) => screen_preview(&path, panel),
@@ -1154,7 +1227,8 @@ fn run(arguments: &[String]) -> Result<(), String> {
                     palette: &palette,
                     inputs_file: inputs_map.as_deref(),
                     plans: &plans,
-                    bindings: f1_bindings.as_ref(),
+                    devices: config.controller.devices(),
+                    profiles: profiles.as_ref(),
                     taste: PanelTaste {
                         pfl: s4.map(|section| section.pfl).unwrap_or_default(),
                         scratch_scale: s4.map(|section| section.scratch_scale).unwrap_or(8.0),
@@ -1643,7 +1717,8 @@ struct ServeOptions<'a> {
     palette: &'a dj_controller_s4mk3::lights::Palette,
     inputs_file: Option<&'a str>,
     plans: &'a [Family],
-    bindings: Option<&'a std::collections::BTreeMap<String, String>>,
+    devices: &'a [dj_config::Device],
+    profiles: Option<&'a dj_profiles::Library>,
     taste: PanelTaste,
 }
 
@@ -1705,32 +1780,65 @@ fn serve(
             println!(
                 "dj-controller: the settings claim an F1, but no F1 node is plugged in; the F1 stays idle"
             );
-        } else if let Some(bindings) = options.bindings {
-            let endpoint = endpoint.to_string();
-            let state = std::sync::Arc::clone(&playing);
-            let bindings = bindings.clone();
-            std::thread::spawn(move || {
-                let reports = match f1_reader(&nodes) {
-                    Ok(reports) => reports,
+        } else {
+            // One worker per registered instance: a second F1 is a second hand, with its own node and its own
+            // profile. A hand whose node is missing or whose profile is unreadable stays idle — and says why.
+            let instances: Vec<&dj_config::Device> = options
+                .devices
+                .iter()
+                .filter(|device| device.family.name() == "f1")
+                .collect();
+            for instance in instances {
+                let node_refs = match pick_instance_nodes(&nodes, instance) {
+                    Ok(picked) => picked,
                     Err(reason) => {
-                        println!("dj-controller: {reason}; the F1 asks for nothing");
-                        return;
+                        println!("dj-controller: {reason}; this hand stays idle");
+                        continue;
                     }
                 };
-                println!(
-                    "dj-controller: the F1 is read from {}",
-                    nodes
-                        .iter()
-                        .map(|node| node.path.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-                f1_loop(reports, &endpoint, state, &bindings);
-            });
-        } else {
-            println!(
-                "dj-controller: the settings claim an F1, but its profile could not be read; the F1 stays idle"
-            );
+                let profile_name = instance.profile.as_deref().unwrap_or("default").to_string();
+                let bindings = match options.profiles {
+                    Some(library) => match library.load("f1", &profile_name) {
+                        Ok(profile) => profile.bindings,
+                        Err(error) => {
+                            println!(
+                                "dj-controller: {}'s profile {profile_name:?} cannot be read: {error}; this hand stays idle",
+                                instance.name
+                            );
+                            continue;
+                        }
+                    },
+                    None => {
+                        println!(
+                            "dj-controller: no data directory for profiles; {} stays idle",
+                            instance.name
+                        );
+                        continue;
+                    }
+                };
+                let nodes = node_refs.into_iter().cloned().collect::<Vec<DeviceInfo>>();
+                let endpoint = endpoint.to_string();
+                let state = std::sync::Arc::clone(&playing);
+                let name = instance.name.clone();
+                std::thread::spawn(move || {
+                    let reports = match f1_reader(&nodes) {
+                        Ok(reports) => reports,
+                        Err(reason) => {
+                            println!("dj-controller: {reason}; {name} asks for nothing");
+                            return;
+                        }
+                    };
+                    println!(
+                        "dj-controller: {name} ({profile_name}) is read from {}",
+                        nodes
+                            .iter()
+                            .map(|node| node.path.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    f1_loop(reports, &endpoint, state, &bindings);
+                });
+            }
         }
     }
     // The screens are a thread of their own: a frame is a hundred and fifty kilobytes and a HID read is a few bytes,
@@ -5117,11 +5225,24 @@ fn run_profile(
     }
 }
 
-fn status(devices: &[DeviceInfo], family: Family) -> Result<(), String> {
-    let ours: Vec<&DeviceInfo> = devices
-        .iter()
-        .filter(|device| device.is(Family::VENDOR, family.product()))
-        .collect();
+fn status(
+    devices: &[DeviceInfo],
+    family: Family,
+    device: Option<&dj_config::Device>,
+) -> Result<(), String> {
+    let ours: Vec<&DeviceInfo> = match device {
+        Some(instance) => match pick_instance_nodes(devices, instance) {
+            Ok(picked) => picked,
+            Err(reason) => {
+                println!("dj-controller: {reason}");
+                Vec::new()
+            }
+        },
+        None => devices
+            .iter()
+            .filter(|device| device.is(Family::VENDOR, family.product()))
+            .collect(),
+    };
     println!(
         "dj-controller: controller support is on; {} HID nodes, {} of them {}",
         devices.len(),
@@ -5173,8 +5294,16 @@ fn capture(
     path: &str,
     reports: usize,
     family: Family,
+    device: Option<&dj_config::Device>,
 ) -> Result<(), String> {
-    let Some(device) = find_family_device(devices, family) else {
+    let picked = match device {
+        Some(instance) => pick_instance_nodes(devices, instance)?,
+        None => devices
+            .iter()
+            .filter(|device| device.is(Family::VENDOR, family.product()))
+            .collect(),
+    };
+    let Some(device) = picked.first().copied() else {
         return Err(format!(
             "no {} is plugged in, so there is nothing to capture",
             family.name()
