@@ -1140,7 +1140,21 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 .devices()
                 .iter()
                 .find(|device| device.name == name)
-                .ok_or_else(|| format!("--device: no controller named {name:?} in the settings"))
+                .ok_or_else(|| {
+                    let known = config
+                        .controller
+                        .devices()
+                        .iter()
+                        .map(|device| device.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if known.is_empty() {
+                        "--device: the settings register no controllers at all; name one under [[controller.devices]]"
+                            .to_string()
+                    } else {
+                        format!("--device: no controller named {name:?}; the settings register: {known}")
+                    }
+                })
         })
         .transpose()?;
 
