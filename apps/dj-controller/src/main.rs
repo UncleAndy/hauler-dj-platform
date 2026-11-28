@@ -246,7 +246,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -701,9 +701,33 @@ fn run(arguments: &[String]) -> Result<(), String> {
             }
             "--name" => {
                 let Some(name) = arguments.get(index + 1) else {
-                    return Err(format!("--name wants a profile name. {USAGE}"));
+                    return Err(format!("--name wants a profile or device name. {USAGE}"));
                 };
                 if let Mode::Profile { name: slot, .. } = &mut mode {
+                    *slot = Some(name.clone());
+                }
+                if let Mode::Device { name: slot, .. } = &mut mode {
+                    *slot = Some(name.clone());
+                }
+                index += 1;
+            }
+            "--physical" => {
+                let Some(name) = arguments.get(index + 1) else {
+                    return Err(format!("--physical wants a USB path. {USAGE}"));
+                };
+                if let Mode::Device { physical: slot, .. } = &mut mode {
+                    *slot = Some(name.clone());
+                }
+                index += 1;
+            }
+            "--with-profile" => {
+                let Some(name) = arguments.get(index + 1) else {
+                    return Err(format!("--with-profile wants a profile name. {USAGE}"));
+                };
+                if let Mode::Device {
+                    with_profile: slot, ..
+                } = &mut mode
+                {
                     *slot = Some(name.clone());
                 }
                 index += 1;
@@ -714,6 +738,33 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 };
                 if let Mode::Profile { new_name: slot, .. } = &mut mode {
                     *slot = Some(name.clone());
+                }
+                if let Mode::Device { new_name: slot, .. } = &mut mode {
+                    *slot = Some(name.clone());
+                }
+                index += 1;
+            }
+            "--device" => {
+                let Some(sub) = arguments.get(index + 1) else {
+                    return Err(format!(
+                        "--device wants add|rename|remove|set-profile|list, or the name of a registered controller. {USAGE}"
+                    ));
+                };
+                if matches!(
+                    sub.as_str(),
+                    "add" | "rename" | "remove" | "set-profile" | "list"
+                ) {
+                    mode = Mode::Device {
+                        action: sub.clone(),
+                        name: None,
+                        new_name: None,
+                        family: None,
+                        physical: None,
+                        with_profile: None,
+                    };
+                } else {
+                    // The other reading of `--device <name>`: status and capture look at one instance's node.
+                    device_name = Some(sub.clone());
                 }
                 index += 1;
             }
@@ -729,15 +780,6 @@ fn run(arguments: &[String]) -> Result<(), String> {
                     return Err(format!("--engine wants an endpoint. {USAGE}"));
                 };
                 engine = Some(endpoint.clone());
-                index += 1;
-            }
-            "--device" => {
-                let Some(name) = arguments.get(index + 1) else {
-                    return Err(format!(
-                        "--device wants the name of a registered controller. {USAGE}"
-                    ));
-                };
-                device_name = Some(name.clone());
                 index += 1;
             }
             // The screens on Windows: the interface is a vendor bulk one, and Windows hands it to the vendor's driver.
@@ -1259,6 +1301,21 @@ fn run(arguments: &[String]) -> Result<(), String> {
             name,
             new_name,
         } => run_profile(&action, family, name.as_deref(), new_name.as_deref()),
+        Mode::Device {
+            action,
+            name,
+            new_name,
+            family,
+            physical,
+            with_profile,
+        } => run_device(
+            &action,
+            name.as_deref(),
+            new_name.as_deref(),
+            family.as_deref(),
+            physical.as_deref(),
+            with_profile.as_deref(),
+        ),
         Mode::InputsWatch => inputs_watch(&devices, watch_seconds),
         Mode::NodeRates => node_rates(&devices, watch_seconds),
         Mode::WheelInit => wheel_init(&devices, watch_seconds),
@@ -1331,6 +1388,15 @@ enum Mode {
         action: String,
         name: Option<String>,
         new_name: Option<String>,
+    },
+    /// Add, rename, remove or re-profile a registered device: `--device <add|rename|remove|set-profile|list>`.
+    Device {
+        action: String,
+        name: Option<String>,
+        new_name: Option<String>,
+        family: Option<String>,
+        physical: Option<String>,
+        with_profile: Option<String>,
     },
     /// Bind the screens' interface to WinUSB, or say what is missing. Windows only, and never guessed at elsewhere.
     ScreensDriver {
@@ -5183,6 +5249,88 @@ fn screens_driver_windows(
 
 /// Works with the profile files of a family: `--profile list|show|copy|remove --family <name>`.
 ///
+/// Works with the registered devices: `--device add|rename|remove|set-profile|list`.
+///
+/// The devices list is config, and this is the window's one writer for it (the same role `--profile` plays for
+/// profile files): the window sends these words, the service reads the resulting file, and no second writer touches
+/// the same list.
+fn run_device(
+    action: &str,
+    name: Option<&str>,
+    new_name: Option<&str>,
+    family: Option<&str>,
+    physical: Option<&str>,
+    with_profile: Option<&str>,
+) -> Result<(), String> {
+    use dj_config::{Device, DeviceFamily};
+    let path = dj_config::Config::default_path()
+        .ok_or("no config directory; the devices list cannot be edited")?;
+    match action {
+        "list" => {
+            let (config, _) = dj_config::Config::load_or_default(Some(&path))
+                .map_err(|error| error.to_string())?;
+            if config.controller.devices().is_empty() {
+                println!("dj-controller: no devices are registered");
+            }
+            for device in config.controller.devices() {
+                let physical = device.physical.as_deref().unwrap_or("-");
+                let profile = device.profile.as_deref().unwrap_or("default");
+                println!(
+                    "dj-controller: {} ({}) phys={physical} profile={profile}",
+                    device.name,
+                    device.family.name()
+                );
+            }
+            Ok(())
+        }
+        "add" => {
+            let name = name.ok_or("--device add wants --name")?;
+            let family = family.ok_or("--device add wants --family <s4mk3|z1|f1|x1>")?;
+            let device_family = match family {
+                "s4mk3" => DeviceFamily::S4Mk3,
+                "z1" => DeviceFamily::Z1,
+                "f1" => DeviceFamily::F1,
+                "x1" => DeviceFamily::X1,
+                _ => {
+                    return Err(format!(
+                        "--device add: no family called {family:?}; this build knows s4mk3, z1, f1 and x1"
+                    ));
+                }
+            };
+            let device = Device {
+                name: name.to_string(),
+                family: device_family,
+                physical: physical.map(str::to_string),
+                profile: with_profile.map(str::to_string),
+            };
+            dj_config::device_add(&path, &device).map_err(|error| error.to_string())?;
+            println!("dj-controller: registered {name} ({family})");
+            Ok(())
+        }
+        "rename" => {
+            let from = name.ok_or("--device rename wants --name")?;
+            let to = new_name.ok_or("--device rename wants --new-name")?;
+            dj_config::device_rename(&path, from, to).map_err(|error| error.to_string())?;
+            println!("dj-controller: renamed {from} to {to}");
+            Ok(())
+        }
+        "remove" => {
+            let name = name.ok_or("--device remove wants --name")?;
+            dj_config::device_remove(&path, name).map_err(|error| error.to_string())?;
+            println!("dj-controller: removed {name}");
+            Ok(())
+        }
+        "set-profile" => {
+            let name = name.ok_or("--device set-profile wants --name")?;
+            dj_config::device_set_profile(&path, name, with_profile)
+                .map_err(|error| error.to_string())?;
+            println!("dj-controller: {name}'s profile is now {with_profile:?}");
+            Ok(())
+        }
+        _ => Err(format!("--device: no such action {action:?}")),
+    }
+}
+
 /// The window's profile manager sends the same words, so there is one writer of profile files and the window and the
 /// command line cannot disagree.
 fn run_profile(

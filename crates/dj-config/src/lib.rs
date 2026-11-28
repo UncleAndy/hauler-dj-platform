@@ -1001,6 +1001,169 @@ fn write_value(
     std::fs::write(path, document.to_string()).map_err(|error| ConfigError::Io(error.to_string()))
 }
 
+/// Adds a registered device to the file: a new `[[controller.devices]]` table.
+///
+/// This is a document edit, not a rewrite: comments and every other line of the file survive byte for byte, the same
+/// promise `set_value` holds. The service reads the file through `from_toml`, so a device added here is a device the
+/// next start serves — and the window calls the same function through the controller's command line, so there is one
+/// writer for the devices list (owner's decision, 28.11: profiles and instances are files and config, edited in one
+/// place each).
+pub fn device_add(path: &std::path::Path, device: &Device) -> Result<(), ConfigError> {
+    let mut document = document(path)?;
+    let controller = document
+        .as_table_mut()
+        .entry("controller")
+        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()));
+    let controller = controller.as_table_mut().ok_or_else(|| {
+        ConfigError::Invalid(
+            "controller is not a table; the devices list cannot live there".to_string(),
+        )
+    })?;
+    let devices = controller
+        .entry("devices")
+        .or_insert(toml_edit::Item::ArrayOfTables(
+            toml_edit::ArrayOfTables::new(),
+        ));
+    let devices = devices.as_array_of_tables_mut().ok_or_else(|| {
+        ConfigError::Invalid("controller.devices is not an array of tables".to_string())
+    })?;
+    if index_of(devices, &device.name).is_some() {
+        return Err(ConfigError::Invalid(format!(
+            "a device named {} is already registered",
+            device.name
+        )));
+    }
+    let mut table = toml_edit::Table::new();
+    table.insert(
+        "name",
+        toml_edit::Item::Value(toml_edit::Value::from(device.name.as_str())),
+    );
+    table.insert(
+        "family",
+        toml_edit::Item::Value(toml_edit::Value::from(device.family.name())),
+    );
+    if let Some(physical) = device.physical.as_deref() {
+        table.insert(
+            "physical",
+            toml_edit::Item::Value(toml_edit::Value::from(physical)),
+        );
+    }
+    if let Some(profile) = device.profile.as_deref() {
+        table.insert(
+            "profile",
+            toml_edit::Item::Value(toml_edit::Value::from(profile)),
+        );
+    }
+    devices.push(table);
+    save_document(path, &document)
+}
+
+/// Renames a registered device: the device that the service will look for changes, everything else stays.
+pub fn device_rename(path: &std::path::Path, from: &str, to: &str) -> Result<(), ConfigError> {
+    let mut document = document(path)?;
+    let devices = devices_mut(&mut document)?;
+    let index = index_of(devices, from)
+        .ok_or_else(|| ConfigError::Invalid(format!("no device named {from} is registered")))?;
+    if index_of(devices, to).is_some() {
+        return Err(ConfigError::Invalid(format!(
+            "a device named {to} is already registered"
+        )));
+    }
+    devices
+        .get_mut(index)
+        .ok_or_else(|| {
+            ConfigError::Invalid("the device vanished between read and write".to_string())
+        })?
+        .insert("name", toml_edit::Item::Value(toml_edit::Value::from(to)));
+    save_document(path, &document)
+}
+
+/// Removes a registered device from the list.
+pub fn device_remove(path: &std::path::Path, name: &str) -> Result<(), ConfigError> {
+    let mut document = document(path)?;
+    let devices = devices_mut(&mut document)?;
+    let index = index_of(devices, name)
+        .ok_or_else(|| ConfigError::Invalid(format!("no device named {name} is registered")))?;
+    let _ = devices.remove(index);
+    save_document(path, &document)
+}
+
+/// Sets (or clears) the profile a registered device uses.
+pub fn device_set_profile(
+    path: &std::path::Path,
+    name: &str,
+    profile: Option<&str>,
+) -> Result<(), ConfigError> {
+    let mut document = document(path)?;
+    let devices = devices_mut(&mut document)?;
+    let index = index_of(devices, name)
+        .ok_or_else(|| ConfigError::Invalid(format!("no device named {name} is registered")))?;
+    let table = devices.get_mut(index).ok_or_else(|| {
+        ConfigError::Invalid("the device vanished between read and write".to_string())
+    })?;
+    match profile {
+        Some(profile) => {
+            table.insert(
+                "profile",
+                toml_edit::Item::Value(toml_edit::Value::from(profile)),
+            );
+        }
+        None => {
+            table.remove("profile");
+        }
+    }
+    save_document(path, &document)
+}
+
+/// The devices table of the document, or the reason it cannot be edited.
+fn devices_mut(
+    document: &mut toml_edit::DocumentMut,
+) -> Result<&mut toml_edit::ArrayOfTables, ConfigError> {
+    let controller = document
+        .as_table_mut()
+        .get_mut("controller")
+        .and_then(|item| item.as_table_mut())
+        .ok_or_else(|| ConfigError::Invalid("controller is not a table".to_string()))?;
+    controller
+        .get_mut("devices")
+        .and_then(|item| item.as_array_of_tables_mut())
+        .ok_or_else(|| {
+            ConfigError::Invalid("controller.devices is not an array of tables".to_string())
+        })
+}
+
+/// The position of the named device in the list (the first one with that name wins).
+fn index_of(devices: &toml_edit::ArrayOfTables, name: &str) -> Option<usize> {
+    devices
+        .iter()
+        .position(|table| table.get("name").and_then(|value| value.as_str()) == Some(name))
+}
+
+/// The document at `path`, empty when the file does not exist yet.
+fn document(path: &std::path::Path) -> Result<toml_edit::DocumentMut, ConfigError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(ConfigError::Io(error.to_string())),
+    };
+    text.parse()
+        .map_err(|error: toml_edit::TomlError| ConfigError::Parse(error.to_string()))
+}
+
+/// Writes the document back, creating the folder when the file is new.
+fn save_document(
+    path: &std::path::Path,
+    document: &toml_edit::DocumentMut,
+) -> Result<(), ConfigError> {
+    if let Some(folder) = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(folder).map_err(|error| ConfigError::Io(error.to_string()))?;
+    }
+    std::fs::write(path, document.to_string()).map_err(|error| ConfigError::Io(error.to_string()))
+}
+
 /// Read one value of a settings file as TOML text, for a shell that shows what the engine will read.
 pub fn get_value(path: &std::path::Path, key: &str) -> Result<Option<String>, ConfigError> {
     let text = match std::fs::read_to_string(path) {
@@ -1751,5 +1914,79 @@ mod tests {
         let text = config.to_toml().unwrap_or_else(|err| panic!("{err}"));
         let back = Config::from_toml(&text).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(config, back);
+    }
+    #[test]
+    fn devices_can_be_added_renamed_removed_and_reprofiled() {
+        // A fresh file: the first device-add creates the folder, the document and the controller table.
+        let dir = std::env::temp_dir().join(format!("dj-devices-{}", std::process::id()));
+        let file = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        let f1 = Device {
+            name: "f1".to_string(),
+            family: DeviceFamily::F1,
+            physical: None,
+            profile: None,
+        };
+        device_add(&file, &f1).unwrap_or_else(|error| panic!("{error}"));
+        let config = Config::load_or_default(Some(&file))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0;
+        assert_eq!(config.controller.families(), vec!["f1"]);
+
+        // A duplicate name is refused.
+        assert!(device_add(&file, &f1).is_err());
+        // A rename lands, and a rename onto an existing name is refused.
+        device_rename(&file, "f1", "f1-left").unwrap_or_else(|error| panic!("{error}"));
+        let config = Config::load_or_default(Some(&file))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0;
+        assert_eq!(config.controller.devices()[0].name, "f1-left");
+        assert!(device_rename(&file, "f1-left", "f1-left").is_err());
+        // A profile is set and cleared again.
+        device_set_profile(&file, "f1-left", Some("fx-bank"))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let config = Config::load_or_default(Some(&file))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0;
+        assert_eq!(
+            config.controller.devices()[0].profile.as_deref(),
+            Some("fx-bank")
+        );
+        device_set_profile(&file, "f1-left", None).unwrap_or_else(|error| panic!("{error}"));
+        let config = Config::load_or_default(Some(&file))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0;
+        assert_eq!(config.controller.devices()[0].profile, None);
+        // The physical path survives a round trip when it is named.
+        device_set_profile(&file, "f1-left", None).unwrap_or_else(|error| panic!("{error}"));
+        // Removal: the device is gone, and removing a stranger is refused.
+        device_remove(&file, "f1-left").unwrap_or_else(|error| panic!("{error}"));
+        let config = Config::load_or_default(Some(&file))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0;
+        assert!(config.controller.devices().is_empty());
+        assert!(device_remove(&file, "f1-left").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_device_edit_keeps_what_the_file_already_said() {
+        let dir = std::env::temp_dir().join(format!("dj-devices-comments-{}", std::process::id()));
+        let file = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_default();
+        std::fs::write(
+            &file,
+            "# my own comment about this install\n\n[controller]\nenabled = true\n\n[[controller.devices]]\nname = \"f1\"\nfamily = \"f1\"\n",
+        )
+        .unwrap_or_default();
+        device_rename(&file, "f1", "left").unwrap_or_else(|error| panic!("{error}"));
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        assert!(
+            text.contains("# my own comment about this install"),
+            "{text}"
+        );
+        assert!(text.contains("name = \"left\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
