@@ -554,3 +554,38 @@ bool SettingsModel::removeProfile(const QString &family, const QString &name)
     }
     return ok;
 }
+QString SettingsModel::chosenDeviceFamily() const
+{
+    return m_chosenDeviceFamily;
+}
+
+void SettingsModel::chooseDevice(const QString &family)
+{
+    if (m_chosenDeviceFamily == family) {
+        return;
+    }
+    m_chosenDeviceFamily = family;
+    emit chosenDeviceChanged();
+}
+
+QStringList SettingsModel::bindingRows(const QString &family, const QString &profile)
+{
+    QString out;
+    if (profile.isEmpty()
+        || !runController({QStringLiteral("--profile"), QStringLiteral("show"), QStringLiteral("--family"), family,
+                           QStringLiteral("--name"), profile},
+                          &out)) {
+        return {};
+    }
+    QStringList rows;
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        // The bindings are the rows that start with an organ name, not the header and not the title.
+        if (trimmed.startsWith(QStringLiteral("dj-controller:")) || trimmed.isEmpty()) {
+            continue;
+        }
+        rows << trimmed;
+    }
+    return rows;
+}

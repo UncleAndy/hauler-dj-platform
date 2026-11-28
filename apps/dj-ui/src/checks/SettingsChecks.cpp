@@ -582,8 +582,8 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
                      qPrintable(devicesRow->property("kind").toString()));
         return 1;
     }
-    for (const char *name : {"devicesBlock", "deviceAddButton", "deviceRemoveButton", "deviceProfileApply",
-                             "profileCopyButton", "profileRemoveButton"})
+    for (const char *name : {"devicesBlock", "deviceAddButton", "deviceRemoveButton", "deviceProfilePick",
+                             "profileCopyButton", "profileRemoveButton", "bindingRows"})
     {
         if (findInWindow(QString(name)) == nullptr) {
             std::fprintf(stderr, "dj-ui: the registered controllers block has no %s\n", name);

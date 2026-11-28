@@ -34,6 +34,11 @@ Rectangle {
         return String(rows[devicesBlock.chosen]).split("|");
     }
 
+    function selectedFamily() {
+        const parts = devicesBlock.chosenParts();
+        return parts.length > 1 ? parts[1] : "";
+    }
+
     Label {
         id: blockTitle
         anchors.left: parent.left
@@ -58,7 +63,7 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 6
-        height: 110
+        height: 96
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
@@ -92,7 +97,13 @@ Rectangle {
 
             MouseArea {
                 anchors.fill: parent
-                onClicked: devicesBlock.chosen = index
+                onClicked: {
+                    devicesBlock.chosen = index;
+                    const parts = String(modelData).split("|");
+                    if (parts.length > 1) {
+                        Settings.chooseDevice(parts[1]);
+                    }
+                }
             }
         }
     }
@@ -106,7 +117,7 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 6
-        height: 26
+        height: 24
         spacing: 4
 
         TextField {
@@ -128,7 +139,7 @@ Rectangle {
         ComboBox {
             id: addProfile
             objectName: "deviceAddProfile"
-            width: 120
+            width: 110
             height: parent.height
             font.pixelSize: 11
             model: ["default"]
@@ -150,7 +161,7 @@ Rectangle {
         }
     }
 
-    // The verbs over the chosen controller: put it on another profile, or drop it.
+    // The verbs over the chosen controller: the profile it uses (picked from the family's list), or dropping it.
     Row {
         id: verbsRow
         anchors.left: parent.left
@@ -159,9 +170,16 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 6
-        height: 26
+        height: 24
         spacing: 4
 
+        Label {
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            text: qsTr("Profile of this controller:")
+            color: UiSettings.themeText
+            font.pixelSize: 10
+        }
         ComboBox {
             id: profilePick
             objectName: "deviceProfilePick"
@@ -173,20 +191,10 @@ Rectangle {
                 const parts = devicesBlock.chosenParts();
                 return parts.length ? Settings.profilesOf(parts[1]) : [];
             }
-        }
-        Button {
-            objectName: "deviceProfileApply"
-            height: parent.height
-            text: qsTr("Set profile")
-            font.pixelSize: 10
-            padding: 3
-            enabled: devicesBlock.chosen >= 0
-            onClicked: {
+            onActivated: {
                 const parts = devicesBlock.chosenParts();
-                const to = profilePick.currentText;
                 if (parts.length) {
-                    Settings.setDeviceProfile(parts[0], to === "default" ? "" : to);
-                    devicesBlock.chosen = -1;
+                    Settings.setDeviceProfile(parts[0], currentText === "default" ? "" : currentText);
                     devicesBlock.refresh();
                 }
             }
@@ -202,6 +210,7 @@ Rectangle {
                 const parts = devicesBlock.chosenParts();
                 if (parts.length) {
                     Settings.removeDevice(parts[0]);
+                    Settings.chooseDevice("");
                     devicesBlock.chosen = -1;
                     devicesBlock.refresh();
                 }
@@ -209,7 +218,7 @@ Rectangle {
         }
     }
 
-    // The profile verbs for the chosen family: copy the chosen profile to a new name, or drop a profile file.
+    // The profile verbs: copy the chosen profile to a new name, or drop a profile file.
     Row {
         id: profileRow
         anchors.left: parent.left
@@ -218,7 +227,7 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 6
-        height: 26
+        height: 24
         spacing: 4
 
         TextField {
@@ -258,6 +267,77 @@ Rectangle {
                 if (parts.length && from !== "" && from !== "default") {
                     Settings.removeProfile(parts[1], from);
                     devicesBlock.refresh();
+                }
+            }
+        }
+    }
+
+    // The layout of the chosen profile: what each organ asks for, as the file says it. The set of these rows is what
+    // differs between families — an F1 lists its pads and knobs, an S4 will list its own organs once its layout is a
+    // profile too.
+    Item {
+        id: layoutRow
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: profileRow.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 8
+        height: 130
+
+        Label {
+            id: layoutTitle
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 14
+            text: {
+                const parts = devicesBlock.chosenParts();
+                return parts.length > 2
+                        ? qsTr("Layout of profile ") + parts[2] + " (" + parts[1] + ")"
+                        : qsTr("Layout of the chosen profile");
+            }
+            color: UiSettings.themeText
+            font.pixelSize: 10
+            font.bold: true
+        }
+
+        ListView {
+            id: bindingList
+            objectName: "bindingRows"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: layoutTitle.bottom
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 4
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+            // Re-read whenever the picked controller (or its profile choice) changes: the value depends on the pick.
+            model: {
+                const parts = devicesBlock.chosenParts();
+                if (parts.length < 3) {
+                    return [];
+                }
+                return Settings.bindingRows(parts[1], parts[2]);
+            }
+
+            delegate: Rectangle {
+                required property var modelData
+                required property int index
+                height: 18
+                width: bindingList.width
+                color: index % 2 === 0 ? "transparent" : UiSettings.themeRaised
+                border.color: "transparent"
+
+                Label {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: String(modelData)
+                    color: UiSettings.themeText
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
                 }
             }
         }

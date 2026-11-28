@@ -43,6 +43,9 @@ Item {
     // the "device" mode, and in the other modes the engine picks it. The control stays visible and locked — hiding it
     // would leave the DJ wondering where the device went (owner's report, 21.11).
     property string gatePath: ""
+    // The family whose profile group this row belongs to. A row with a family is hidden while the window looks at
+    // another family's controller; rows without one are always visible.
+    property string family: ""
     // A second condition, for a line whose openness depends on two things at once: the cue has channels only where the
     // mode lets the DJ choose and the interface has a spare pair to give.
     property string alsoPath: ""
@@ -78,7 +81,10 @@ Item {
     // to push the next line down instead of being drawn over it (owner's report, 22.11).
     implicitHeight: Math.max(30, inner.implicitHeight)
     implicitWidth: 600
-    visible: !row.onlyWhenDistinct || row.distinct
+    visible: (!row.onlyWhenDistinct || row.distinct)
+              && (row.family === ""
+                  || Settings.chosenDeviceFamily === ""
+                  || row.family === Settings.chosenDeviceFamily)
 
     // `engine:audio.block_frames` reads as `settingRow_engine_audio_block_frames`: a check has to find the very line
     // the hand would use, not a copy of it.

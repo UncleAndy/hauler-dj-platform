@@ -94,6 +94,17 @@ public:
     /// The same list with its facts: one `"name|family|profile"` row per controller, for the window's own table.
     Q_INVOKABLE QStringList deviceDetails() const;
 
+    /// The family of the controller the window is looking at. The Controller section's rows belong to it: a section
+    /// that shows one family's settings under another's name is a section that lies (owner's instruction, 28.11).
+    Q_PROPERTY(QString chosenDeviceFamily READ chosenDeviceFamily NOTIFY chosenDeviceChanged)
+    /// The family the window is looking at now; empty when no controller is picked.
+    QString chosenDeviceFamily() const;
+    /// Look at a controller of this family: the section's rows below the list switch to that family's profile group.
+    Q_INVOKABLE void chooseDevice(const QString &family);
+    /// The bindings of one profile as `"organ = action"` rows, from `dj-controller --profile show`.
+    Q_INVOKABLE QStringList bindingRows(const QString &family, const QString &profile);
+
+
     /// The profiles a family has, `default` first: what a registered controller can use.
     Q_INVOKABLE QStringList profilesOf(const QString &family) const;
 
@@ -120,8 +131,10 @@ public:
 
 signals:
     void changed();
+    void chosenDeviceChanged();
 
 private:
+    QString m_chosenDeviceFamily;
     QObject *ownerOf(const QString &path, QString *name) const;
 
     LayoutSettings &m_layout;
