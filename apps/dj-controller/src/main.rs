@@ -464,18 +464,24 @@ fn run(arguments: &[String]) -> Result<(), String> {
     }
 
     // The colours the panel shows are settings: the file decides, and `--rest` overrides one of them for a night of
-    // trying colours out.
-    let mut palette = palette_from(&config.controller.lights, &config.controller.fx);
+    // trying colours out. Each family keeps its own settings in its own section; a run without the S4 section has no
+    // S4 panel to light, so the defaults are the honest answer.
+    let s4 = config.controller.s4mk3.as_ref();
+    let default_lights = dj_config::ControllerLights::default();
+    let default_fx = dj_config::ControllerFx::default();
+    let lights = s4.map(|section| &section.lights).unwrap_or(&default_lights);
+    let fx = s4.map(|section| &section.fx).unwrap_or(&default_fx);
+    let mut palette = palette_from(lights, fx);
     println!(
         "dj-controller: palette hotcue {:?}, loop {:?}, resting {:?}, night {}",
-        palette.hotcue, palette.loop_, palette.resting, config.controller.lights.night
+        palette.hotcue, palette.loop_, palette.resting, lights.night
     );
     if let Some(resting) = rest_colour {
         palette.resting = resting;
     }
     // The night mode is a setting, and `--lights-night` only forces it on for one run: a service started by the
     // application has no flags, and the panel it lights must be the panel the settings describe.
-    if config.controller.lights.night {
+    if lights.night {
         night = true;
     }
 
@@ -505,7 +511,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             &devices,
             engine.as_deref(),
             sweep_body_only,
-            night || config.controller.lights.night,
+            night || lights.night,
             &palette,
             None,
         ),
@@ -520,9 +526,9 @@ fn run(arguments: &[String]) -> Result<(), String> {
             &palette,
             inputs_map.as_deref(),
             PanelTaste {
-                pfl: config.controller.pfl,
-                scratch_scale: config.controller.scratch_scale,
-                nudge_scale: config.controller.nudge_scale,
+                pfl: s4.map(|section| section.pfl).unwrap_or_default(),
+                scratch_scale: s4.map(|section| section.scratch_scale).unwrap_or(8.0),
+                nudge_scale: s4.map(|section| section.nudge_scale).unwrap_or(4.0e-4),
             },
         ),
         Mode::InputsWatch => inputs_watch(&devices, watch_seconds),
@@ -2601,7 +2607,14 @@ fn paint_pitch_zero(
 /// "Controller" section edits, and a hand that changes it gets it at the next start.
 fn pitch_zero_inverted() -> bool {
     dj_config::Config::load_or_default(None)
-        .map(|(config, _)| config.controller.lights.pitch_zero_inverted)
+        .map(|(config, _)| {
+            config
+                .controller
+                .s4mk3
+                .as_ref()
+                .map(|section| section.lights.pitch_zero_inverted)
+                .unwrap_or(false)
+        })
         .unwrap_or(false)
 }
 

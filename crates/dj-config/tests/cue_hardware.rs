@@ -6,7 +6,7 @@
 // A failing expectation in a test is a failure message; the workspace forbids them in library code.
 #![allow(clippy::expect_used)]
 
-use dj_config::{Config, ControllerDriver, hardware_owns_cue};
+use dj_config::{Config, S4Mk3Settings, hardware_owns_cue};
 
 #[test]
 fn a_fresh_settings_file_keeps_the_knobs_in_the_window() {
@@ -18,7 +18,7 @@ fn a_fresh_settings_file_keeps_the_knobs_in_the_window() {
 fn the_controller_takes_the_knobs_over() {
     let mut config = Config::default();
     config.controller.enabled = true;
-    config.controller.driver = ControllerDriver::S4Mk3;
+    config.controller.s4mk3 = Some(S4Mk3Settings::default());
     assert!(hardware_owns_cue(&config.controller));
 }
 
@@ -27,7 +27,7 @@ fn the_controller_takes_the_knobs_over() {
 fn a_switch_without_a_device_takes_nothing() {
     let mut config = Config::default();
     config.controller.enabled = true;
-    config.controller.driver = ControllerDriver::None;
+    assert!(config.controller.configured().is_empty());
     assert!(!hardware_owns_cue(&config.controller));
 }
 
@@ -35,8 +35,7 @@ fn a_switch_without_a_device_takes_nothing() {
 #[test]
 fn a_known_driver_that_is_switched_off_owns_nothing() {
     let mut config = Config::default();
-    config.controller.enabled = false;
-    config.controller.driver = ControllerDriver::S4Mk3;
+    config.controller.s4mk3 = Some(S4Mk3Settings::default());
     assert!(!hardware_owns_cue(&config.controller));
 }
 
@@ -70,13 +69,11 @@ fn a_colour_that_is_not_in_the_table_is_refused() {
 fn the_colours_of_a_file_are_read_by_name() {
     let text =
         "version = 1\n\n[controller.lights]\nnight = true\nresting = \"sky\"\nplay = \"red\"\n";
-    let config: dj_config::Config = toml::from_str(text).expect("the file is valid");
-    assert!(config.controller.lights.night);
-    assert_eq!(
-        config.controller.lights.resting,
-        dj_config::LightColour::Sky
-    );
-    assert_eq!(config.controller.lights.play, dj_config::LightColour::Red);
+    let config = dj_config::Config::from_toml(text).expect("the file is valid");
+    let s4 = config.controller.s4mk3.expect("the legacy colours migrate into the section");
+    assert!(s4.lights.night);
+    assert_eq!(s4.lights.resting, dj_config::LightColour::Sky);
+    assert_eq!(s4.lights.play, dj_config::LightColour::Red);
     // The rest of the section keeps its defaults, so a file that names one colour does not reset the others.
-    assert_eq!(config.controller.lights.fx, dj_config::LightColour::Magenta);
+    assert_eq!(s4.lights.fx, dj_config::LightColour::Magenta);
 }

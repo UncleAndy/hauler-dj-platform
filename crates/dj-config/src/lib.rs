@@ -60,27 +60,118 @@ impl Default for Config {
     }
 }
 
-/// Whether a controller is used, and which driver reads it (ADR-0006).
+/// Whether a controller is used, and which devices claim one (ADR-0006).
 ///
 /// Off by default, and that is a promise rather than a style: with `enabled = false` the program is exactly the
 /// mouse-and-keyboard one it was before controllers existed — no process is started, no HID node is opened, and no
 /// branch in the audio or the picture changes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Each family has its own optional section, and a section that is present means that device is on. The sections have
+/// different shapes on purpose — every controller owns different organs and calibrates different numbers — so a single
+/// `driver` enum would have to know every family the build will ever hold, and every family would inherit every other's
+/// settings. Several sections can be present at once: the service starts one device per section.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ControllerSettings {
     /// Whether a controller is used at all.
     pub enabled: bool,
-    /// Which driver to run when one is enabled. `none` means "enabled but nothing to read", which is said out loud in
-    /// the log instead of being quietly ignored.
-    pub driver: ControllerDriver,
+    /// Native Instruments Traktor Kontrol S4 MK3 — the deck panel with screens, pads and wheels.
+    #[serde(default)]
+    pub s4mk3: Option<S4Mk3Settings>,
+    /// Native Instruments Traktor Kontrol Z1 — the two-channel mixer on the desk.
+    #[serde(default)]
+    pub z1: Option<Z1Settings>,
+    /// Native Instruments Traktor Kontrol F1 — sixteen RGB pads, four knobs, four faders, an encoder.
+    #[serde(default)]
+    pub f1: Option<F1Settings>,
+    /// Native Instruments Traktor Kontrol X1 — four decks' transport, EQ and FX.
+    #[serde(default)]
+    pub x1: Option<X1Settings>,
+    // Legacy (files up to 0.2.1): a single `driver` and its flat settings at the `[controller]` level. They are read
+    // and moved into `s4mk3` by `migrate_legacy` on load, and never written again: `skip_serializing_if` keeps them out
+    // of new files, while declaring them here keeps `deny_unknown_fields` from refusing the old ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    driver: Option<ControllerDriver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pfl: Option<PflMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lights: Option<ControllerLights>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fx: Option<ControllerFx>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scratch_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nudge_scale: Option<f64>,
+}
+
+impl ControllerSettings {
+    /// The names of the families whose sections are present: the devices to start, in a stable order.
+    #[must_use]
+    pub fn configured(&self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        for (name, present) in [
+            ("s4mk3", self.s4mk3.is_some()),
+            ("z1", self.z1.is_some()),
+            ("f1", self.f1.is_some()),
+            ("x1", self.x1.is_some()),
+        ] {
+            if present {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// Moves a legacy `[controller] driver = "s4mk3"` file into the `[controller.s4mk3]` section.
+    ///
+    /// The legacy flat fields are the ones the first build wrote, so any of them appearing without a section means an
+    /// old file. A `driver = "none"` alone is "on, but nothing claimed" and stays that way — no section is created.
+    fn migrate_legacy(&mut self) {
+        if self.s4mk3.is_none()
+            && (self.driver == Some(ControllerDriver::S4Mk3)
+                || self.device.is_some()
+                || self.pfl.is_some()
+                || self.lights.is_some()
+                || self.fx.is_some()
+                || self.scratch_scale.is_some()
+                || self.nudge_scale.is_some())
+        {
+            let s4 = S4Mk3Settings {
+                device: self.device.take(),
+                pfl: self.pfl.take().unwrap_or_default(),
+                lights: self.lights.take().unwrap_or_default(),
+                fx: self.fx.take().unwrap_or_default(),
+                scratch_scale: self.scratch_scale.take().unwrap_or(8.0),
+                nudge_scale: self.nudge_scale.take().unwrap_or(4.0e-4),
+            };
+            self.s4mk3 = Some(s4);
+        }
+        self.driver = None;
+        self.device = None;
+        self.pfl = None;
+        self.lights = None;
+        self.fx = None;
+        self.scratch_scale = None;
+        self.nudge_scale = None;
+    }
+}
+
+/// The S4 MK3's own settings: the flat `[controller]` fields the first builds wrote, now a section of their own.
+///
+/// The S4 is the deck panel: this is where a DJ rates the platter's feel (`scratch_scale`), the tempo it bends
+/// (`nudge_scale`), the headphone button's behaviour, the LED colours and the FX keys.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct S4Mk3Settings {
     /// The HID node to open, when the driver should not search by itself.
     pub device: Option<String>,
+    /// How the headphone (PFL) button behaves: monitoring while held, or switched on and off by each press.
+    pub pfl: PflMode,
     /// The colours the panel shows. Data, not code: the panel is in the owner's hands, not in the author's.
     #[serde(default)]
     pub lights: ControllerLights,
-    /// How the headphone (PFL) button behaves: monitoring while held, or switched on and off by each press.
-    #[serde(default)]
-    pub pfl: PflMode,
     /// Which effect each of the four FX select keys loads, and the colour that key wears for it.
     #[serde(default)]
     pub fx: ControllerFx,
@@ -94,6 +185,42 @@ pub struct ControllerSettings {
     /// A slow turn (about 800 ticks a second) asks for a gentle bend; a hard turn is clamped at full.
     pub nudge_scale: f64,
 }
+
+impl Default for S4Mk3Settings {
+    fn default() -> Self {
+        Self {
+            device: None,
+            pfl: PflMode::default(),
+            lights: ControllerLights::default(),
+            fx: ControllerFx::default(),
+            scratch_scale: 8.0,
+            nudge_scale: 4.0e-4,
+        }
+    }
+}
+
+/// The Z1's own settings.
+///
+/// The unit is a two-channel mixer; the section exists so the device can be turned on and off in the file, and grows
+/// whatever the first live probe shows the driver needs calibrated. No fields yet is an honest statement, not a shape
+/// to fill in later.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Z1Settings {}
+
+/// The F1's own settings.
+///
+/// Like the Z1's: the section is the on/off switch, the fields appear with the live probe (pad brightness, colours).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct F1Settings {}
+
+/// The X1's own settings.
+///
+/// Like the Z1's and F1's: the section is the on/off switch; the fields appear with the transport probe.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct X1Settings {}
 
 /// How a headphone (PFL) button drives monitoring.
 ///
@@ -292,22 +419,12 @@ pub enum LightColour {
     White,
 }
 
-impl Default for ControllerSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            driver: ControllerDriver::None,
-            device: None,
-            lights: ControllerLights::default(),
-            pfl: PflMode::default(),
-            fx: ControllerFx::default(),
-            scratch_scale: 8.0,
-            nudge_scale: 4.0e-4,
-        }
-    }
-}
 
-/// The drivers this build knows.
+
+/// The drivers the first builds knew — kept solely to read legacy settings files (up to 0.2.1).
+///
+/// New files name devices by their sections (`[controller.s4mk3]`, `[controller.z1]`, …), not by this enum: a single
+/// list of drivers cannot carry a different set of settings per family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ControllerDriver {
@@ -830,8 +947,9 @@ impl std::error::Error for ConfigError {}
 impl Config {
     /// Parse settings from TOML, then validate them.
     pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
-        let config: Self =
+        let mut config: Self =
             toml::from_str(text).map_err(|err| ConfigError::Parse(err.to_string()))?;
+        config.controller.migrate_legacy();
         config.validate()?;
         Ok(config)
     }
@@ -1028,7 +1146,7 @@ impl Config {
 /// places to look for the same thing (owner's instruction, 23.11: "в режиме работы через контроллер не нужно ручками
 /// в приложении регулировать громкость наушников и степень микса").
 pub fn hardware_owns_cue(controller: &crate::ControllerSettings) -> bool {
-    controller.enabled && controller.driver == ControllerDriver::S4Mk3
+    controller.enabled && controller.s4mk3.is_some()
 }
 
 pub fn chosen_output_device(cli: Option<&str>, configured: Option<&str>) -> Option<String> {
@@ -1052,37 +1170,75 @@ mod tests {
     fn a_controller_is_off_until_the_file_says_otherwise() {
         let config = Config::default();
         assert!(!config.controller.enabled);
-        assert_eq!(config.controller.driver, ControllerDriver::None);
-        assert!(config.controller.device.is_none());
+        assert!(config.controller.configured().is_empty());
     }
 
     /// The setting has to survive a round trip through the file, because the window writes it and the service reads it.
     #[test]
-    fn the_controller_section_is_written_and_read_back() {
+    fn the_s4mk3_section_is_written_and_read_back() {
         let file = toml::to_string(&Config::default()).unwrap_or_default();
         assert!(file.contains("[controller]"), "{file}");
         assert!(file.contains("enabled = false"), "{file}");
+        assert!(!file.contains("driver"), "{file}");
         let parsed: Config = toml::from_str(&file).unwrap_or_default();
         assert_eq!(parsed.controller, Config::default().controller);
 
         let turned_on = Config {
             controller: ControllerSettings {
                 enabled: true,
-                driver: ControllerDriver::S4Mk3,
-                device: None,
-                lights: ControllerLights::default(),
-                pfl: PflMode::default(),
-                fx: ControllerFx::default(),
-                scratch_scale: 8.0,
-                nudge_scale: 4.0e-4,
+                s4mk3: Some(S4Mk3Settings::default()),
+                ..Default::default()
             },
             ..Config::default()
         };
         let text = toml::to_string(&turned_on).unwrap_or_default();
         let back: Config = toml::from_str(&text).unwrap_or_default();
         assert!(back.controller.enabled);
-        assert_eq!(back.controller.driver, ControllerDriver::S4Mk3);
-        assert!(text.contains("driver = \"s4mk3\""), "{text}");
+        assert_eq!(back.controller.configured(), vec!["s4mk3"]);
+        assert!(text.contains("[controller.s4mk3]"), "{text}");
+        assert!(!text.contains("driver"), "{text}");
+    }
+
+    /// A file the first builds wrote (a flat `driver` and its settings) has to keep meaning: the section is born from
+    /// it, and the file that comes out of the same settings no longer carries the old keys.
+    #[test]
+    fn a_legacy_driver_file_becomes_the_s4mk3_section() {
+        let text = "version = 1\n\n[controller]\nenabled = true\ndriver = \"s4mk3\"\nscratch_scale = 30.0\n\n[controller.lights]\nplay = \"red\"\n\n[controller.fx]\nkey1_effect = \"noise\"\n";
+        let config = Config::from_toml(text).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(config.controller.configured(), vec!["s4mk3"]);
+        let s4 = match config.controller.s4mk3.as_ref() {
+            Some(s4) => s4,
+            None => panic!("the section exists"),
+        };
+        assert_eq!(s4.scratch_scale, 30.0);
+        assert_eq!(s4.lights.play, LightColour::Red);
+        assert_eq!(s4.fx.key1_effect, dj_domain::FxKind::Noise);
+        assert_eq!(s4.fx.key2_effect, dj_domain::FxKind::Roll, "the keys the file did not name keep their defaults");
+        assert_eq!(s4.nudge_scale, 4.0e-4, "the fields the file did not name keep their defaults");
+        let written = toml::to_string(&config).unwrap_or_default();
+        assert!(!written.contains("driver ="), "{written}");
+        let reparsed = Config::from_toml(&written).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(reparsed.controller.configured(), vec!["s4mk3"]);
+    }
+
+    /// "On" without any section is the old `driver = "none"`: said out loud by the launcher, not a device.
+    #[test]
+    fn enabled_without_a_section_reads_nothing() {
+        let config =
+            Config::from_toml("version = 1\n\n[controller]\nenabled = true\n").unwrap_or_else(|err| panic!("{err}"));
+        assert!(config.controller.enabled);
+        assert!(config.controller.configured().is_empty());
+    }
+
+    /// Several families at once: the window and the service must be able to tell them apart.
+    #[test]
+    fn sections_are_independent_and_can_coexist() {
+        let text = "version = 1\n\n[controller]\nenabled = true\n[controller.s4mk3]\n[controller.f1]\n";
+        let config = Config::from_toml(text).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(config.controller.configured(), vec!["s4mk3", "f1"]);
+        // A key that no family knows is refused even though the section exists.
+        let bad = Config::from_toml("version = 1\n\n[controller.f1]\npad_brightness = 77\n");
+        assert!(matches!(bad, Err(ConfigError::Parse(_))), "unknown family key must fail");
     }
 
     use super::*;
@@ -1225,16 +1381,20 @@ mod tests {
             "[controller.fx]\nkey1_effect = \"bitcrusher\"\nkey4_effect = \"noise\"\nkey4_colour = \"white\"\n",
         )
         .unwrap_or_else(|err| panic!("{err}"));
+        let s4 = match named.controller.s4mk3.as_ref() {
+            Some(s4) => s4,
+            None => panic!("the legacy [controller.fx] migrates into the section"),
+        };
         assert_eq!(
-            named.controller.fx.key1_effect,
+            s4.fx.key1_effect,
             dj_domain::FxKind::Bitcrusher
         );
-        assert_eq!(named.controller.fx.key1_colour, LightColour::Blue);
-        assert_eq!(named.controller.fx.key4_effect, dj_domain::FxKind::Noise);
-        assert_eq!(named.controller.fx.key4_colour, LightColour::White);
+        assert_eq!(s4.fx.key1_colour, LightColour::Blue);
+        assert_eq!(s4.fx.key4_effect, dj_domain::FxKind::Noise);
+        assert_eq!(s4.fx.key4_colour, LightColour::White);
         // The keys the file did not name keep the shipped defaults.
-        assert_eq!(named.controller.fx.key2_effect, dj_domain::FxKind::Roll);
-        assert_eq!(named.controller.fx.key3_colour, LightColour::Purple);
+        assert_eq!(s4.fx.key2_effect, dj_domain::FxKind::Roll);
+        assert_eq!(s4.fx.key3_colour, LightColour::Purple);
 
         let bad_colour = Config::from_toml("[controller.fx]\nkey1_colour = \"mauve\"\n");
         assert!(

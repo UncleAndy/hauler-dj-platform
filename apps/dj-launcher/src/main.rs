@@ -268,10 +268,10 @@ fn start_controller(folder: &Path, options: &Options) -> Option<Child> {
         );
         return None;
     }
-    if matches!(config.controller.driver, dj_config::ControllerDriver::None) {
+    if config.controller.configured().is_empty() {
         say(
             options,
-            "controller: switched on in settings, but no driver is chosen — nothing to start",
+            "controller: switched on in settings, but no device is chosen — nothing to start",
         );
         return None;
     }
