@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMetaObject>
+#include <QProcess>
 #include <QPixmap>
 #include <QStandardPaths>
 #include <QStringList>
@@ -398,4 +399,158 @@ void SettingsModel::copyReport() const
     if (QClipboard *clipboard = QGuiApplication::clipboard()) {
         clipboard->setText(report());
     }
+}
+namespace {
+// The controller's own command line is the one writer of the devices list and the profile files: the window sends
+// the same words a person types, so a command-line edit and a window edit can never disagree about the same file.
+QString controllerBinary()
+{
+    return QStandardPaths::findExecutable(QStringLiteral("dj-controller"));
+}
+
+bool runController(const QStringList &arguments, QString *output = nullptr)
+{
+    const QString binary = controllerBinary();
+    if (binary.isEmpty()) {
+        return false;
+    }
+    QProcess process;
+    process.start(binary, arguments);
+    if (!process.waitForStarted(3000) || !process.waitForFinished(5000)) {
+        return false;
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        return false;
+    }
+    if (output) {
+        *output = QString::fromUtf8(process.readAllStandardOutput());
+    }
+    return true;
+}
+} // namespace
+
+QStringList SettingsModel::deviceNames() const
+{
+    QString out;
+    if (!runController({QStringLiteral("--device"), QStringLiteral("list")}, &out)) {
+        return {};
+    }
+    QStringList names;
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.startsWith(QStringLiteral("dj-controller: "))) {
+            continue;
+        }
+        const QString body = trimmed.mid(16);
+        const int open = body.indexOf(QLatin1Char('('));
+        if (open > 0) {
+            names << body.left(open).trimmed();
+        }
+    }
+    return names;
+}
+
+QStringList SettingsModel::profilesOf(const QString &family) const
+{
+    QString out;
+    if (!runController({QStringLiteral("--profile"), QStringLiteral("list"), QStringLiteral("--family"), family},
+                       &out)) {
+        return {};
+    }
+    QStringList names;
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QStringList words = line.trimmed().split(QLatin1Char(' '));
+        if (words.size() >= 2 && words[0] == QStringLiteral("dj-controller:")) {
+            names << words[1];
+        }
+    }
+    return names;
+}
+
+QStringList SettingsModel::deviceDetails() const
+{
+    QString out;
+    if (!runController({QStringLiteral("--device"), QStringLiteral("list")}, &out)) {
+        return {};
+    }
+    QStringList rows;
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.startsWith(QStringLiteral("dj-controller: "))) {
+            continue;
+        }
+        // "name (family) phys=… profile=…" — the fields never contain spaces (names are [A-Za-z0-9_-]).
+        const QString body = trimmed.mid(16);
+        const int open = body.indexOf(QLatin1Char('('));
+        const int close = body.indexOf(QLatin1Char(')'));
+        const QString profile = body.contains(QStringLiteral("profile="))
+                ? body.section(QStringLiteral("profile="), 1, 1).section(QLatin1Char(' '), 0, 0)
+                : QStringLiteral("default");
+        if (open > 0 && close > open) {
+            rows << body.left(open).trimmed() + QLatin1Char('|') + body.mid(open + 1, close - open - 1)
+                    + QLatin1Char('|') + profile;
+        }
+    }
+    return rows;
+}
+
+bool SettingsModel::addDevice(const QString &name, const QString &family, const QString &profile)
+{
+    QStringList arguments = {QStringLiteral("--device"), QStringLiteral("add"), QStringLiteral("--name"), name,
+                             QStringLiteral("--family"), family};
+    if (!profile.isEmpty()) {
+        arguments << QStringLiteral("--with-profile") << profile;
+    }
+    const bool ok = runController(arguments);
+    if (ok) {
+        emit changed();
+    }
+    return ok;
+}
+
+bool SettingsModel::removeDevice(const QString &name)
+{
+    const bool ok = runController({QStringLiteral("--device"), QStringLiteral("remove"), QStringLiteral("--name"),
+                                   name});
+    if (ok) {
+        emit changed();
+    }
+    return ok;
+}
+
+bool SettingsModel::setDeviceProfile(const QString &name, const QString &profile)
+{
+    QStringList arguments = {QStringLiteral("--device"), QStringLiteral("set-profile"), QStringLiteral("--name"),
+                             name};
+    if (!profile.isEmpty()) {
+        arguments << QStringLiteral("--with-profile") << profile;
+    }
+    const bool ok = runController(arguments);
+    if (ok) {
+        emit changed();
+    }
+    return ok;
+}
+
+bool SettingsModel::copyProfile(const QString &family, const QString &from, const QString &to)
+{
+    const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("copy"), QStringLiteral("--family"),
+                                   family, QStringLiteral("--name"), from, QStringLiteral("--new-name"), to});
+    if (ok) {
+        emit changed();
+    }
+    return ok;
+}
+
+bool SettingsModel::removeProfile(const QString &family, const QString &name)
+{
+    const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("remove"), QStringLiteral("--family"),
+                                   family, QStringLiteral("--name"), name});
+    if (ok) {
+        emit changed();
+    }
+    return ok;
 }

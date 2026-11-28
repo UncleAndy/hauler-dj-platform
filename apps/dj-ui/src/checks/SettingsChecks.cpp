@@ -570,6 +570,28 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
                  "dj-ui: the deck buttons row is a switch and both ways of it answer: %s, then back\n",
                  deckButtonsBefore.toBool() ? "on" : "off");
 
+    // The registered-controllers block is a row of its own kind with the verbs inside it: the window must show the
+    // list and the add / remove / re-profile controls, or a registered controller is a row nobody can edit.
+    QQuickItem *devicesRow = findInWindow(QStringLiteral("settingRow_devices"));
+    if (devicesRow == nullptr) {
+        std::fprintf(stderr, "dj-ui: the window has no row for the registered controllers\n");
+        return 1;
+    }
+    if (devicesRow->property("kind").toString() != QStringLiteral("devices")) {
+        std::fprintf(stderr, "dj-ui: the registered controllers row is a %s, not a devices block\n",
+                     qPrintable(devicesRow->property("kind").toString()));
+        return 1;
+    }
+    for (const char *name : {"devicesBlock", "deviceAddButton", "deviceRemoveButton", "deviceProfileApply",
+                             "profileCopyButton", "profileRemoveButton"})
+    {
+        if (findInWindow(QString(name)) == nullptr) {
+            std::fprintf(stderr, "dj-ui: the registered controllers block has no %s\n", name);
+            return 1;
+        }
+    }
+    std::fprintf(stderr, "dj-ui: the registered controllers block lists devices and carries the add / remove / profile verbs\n");
+
     if (seenRows.size() < 30) {
         std::fprintf(stderr, "dj-ui: only %lld lines were seen while the pages turned — the hint check proves little\n",
                      static_cast<long long>(seenRows.size()));

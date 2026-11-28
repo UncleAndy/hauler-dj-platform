@@ -86,6 +86,32 @@ public:
     /// Whether the folder still exists: a root whose disk went away is shown as missing, not silently kept.
     Q_INVOKABLE bool collectionRootExists(const QString &path) const;
 
+    /// The registered controllers: `f1`, `s4mk3`, … — what the service will serve when it starts.
+    ///
+    /// The list is config and the controller's own command line is the one writer for it (the same rule as the
+    /// profile files): the window only routes the edit, so no second writer touches the same list.
+    Q_INVOKABLE QStringList deviceNames() const;
+    /// The same list with its facts: one `"name|family|profile"` row per controller, for the window's own table.
+    Q_INVOKABLE QStringList deviceDetails() const;
+
+    /// The profiles a family has, `default` first: what a registered controller can use.
+    Q_INVOKABLE QStringList profilesOf(const QString &family) const;
+
+    /// Register a controller. False when the controller's command line refused — a duplicate or a bad family.
+    Q_INVOKABLE bool addDevice(const QString &name, const QString &family, const QString &profile);
+
+    /// Drop a registered controller. False when the controller's command line did not find it.
+    Q_INVOKABLE bool removeDevice(const QString &name);
+
+    /// Point a registered controller at another profile (empty = the family's default). False on refusal.
+    Q_INVOKABLE bool setDeviceProfile(const QString &name, const QString &profile);
+
+    /// Copy a profile to a new name under a family: the "save a copy" of the profile manager. False on refusal.
+    Q_INVOKABLE bool copyProfile(const QString &family, const QString &from, const QString &to);
+
+    /// Drop a profile file (never `default`). False when it was not there or the command line refused.
+    Q_INVOKABLE bool removeProfile(const QString &family, const QString &name);
+
     /// A short report for the clipboard: versions, the files, the audio shape.
     Q_INVOKABLE QString report() const;
 

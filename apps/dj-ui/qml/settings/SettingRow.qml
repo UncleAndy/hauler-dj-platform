@@ -222,8 +222,9 @@ Item {
         Label {
             id: labelText
             Layout.preferredWidth: 200
-            // The collection block carries its own label inside its frame; a second one on the left would say it twice.
-            visible: row.kind !== "folders"
+            // The collection block and the devices block carry their own labels inside their frames; a second one on
+            // the left would say it twice.
+            visible: row.kind !== "folders" && row.kind !== "devices"
             text: row.label
             color: row.open ? UiSettings.themeText : UiSettings.themeTextDim
             font.pixelSize: 11
@@ -508,6 +509,15 @@ Item {
             }
         }
 
+        // The registered controllers, in a framed block of their own: who is registered, which profile each uses, and
+        // the add / remove / re-profile verbs. The block routes the controller's own command line, so the window and a
+        // person typing commands agree about the same file.
+        SettingsDevices {
+            visible: row.kind === "devices"
+            width: parent.width
+            height: 250
+        }
+
         TextField {
             visible: row.asField
             enabled: row.open && !row.hardwareOwned
@@ -521,9 +531,9 @@ Item {
 
         Label {
             Layout.fillWidth: true
-            // The collection table carries its own explanation inside the frame, and a hint that shares the width with
-            // it leaves the table with none.
-            visible: row.kind !== "folders"
+            // The collection table and the devices block carry their own explanation inside the frame, and a hint that
+            // shares the width with it leaves the table with none.
+            visible: row.kind !== "folders" && row.kind !== "devices"
             // Why a device is typed rather than chosen: the engine could not be asked, and saying so is better than a
             // list that silently is not one.
             text: !row.open
