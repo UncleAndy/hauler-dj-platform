@@ -419,8 +419,6 @@ pub enum LightColour {
     White,
 }
 
-
-
 /// The drivers the first builds knew — kept solely to read legacy settings files (up to 0.2.1).
 ///
 /// New files name devices by their sections (`[controller.s4mk3]`, `[controller.z1]`, …), not by this enum: a single
@@ -1213,8 +1211,15 @@ mod tests {
         assert_eq!(s4.scratch_scale, 30.0);
         assert_eq!(s4.lights.play, LightColour::Red);
         assert_eq!(s4.fx.key1_effect, dj_domain::FxKind::Noise);
-        assert_eq!(s4.fx.key2_effect, dj_domain::FxKind::Roll, "the keys the file did not name keep their defaults");
-        assert_eq!(s4.nudge_scale, 4.0e-4, "the fields the file did not name keep their defaults");
+        assert_eq!(
+            s4.fx.key2_effect,
+            dj_domain::FxKind::Roll,
+            "the keys the file did not name keep their defaults"
+        );
+        assert_eq!(
+            s4.nudge_scale, 4.0e-4,
+            "the fields the file did not name keep their defaults"
+        );
         let written = toml::to_string(&config).unwrap_or_default();
         assert!(!written.contains("driver ="), "{written}");
         let reparsed = Config::from_toml(&written).unwrap_or_else(|err| panic!("{err}"));
@@ -1224,8 +1229,8 @@ mod tests {
     /// "On" without any section is the old `driver = "none"`: said out loud by the launcher, not a device.
     #[test]
     fn enabled_without_a_section_reads_nothing() {
-        let config =
-            Config::from_toml("version = 1\n\n[controller]\nenabled = true\n").unwrap_or_else(|err| panic!("{err}"));
+        let config = Config::from_toml("version = 1\n\n[controller]\nenabled = true\n")
+            .unwrap_or_else(|err| panic!("{err}"));
         assert!(config.controller.enabled);
         assert!(config.controller.configured().is_empty());
     }
@@ -1233,12 +1238,16 @@ mod tests {
     /// Several families at once: the window and the service must be able to tell them apart.
     #[test]
     fn sections_are_independent_and_can_coexist() {
-        let text = "version = 1\n\n[controller]\nenabled = true\n[controller.s4mk3]\n[controller.f1]\n";
+        let text =
+            "version = 1\n\n[controller]\nenabled = true\n[controller.s4mk3]\n[controller.f1]\n";
         let config = Config::from_toml(text).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(config.controller.configured(), vec!["s4mk3", "f1"]);
         // A key that no family knows is refused even though the section exists.
         let bad = Config::from_toml("version = 1\n\n[controller.f1]\npad_brightness = 77\n");
-        assert!(matches!(bad, Err(ConfigError::Parse(_))), "unknown family key must fail");
+        assert!(
+            matches!(bad, Err(ConfigError::Parse(_))),
+            "unknown family key must fail"
+        );
     }
 
     use super::*;
@@ -1385,10 +1394,7 @@ mod tests {
             Some(s4) => s4,
             None => panic!("the legacy [controller.fx] migrates into the section"),
         };
-        assert_eq!(
-            s4.fx.key1_effect,
-            dj_domain::FxKind::Bitcrusher
-        );
+        assert_eq!(s4.fx.key1_effect, dj_domain::FxKind::Bitcrusher);
         assert_eq!(s4.fx.key1_colour, LightColour::Blue);
         assert_eq!(s4.fx.key4_effect, dj_domain::FxKind::Noise);
         assert_eq!(s4.fx.key4_colour, LightColour::White);

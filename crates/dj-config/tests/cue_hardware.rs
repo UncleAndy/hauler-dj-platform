@@ -70,7 +70,10 @@ fn the_colours_of_a_file_are_read_by_name() {
     let text =
         "version = 1\n\n[controller.lights]\nnight = true\nresting = \"sky\"\nplay = \"red\"\n";
     let config = dj_config::Config::from_toml(text).expect("the file is valid");
-    let s4 = config.controller.s4mk3.expect("the legacy colours migrate into the section");
+    let s4 = config
+        .controller
+        .s4mk3
+        .expect("the legacy colours migrate into the section");
     assert!(s4.lights.night);
     assert_eq!(s4.lights.resting, dj_config::LightColour::Sky);
     assert_eq!(s4.lights.play, dj_config::LightColour::Red);
