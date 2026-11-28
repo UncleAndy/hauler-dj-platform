@@ -5435,9 +5435,7 @@ fn run_profile(
     let library = dj_profiles::Library::new(root);
     match action {
         "list" => {
-            // The built-in profile is a file never written — the compiled-in layout. It is the first of the list,
-            // because a fresh family would otherwise offer nothing at all (owner's report on the 28.11 layout).
-            println!("dj-controller: default");
+            // Library::list already leads with the compiled-in default; printing it here too would double it.
             for profile in library
                 .list(family.name())
                 .map_err(|error| error.to_string())?

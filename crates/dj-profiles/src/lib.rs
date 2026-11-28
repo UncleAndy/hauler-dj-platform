@@ -102,7 +102,9 @@ impl Library {
         Ok(profile)
     }
 
-    /// The names of the profiles a family has on disk (files only, `default` is compiled in and listed first).
+    /// The names of the profiles a family has on disk: `default` is the compiled-in one and comes first; a file that
+    /// happens to be called `default.toml` is ignored, because the built-in profile is not a file (a stale such file
+    /// would put "default" into the list twice — owner's report).
     pub fn list(&self, family: &str) -> Result<Vec<String>, ProfileError> {
         let folder = self.root.join(family);
         let mut names = vec!["default".to_string()];
@@ -113,6 +115,7 @@ impl Library {
             if path.extension().is_some_and(|ext| ext == "toml")
                 && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
                 && safe_name(stem)
+                && stem != "default"
             {
                 names.push(stem.to_string());
             }
