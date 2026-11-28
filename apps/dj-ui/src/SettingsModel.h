@@ -94,6 +94,15 @@ public:
     /// The same list with its facts: one `"name|family|profile"` row per controller, for the window's own table.
     Q_INVOKABLE QStringList deviceDetails() const;
 
+    /// What the DJ sees when he looks at the controllers: one `"name|family|phys|status|enabled|profile"` row per
+    /// configured controller, then one per freshly plugged node nobody claimed. Status is Absent / Present / In use
+    /// (owner's instruction, 28.11): the statuses are all in English and the window never reads HID itself — the
+    /// controller's command line is its eyes.
+    Q_INVOKABLE QStringList controllerStatus() const;
+    /// The Use switch of one registered controller, off until its hand turns it on. The device stays in the list
+    /// either way (a controller configured before is visible even while it is unplugged or off).
+    Q_INVOKABLE bool setDeviceEnabled(const QString &name, bool enabled);
+
     /// The family of the controller the window is looking at. The Controller section's rows belong to it: a section
     /// that shows one family's settings under another's name is a section that lies (owner's instruction, 28.11).
     Q_PROPERTY(QString chosenDeviceFamily READ chosenDeviceFamily NOTIFY chosenDeviceChanged)
@@ -109,7 +118,8 @@ public:
     Q_INVOKABLE QStringList profilesOf(const QString &family) const;
 
     /// Register a controller. False when the controller's command line refused — a duplicate or a bad family.
-    Q_INVOKABLE bool addDevice(const QString &name, const QString &family, const QString &profile);
+    Q_INVOKABLE bool addDevice(const QString &name, const QString &family, const QString &profile,
+                               const QString &physical = QString());
 
     /// Drop a registered controller. False when the controller's command line did not find it.
     Q_INVOKABLE bool removeDevice(const QString &name);

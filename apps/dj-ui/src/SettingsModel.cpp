@@ -469,6 +469,35 @@ QStringList SettingsModel::profilesOf(const QString &family) const
     return names;
 }
 
+QStringList SettingsModel::controllerStatus() const
+{
+    QString out;
+    if (!runController({QStringLiteral("--devices")}, &out)) {
+        return {};
+    }
+    QStringList rows;
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.startsWith(QStringLiteral("dj-controller: "))) {
+            continue;
+        }
+        rows << trimmed.mid(16); // "name|family|phys|status|enabled|profile" — fields never contain '|'.
+    }
+    return rows;
+}
+
+bool SettingsModel::setDeviceEnabled(const QString &name, bool enabled)
+{
+    const bool ok = runController({QStringLiteral("--device"), QStringLiteral("set-enabled"), QStringLiteral("--name"),
+                                   name, QStringLiteral("--enabled"), enabled ? QStringLiteral("true")
+                                                                              : QStringLiteral("false")});
+    if (ok) {
+        emit changed();
+    }
+    return ok;
+}
+
 QStringList SettingsModel::deviceDetails() const
 {
     QString out;
@@ -497,10 +526,14 @@ QStringList SettingsModel::deviceDetails() const
     return rows;
 }
 
-bool SettingsModel::addDevice(const QString &name, const QString &family, const QString &profile)
+bool SettingsModel::addDevice(const QString &name, const QString &family, const QString &profile,
+                                const QString &physical)
 {
     QStringList arguments = {QStringLiteral("--device"), QStringLiteral("add"), QStringLiteral("--name"), name,
                              QStringLiteral("--family"), family};
+    if (!physical.isEmpty()) {
+        arguments << QStringLiteral("--physical") << physical;
+    }
     if (!profile.isEmpty()) {
         arguments << QStringLiteral("--with-profile") << profile;
     }

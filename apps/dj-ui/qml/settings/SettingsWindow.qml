@@ -448,14 +448,12 @@ Popup {
         {
             key: "controller",
             title: qsTr("Controller"),
-            about: qsTr("A DJ controller is optional. With the switch off nothing else starts: no service, no device "
-                        + "opened, and the program is the mouse-and-keyboard one you already know."),
+            about: qsTr("A DJ controller is optional. Controllers appear here as they are plugged in; the Use switch "
+                        + "of one turns it on. With every switch off nothing else starts: no service, no device opened, "
+                        + "and the program is the mouse-and-keyboard one you already know."),
             rows: [
-                { label: qsTr("Use a DJ controller"),
-                  hint: qsTr("Whether the controller service runs at all. Off is the way a fresh install behaves: no extra process is started and no HID node is opened. Turning it on takes effect the next time the program starts."),
-                  path: "engine:controller.enabled", kind: "switch" },
-                { label: qsTr("Registered controllers"),
-                  hint: qsTr("Who is registered, what profile each controller uses, and the add / remove / re-profile verbs. A controller you add here is served the next time the program starts; its profile is the layout of its organs (a setup you copied or edited through the command line)."),
+                { label: qsTr("Controllers"),
+                  hint: qsTr("Who is plugged in (and who was configured before): one row per controller, with its status — Absent, Present, In use. Use turns a controller on and off; a controller configured earlier stays in the list even while it is unplugged or off, and everything takes effect the next time the program starts."),
                   path: "", kind: "devices", name: "settingRow_devices" },
                 { label: qsTr("Driver"),
                   hint: qsTr("Which device the service should read. None means the switch is on but nothing is claimed, and the log says so instead of failing quietly."),

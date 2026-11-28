@@ -512,37 +512,23 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     }
     std::fprintf(stderr, "dj-ui: %lld sliders reach the values they write\n", static_cast<long long>(slides.size()));
 
-    // The owner's rule: a controller is off unless the DJ turns it on, and turning it on is a line in the settings file.
-    // The switch is the only place that decides whether the service ever starts, so it is checked in both directions.
-    QQuickItem *controllerSwitch = findInWindow(QStringLiteral("settingRow_engine_controller_enabled"));
-    if (controllerSwitch == nullptr) {
-        std::fprintf(stderr, "dj-ui: the window has no switch for the controller\n");
+    // The 28.11 layout: a controller is switched PER controller, in its own row, off by default; the global
+    // "Use a DJ controller" switch is gone. The table of discovered controllers is how the DJ sees who is there:
+    // statuses Absent / Present / In use come from the controller's own `--devices` scan (the window never reads HID).
+    if (findInWindow(QStringLiteral("settingRow_engine_controller_enabled")) != nullptr) {
+        std::fprintf(stderr, "dj-ui: the global controller switch is back — the 28.11 layout has one switch per controller\n");
         return 1;
     }
-    const QVariant controllerBefore = controllerSwitch->property("current");
-    if (controllerBefore.toBool()) {
-        std::fprintf(stderr, "dj-ui: a controller is on in a fresh settings file — it must be off until asked for\n");
+    if (findInWindow(QStringLiteral("deviceRows")) == nullptr) {
+        std::fprintf(stderr, "dj-ui: the controllers table (deviceRows) is missing\n");
         return 1;
     }
-    if (!QMetaObject::invokeMethod(controllerSwitch, "write", Q_ARG(QVariant, QVariant(true)))) {
-        std::fprintf(stderr, "dj-ui: the controller switch did not answer\n");
-        return 1;
-    }
-    settle(60);
-    const bool turnedOn = Settings_value(engine, QStringLiteral("engine:controller.enabled")) > 0.5;
-    if (!QMetaObject::invokeMethod(controllerSwitch, "write", Q_ARG(QVariant, QVariant(false)))) {
-        std::fprintf(stderr, "dj-ui: the controller switch did not turn back off\n");
-        return 1;
-    }
-    settle(60);
-    const bool turnedOff = Settings_value(engine, QStringLiteral("engine:controller.enabled")) < 0.5;
-    if (!turnedOn || !turnedOff) {
-        std::fprintf(stderr, "dj-ui: the controller switch wrote %s and turned back %s\n",
-                     turnedOn ? "on" : "nothing", turnedOff ? "off" : "nothing");
+    if (findInWindow(QStringLiteral("deviceRowsHint")) == nullptr) {
+        std::fprintf(stderr, "dj-ui: an empty controllers table has no hint telling how to add one\n");
         return 1;
     }
     std::fprintf(stderr,
-                 "dj-ui: the controller is off until asked for, and the switch writes it: on, then off again\n");
+                 "dj-ui: the global controller switch is gone, and the discovered-controllers table stands in its place\n");
     // A boolean row is a switch, not a "Check" button: the kind is what the row shows, and a boolean wearing the device
     // probe's kind offers a button that answers `no output device matching "true"` (owner's report, 25.11). The row is
     // also written both ways, so the switch is not a picture of one.
@@ -570,27 +556,31 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
                  "dj-ui: the deck buttons row is a switch and both ways of it answer: %s, then back\n",
                  deckButtonsBefore.toBool() ? "on" : "off");
 
-    // The registered-controllers block is a row of its own kind with the verbs inside it: the window must show the
-    // list and the add / remove / re-profile controls, or a registered controller is a row nobody can edit.
+    // The controllers block is a row of its own kind: the discovered-controllers table (Name | Status | Use) with no
+    // add / remove buttons — the 28.11 layout — plus the profile picker and the read-only layout table below it.
     QQuickItem *devicesRow = findInWindow(QStringLiteral("settingRow_devices"));
     if (devicesRow == nullptr) {
-        std::fprintf(stderr, "dj-ui: the window has no row for the registered controllers\n");
+        std::fprintf(stderr, "dj-ui: the window has no row for the controllers\n");
         return 1;
     }
     if (devicesRow->property("kind").toString() != QStringLiteral("devices")) {
-        std::fprintf(stderr, "dj-ui: the registered controllers row is a %s, not a devices block\n",
+        std::fprintf(stderr, "dj-ui: the controllers row is a %s, not a devices block\n",
                      qPrintable(devicesRow->property("kind").toString()));
         return 1;
     }
-    for (const char *name : {"devicesBlock", "deviceAddButton", "deviceRemoveButton", "deviceProfilePick",
-                             "profileCopyButton", "profileRemoveButton", "bindingRows"})
+    if (findInWindow(QStringLiteral("deviceAddButton")) != nullptr
+        || findInWindow(QStringLiteral("deviceRemoveButton")) != nullptr) {
+        std::fprintf(stderr, "dj-ui: the controllers list still has an add/remove button — the 28.11 layout has none\n");
+        return 1;
+    }
+    for (const char *name : {"devicesBlock", "deviceRows", "deviceRowsHint", "deviceProfilePick", "bindingRows"})
     {
         if (findInWindow(QString(name)) == nullptr) {
-            std::fprintf(stderr, "dj-ui: the registered controllers block has no %s\n", name);
+            std::fprintf(stderr, "dj-ui: the controllers block has no %s\n", name);
             return 1;
         }
     }
-    std::fprintf(stderr, "dj-ui: the registered controllers block lists devices and carries the add / remove / profile verbs\n");
+    std::fprintf(stderr, "dj-ui: the controllers block is the discovered table (Name | Status | Use) with profile and layout below\n");
 
     if (seenRows.size() < 30) {
         std::fprintf(stderr, "dj-ui: only %lld lines were seen while the pages turned — the hint check proves little\n",

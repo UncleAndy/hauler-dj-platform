@@ -252,7 +252,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --devices | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -780,6 +780,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 }
                 index += 1;
             }
+            "--devices" => mode = Mode::DeviceScan,
             "--device" => {
                 let Some(sub) = arguments.get(index + 1) else {
                     return Err(format!(
@@ -1278,6 +1279,10 @@ fn run(arguments: &[String]) -> Result<(), String> {
             list(&devices);
             Ok(())
         }
+        Mode::DeviceScan => {
+            devices_scan(&devices, config.controller.devices());
+            Ok(())
+        }
         Mode::Capture(path) => capture(
             &transport,
             &devices,
@@ -1442,6 +1447,7 @@ enum Mode {
         bindings: Option<String>,
     },
     /// Add, rename, remove or re-profile a registered device: `--device <add|rename|remove|set-profile|list>`.
+    DeviceScan,
     Device {
         action: String,
         name: Option<String>,
@@ -5708,6 +5714,58 @@ fn status(
         );
     }
     Ok(())
+}
+
+/// Scans for the settings' window: every configured controller with its status, and every node without one.
+///
+/// One row per configured device: `name|family|phys|Absent|Present|In use|on|off|profile`; then one row per node that
+/// no configured device claims (it is how a freshly plugged controller appears in the list): `|family|phys|Present|off|`.
+/// The window never peeks at HID itself — this command is its eyes (owner's instruction, 28.11).
+fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
+    let mut busy: Vec<&DeviceInfo> = Vec::new();
+    for device in configured {
+        let node = match device.physical.as_deref() {
+            Some(wanted) => nodes.iter().find(|node| node.physical.as_deref() == Some(wanted)),
+            None => nodes
+                .iter()
+                .find(|node| {
+                    node.is(Family::VENDOR, Family::by_name(device.family.name()).map(|f| f.product()).unwrap_or(0))
+                        && !busy.iter().any(|taken| std::ptr::eq(*taken, *node))
+                }),
+        };
+        if let Some(node) = node {
+            busy.push(node);
+        }
+        let physical = device.physical.as_deref().unwrap_or(
+            node.map(|node| node.physical.as_deref().unwrap_or("-")).unwrap_or("-"),
+        );
+        let status = if node.is_some() {
+            if device.enabled { "In use" } else { "Present" }
+        } else {
+            "Absent"
+        };
+        let enabled = if device.enabled { "on" } else { "off" };
+        let profile = device.profile.as_deref().unwrap_or("default");
+        println!(
+            "dj-controller: {}|{}|{physical}|{status}|{enabled}|{profile}",
+            device.name, device.family.name()
+        );
+    }
+    // Nodes nobody claimed: they appear so the DJ can switch them on under a fresh name.
+    for node in nodes {
+        let Some(family) = Family::ALL
+            .iter()
+            .copied()
+            .find(|family| node.is(Family::VENDOR, family.product()))
+        else {
+            continue;
+        };
+        if busy.iter().any(|taken| std::ptr::eq(*taken, node)) {
+            continue;
+        }
+        let physical = node.physical.as_deref().unwrap_or("-");
+        println!("dj-controller: |{}|{physical}|Present|off|", family.name());
+    }
 }
 
 fn list(devices: &[DeviceInfo]) {

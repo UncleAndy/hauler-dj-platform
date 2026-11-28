@@ -2,12 +2,20 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The registered-controllers block of the Settings window: who is registered, what profile each uses, and the
-// add / remove / re-profile verbs.
+// The controllers block of the Settings window, as the owner described it on 28.11:
 //
-// The devices list is config and the controller's own command line is its one writer (the same rule the profile files
-// live by): this panel only routes the same words a person types (`--device …`, `--profile …`), so a window edit and
-// a command-line edit can never disagree about the same file.
+//   * the first list is the DISCOVERED controllers — not a global "Use a DJ controller" switch;
+//   * using a controller is switched PER controller, right in its row, off by default;
+//   * a controller configured before but not plugged in now is still visible, status "Absent", its Use switch
+//     locked;
+//   * the list has NO add / remove buttons — only the columns "Name | Status | Use";
+//   * statuses are Absent / Present / In use, in English.
+//
+// The controller's command line is the one writer of the config and the profile files (the same rule the profile
+// files live by); this panel only routes its words (`--devices`, `--device set-enabled`, `--device add`), so a
+// window edit and a command-line edit can never disagree about the same file. Who is plugged in is the command
+// line's knowledge: `--devices` merges the config with the HID nodes and answers in "name|family|phys|status|on|profile"
+// rows, plus one row per node nobody claimed (name empty, family filled — that is how a fresh controller appears).
 Rectangle {
     id: devicesBlock
     objectName: "devicesBlock"
@@ -16,14 +24,14 @@ Rectangle {
     border.width: 1
     radius: 3
 
-    // "name|family|profile", as the model reads it from `dj-controller --device list`.
+    // "name|family|phys|status|enabled|profile" rows, as read from `dj-controller --devices`.
     property var rows: []
     property int chosen: -1
 
     Component.onCompleted: {
         devicesBlock.refresh();
-        // Pick the first registered controller so the profile list and the layout table are never empty waiting
-        // for a click the window has not told the DJ about (owner's report, 28.11: "не вижу списка профилей").
+        // Pick the first controller so the profile list and the layout table are never empty waiting for a click
+        // the window has not told the DJ about (owner's report, 28.11: "не вижу списка профилей").
         if (rows.length > 0) {
             devicesBlock.chosen = 0;
             const parts = String(rows[0]).split("|");
@@ -35,7 +43,7 @@ Rectangle {
 
     // The controller's command line is a process: the answers are re-read by hand, never bound reactively.
     function refresh() {
-        rows = Settings.deviceDetails();
+        rows = Settings.controllerStatus();
     }
 
     function chosenParts() {
@@ -45,9 +53,33 @@ Rectangle {
         return String(rows[devicesBlock.chosen]).split("|");
     }
 
-    function selectedFamily() {
-        const parts = devicesBlock.chosenParts();
-        return parts.length > 1 ? parts[1] : "";
+    // A fresh node has no name yet: the Use switch turns it into a configured device under the family's own name
+    // (a second f1 becomes f1-2, and so on).
+    function autoName(family) {
+        const taken = [];
+        for (const row of rows) {
+            const parts = String(row).split("|");
+            if (parts[0] !== "") {
+                taken.push(parts[0]);
+            }
+        }
+        let name = family;
+        let suffix = 2;
+        while (taken.indexOf(name) >= 0) {
+            name = family + "-" + suffix;
+            suffix += 1;
+        }
+        return name;
+    }
+
+    function useToggled(checked, parts) {
+        if (parts[0] !== "") {
+            Settings.setDeviceEnabled(parts[0], checked);
+        } else if (checked) {
+            const name = devicesBlock.autoName(parts[1]);
+            Settings.addDevice(name, parts[1], "default", parts[2] === "-" ? "" : parts[2]);
+        }
+        devicesBlock.refresh();
     }
 
     Label {
@@ -59,10 +91,67 @@ Rectangle {
         anchors.rightMargin: 8
         anchors.topMargin: 8
         height: 16
-        text: qsTr("Registered controllers")
+        text: qsTr("Controllers")
         color: UiSettings.themeText
         font.pixelSize: 11
         font.bold: true
+    }
+
+    // The three columns of the table, as the owner drew them: Name | Status | Use.
+    Row {
+        id: headerRow
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: blockTitle.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 6
+        height: 16
+        spacing: 0
+
+        Label {
+            width: parent.width * 0.48
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            text: qsTr("Name")
+            color: UiSettings.themeTextDim
+            font.pixelSize: 10
+            font.bold: true
+        }
+        Label {
+            width: parent.width * 0.30
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            text: qsTr("Status")
+            color: UiSettings.themeTextDim
+            font.pixelSize: 10
+            font.bold: true
+        }
+        Label {
+            width: parent.width * 0.22
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            text: qsTr("Use")
+            color: UiSettings.themeTextDim
+            font.pixelSize: 10
+            font.bold: true
+        }
+    }
+
+    Label {
+        id: emptyHint
+        objectName: "deviceRowsHint"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: headerRow.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 4
+        height: 16
+        visible: rows.length === 0
+        text: qsTr("plug a controller in, or register one with dj-controller --device add")
+        color: UiSettings.themeTextDim
+        font.pixelSize: 10
     }
 
     ListView {
@@ -70,11 +159,12 @@ Rectangle {
         objectName: "deviceRows"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: blockTitle.bottom
+        anchors.top: headerRow.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 8
-        anchors.topMargin: 6
-        height: 96
+        anchors.topMargin: 4
+        height: 132
+        visible: rows.length > 0
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
@@ -92,25 +182,47 @@ Rectangle {
             border.color: UiSettings.themeTextDim
             border.width: 1
 
+            readonly property var parts: String(modelData).split("|")
+            readonly property bool absent: parts.length > 3 && String(parts[3]) === "Absent"
+
             Label {
+                width: parent.width * 0.48
+                height: parent.height
                 anchors.left: parent.left
                 anchors.leftMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                text: {
-                    const parts = String(modelData).split("|");
-                    const profile = parts.length > 2 ? parts[2] : "";
-                    return parts[0] + qsTr("  ·  ") + parts[1] + qsTr("  ·  profile ") + profile;
-                }
+                verticalAlignment: Text.AlignVCenter
+                text: parts.length > 1 && parts[0] !== "" ? parts[0] : qsTr("(new) ") + parts[1]
                 color: UiSettings.themeText
                 font.pixelSize: 10
                 elide: Text.ElideRight
             }
+            Label {
+                width: parent.width * 0.30
+                height: parent.height
+                anchors.left: parent.left
+                anchors.leftMargin: parent.width * 0.48
+                verticalAlignment: Text.AlignVCenter
+                text: parts.length > 3 ? parts[3] : ""
+                color: parent.absent ? UiSettings.themeTextDim : UiSettings.themeAccent
+                font.pixelSize: 10
+            }
+            Switch {
+                objectName: "deviceUse"
+                width: parent.width * 0.22
+                height: parent.height
+                anchors.left: parent.left
+                anchors.leftMargin: parent.width * 0.78
+                anchors.verticalCenter: parent.verticalCenter
+                checked: parts.length > 4 && String(parts[4]) === "on"
+                enabled: !parent.absent
+                onToggled: devicesBlock.useToggled(checked, parts)
+            }
 
             MouseArea {
                 anchors.fill: parent
+                anchors.rightMargin: parent.width * 0.22
                 onClicked: {
                     devicesBlock.chosen = index;
-                    const parts = String(modelData).split("|");
                     if (parts.length > 1) {
                         Settings.chooseDevice(parts[1]);
                     }
@@ -119,9 +231,10 @@ Rectangle {
         }
     }
 
-    // The add row: a new controller is a name + a family (+ optionally a starting profile).
+    // The profile list of the chosen controller: applying the chosen profile to it happens right here, and the
+    // verbs over profiles (New / Copy / Save / Delete by the owner's list) come one step later (7d.2).
     Row {
-        id: addRow
+        id: verbsRow
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: deviceList.bottom
@@ -129,65 +242,13 @@ Rectangle {
         anchors.rightMargin: 8
         anchors.topMargin: 6
         height: 24
-        spacing: 4
-
-        TextField {
-            id: addName
-            objectName: "deviceAddName"
-            width: 140
-            height: parent.height
-            font.pixelSize: 11
-            placeholderText: qsTr("name")
-        }
-        ComboBox {
-            id: addFamily
-            objectName: "deviceAddFamily"
-            width: 90
-            height: parent.height
-            font.pixelSize: 11
-            model: ["s4mk3", "z1", "f1", "x1"]
-        }
-        ComboBox {
-            id: addProfile
-            objectName: "deviceAddProfile"
-            width: 110
-            height: parent.height
-            font.pixelSize: 11
-            model: ["default"]
-        }
-        Button {
-            id: addButton
-            objectName: "deviceAddButton"
-            height: parent.height
-            text: qsTr("Add")
-            font.pixelSize: 10
-            padding: 3
-            onClicked: {
-                const ok = Settings.addDevice(addName.text.trim(), addFamily.currentText, addProfile.currentText);
-                addName.text = "";
-                devicesBlock.chosen = -1;
-                addProfile.model = ["default"];
-                devicesBlock.refresh();
-            }
-        }
-    }
-
-    // The verbs over the chosen controller: the profile it uses (picked from the family's list), or dropping it.
-    Row {
-        id: verbsRow
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: addRow.bottom
-        anchors.leftMargin: 8
-        anchors.rightMargin: 8
-        anchors.topMargin: 6
-        height: 24
+        visible: rows.length > 0
         spacing: 4
 
         Label {
             height: parent.height
             verticalAlignment: Text.AlignVCenter
-            text: qsTr("Profile of this controller:")
+            text: qsTr("Profile:")
             color: UiSettings.themeText
             font.pixelSize: 10
         }
@@ -206,78 +267,6 @@ Rectangle {
                 const parts = devicesBlock.chosenParts();
                 if (parts.length) {
                     Settings.setDeviceProfile(parts[0], currentText === "default" ? "" : currentText);
-                    devicesBlock.refresh();
-                }
-            }
-        }
-        Button {
-            objectName: "deviceRemoveButton"
-            height: parent.height
-            text: qsTr("Remove")
-            font.pixelSize: 10
-            padding: 3
-            enabled: devicesBlock.chosen >= 0
-            onClicked: {
-                const parts = devicesBlock.chosenParts();
-                if (parts.length) {
-                    Settings.removeDevice(parts[0]);
-                    Settings.chooseDevice("");
-                    devicesBlock.chosen = -1;
-                    devicesBlock.refresh();
-                }
-            }
-        }
-    }
-
-    // The profile verbs: copy the chosen profile to a new name, or drop a profile file.
-    Row {
-        id: profileRow
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: verbsRow.bottom
-        anchors.leftMargin: 8
-        anchors.rightMargin: 8
-        anchors.topMargin: 6
-        height: 24
-        spacing: 4
-
-        TextField {
-            id: copyName
-            objectName: "profileNewName"
-            width: 140
-            height: parent.height
-            font.pixelSize: 11
-            placeholderText: qsTr("copy to…")
-        }
-        Button {
-            objectName: "profileCopyButton"
-            height: parent.height
-            text: qsTr("Copy profile")
-            font.pixelSize: 10
-            padding: 3
-            enabled: devicesBlock.chosen >= 0
-            onClicked: {
-                const parts = devicesBlock.chosenParts();
-                const from = profilePick.currentText;
-                if (parts.length && from !== "" && copyName.text.trim() !== "") {
-                    Settings.copyProfile(parts[1], from, copyName.text.trim());
-                    copyName.text = "";
-                }
-            }
-        }
-        Button {
-            objectName: "profileRemoveButton"
-            height: parent.height
-            text: qsTr("Delete profile")
-            font.pixelSize: 10
-            padding: 3
-            enabled: devicesBlock.chosen >= 0
-            onClicked: {
-                const parts = devicesBlock.chosenParts();
-                const from = profilePick.currentText;
-                if (parts.length && from !== "" && from !== "default") {
-                    Settings.removeProfile(parts[1], from);
-                    devicesBlock.refresh();
                 }
             }
         }
@@ -285,16 +274,16 @@ Rectangle {
 
     // The layout of the chosen profile: what each organ asks for, as the file says it. The set of these rows is what
     // differs between families — an F1 lists its pads and knobs, an S4 will list its own organs once its layout is a
-    // profile too.
+    // profile too. An editable table (Buttons / Sliders, Clear / Detect) is the next step (7d.3).
     Item {
         id: layoutRow
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: profileRow.bottom
+        anchors.top: verbsRow.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 8
-        height: 130
+        height: 150
 
         Label {
             id: layoutTitle
@@ -304,8 +293,8 @@ Rectangle {
             height: 14
             text: {
                 const parts = devicesBlock.chosenParts();
-                return parts.length > 2
-                        ? qsTr("Layout of profile ") + parts[2] + " (" + parts[1] + ")"
+                return parts.length > 5
+                        ? qsTr("Layout of profile ") + parts[5] + " (" + parts[1] + ")"
                         : qsTr("Layout of the chosen profile");
             }
             color: UiSettings.themeText
@@ -341,10 +330,10 @@ Rectangle {
             // Re-read whenever the picked controller (or its profile choice) changes: the value depends on the pick.
             model: {
                 const parts = devicesBlock.chosenParts();
-                if (parts.length < 3) {
+                if (parts.length < 6 || parts[5] === "") {
                     return [];
                 }
-                return Settings.bindingRows(parts[1], parts[2]);
+                return Settings.bindingRows(parts[1], parts[5]);
             }
 
             delegate: Rectangle {
