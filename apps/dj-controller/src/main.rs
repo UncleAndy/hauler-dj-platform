@@ -693,7 +693,10 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 let Some(sub) = arguments.get(index + 1) else {
                     return Err(format!("--profile wants list|show|copy|remove. {USAGE}"));
                 };
-                if !matches!(sub.as_str(), "list" | "show" | "copy" | "remove" | "save") {
+                if !matches!(
+                    sub.as_str(),
+                    "list" | "show" | "copy" | "remove" | "save" | "new"
+                ) {
                     return Err(format!(
                         "--profile: no such action {sub:?}; this build knows list, show, copy and remove"
                     ));
@@ -5460,6 +5463,23 @@ fn run_profile(
             println!("dj-controller: removed {name}");
             Ok(())
         }
+        "new" => {
+            let name = name.ok_or("--profile new wants --name")?;
+            let profile = dj_profiles::Profile {
+                name: name.to_string(),
+                title: String::new(),
+                bindings: std::collections::BTreeMap::new(),
+            };
+            let file = library
+                .save(family.name(), &profile)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "dj-controller: created {name} ({}) at {}",
+                family.name(),
+                file.display()
+            );
+            Ok(())
+        }
         "save" => {
             let name = name.ok_or("--profile save wants --name")?;
             let bindings = bindings.ok_or("--profile save wants --bindings organ=action|...")?;
@@ -5725,19 +5745,24 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
     let mut busy: Vec<&DeviceInfo> = Vec::new();
     for device in configured {
         let node = match device.physical.as_deref() {
-            Some(wanted) => nodes.iter().find(|node| node.physical.as_deref() == Some(wanted)),
-            None => nodes
+            Some(wanted) => nodes
                 .iter()
-                .find(|node| {
-                    node.is(Family::VENDOR, Family::by_name(device.family.name()).map(|f| f.product()).unwrap_or(0))
-                        && !busy.iter().any(|taken| std::ptr::eq(*taken, *node))
-                }),
+                .find(|node| node.physical.as_deref() == Some(wanted)),
+            None => nodes.iter().find(|node| {
+                node.is(
+                    Family::VENDOR,
+                    Family::by_name(device.family.name())
+                        .map(|f| f.product())
+                        .unwrap_or(0),
+                ) && !busy.iter().any(|taken| std::ptr::eq(*taken, *node))
+            }),
         };
         if let Some(node) = node {
             busy.push(node);
         }
         let physical = device.physical.as_deref().unwrap_or(
-            node.map(|node| node.physical.as_deref().unwrap_or("-")).unwrap_or("-"),
+            node.map(|node| node.physical.as_deref().unwrap_or("-"))
+                .unwrap_or("-"),
         );
         let status = if node.is_some() {
             if device.enabled { "In use" } else { "Present" }
@@ -5748,7 +5773,8 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
         let profile = device.profile.as_deref().unwrap_or("default");
         println!(
             "dj-controller: {}|{}|{physical}|{status}|{enabled}|{profile}",
-            device.name, device.family.name()
+            device.name,
+            device.family.name()
         );
     }
     // Nodes nobody claimed: they appear so the DJ can switch them on under a fresh name.

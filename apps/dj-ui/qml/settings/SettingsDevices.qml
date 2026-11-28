@@ -53,6 +53,12 @@ Rectangle {
         return String(rows[devicesBlock.chosen]).split("|");
     }
 
+    // The profile the chosen controller uses ("" when nothing is chosen): what Save and Delete must know.
+    function chosenProfile() {
+        const parts = devicesBlock.chosenParts();
+        return parts.length > 5 ? parts[5] : "";
+    }
+
     // A fresh node has no name yet: the Use switch turns it into a configured device under the family's own name
     // (a second f1 becomes f1-2, and so on).
     function autoName(family) {
@@ -231,8 +237,9 @@ Rectangle {
         }
     }
 
-    // The profile list of the chosen controller: applying the chosen profile to it happens right here, and the
-    // verbs over profiles (New / Copy / Save / Delete by the owner's list) come one step later (7d.2).
+    // The profile manager, as the owner drew it on 28.11: the chosen profile is this controller's working profile
+    // (the pick applies it right away), and New / Copy / Save / Delete live beside it. The built-in "default"
+    // profile is compiled in: Save and Delete are locked while it is the one picked.
     Row {
         id: verbsRow
         anchors.left: parent.left
@@ -255,7 +262,7 @@ Rectangle {
         ComboBox {
             id: profilePick
             objectName: "deviceProfilePick"
-            width: 150
+            width: 110
             height: parent.height
             font.pixelSize: 11
             enabled: devicesBlock.chosen >= 0
@@ -267,6 +274,86 @@ Rectangle {
                 const parts = devicesBlock.chosenParts();
                 if (parts.length) {
                     Settings.setDeviceProfile(parts[0], currentText === "default" ? "" : currentText);
+                }
+            }
+        }
+        TextField {
+            id: newName
+            objectName: "profileNewName"
+            width: 90
+            height: parent.height
+            font.pixelSize: 10
+            placeholderText: qsTr("new name…")
+        }
+        Button {
+            objectName: "profileNewButton"
+            height: parent.height
+            text: qsTr("New")
+            font.pixelSize: 10
+            padding: 3
+            enabled: devicesBlock.chosen >= 0 && newName.text.trim() !== ""
+            onClicked: {
+                const parts = devicesBlock.chosenParts();
+                const name = newName.text.trim();
+                if (parts.length && Settings.createProfile(parts[1], name)) {
+                    newName.text = "";
+                    devicesBlock.refresh();
+                    // A fresh profile is empty: point the controller at it so the layout table below shows it.
+                    Settings.setDeviceProfile(parts[0], name === "default" ? "" : name);
+                }
+            }
+        }
+        Button {
+            objectName: "profileCopyButton"
+            height: parent.height
+            text: qsTr("Copy")
+            font.pixelSize: 10
+            padding: 3
+            enabled: devicesBlock.chosen >= 0 && newName.text.trim() !== ""
+            onClicked: {
+                const parts = devicesBlock.chosenParts();
+                const from = parts[5] || "default";
+                const to = newName.text.trim();
+                if (parts.length && Settings.copyProfile(parts[1], from, to)) {
+                    newName.text = "";
+                    devicesBlock.refresh();
+                }
+            }
+        }
+        Button {
+            objectName: "profileSaveButton"
+            height: parent.height
+            text: qsTr("Save")
+            font.pixelSize: 10
+            padding: 3
+            enabled: devicesBlock.chosen >= 0 && devicesBlock.chosenProfile() !== "default"
+            onClicked: {
+                const parts = devicesBlock.chosenParts();
+                if (parts.length < 6) {
+                    return;
+                }
+                const profile = parts[5];
+                const rows = Settings.bindingRows(parts[1], profile);
+                if (Settings.saveProfile(parts[1], profile, rows)) {
+                    devicesBlock.refresh();
+                }
+            }
+        }
+        Button {
+            objectName: "profileDeleteButton"
+            height: parent.height
+            text: qsTr("Delete")
+            font.pixelSize: 10
+            padding: 3
+            enabled: devicesBlock.chosen >= 0 && devicesBlock.chosenProfile() !== "default"
+            onClicked: {
+                const parts = devicesBlock.chosenParts();
+                const profile = parts[5];
+                if (parts.length && profile !== "default"
+                        && Settings.removeProfile(parts[1], profile)) {
+                    // Never leave the controller pointing at a profile that no longer exists.
+                    Settings.setDeviceProfile(parts[0], "");
+                    devicesBlock.refresh();
                 }
             }
         }

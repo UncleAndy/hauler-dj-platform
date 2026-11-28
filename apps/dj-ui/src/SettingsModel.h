@@ -127,8 +127,15 @@ public:
     /// Point a registered controller at another profile (empty = the family's default). False on refusal.
     Q_INVOKABLE bool setDeviceProfile(const QString &name, const QString &profile);
 
+    /// Create an empty profile under a family: the New button of the profile manager. False on refusal.
+    Q_INVOKABLE bool createProfile(const QString &family, const QString &name);
+
     /// Copy a profile to a new name under a family: the "save a copy" of the profile manager. False on refusal.
     Q_INVOKABLE bool copyProfile(const QString &family, const QString &from, const QString &to);
+
+    /// Rewrite one profile's bindings from the editor: rows are "organ = action" as the layout table shows them
+    /// (never `default` — the built-in one is not writable). False on refusal.
+    Q_INVOKABLE bool saveProfile(const QString &family, const QString &name, const QStringList &rows);
 
     /// Drop a profile file (never `default`). False when it was not there or the command line refused.
     Q_INVOKABLE bool removeProfile(const QString &family, const QString &name);

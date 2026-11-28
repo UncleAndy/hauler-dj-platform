@@ -568,6 +568,38 @@ bool SettingsModel::setDeviceProfile(const QString &name, const QString &profile
     return ok;
 }
 
+bool SettingsModel::createProfile(const QString &family, const QString &name)
+{
+    const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("new"), QStringLiteral("--family"),
+                                   family, QStringLiteral("--name"), name});
+    if (ok) {
+        emit changed();
+    }
+    return ok;
+}
+
+bool SettingsModel::saveProfile(const QString &family, const QString &name, const QStringList &rows)
+{
+    // The editor hands "organ = action" lines; the profile file stores "organ=action", one per line. The command
+    // line takes them as one organ=action|organ=action string — normalized here, once.
+    QStringList pairs;
+    pairs.reserve(rows.size());
+    for (const QString &row : rows) {
+        QString organ = row.section(QLatin1Char('='), 0, 0).trimmed();
+        QString action = row.section(QLatin1Char('='), 1).trimmed();
+        if (!organ.isEmpty() && !action.isEmpty()) {
+            pairs << organ + QLatin1Char('=') + action;
+        }
+    }
+    const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("save"), QStringLiteral("--family"),
+                                   family, QStringLiteral("--name"), name,
+                                   QStringLiteral("--bindings"), pairs.join(QLatin1Char('|'))});
+    if (ok) {
+        emit changed();
+    }
+    return ok;
+}
+
 bool SettingsModel::copyProfile(const QString &family, const QString &from, const QString &to)
 {
     const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("copy"), QStringLiteral("--family"),
