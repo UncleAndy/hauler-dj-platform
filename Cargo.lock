@@ -446,6 +446,7 @@ dependencies = [
  "dj-bridge",
  "dj-config",
  "dj-controller-core",
+ "dj-controller-f1",
  "dj-controller-s4mk3",
  "dj-domain",
  "dj-hid",
@@ -457,6 +458,13 @@ name = "dj-controller-core"
 version = "0.2.1"
 dependencies = [
  "dj-domain",
+]
+
+[[package]]
+name = "dj-controller-f1"
+version = "0.2.1"
+dependencies = [
+ "dj-controller-core",
 ]
 
 [[package]]
