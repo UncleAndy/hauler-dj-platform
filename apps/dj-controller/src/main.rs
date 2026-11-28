@@ -31,7 +31,136 @@ use dj_controller_s4mk3::{NAME, PRODUCT, S4Mk3, VENDOR};
 use dj_hid::write::ReportSink;
 use dj_hid::{DeviceInfo, HidTransport, Transport};
 
-const USAGE: &str = "dj-controller --status | --list | --capture <file> [--reports <n>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>]";
+/// One controller family this build can claim: its identity on the bus, and whether it drives decks.
+///
+/// The settings name devices by these sections (`[controller.s4mk3]`, `[controller.f1]`, …), and the service starts
+/// one worker per family whose section is present. `drives_decks` is the family allowed to tell the window a deck
+/// panel is here: the transport buttons fold away while a deck-driving controller is alive, and a mixer (Z1) or a
+/// pad bank (F1) must never fold them by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    /// Native Instruments Traktor Kontrol S4 MK3.
+    S4Mk3,
+    /// Native Instruments Traktor Kontrol Z1 — a two-channel mixer.
+    Z1,
+    /// Native Instruments Traktor Kontrol F1 — sixteen RGB pads, four knobs, four faders, an encoder.
+    F1,
+}
+
+impl Family {
+    /// The vendor every Traktor Kontrol family shares.
+    const VENDOR: u16 = 0x17cc;
+
+    /// Every family this build knows, in the order the settings' sections are written.
+    const ALL: [Family; 3] = [Family::S4Mk3, Family::Z1, Family::F1];
+
+    /// The name the settings' section uses (the `family` of `--capture --family <name>`).
+    #[must_use]
+    fn name(self) -> &'static str {
+        match self {
+            Self::S4Mk3 => "s4mk3",
+            Self::Z1 => "z1",
+            Self::F1 => "f1",
+        }
+    }
+
+    /// The product id the family's HID node carries; the vendor is `Family::VENDOR`.
+    #[must_use]
+    fn product(self) -> u16 {
+        match self {
+            Self::S4Mk3 => 0x1720,
+            Self::Z1 => 0x1210,
+            Self::F1 => 0x1120,
+        }
+    }
+
+    /// The family behind a settings name, or `None` if this build does not claim it yet.
+    ///
+    /// The X1 has no entry here on purpose: its transport (HID or MIDI) is decided by the probe on the living
+    /// hardware, and until then a settings section of `x1` names a family the service honestly cannot read.
+    #[must_use]
+    fn by_name(name: &str) -> Option<Self> {
+        match name {
+            "s4mk3" => Some(Self::S4Mk3),
+            "z1" => Some(Self::Z1),
+            "f1" => Some(Self::F1),
+            _ => None,
+        }
+    }
+}
+
+/// The node that belongs to a family, when the caller did not name one of its own.
+fn find_family_device(devices: &[DeviceInfo], family: Family) -> Option<&DeviceInfo> {
+    devices
+        .iter()
+        .find(|device| device.is(Family::VENDOR, family.product()))
+}
+
+/// The families whose settings sections are present — the devices this run should serve.
+fn device_plans(config: &dj_config::ControllerSettings) -> Vec<Family> {
+    config
+        .configured()
+        .iter()
+        .filter_map(|name| Family::by_name(name))
+        .collect()
+}
+
+#[cfg(test)]
+mod family_tests {
+    use super::*;
+
+    #[test]
+    fn every_known_family_round_trips_through_its_section_name() {
+        for family in Family::ALL {
+            let name = family.name();
+            assert_eq!(Family::by_name(name), Some(family), "{name}");
+        }
+        assert_eq!(
+            Family::by_name("x1"),
+            None,
+            "the X1 waits for its transport probe"
+        );
+    }
+
+    #[test]
+    fn the_families_are_told_apart_by_their_product_ids() {
+        let mut ids: Vec<u16> = Family::ALL.iter().map(|family| family.product()).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), Family::ALL.len());
+    }
+
+    #[test]
+    fn capture_picks_the_node_of_the_family_the_argument_names() {
+        let s4 =
+            DeviceInfo::from_parts(0x17cc, 0x1720, b"/dev/hidraw3".to_vec(), Some("S4 MK3"), 3);
+        let f1 = DeviceInfo::from_parts(0x17cc, 0x1120, b"/dev/hidraw8".to_vec(), Some("F1"), 1);
+        let stranger = DeviceInfo::from_parts(0x1234, 0x5678, b"/dev/hidraw9".to_vec(), None, 0);
+        let devices = [s4, f1, stranger];
+        let picked = find_family_device(&devices, Family::F1);
+        assert_eq!(picked.map(|device| device.product), Some(0x1120));
+        let picked = find_family_device(&devices, Family::S4Mk3);
+        assert_eq!(picked.map(|device| device.product), Some(0x1720));
+        assert!(
+            find_family_device(&devices, Family::Z1).is_none(),
+            "no Z1 node here"
+        );
+    }
+
+    #[test]
+    fn plans_name_the_families_the_settings_claim() {
+        let mut config = dj_config::Config::default();
+        config.controller.enabled = true;
+        config.controller.s4mk3 = Some(dj_config::S4Mk3Settings::default());
+        config.controller.f1 = Some(dj_config::F1Settings::default());
+        let plans = device_plans(&config.controller);
+        assert_eq!(
+            plans.iter().map(|family| family.name()).collect::<Vec<_>>(),
+            vec!["s4mk3", "f1"]
+        );
+    }
+}
+
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>]";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -68,12 +197,24 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let mut pick_out: Option<String> = None;
     let mut screen_panel = dj_controller_s4mk3::Screen::Left;
     let mut inputs_map: Option<String> = None;
+    let mut family: Option<Family> = None;
     let mut watch_seconds = 30.0_f32;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
             "--status" => mode = Mode::Status,
             "--list" => mode = Mode::List,
+            "--family" => {
+                let Some(name) = arguments.get(index + 1) else {
+                    return Err(format!("--family wants a name. {USAGE}"));
+                };
+                family = Some(Family::by_name(name).ok_or_else(|| {
+                    format!(
+                        "--family: no controller called {name:?}; this build knows s4mk3, z1 and f1"
+                    )
+                })?);
+                index += 1;
+            }
             "--replay" => {
                 let Some(path) = arguments.get(index + 1) else {
                     return Err(format!("--replay wants a file name. {USAGE}"));
@@ -463,6 +604,16 @@ fn run(arguments: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
+    // The settings name devices by sections; with none of them present, the switch is on but nothing is claimed —
+    // the same words the launcher prints before spawning us, here on the service's own log.
+    let plans = device_plans(&config.controller);
+    if plans.is_empty() {
+        println!(
+            "dj-controller: controller support is on, but no settings section names a device; nothing to do"
+        );
+        return Ok(());
+    }
+
     // The colours the panel shows are settings: the file decides, and `--rest` overrides one of them for a night of
     // trying colours out. Each family keeps its own settings in its own section; a run without the S4 section has no
     // S4 panel to light, so the defaults are the honest answer.
@@ -490,7 +641,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
         .enumerate()
         .map_err(|error| format!("the HID nodes cannot be listed: {error}"))?;
     match mode {
-        Mode::Status => status(&devices),
+        Mode::Status => status(&devices, family.unwrap_or(Family::S4Mk3)),
         Mode::ScreensDriver { check } => screens_driver(
             check,
             screens_elevated,
@@ -501,7 +652,13 @@ fn run(arguments: &[String]) -> Result<(), String> {
             list(&devices);
             Ok(())
         }
-        Mode::Capture(path) => capture(&transport, &devices, &path, reports),
+        Mode::Capture(path) => capture(
+            &transport,
+            &devices,
+            &path,
+            reports,
+            family.unwrap_or(Family::S4Mk3),
+        ),
         Mode::Replay(path) => replay(&path, engine.as_deref()),
         Mode::ScreenPreview(path, panel) => screen_preview(&path, panel),
         Mode::LightsMap(path) => lights_map(&devices, &path, &sweep),
@@ -518,19 +675,32 @@ fn run(arguments: &[String]) -> Result<(), String> {
         Mode::LightsFill(code) => lights_fill(&devices, code, sweep_send, sweep_body_only),
         Mode::LightsOff => lights_off(&devices),
         Mode::RingProbe => ring_probe(&devices),
-        Mode::Serve => serve(
-            &devices,
-            engine.as_deref(),
-            sweep_body_only,
-            night,
-            &palette,
-            inputs_map.as_deref(),
-            PanelTaste {
-                pfl: s4.map(|section| section.pfl).unwrap_or_default(),
-                scratch_scale: s4.map(|section| section.scratch_scale).unwrap_or(8.0),
-                nudge_scale: s4.map(|section| section.nudge_scale).unwrap_or(4.0e-4),
-            },
-        ),
+        Mode::Serve => {
+            if !plans.contains(&Family::S4Mk3) {
+                println!(
+                    "dj-controller: this build serves only the S4 MK3, and the settings claim {}; nothing to do",
+                    plans
+                        .iter()
+                        .map(|family| family.name())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                return Ok(());
+            }
+            serve(
+                &devices,
+                engine.as_deref(),
+                sweep_body_only,
+                night,
+                &palette,
+                inputs_map.as_deref(),
+                PanelTaste {
+                    pfl: s4.map(|section| section.pfl).unwrap_or_default(),
+                    scratch_scale: s4.map(|section| section.scratch_scale).unwrap_or(8.0),
+                    nudge_scale: s4.map(|section| section.nudge_scale).unwrap_or(4.0e-4),
+                },
+            )
+        }
         Mode::InputsWatch => inputs_watch(&devices, watch_seconds),
         Mode::NodeRates => node_rates(&devices, watch_seconds),
         Mode::WheelInit => wheel_init(&devices, watch_seconds),
@@ -4361,28 +4531,39 @@ fn screens_driver_windows(
     Ok(())
 }
 
-fn status(devices: &[DeviceInfo]) -> Result<(), String> {
+fn status(devices: &[DeviceInfo], family: Family) -> Result<(), String> {
     let ours: Vec<&DeviceInfo> = devices
         .iter()
-        .filter(|device| device.is(VENDOR, PRODUCT))
+        .filter(|device| device.is(Family::VENDOR, family.product()))
         .collect();
     println!(
-        "dj-controller: controller support is on; {} HID nodes, {} of them {NAME}",
+        "dj-controller: controller support is on; {} HID nodes, {} of them {}",
         devices.len(),
-        ours.len()
+        ours.len(),
+        family.name()
     );
     for device in &ours {
         println!("  {} ({})", device.path.display(), device.name);
     }
     if ours.is_empty() {
-        println!("  nothing that looks like a {NAME} is plugged in; the driver stays idle");
+        println!(
+            "  nothing that looks like a {} is plugged in; the driver stays idle",
+            family.name()
+        );
     }
     Ok(())
 }
 
 fn list(devices: &[DeviceInfo]) {
     for device in devices {
-        let mark = if device.is(VENDOR, PRODUCT) { "*" } else { " " };
+        let mark = if Family::ALL
+            .iter()
+            .any(|family| device.is(Family::VENDOR, family.product()))
+        {
+            "*"
+        } else {
+            " "
+        };
         println!(
             "{mark} {} {:04x}:{:04x} {}",
             device.path.display(),
@@ -4398,10 +4579,12 @@ fn capture(
     devices: &[DeviceInfo],
     path: &str,
     reports: usize,
+    family: Family,
 ) -> Result<(), String> {
-    let Some(device) = devices.iter().find(|device| device.is(VENDOR, PRODUCT)) else {
+    let Some(device) = find_family_device(devices, family) else {
         return Err(format!(
-            "no {NAME} is plugged in, so there is nothing to capture"
+            "no {} is plugged in, so there is nothing to capture",
+            family.name()
         ));
     };
     let mut source = transport.open(device).map_err(|error| {
@@ -4412,7 +4595,12 @@ fn capture(
     })?;
     let file = File::create(path).map_err(|error| format!("{path} cannot be written: {error}"))?;
     let mut out = BufWriter::new(file);
-    let mut driver = S4Mk3::new();
+    // The events column annotates the raw bytes: the S4 MK3's driver knows the wheel report, and a family whose
+    // driver has not landed yet writes bytes alone — an honest capture is better than a guessed one.
+    let mut driver: Box<dyn Driver> = match family {
+        Family::S4Mk3 => Box::new(S4Mk3::new()),
+        _ => Box::new(dj_controller_core::NullDriver),
+    };
     let mut buffer = [0_u8; 128];
     let mut taken = 0_usize;
     // Every line carries the moment it was read: the wheel's rate is best judged against real time, and a capture without
