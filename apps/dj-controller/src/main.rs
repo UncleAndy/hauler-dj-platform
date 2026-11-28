@@ -1625,16 +1625,21 @@ fn serve(
     }
     // A refused report stops the lights, not the service. Presses and screens are threads of their own, and a service
     // that exits because one report was not taken takes the buttons and the screens with it — exactly what the owner saw
-    // on Windows: one refused meter report ended everything, and the panel looked dead (28.11).
-    if let Err(reason) = lights_show(
-        devices,
-        Some(endpoint),
-        options.body_only,
-        options.night,
-        options.palette,
-        Some(&playing),
-    ) {
-        println!("dj-controller: the lights stopped: {reason}; presses and screens keep running");
+    // on Windows: one refused meter report ended everything, and the panel looked dead (28.11). The lighting belongs to
+    // the deck panel: without the S4's section there is no panel to light.
+    if options.plans.contains(&Family::S4Mk3) {
+        if let Err(reason) = lights_show(
+            devices,
+            Some(endpoint),
+            options.body_only,
+            options.night,
+            options.palette,
+            Some(&playing),
+        ) {
+            println!(
+                "dj-controller: the lights stopped: {reason}; presses and screens keep running"
+            );
+        }
     }
     Ok(())
 }
