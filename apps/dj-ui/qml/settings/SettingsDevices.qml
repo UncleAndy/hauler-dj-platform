@@ -319,6 +319,7 @@ Rectangle {
                     Settings.setDeviceProfile(name, currentText === "default" ? "" : currentText);
                 }
                 devicesBlock.reloadEditor();
+                devicesBlock.refresh();
             }
         }
         TextField {
@@ -373,10 +374,10 @@ Rectangle {
             text: qsTr("Save")
             font.pixelSize: 9
             padding: 2
-            enabled: devicesBlock.chosen >= 0 && devicesBlock.chosenProfile() !== "default"
+            enabled: devicesBlock.chosen >= 0 && profilePick.currentText !== "default"
             onClicked: {
                 const family = devicesBlock.chosenFamily();
-                const profile = devicesBlock.chosenProfile();
+                const profile = profilePick.currentText;
                 if (family !== "" && profile !== "" && profile !== "default") {
                     Settings.saveProfile(family, profile, devicesBlock.bindingsFromEditor());
                     devicesBlock.refresh();
@@ -390,13 +391,17 @@ Rectangle {
             text: qsTr("Delete")
             font.pixelSize: 9
             padding: 2
-            enabled: devicesBlock.chosen >= 0 && devicesBlock.chosenProfile() !== "default"
+            enabled: devicesBlock.chosen >= 0 && profilePick.currentText !== "default"
             onClicked: {
                 const family = devicesBlock.chosenFamily();
-                const profile = devicesBlock.chosenProfile();
+                const profile = profilePick.currentText;
                 if (family !== "" && profile !== "" && profile !== "default"
                         && Settings.removeProfile(family, profile)) {
-                    Settings.setDeviceProfile(devicesBlock.chosenName(), "");
+                    // If the deleted profile was the controller's working one, point it back at the built-in default
+                    // (never at a file that no longer exists).
+                    if (devicesBlock.chosenProfile() === profile) {
+                        Settings.setDeviceProfile(devicesBlock.chosenName(), "");
+                    }
                     devicesBlock.refresh();
                 }
             }
