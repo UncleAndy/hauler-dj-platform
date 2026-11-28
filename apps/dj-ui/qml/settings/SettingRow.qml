@@ -16,7 +16,7 @@ Item {
     property string path: ""
     // Two lines can point at one path — a choice and a check of the same device — so a line may name itself.
     property string itemName: ""
-    // "switch" | "choice" | "slider" | "number" | "text" | "check" | "device" | "pair"
+    // "switch" | "choice" | "slider" | "number" | "text" | "check" | "device" | "pair" | "heading"
     property string kind: "text"
     // The collection folders, when this row is one. Read in reload(), not in a binding: an invokable called from a
     // binding answers once and never again (the lock on the headphone row taught that the hard way).
@@ -229,7 +229,7 @@ Item {
             Layout.preferredWidth: 200
             // The collection block and the devices block carry their own labels inside their frames; a second one on
             // the left would say it twice.
-            visible: row.kind !== "folders" && row.kind !== "devices"
+            visible: row.kind !== "folders" && row.kind !== "devices" && row.kind !== "heading"
             text: row.label
             color: row.open ? UiSettings.themeText : UiSettings.themeTextDim
             font.pixelSize: 11
@@ -240,6 +240,16 @@ Item {
             ToolTip.text: row.hint
             ToolTip.delay: 400
             ToolTip.timeout: 12000
+        }
+
+        // A section heading of the Controller page (Lighting, Modes — owner's 8 points): just a bold line, no value.
+        Label {
+            visible: row.kind === "heading"
+            Layout.fillWidth: true
+            text: row.label
+            color: UiSettings.themeText
+            font.pixelSize: 11
+            font.bold: true
         }
 
         // A switch, for what is on or off.

@@ -466,9 +466,9 @@ Popup {
                   family: "s4mk3", path: "engine:controller.pfl", kind: "choice", values: ["hold", "toggle"] },
                 // The panel's colours are settings, not taste baked into code: the same eighteen names the device's own
                 // protocol uses, and whichever a person picks is what the panel shows.
-                { label: qsTr("Light the whole panel"),
-                  hint: qsTr("Night mode: instead of leaving inactive controls dark, glow them faintly in the resting colour so every button can be found without a lamp. Active controls keep their own colours, one brightness step brighter."),
-                  family: "s4mk3", path: "engine:controller.lights.night", kind: "switch" },
+                { label: qsTr("Lighting"),
+                  hint: qsTr("The panel's lights: which colour each kind of control glows. The same eighteen names the device's own protocol uses, so a colour a person picks on screen is the colour the panel shows."),
+                  path: "", kind: "heading" },
                 { label: qsTr("Resting colour"),
                   hint: qsTr("The colour of everything that is doing nothing, in night mode. White shows the panel best in the dark; a colour matching the booth's lighting is easier on the eyes."),
                   family: "s4mk3", path: "engine:controller.lights.resting", kind: "choice",
@@ -517,12 +517,6 @@ Popup {
                   values: ["off", "red", "carrot", "orange", "honey", "yellow", "lime", "green",
                            "aqua", "celeste", "sky", "blue", "purple", "fuscia", "magenta",
                            "azalea", "salmon", "white"] },
-                { label: qsTr("Invert the pitch-zero lamp"),
-                  hint: qsTr("The LED beside each tempo fader is lit while the deck runs at the track's own pitch (within one percent) and dark otherwise. Inverted, it goes out at zero and lights while the pitch is somewhere else — for a hand that reads a lit lamp as 'something is on'. Takes effect the next time the controller service starts."),
-                  family: "s4mk3", path: "engine:controller.lights.pitch_zero_inverted", kind: "switch" },
-                { label: qsTr("Hide deck buttons with a controller"),
-                  hint: qsTr("While a controller is connected and driving, the deck's transport row (PLAY, CUE, LOOP, jump, REV, FLX) folds away: the same buttons are under your hand on the panel. Off keeps both, for a desk with a screen and a controller side by side."),
-                  path: "layout:hideDeckButtonsWithController", kind: "switch" },
                 { label: qsTr("Master"),
                   hint: qsTr("The MASTER button of the deck the others follow. A colour of its own, not the sync lamp's, so with both lit the leader is told from the follower at a glance; a colour that stands out from the booth's lighting is easiest."),
                   family: "s4mk3", path: "engine:controller.lights.master", kind: "choice", fallback: "white",
@@ -600,7 +594,19 @@ Popup {
                   family: "s4mk3", path: "engine:controller.fx.key4_colour", kind: "choice", fallback: "aqua",
                   values: ["off", "red", "carrot", "orange", "honey", "yellow", "lime", "green",
                            "aqua", "celeste", "sky", "blue", "purple", "fuscia", "magenta",
-                           "azalea", "salmon", "white"] }
+                           "azalea", "salmon", "white"] },
+                { label: qsTr("Modes"),
+                  hint: qsTr("Behaviours that change how the whole panel reads: night light, the pitch-zero lamp, the deck buttons under a controller."),
+                  path: "", kind: "heading" },
+                { label: qsTr("Light the whole panel"),
+                  hint: qsTr("Night mode: instead of leaving inactive controls dark, glow them faintly in the resting colour so every button can be found without a lamp. Active controls keep their own colours, one brightness step brighter."),
+                  family: "s4mk3", path: "engine:controller.lights.night", kind: "switch" },
+                { label: qsTr("Invert the pitch-zero lamp"),
+                  hint: qsTr("The LED beside each tempo fader is lit while the deck runs at the track's own pitch (within one percent) and dark otherwise. Inverted, it goes out at zero and lights while the pitch is somewhere else — for a hand that reads a lit lamp as 'something is on'. Takes effect the next time the controller service starts."),
+                  family: "s4mk3", path: "engine:controller.lights.pitch_zero_inverted", kind: "switch" },
+                { label: qsTr("Hide deck buttons with a controller"),
+                  hint: qsTr("While a controller is connected and driving, the deck's transport row (PLAY, CUE, LOOP, jump, REV, FLX) folds away: the same buttons are under your hand on the panel. Off keeps both, for a desk with a screen and a controller side by side."),
+                  path: "layout:hideDeckButtonsWithController", kind: "switch" }
             ]
         },
         {
