@@ -246,7 +246,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -807,6 +807,8 @@ fn run(arguments: &[String]) -> Result<(), String> {
             "--shift" => shifted = true,
             "--lights-off" => mode = Mode::LightsOff,
             "--ring-probe" => mode = Mode::RingProbe,
+            // The F1's lights are a probe like the S4's ring is: the panel's own numbering is asked, not guessed.
+            "--pads-probe" => mode = Mode::PadsProbe,
             "--serve" => mode = Mode::Serve,
             "--inputs-watch" => mode = Mode::InputsWatch,
             "--node-rates" => mode = Mode::NodeRates,
@@ -1220,6 +1222,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
         Mode::LightsFill(code) => lights_fill(&devices, code, sweep_send, sweep_body_only),
         Mode::LightsOff => lights_off(&devices),
         Mode::RingProbe => ring_probe(&devices),
+        Mode::PadsProbe => pads_probe(&devices),
         Mode::Serve => {
             if !plans.contains(&Family::S4Mk3) {
                 println!(
@@ -1317,6 +1320,7 @@ enum Mode {
     FarewellPreview(String),
     LightsOff,
     RingProbe,
+    PadsProbe,
     Serve,
     InputsWatch,
     NodeRates,
@@ -5237,6 +5241,51 @@ fn run_profile(
         }
         _ => Err(format!("--profile: no such action {action:?}")),
     }
+}
+
+/// Lights the F1's pads one at a time and asks the owner which pad is lit.
+///
+/// The lights were never sent until now: the input side was proven on a read-only probe, and the output side has to
+/// be proven the same honest way — a numbered pad on the panel must answer to the numbered pad in the notes (owner's
+/// decision: "Сначала план… проверка на реальных данных ДО интеграции"). Every pad burns red for three seconds,
+/// then everything goes dark, so a pad that never lights is seen as dark, not as "some colour I did not notice".
+fn pads_probe(devices: &[DeviceInfo]) -> Result<(), String> {
+    use dj_hid::write::{HidSink, ReportSink};
+    let Some(node) = devices
+        .iter()
+        .find(|device| device.is(Family::VENDOR, Family::F1.product()))
+    else {
+        return Err("no F1 is plugged in, so there is nothing to light".to_string());
+    };
+    let mut sink = HidSink::open(node)
+        .map_err(|error| format!("{}: the F1 cannot be written: {error}", node.path.display()))?;
+    let dark = dj_controller_f1::lights::lights_packet();
+    // The whole panel is dark first: the device keeps its own snapshot, and a probe that starts from somebody else's
+    // light would be a probe that cannot tell who is answering.
+    sink.send(&dark)
+        .map_err(|error| format!("the panel did not take the dark packet: {error}"))?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    for pad in 1..=16 {
+        let mut packet = dj_controller_f1::lights::lights_packet();
+        dj_controller_f1::lights::paint_pad(
+            &mut packet,
+            pad,
+            dj_controller_f1::lights::Rgb::new(0x7f, 0x00, 0x00),
+        );
+        println!(
+            "dj-controller: pad {pad} is lit red for 3 seconds — which pad on the panel answers?"
+        );
+        sink.send(&packet)
+            .map_err(|error| format!("the panel did not take the pad packet: {error}"))?;
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        sink.send(&dark)
+            .map_err(|error| format!("the panel did not take the dark packet: {error}"))?;
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    println!(
+        "dj-controller: done. Please answer, by the numbers 1..=16: which pads lit, which stayed dark, and whether          the lit one marched 1,2,3,… in a row or skipped a corner."
+    );
+    Ok(())
 }
 
 fn status(
