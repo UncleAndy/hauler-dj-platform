@@ -297,7 +297,7 @@ Rectangle {
         ComboBox {
             id: profilePick
             objectName: "deviceProfilePick"
-            width: 110
+            width: 96
             height: parent.height
             font.pixelSize: 11
             enabled: devicesBlock.chosen >= 0
@@ -305,7 +305,13 @@ Rectangle {
                 if (devicesBlock.chosen < 0) {
                     return [];
                 }
-                return ["default"].concat(Settings.profilesOf(devicesBlock.chosenFamily()));
+                // The command line prints "default" first itself; a doubled "default" appeared when the window added
+                // it again (owner's 7d.8 report: «куча профилей default и palette»).
+                const list = Settings.profilesOf(devicesBlock.chosenFamily());
+                if (list.indexOf("default") < 0) {
+                    list.unshift("default");
+                }
+                return list;
             }
             onActivated: {
                 const name = devicesBlock.chosenName();
@@ -318,17 +324,18 @@ Rectangle {
         TextField {
             id: newName
             objectName: "profileNewName"
-            width: 90
+            width: 66
             height: parent.height
-            font.pixelSize: 10
+            font.pixelSize: 9
             placeholderText: qsTr("new name…")
         }
         Button {
             objectName: "profileNewButton"
+            width: 32
             height: parent.height
             text: qsTr("New")
-            font.pixelSize: 10
-            padding: 3
+            font.pixelSize: 9
+            padding: 2
             enabled: devicesBlock.chosen >= 0 && newName.text.trim() !== ""
             onClicked: {
                 const family = devicesBlock.chosenFamily();
@@ -343,10 +350,11 @@ Rectangle {
         }
         Button {
             objectName: "profileCopyButton"
+            width: 40
             height: parent.height
             text: qsTr("Copy")
-            font.pixelSize: 10
-            padding: 3
+            font.pixelSize: 9
+            padding: 2
             enabled: devicesBlock.chosen >= 0 && newName.text.trim() !== ""
             onClicked: {
                 const family = devicesBlock.chosenFamily();
@@ -360,10 +368,11 @@ Rectangle {
         }
         Button {
             objectName: "profileSaveButton"
+            width: 38
             height: parent.height
             text: qsTr("Save")
-            font.pixelSize: 10
-            padding: 3
+            font.pixelSize: 9
+            padding: 2
             enabled: devicesBlock.chosen >= 0 && devicesBlock.chosenProfile() !== "default"
             onClicked: {
                 const family = devicesBlock.chosenFamily();
@@ -376,10 +385,11 @@ Rectangle {
         }
         Button {
             objectName: "profileDeleteButton"
+            width: 46
             height: parent.height
             text: qsTr("Delete")
-            font.pixelSize: 10
-            padding: 3
+            font.pixelSize: 9
+            padding: 2
             enabled: devicesBlock.chosen >= 0 && devicesBlock.chosenProfile() !== "default"
             onClicked: {
                 const family = devicesBlock.chosenFamily();
@@ -412,12 +422,15 @@ Rectangle {
         "channel_fader_a", "channel_fader_b", "channel_fader_c", "channel_fader_d",
         "cue_gain", "cue_mix", "master_gain", "browser_step"]
 
-    // The organs of the F1; the same editor takes another family's list once that family is profiled.
+    // The organs of the F1 — every button the panel carries (pads, the four play keys, the encoder's push and the
+    // command keys: browse, size, type, reverse, capture, quant, sync). The same editor takes another family's list
+    // once that family is profiled.
     property var pushOrgans: {
         const list = [];
         for (let i = 1; i <= 16; i += 1) { list.push("grid" + i); }
         for (let i = 1; i <= 4; i += 1) { list.push("play" + i); }
         list.push("select_push");
+        list.push("browse", "size", "type", "reverse", "capture", "quant", "sync");
         return list;
     }
     property var slideOrgans: ["fader1", "fader2", "fader3", "fader4",
@@ -554,7 +567,8 @@ Rectangle {
             }
 
             function addOrgan() {
-                const choice = organAdd.currentText.trim();
+                const typed = organAdd.editText !== undefined ? organAdd.editText : organAdd.currentText;
+                const choice = String(typed).trim() || organAdd.currentText.trim();
                 if (choice === "") {
                     return;
                 }
