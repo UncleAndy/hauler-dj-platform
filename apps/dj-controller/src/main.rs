@@ -5431,6 +5431,9 @@ fn run_profile(
     let library = dj_profiles::Library::new(root);
     match action {
         "list" => {
+            // The built-in profile is a file never written — the compiled-in layout. It is the first of the list,
+            // because a fresh family would otherwise offer nothing at all (owner's report on the 28.11 layout).
+            println!("dj-controller: default");
             for profile in library
                 .list(family.name())
                 .map_err(|error| error.to_string())?
@@ -5747,8 +5750,9 @@ fn status(
 
 /// Scans for the settings' window: every configured controller with its status, and every node without one.
 ///
-/// One row per configured device: `name|family|phys|Absent|Present|In use|on|off|profile`; then one row per node that
-/// no configured device claims (it is how a freshly plugged controller appears in the list): `|family|phys|Present|off|`.
+/// One row per configured device: `name|model|family|phys|Absent|Present|In use|on|off|profile`; then one row per
+/// node that no configured device claims: `|model|family|phys|Present|off|`. The model is the name the system
+/// reports ("Traktor Kontrol F1"), so the list says what the hardware is beside what the DJ called the row.
 /// The window never peeks at HID itself — this command is its eyes (owner's instruction, 28.11).
 fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
     let mut busy: Vec<&DeviceInfo> = Vec::new();
@@ -5780,8 +5784,9 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
         };
         let enabled = if device.enabled { "on" } else { "off" };
         let profile = device.profile.as_deref().unwrap_or("default");
+        let model = node.map(|node| node.name.as_str()).unwrap_or("");
         println!(
-            "dj-controller: {}|{}|{physical}|{status}|{enabled}|{profile}",
+            "dj-controller: {}|{model}|{}|{physical}|{status}|{enabled}|{profile}",
             device.name,
             device.family.name()
         );
@@ -5799,7 +5804,7 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
             continue;
         }
         let physical = node.physical.as_deref().unwrap_or("-");
-        println!("dj-controller: |{}|{physical}|Present|off|", family.name());
+        println!("dj-controller: ||{}|{physical}|Present|off|", family.name());
     }
 }
 

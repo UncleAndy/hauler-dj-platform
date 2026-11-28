@@ -548,7 +548,7 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     }
     for (const char *name : {"devicesBlock", "deviceRows", "deviceRowsHint", "deviceProfilePick", "profileNewName",
                              "profileNewButton", "profileCopyButton", "profileSaveButton", "profileDeleteButton",
-                             "editorButtons", "editorSliders", "editAction", "editOrgan", "editDetect", "editClear"})
+                             "editorButtons", "editorSliders", "editOrgan", "editAdd", "editDetect", "editClear"})
     {
         if (findInWindow(QString(name)) == nullptr) {
             std::fprintf(stderr, "dj-ui: the controllers block has no %s\n", name);

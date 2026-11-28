@@ -530,7 +530,10 @@ Item {
         SettingsDevices {
             visible: row.kind === "devices"
             width: parent.width
-            height: 400
+            // The block grew with the bindings editor: the table (16+16+132), the profile row and the two editable
+            // lists (240 + 170) sum up past 660 px, and a shorter frame lets the rows below draw over the children
+            // (owner's report: "опять каша с наложением").
+            height: 680
         }
 
         TextField {
