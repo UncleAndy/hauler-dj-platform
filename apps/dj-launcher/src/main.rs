@@ -275,6 +275,18 @@ fn start_controller(folder: &Path, options: &Options) -> Option<Child> {
         );
         return None;
     }
+    if !config
+        .controller
+        .devices()
+        .iter()
+        .any(|device| device.enabled)
+    {
+        say(
+            options,
+            "controller: devices are registered, but none is enabled — flip the Use switch of one to start it",
+        );
+        return None;
+    }
     let binary = folder.join(program("dj-controller"));
     if !binary.is_file() {
         say(

@@ -161,6 +161,7 @@ impl ControllerSettings {
                     family: DeviceFamily::S4Mk3,
                     physical: None,
                     profile: None,
+                    enabled: true,
                 });
             }
             for (present, device_family, name) in [
@@ -174,6 +175,7 @@ impl ControllerSettings {
                         family: device_family,
                         physical: None,
                         profile: None,
+                        enabled: true,
                     });
                 }
             }
@@ -236,6 +238,16 @@ pub struct Device {
     /// The profile this instance uses; empty means the family's default profile.
     #[serde(default)]
     pub profile: Option<String>,
+    /// Whether this controller is used, independently of the others. New controllers are off until their switch is
+    /// turned on (owner's instruction, 28.11: "по умолчанию — отключено"); older files without the field stay on.
+    #[serde(default = "device_on")]
+    pub enabled: bool,
+}
+
+/// Legacy files have no `enabled` field; they keep whatever they had — the field defaults to on.
+#[must_use]
+fn device_on() -> bool {
+    true
 }
 
 impl Default for Device {
@@ -245,6 +257,7 @@ impl Default for Device {
             family: DeviceFamily::S4Mk3,
             physical: None,
             profile: None,
+            enabled: false,
         }
     }
 }
@@ -1115,6 +1128,28 @@ pub fn device_set_profile(
     save_document(path, &document)
 }
 
+/// Turns one registered device on or off. The device stays in the list either way — a controller the DJ once
+/// configured is visible even when it is unplugged or disabled (owner's instruction, 28.11: статус Absent остаётся
+/// в списке).
+pub fn device_set_enabled(
+    path: &std::path::Path,
+    name: &str,
+    enabled: bool,
+) -> Result<(), ConfigError> {
+    let mut document = document(path)?;
+    let devices = devices_mut(&mut document)?;
+    let index = index_of(devices, name)
+        .ok_or_else(|| ConfigError::Invalid(format!("no device named {name} is registered")))?;
+    let table = devices.get_mut(index).ok_or_else(|| {
+        ConfigError::Invalid("the device vanished between read and write".to_string())
+    })?;
+    table.insert(
+        "enabled",
+        toml_edit::Item::Value(toml_edit::Value::from(enabled)),
+    );
+    save_document(path, &document)
+}
+
 /// The devices table of the document, or the reason it cannot be edited.
 fn devices_mut(
     document: &mut toml_edit::DocumentMut,
@@ -1483,6 +1518,7 @@ mod tests {
                     family: DeviceFamily::S4Mk3,
                     physical: None,
                     profile: None,
+                    enabled: true,
                 }],
                 s4mk3: Some(S4Mk3Settings::default()),
                 ..Default::default()
@@ -1570,12 +1606,14 @@ mod tests {
                     family: DeviceFamily::F1,
                     physical: None,
                     profile: None,
+                    enabled: true,
                 },
                 Device {
                     name: "f1-right".to_string(),
                     family: DeviceFamily::F1,
                     physical: None,
                     profile: None,
+                    enabled: true,
                 },
             ]
         };
@@ -1602,12 +1640,14 @@ mod tests {
                         family: DeviceFamily::F1,
                         physical: Some("usb-0000:00:14.0-8/input0".to_string()),
                         profile: None,
+                        enabled: true,
                     },
                     Device {
                         name: "f1-right".to_string(),
                         family: DeviceFamily::F1,
                         physical: Some("usb-0000:00:14.0-9/input0".to_string()),
                         profile: None,
+                        enabled: true,
                     },
                 ],
                 ..Default::default()
@@ -1626,12 +1666,14 @@ mod tests {
                         family: DeviceFamily::S4Mk3,
                         physical: Some("usb-0000:00:14.0-4/input0".to_string()),
                         profile: None,
+                        enabled: true,
                     },
                     Device {
                         name: "panel-b".to_string(),
                         family: DeviceFamily::S4Mk3,
                         physical: Some("usb-0000:00:14.0-5/input0".to_string()),
                         profile: None,
+                        enabled: true,
                     },
                 ],
                 ..Default::default()
@@ -1653,12 +1695,14 @@ mod tests {
                         family: DeviceFamily::F1,
                         physical: Some("usb-0000:00:14.0-8/input0".to_string()),
                         profile: None,
+                        enabled: true,
                     },
                     Device {
                         name: "f1".to_string(),
                         family: DeviceFamily::F1,
                         physical: Some("usb-0000:00:14.0-9/input0".to_string()),
                         profile: None,
+                        enabled: true,
                     },
                 ],
                 ..Default::default()
@@ -1926,6 +1970,7 @@ mod tests {
             family: DeviceFamily::F1,
             physical: None,
             profile: None,
+            enabled: true,
         };
         device_add(&file, &f1).unwrap_or_else(|error| panic!("{error}"));
         let config = Config::load_or_default(Some(&file))
@@ -1987,6 +2032,42 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("name = \"left\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_device_can_be_turned_off_and_on_again() {
+        let dir = std::env::temp_dir().join(format!("dj-enabled-{}", std::process::id()));
+        let file = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        device_add(
+            &file,
+            &Device {
+                name: "f1".to_string(),
+                family: DeviceFamily::F1,
+                physical: None,
+                profile: None,
+                enabled: true,
+            },
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        // A legacy file without the field stays on: serde's default says a controller that was on is on.
+        let config = Config::load_or_default(Some(&file))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0;
+        assert!(config.controller.devices()[0].enabled);
+        // The switch flips the flag; the device stays in the list either way.
+        device_set_enabled(&file, "f1", false).unwrap_or_else(|error| panic!("{error}"));
+        let config = Config::load_or_default(Some(&file))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0;
+        assert_eq!(config.controller.devices().len(), 1);
+        assert!(!config.controller.devices()[0].enabled);
+        device_set_enabled(&file, "f1", true).unwrap_or_else(|error| panic!("{error}"));
+        let config = Config::load_or_default(Some(&file))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .0;
+        assert!(config.controller.devices()[0].enabled);
+        assert!(device_set_enabled(&file, "nobody", true).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

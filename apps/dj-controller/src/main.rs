@@ -134,6 +134,7 @@ fn device_plans(config: &dj_config::ControllerSettings) -> Vec<Family> {
     config
         .devices()
         .iter()
+        .filter(|device| device.enabled)
         .filter_map(|device| Family::by_name(device.family.name()))
         .collect()
 }
@@ -199,6 +200,7 @@ mod family_tests {
             family: dj_config::DeviceFamily::F1,
             physical: Some("usb-0000:00:14.0-8/input0".to_string()),
             profile: None,
+            enabled: true,
         };
         let picked = pick_instance_nodes(&nodes, &left).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(picked.len(), 1);
@@ -209,6 +211,7 @@ mod family_tests {
             family: dj_config::DeviceFamily::F1,
             physical: None,
             profile: None,
+            enabled: true,
         };
         let picked = pick_instance_nodes(&nodes, &solo).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(picked.len(), 2);
@@ -218,6 +221,7 @@ mod family_tests {
             family: dj_config::DeviceFamily::F1,
             physical: Some("usb-0000:00:14.0-7/input0".to_string()),
             profile: None,
+            enabled: true,
         };
         assert!(pick_instance_nodes(&nodes, &missing).is_err());
     }
@@ -231,12 +235,14 @@ mod family_tests {
             family: dj_config::DeviceFamily::S4Mk3,
             physical: None,
             profile: None,
+            enabled: true,
         });
         config.controller.devices.push(dj_config::Device {
             name: "f1".to_string(),
             family: dj_config::DeviceFamily::F1,
             physical: None,
             profile: None,
+            enabled: true,
         });
         let plans = device_plans(&config.controller);
         assert_eq!(
@@ -687,7 +693,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 let Some(sub) = arguments.get(index + 1) else {
                     return Err(format!("--profile wants list|show|copy|remove. {USAGE}"));
                 };
-                if !matches!(sub.as_str(), "list" | "show" | "copy" | "remove") {
+                if !matches!(sub.as_str(), "list" | "show" | "copy" | "remove" | "save") {
                     return Err(format!(
                         "--profile: no such action {sub:?}; this build knows list, show, copy and remove"
                     ));
@@ -696,6 +702,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                     action: sub.clone(),
                     name: None,
                     new_name: None,
+                    bindings: None,
                 };
                 index += 1;
             }
@@ -720,6 +727,24 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 }
                 index += 1;
             }
+            "--enabled" => {
+                let Some(value) = arguments.get(index + 1) else {
+                    return Err(format!("--enabled wants true or false. {USAGE}"));
+                };
+                let parsed = match value.as_str() {
+                    "true" | "on" | "1" => true,
+                    "false" | "off" | "0" => false,
+                    _ => {
+                        return Err(format!(
+                            "--enabled: {value:?} is not true or false. {USAGE}"
+                        ));
+                    }
+                };
+                if let Mode::Device { enabled: slot, .. } = &mut mode {
+                    *slot = Some(parsed);
+                }
+                index += 1;
+            }
             "--with-profile" => {
                 let Some(name) = arguments.get(index + 1) else {
                     return Err(format!("--with-profile wants a profile name. {USAGE}"));
@@ -729,6 +754,17 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 } = &mut mode
                 {
                     *slot = Some(name.clone());
+                }
+                index += 1;
+            }
+            "--bindings" => {
+                let Some(text) = arguments.get(index + 1) else {
+                    return Err(format!(
+                        "--bindings wants organ=action|organ2=action2. {USAGE}"
+                    ));
+                };
+                if let Mode::Profile { bindings: slot, .. } = &mut mode {
+                    *slot = Some(text.clone());
                 }
                 index += 1;
             }
@@ -761,6 +797,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                         family: None,
                         physical: None,
                         with_profile: None,
+                        enabled: None,
                     };
                 } else {
                     // The other reading of `--device <name>`: status and capture look at one instance's node.
@@ -851,6 +888,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             "--ring-probe" => mode = Mode::RingProbe,
             // The F1's lights are a probe like the S4's ring is: the panel's own numbering is asked, not guessed.
             "--pads-probe" => mode = Mode::PadsProbe,
+            "--organ-detect" => mode = Mode::OrganDetect { seconds: 8.0 },
             "--serve" => mode = Mode::Serve,
             "--inputs-watch" => mode = Mode::InputsWatch,
             "--node-rates" => mode = Mode::NodeRates,
@@ -1265,6 +1303,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
         Mode::LightsOff => lights_off(&devices),
         Mode::RingProbe => ring_probe(&devices),
         Mode::PadsProbe => pads_probe(&devices),
+        Mode::OrganDetect { seconds } => organ_detect(&devices, seconds),
         Mode::Serve => {
             if !plans.contains(&Family::S4Mk3) {
                 println!(
@@ -1300,7 +1339,14 @@ fn run(arguments: &[String]) -> Result<(), String> {
             action,
             name,
             new_name,
-        } => run_profile(&action, family, name.as_deref(), new_name.as_deref()),
+            bindings,
+        } => run_profile(
+            &action,
+            family,
+            name.as_deref(),
+            new_name.as_deref(),
+            bindings.as_deref(),
+        ),
         Mode::Device {
             action,
             name,
@@ -1308,6 +1354,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             family,
             physical,
             with_profile,
+            enabled,
         } => run_device(
             &action,
             name.as_deref(),
@@ -1315,6 +1362,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             family.as_deref(),
             physical.as_deref(),
             with_profile.as_deref(),
+            enabled,
         ),
         Mode::InputsWatch => inputs_watch(&devices, watch_seconds),
         Mode::NodeRates => node_rates(&devices, watch_seconds),
@@ -1378,6 +1426,9 @@ enum Mode {
     LightsOff,
     RingProbe,
     PadsProbe,
+    OrganDetect {
+        seconds: f64,
+    },
     Serve,
     InputsWatch,
     NodeRates,
@@ -1388,6 +1439,7 @@ enum Mode {
         action: String,
         name: Option<String>,
         new_name: Option<String>,
+        bindings: Option<String>,
     },
     /// Add, rename, remove or re-profile a registered device: `--device <add|rename|remove|set-profile|list>`.
     Device {
@@ -1397,6 +1449,7 @@ enum Mode {
         family: Option<String>,
         physical: Option<String>,
         with_profile: Option<String>,
+        enabled: Option<bool>,
     },
     /// Bind the screens' interface to WinUSB, or say what is missing. Windows only, and never guessed at elsewhere.
     ScreensDriver {
@@ -1870,7 +1923,7 @@ fn serve(
             let instances: Vec<&dj_config::Device> = options
                 .devices
                 .iter()
-                .filter(|device| device.family.name() == "f1")
+                .filter(|device| device.family.name() == "f1" && device.enabled)
                 .collect();
             for instance in instances {
                 let node_refs = match pick_instance_nodes(&nodes, instance) {
@@ -5261,6 +5314,7 @@ fn run_device(
     family: Option<&str>,
     physical: Option<&str>,
     with_profile: Option<&str>,
+    enabled: Option<bool>,
 ) -> Result<(), String> {
     use dj_config::{Device, DeviceFamily};
     let path = dj_config::Config::default_path()
@@ -5302,6 +5356,7 @@ fn run_device(
                 family: device_family,
                 physical: physical.map(str::to_string),
                 profile: with_profile.map(str::to_string),
+                enabled: true,
             };
             dj_config::device_add(&path, &device).map_err(|error| error.to_string())?;
             println!("dj-controller: registered {name} ({family})");
@@ -5327,6 +5382,17 @@ fn run_device(
             println!("dj-controller: {name}'s profile is now {with_profile:?}");
             Ok(())
         }
+        "set-enabled" => {
+            let name = name.ok_or("--device set-enabled wants --name")?;
+            let enabled = enabled.ok_or("--device set-enabled wants --enabled true|false")?;
+            dj_config::device_set_enabled(&path, name, enabled)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "dj-controller: {name} is now {}",
+                if enabled { "on" } else { "off" }
+            );
+            Ok(())
+        }
         _ => Err(format!("--device: no such action {action:?}")),
     }
 }
@@ -5338,6 +5404,7 @@ fn run_profile(
     family: Option<Family>,
     name: Option<&str>,
     new_name: Option<&str>,
+    bindings: Option<&str>,
 ) -> Result<(), String> {
     let Some(family) = family else {
         return Err(format!("--profile {action} wants --family. {USAGE}"));
@@ -5387,7 +5454,79 @@ fn run_profile(
             println!("dj-controller: removed {name}");
             Ok(())
         }
+        "save" => {
+            let name = name.ok_or("--profile save wants --name")?;
+            let bindings = bindings.ok_or("--profile save wants --bindings organ=action|...")?;
+            let mut map = std::collections::BTreeMap::new();
+            for pair in bindings.split('|') {
+                let Some((organ, action)) = pair.split_once('=') else {
+                    return Err(format!("--profile save: {pair:?} is not organ=action"));
+                };
+                map.insert(organ.trim().to_string(), action.trim().to_string());
+            }
+            let profile = dj_profiles::Profile {
+                name: name.to_string(),
+                title: String::new(),
+                bindings: map,
+            };
+            let file = library
+                .save(family.name(), &profile)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "dj-controller: saved {name} ({}) at {}",
+                family.name(),
+                file.display()
+            );
+            Ok(())
+        }
         _ => Err(format!("--profile: no such action {action:?}")),
+    }
+}
+
+/// Listens for the first control a hand touches and prints its name.
+///
+/// The binding editor's "Detect" needs to know which organ a press came from, and the window must not peek at HID
+/// reports itself: this command listens for up to `seconds` and prints `detected=<organ>` (or admits no press).
+fn organ_detect(devices: &[DeviceInfo], seconds: f64) -> Result<(), String> {
+    use dj_hid::Transport as _;
+    let Some(node) = devices
+        .iter()
+        .find(|device| device.is(Family::VENDOR, Family::F1.product()))
+    else {
+        return Err("no F1 is plugged in, so there is nothing to detect".to_string());
+    };
+    let transport = dj_hid::HidTransport::new();
+    let mut source = transport
+        .open(node)
+        .map_err(|error| format!("{}: {error}", node.path.display()))?;
+    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut driver = dj_controller_f1::F1::new();
+        let mut buffer = [0_u8; 128];
+        loop {
+            match source.read_report(&mut buffer) {
+                Ok(0) | Err(_) => return,
+                Ok(read) => {
+                    for event in driver.feed(&buffer[..read]) {
+                        if !event.control.is_empty() {
+                            let _ = sender.send(event.control);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    println!("dj-controller: listening for a press for up to {seconds:.0} s — touch an organ");
+    match receiver.recv_timeout(std::time::Duration::from_secs_f64(seconds.max(1.0))) {
+        Ok(control) => {
+            println!("detected={control}");
+            Ok(())
+        }
+        Err(_) => {
+            println!("no press within {seconds:.0} s");
+            Ok(())
+        }
     }
 }
 

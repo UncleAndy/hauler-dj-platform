@@ -24,6 +24,7 @@ fn the_controller_takes_the_knobs_over() {
         family: DeviceFamily::S4Mk3,
         physical: None,
         profile: None,
+        enabled: true,
     });
     assert!(hardware_owns_cue(&config.controller));
 }
@@ -47,6 +48,7 @@ fn a_known_driver_that_is_switched_off_owns_nothing() {
         family: DeviceFamily::S4Mk3,
         physical: None,
         profile: None,
+        enabled: true,
     });
     assert!(!hardware_owns_cue(&config.controller));
 }
