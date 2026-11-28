@@ -5243,12 +5243,15 @@ fn run_profile(
     }
 }
 
-/// Lights the F1's pads one at a time and asks the owner which pad is lit.
+/// Lights everything the F1 can light, one control at a time, and asks the owner what answers.
 ///
-/// The lights were never sent until now: the input side was proven on a read-only probe, and the output side has to
-/// be proven the same honest way — a numbered pad on the panel must answer to the numbered pad in the notes (owner's
-/// decision: "Сначала план… проверка на реальных данных ДО интеграции"). Every pad burns red for three seconds,
-/// then everything goes dark, so a pad that never lights is seen as dark, not as "some colour I did not notice".
+/// The input side was proven on a read-only probe, and the output side has to be proven the same honest way: a
+/// numbered control on the panel must answer to the numbered control in the notes (owner's decision: "проверка на
+/// реальных данных ДО интеграции"). Four families go by: the pads (red, 2 s each), the eight command buttons
+/// (browse, size, type, reverse, shift, capture, quant, sync), the four play keys under the pads, and the two
+/// 7-segment indicators (the right one then the left one — the digits “88.”: all segments and the point). Between
+/// every step the whole panel goes dark, so something that never lights is seen as dark, not as a colour the eye
+/// skipped.
 fn pads_probe(devices: &[DeviceInfo]) -> Result<(), String> {
     use dj_hid::write::{HidSink, ReportSink};
     let Some(node) = devices
@@ -5259,12 +5262,16 @@ fn pads_probe(devices: &[DeviceInfo]) -> Result<(), String> {
     };
     let mut sink = HidSink::open(node)
         .map_err(|error| format!("{}: the F1 cannot be written: {error}", node.path.display()))?;
+    let pause = std::time::Duration::from_secs(2);
+    let breather = std::time::Duration::from_millis(400);
+    // The whole panel is dark first: the device keeps its own snapshot, and a probe that starts from somebody
+    // else's light would be a probe that cannot tell who is answering.
     let dark = dj_controller_f1::lights::lights_packet();
-    // The whole panel is dark first: the device keeps its own snapshot, and a probe that starts from somebody else's
-    // light would be a probe that cannot tell who is answering.
     sink.send(&dark)
         .map_err(|error| format!("the panel did not take the dark packet: {error}"))?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(breather);
+
+    // The pads, numbered as the input report names them (grid_1 … grid_16).
     for pad in 1..=16 {
         let mut packet = dj_controller_f1::lights::lights_packet();
         dj_controller_f1::lights::paint_pad(
@@ -5272,18 +5279,66 @@ fn pads_probe(devices: &[DeviceInfo]) -> Result<(), String> {
             pad,
             dj_controller_f1::lights::Rgb::new(0x7f, 0x00, 0x00),
         );
-        println!(
-            "dj-controller: pad {pad} is lit red for 3 seconds — which pad on the panel answers?"
-        );
+        println!("dj-controller: pads — #{pad} lit red");
         sink.send(&packet)
             .map_err(|error| format!("the panel did not take the pad packet: {error}"))?;
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        std::thread::sleep(pause);
         sink.send(&dark)
             .map_err(|error| format!("the panel did not take the dark packet: {error}"))?;
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(breather);
     }
+
+    // The eight command buttons, in the right-to-left run of the top row (browse, size, type, reverse, shift,
+    // capture, quant, sync as the notes list them).
+    let button_names = [
+        "browse", "size", "type", "reverse", "shift", "capture", "quant", "sync",
+    ];
+    for (index, name) in button_names.iter().enumerate() {
+        let mut packet = dj_controller_f1::lights::lights_packet();
+        dj_controller_f1::lights::paint_button(&mut packet, index, 0x7f);
+        println!("dj-controller: command buttons — {name} lit");
+        sink.send(&packet)
+            .map_err(|error| format!("the panel did not take the button packet: {error}"))?;
+        std::thread::sleep(pause);
+        sink.send(&dark)
+            .map_err(|error| format!("the panel did not take the dark packet: {error}"))?;
+        std::thread::sleep(breather);
+    }
+
+    // The four play keys under the pads.
+    for key in 0..4 {
+        let mut packet = dj_controller_f1::lights::lights_packet();
+        dj_controller_f1::lights::paint_play(&mut packet, key, 0x7f);
+        println!("dj-controller: play keys — key #{} lit", key + 1);
+        sink.send(&packet)
+            .map_err(|error| format!("the panel did not take the play packet: {error}"))?;
+        std::thread::sleep(pause);
+        sink.send(&dark)
+            .map_err(|error| format!("the panel did not take the dark packet: {error}"))?;
+        std::thread::sleep(breather);
+    }
+
+    // The two 7-segment indicators: the right one first, then the left one — all seven segments plus the point, so
+    // the digits read “88.” when everything works.
+    for (which, side) in [
+        (dj_controller_f1::lights::Segment::Right, "right"),
+        (dj_controller_f1::lights::Segment::Left, "left"),
+    ] {
+        let mut packet = dj_controller_f1::lights::lights_packet();
+        dj_controller_f1::lights::paint_segment(&mut packet, which, true, [true; 7]);
+        println!(
+            "dj-controller: segments — the {side} indicator lit as 88. — is the one near the encoder answering?"
+        );
+        sink.send(&packet)
+            .map_err(|error| format!("the panel did not take the segment packet: {error}"))?;
+        std::thread::sleep(pause);
+        sink.send(&dark)
+            .map_err(|error| format!("the panel did not take the dark packet: {error}"))?;
+        std::thread::sleep(breather);
+    }
+
     println!(
-        "dj-controller: done. Please answer, by the numbers 1..=16: which pads lit, which stayed dark, and whether          the lit one marched 1,2,3,… in a row or skipped a corner."
+        "dj-controller: done. Please answer by the numbers: 1) did the pads march 1..16 left-to-right, top-to-bottom          without gaps; 2) which command buttons lit, in which order (browse, size, type, reverse, shift, capture,          quant, sync); 3) did four play keys light in order #1..#4, and which one is where on the panel; 4) when the          right and when the left indicator burned 88., did the one near the encoder answer, and did it sit left or          right of the encoder; 5) anything that stayed dark or lit a different control."
     );
     Ok(())
 }
