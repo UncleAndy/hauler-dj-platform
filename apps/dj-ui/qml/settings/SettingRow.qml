@@ -83,7 +83,6 @@ Item {
     implicitWidth: 600
     visible: (!row.onlyWhenDistinct || row.distinct)
               && (row.family === ""
-                  || Settings.chosenDeviceFamily === ""
                   || row.family === Settings.chosenDeviceFamily)
 
     // `engine:audio.block_frames` reads as `settingRow_engine_audio_block_frames`: a check has to find the very line
@@ -521,7 +520,7 @@ Item {
         SettingsDevices {
             visible: row.kind === "devices"
             width: parent.width
-            height: 250
+            height: 400
         }
 
         TextField {

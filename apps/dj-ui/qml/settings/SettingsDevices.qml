@@ -20,7 +20,18 @@ Rectangle {
     property var rows: []
     property int chosen: -1
 
-    Component.onCompleted: devicesBlock.refresh()
+    Component.onCompleted: {
+        devicesBlock.refresh();
+        // Pick the first registered controller so the profile list and the layout table are never empty waiting
+        // for a click the window has not told the DJ about (owner's report, 28.11: "не вижу списка профилей").
+        if (rows.length > 0) {
+            devicesBlock.chosen = 0;
+            const parts = String(rows[0]).split("|");
+            if (parts.length > 1) {
+                Settings.chooseDevice(parts[1]);
+            }
+        }
+    }
 
     // The controller's command line is a process: the answers are re-read by hand, never bound reactively.
     function refresh() {
@@ -302,14 +313,28 @@ Rectangle {
             font.bold: true
         }
 
+        Label {
+            id: layoutHint
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: layoutTitle.bottom
+            anchors.topMargin: 2
+            height: 14
+            text: qsTr("pick a controller above to see its profile's layout here")
+            visible: devicesBlock.chosen < 0
+            color: UiSettings.themeTextDim
+            font.pixelSize: 10
+        }
+
         ListView {
             id: bindingList
             objectName: "bindingRows"
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: layoutTitle.bottom
+            anchors.top: layoutHint.bottom
             anchors.bottom: parent.bottom
             anchors.topMargin: 4
+            anchors.bottomMargin: 2
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
