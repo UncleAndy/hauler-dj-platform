@@ -1262,10 +1262,14 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let lights = s4.map(|section| &section.lights).unwrap_or(&default_lights);
     let fx = s4.map(|section| &section.fx).unwrap_or(&default_fx);
     let mut palette = palette_from(lights, fx);
-    println!(
-        "dj-controller: palette hotcue {:?}, loop {:?}, resting {:?}, night {}",
-        palette.hotcue, palette.loop_, palette.resting, lights.night
-    );
+    // The scan is the settings window's eyes: its lines become device rows, and a skeleton line like the palette
+    // would be parsed as a controller named "palette …" (owner's live report). The panel light talks for itself.
+    if !matches!(mode, Mode::DeviceScan) {
+        println!(
+            "dj-controller: palette hotcue {:?}, loop {:?}, resting {:?}, night {}",
+            palette.hotcue, palette.loop_, palette.resting, lights.night
+        );
+    }
     if let Some(resting) = rest_colour {
         palette.resting = resting;
     }

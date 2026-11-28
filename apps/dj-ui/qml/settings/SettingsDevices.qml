@@ -177,7 +177,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: headerRow.bottom
         anchors.leftMargin: 8
-        anchors.rightMargin: 8
+        anchors.rightMargin: 28
         anchors.topMargin: 4
         height: 132
         visible: rows.length > 0
@@ -515,12 +515,19 @@ Rectangle {
         id: bindingRowDelegate
 
         Rectangle {
+            required property var modelData
+            required property int index
             property string action: ""
             property bool isSlide: false
             height: 40
             width: ListView.view.width
             color: index % 2 === 0 ? "transparent" : UiSettings.themeRaised
             border.color: "transparent"
+
+            Component.onCompleted: {
+                action = modelData.action;
+                isSlide = modelData.isSlide;
+            }
 
             function syncFromBindings() {
                 organsList.text = devicesBlock.actionOrgans(action).map(devicesBlock.organLabelForKey).join(", ");
@@ -614,7 +621,6 @@ Rectangle {
                     }
                 }
             }
-            Component.onCompleted: syncFromBindings()
         }
     }
 
@@ -672,7 +678,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: buttonsTitle.bottom
         anchors.leftMargin: 8
-        anchors.rightMargin: 8
+        anchors.rightMargin: 28
         anchors.topMargin: 2
         height: 240
         clip: true
@@ -709,7 +715,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: slidersTitle.bottom
         anchors.leftMargin: 8
-        anchors.rightMargin: 8
+        anchors.rightMargin: 28
         anchors.topMargin: 2
         height: 170
         clip: true

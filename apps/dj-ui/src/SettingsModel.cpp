@@ -442,7 +442,7 @@ QStringList SettingsModel::deviceNames() const
         if (!trimmed.startsWith(QStringLiteral("dj-controller: "))) {
             continue;
         }
-        const QString body = trimmed.mid(16);
+        const QString body = trimmed.mid(15);
         const int open = body.indexOf(QLatin1Char('('));
         if (open > 0) {
             names << body.left(open).trimmed();
@@ -482,7 +482,13 @@ QStringList SettingsModel::controllerStatus() const
         if (!trimmed.startsWith(QStringLiteral("dj-controller: "))) {
             continue;
         }
-        rows << trimmed.mid(16); // "name|family|phys|status|enabled|profile" — fields never contain '|'.
+        // The service also talks while it walks ("palette hotcue Green, …"); a device row is the one shaped
+        // "name|model|family|phys|status|enabled|profile" — it carries a pipe. Everything else is talk, not rows.
+        const QString body = trimmed.mid(15);
+        if (!body.contains(QLatin1Char('|'))) {
+            continue;
+        }
+        rows << body;
     }
     return rows;
 }
@@ -512,7 +518,7 @@ QStringList SettingsModel::deviceDetails() const
             continue;
         }
         // "name (family) phys=… profile=…" — the fields never contain spaces (names are [A-Za-z0-9_-]).
-        const QString body = trimmed.mid(16);
+        const QString body = trimmed.mid(15);
         const int open = body.indexOf(QLatin1Char('('));
         const int close = body.indexOf(QLatin1Char(')'));
         const QString profile = body.contains(QStringLiteral("profile="))
