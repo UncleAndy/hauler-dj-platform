@@ -624,6 +624,25 @@ QString SettingsModel::chosenDeviceFamily() const
     return m_chosenDeviceFamily;
 }
 
+QString SettingsModel::detectOrgan()
+{
+    // A Detect press is a person ready at the controller: eight seconds is long enough to touch an organ, short
+    // enough that a mistouch does not stall the window forever.
+    QString out;
+    if (!runController({QStringLiteral("--organ-detect"), QStringLiteral("--seconds"), QStringLiteral("8")}, &out)) {
+        return {};
+    }
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.startsWith(QStringLiteral("detected="))) {
+            const QString organ = trimmed.mid(9).trimmed();
+            return organ.isEmpty() ? QString() : organ;
+        }
+    }
+    return {};
+}
+
 void SettingsModel::chooseDevice(const QString &family)
 {
     if (m_chosenDeviceFamily == family) {

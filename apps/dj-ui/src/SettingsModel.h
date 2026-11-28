@@ -113,6 +113,10 @@ public:
     /// The bindings of one profile as `"organ = action"` rows, from `dj-controller --profile show`.
     Q_INVOKABLE QStringList bindingRows(const QString &family, const QString &profile);
 
+    /// Listen to the controller and name the first organ a hand touches (`f1.grid5`, …), or "" on a timeout.
+    /// The Detect button of the binding editor lives on this: the window never reads HID, it asks the command line.
+    Q_INVOKABLE QString detectOrgan();
+
 
     /// The profiles a family has, `default` first: what a registered controller can use.
     Q_INVOKABLE QStringList profilesOf(const QString &family) const;

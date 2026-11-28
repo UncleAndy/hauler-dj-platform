@@ -575,14 +575,14 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     }
     for (const char *name : {"devicesBlock", "deviceRows", "deviceRowsHint", "deviceProfilePick", "profileNewName",
                              "profileNewButton", "profileCopyButton", "profileSaveButton", "profileDeleteButton",
-                             "bindingRows"})
+                             "editorButtons", "editorSliders", "editAction", "editOrgan", "editDetect", "editClear"})
     {
         if (findInWindow(QString(name)) == nullptr) {
             std::fprintf(stderr, "dj-ui: the controllers block has no %s\n", name);
             return 1;
         }
     }
-    std::fprintf(stderr, "dj-ui: the controllers block is the discovered table (Name | Status | Use), the profile manager (New / Copy / Save / Delete), and the layout below\n");
+    std::fprintf(stderr, "dj-ui: the controllers block is the discovered table (Name | Status | Use), the profile manager (New / Copy / Save / Delete), and the editable bindings editor (Buttons / Sliders)\n");
 
     if (seenRows.size() < 30) {
         std::fprintf(stderr, "dj-ui: only %lld lines were seen while the pages turned — the hint check proves little\n",

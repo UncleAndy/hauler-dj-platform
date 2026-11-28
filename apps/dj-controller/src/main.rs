@@ -311,12 +311,21 @@ fn f1_commands(
 ) -> Vec<dj_domain::DjCommand> {
     let control = event.control.as_str();
     let mut commands = Vec::with_capacity(1);
-    // Shift is a modifier, not a bound organ: it turns any pad press into the plain cue-point store.
+    // Shift is a modifier, not a bound organ: a profile may bind "f1.shift+grid9" to something of its own, and that
+    // binding wins while Shift is down; without one the press keeps the plain store rule below.
     if control == "f1.shift" {
         *shift = event.value > 0.5;
         return commands;
     }
-    let Some(spelling) = bindings.get(control) else {
+    let shifted = *shift && control.starts_with("f1.");
+    let spelling = if shifted {
+        bindings
+            .get(&format!("f1.shift+{}", &control[3..]))
+            .or_else(|| bindings.get(control))
+    } else {
+        bindings.get(control)
+    };
+    let Some(spelling) = spelling else {
         if event.value > 0.5 {
             println!("dj-controller: {control} is not bound yet; nothing asked for");
         }

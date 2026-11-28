@@ -44,6 +44,7 @@ Rectangle {
     // The controller's command line is a process: the answers are re-read by hand, never bound reactively.
     function refresh() {
         rows = Settings.controllerStatus();
+        devicesBlock.reloadEditor();
     }
 
     function chosenParts() {
@@ -232,6 +233,7 @@ Rectangle {
                     if (parts.length > 1) {
                         Settings.chooseDevice(parts[1]);
                     }
+                    devicesBlock.reloadEditor();
                 }
             }
         }
@@ -275,6 +277,7 @@ Rectangle {
                 if (parts.length) {
                     Settings.setDeviceProfile(parts[0], currentText === "default" ? "" : currentText);
                 }
+                devicesBlock.reloadEditor();
             }
         }
         TextField {
@@ -359,88 +362,356 @@ Rectangle {
         }
     }
 
-    // The layout of the chosen profile: what each organ asks for, as the file says it. The set of these rows is what
-    // differs between families — an F1 lists its pads and knobs, an S4 will list its own organs once its layout is a
-    // profile too. An editable table (Buttons / Sliders, Clear / Detect) is the next step (7d.3).
-    Item {
-        id: layoutRow
+    // The bindings editor, as the owner drew it on 28.11: two tables (Buttons — presses, Sliders — knobs and
+    // faders), each a row per organ with columns Action | Organ | Detect | Clear. Shift is part of the organ's name
+    // (a press with Shift down is a different binding: "Shift + grid1"); the choice of organs belongs to the
+    // controller's family, so Z1/X1 plug into the same editor with their own list once profiled.
+    function keyFor(organText, shift) {
+        return "f1." + (shift ? "shift+" : "") + organText;
+    }
+
+    // The actions are the closed vocabulary of the profile files (crates/dj-controller-core/src/actions.rs): the
+    // editor shows the same spellings the service parses, and a typo cannot hide in a menu.
+    property var pushActions: [
+        "", "deck_a.play", "deck_b.play", "deck_c.play", "deck_d.play",
+        "deck_a.hotcue_1", "deck_a.hotcue_2", "deck_a.hotcue_3", "deck_a.hotcue_4",
+        "deck_a.hotcue_5", "deck_a.hotcue_6", "deck_a.hotcue_7", "deck_a.hotcue_8",
+        "deck_b.hotcue_1", "deck_b.hotcue_2", "deck_b.hotcue_3", "deck_b.hotcue_4",
+        "deck_b.hotcue_5", "deck_b.hotcue_6", "deck_b.hotcue_7", "deck_b.hotcue_8",
+        "deck_c.hotcue_1", "deck_c.hotcue_2", "deck_c.hotcue_3", "deck_c.hotcue_4",
+        "deck_c.hotcue_5", "deck_c.hotcue_6", "deck_c.hotcue_7", "deck_c.hotcue_8",
+        "deck_d.hotcue_1", "deck_d.hotcue_2", "deck_d.hotcue_3", "deck_d.hotcue_4",
+        "deck_d.hotcue_5", "deck_d.hotcue_6", "deck_d.hotcue_7", "deck_d.hotcue_8",
+        "browser_show"]
+    property var slideActions: [
+        "", "channel_fader_a", "channel_fader_b", "channel_fader_c", "channel_fader_d",
+        "cue_gain", "cue_mix", "master_gain", "browser_step"]
+
+    // The organs of the F1 (grid = pads, play = the bottom keys, select_push = the encoder's push; the sliders are
+    // the four faders, the four knobs and the encoder itself). Shift variants come right after the plain ones.
+    property var pushOrgans: {
+        const list = [];
+        for (let i = 1; i <= 16; i += 1) { list.push("grid" + i); }
+        for (let i = 1; i <= 4; i += 1) { list.push("play" + i); }
+        list.push("select_push");
+        return list;
+    }
+    property var slideOrgans: ["fader1", "fader2", "fader3", "fader4",
+                               "knob1", "knob2", "knob3", "knob4", "encoder"]
+
+    // organ -> action, as the profile file thinks of it ("" = no binding). Unknown organs a profile may carry are
+    // kept as-is: the editor only rewrites the rows it shows.
+    property var editorBindings: ({})
+
+    // What an organ row should look like without the f1. prefix: "grid1", "Shift + grid3", …
+    function organLabel(organ, shift) {
+        return (shift ? "Shift + " : "") + organ;
+    }
+
+    // The organ column shows every organ of the section, plain and shift-based, so a binding can move to another
+    // organ without typing. "grid1|Shift + grid1|…"
+    function organChoices(organs) {
+        const list = [];
+        for (const organ of organs) {
+            list.push(organ);
+            list.push("Shift + " + organ);
+        }
+        return list;
+    }
+
+    function indexOfValue(combo, value) {
+        for (let i = 0; i < combo.count; i += 1) {
+            if (combo.textAt(i) === value) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // The editor is re-read by hand when the controller or its profile changes; the window never binds rows to a
+    // process's answer.
+    function reloadEditor() {
+        devicesBlock.editorBindings = {};
+        const parts = devicesBlock.chosenParts();
+        if (parts.length < 6 || parts[5] === "") {
+            for (const list of [buttonsView, slidersView]) {
+                for (let i = 0; i < list.count; i += 1) {
+                    const row = list.itemAtIndex(i);
+                    if (row) {
+                        row.resetRow();
+                    }
+                }
+            }
+            return;
+        }
+        const rows = Settings.bindingRows(parts[1], parts[5]);
+        for (const row of rows) {
+            const eq = String(row).indexOf("=");
+            if (eq > 0) {
+                devicesBlock.editorBindings[String(row).slice(0, eq).trim()] = String(row).slice(eq + 1).trim();
+            }
+        }
+        // Apply the loaded bindings to the rows.
+        for (let i = 0; i < buttonsView.count; i += 1) {
+            const row = buttonsView.itemAtIndex(i);
+            if (row) {
+                row.applyFrom(devicesBlock.editorBindings);
+            }
+        }
+        for (let i = 0; i < slidersView.count; i += 1) {
+            const row = slidersView.itemAtIndex(i);
+            if (row) {
+                row.applyFrom(devicesBlock.editorBindings);
+            }
+        }
+    }
+
+    // The rows the Save button writes: "organ = action" for every non-empty binding of the editor.
+    function bindingsFromEditor() {
+        const rows = [];
+        for (const key of Object.keys(devicesBlock.editorBindings)) {
+            const action = devicesBlock.editorBindings[key];
+            if (action !== "") {
+                rows.push(key + " = " + action);
+            }
+        }
+        return rows;
+    }
+
+    function sectionTitle(text) {
+        return text;
+    }
+
+    Component {
+        id: bindingRowDelegate
+
+        Rectangle {
+            property string organText: ""
+            property string section: "buttons"    // "buttons" | "sliders"
+            property bool shift: false
+            property int rowIndex: 0
+            height: 24
+            width: ListView.view.width
+            color: rowIndex % 2 === 0 ? "transparent" : UiSettings.themeRaised
+            border.color: "transparent"
+
+            readonly property string rowKey: devicesBlock.keyFor(organText, shift)
+            property string currentAction: ""
+
+            function resetRow() {
+                currentAction = "";
+                actionCombo.currentIndex = 0;
+                organCombo.currentIndex = indexOfValue(organCombo, devicesBlock.organLabel(organText, shift));
+            }
+
+            function applyFrom(bindings) {
+                const value = bindings[devicesBlock.keyFor(organText, shift)] || "";
+                currentAction = value;
+                let idx = indexOfValue(actionCombo, value);
+                actionCombo.currentIndex = idx < 0 ? 0 : idx;
+                organCombo.currentIndex = indexOfValue(organCombo, devicesBlock.organLabel(organText, shift));
+            }
+
+            Row {
+                anchors.fill: parent
+                spacing: 4
+
+                ComboBox {
+                    id: actionCombo
+                    objectName: "editAction"
+                    width: parent.width * 0.44
+                    height: parent.height - 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: 9
+                    model: section === "buttons" ? devicesBlock.pushActions : devicesBlock.slideActions
+                    onActivated: {
+                        const value = currentText;
+                        devicesBlock.editorBindings[rowKey] = value;
+                    }
+                    Component.onCompleted: {
+                        applyFrom(devicesBlock.editorBindings);
+                    }
+                }
+                ComboBox {
+                    id: organCombo
+                    objectName: "editOrgan"
+                    width: parent.width * 0.30
+                    height: parent.height - 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: 9
+                    model: {
+                        const organs = section === "buttons" ? devicesBlock.pushOrgans : devicesBlock.slideOrgans;
+                        return devicesBlock.organChoices(organs);
+                    }
+                    onActivated: {
+                        // Moving a binding to another organ: drop the old key, keep the action under the new one.
+                        const oldKey = rowKey;
+                        const label = currentText;
+                        const newKey = "f1." + label.replace("Shift + ", "shift+");
+                        const action = devicesBlock.editorBindings[oldKey] || "";
+                        delete devicesBlock.editorBindings[oldKey];
+                        devicesBlock.editorBindings[newKey] = action;
+                        organText = label.startsWith("Shift + ") ? label.slice(8) : label;
+                        shift = label.startsWith("Shift + ");
+                        resetRow();
+                    }
+                }
+                Button {
+                    objectName: "editDetect"
+                    width: parent.width * 0.13
+                    height: parent.height - 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Detect")
+                    font.pixelSize: 8
+                    padding: 2
+                    onClicked: {
+                        const organ = Settings.detectOrgan();
+                        if (organ === "") {
+                            return;
+                        }
+                        // detected = "f1.grid5" (or "f1.shift+…") — the row takes that organ.
+                        let label = organ;
+                        if (label.startsWith("f1.")) {
+                            label = label.slice(3);
+                        }
+                        organText = label.startsWith("shift+") ? label.slice(6) : label;
+                        shift = label.startsWith("shift+");
+                        organCombo.currentIndex = devicesBlock.indexOfValue(organCombo,
+                            devicesBlock.organLabel(organText, shift));
+                        if (organCombo.currentIndex < 0) {
+                            // An organ of the other table was detected: leave the row alone.
+                            organText = rowKey.slice(rowKey.indexOf("+") + 1);
+                            shift = rowKey.indexOf("shift+") >= 0;
+                        }
+                    }
+                }
+                Button {
+                    objectName: "editClear"
+                    width: parent.width * 0.13
+                    height: parent.height - 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Clear")
+                    font.pixelSize: 8
+                    padding: 2
+                    onClicked: {
+                        devicesBlock.editorBindings[rowKey] = "";
+                        actionCombo.currentIndex = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    // --- the two tables ---------------------------------------------------------
+    Row {
+        id: bindingsHead
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: verbsRow.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 8
-        height: 150
-
+        height: 14
+        spacing: 4
         Label {
-            id: layoutTitle
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            height: 14
-            text: {
-                const parts = devicesBlock.chosenParts();
-                return parts.length > 5
-                        ? qsTr("Layout of profile ") + parts[5] + " (" + parts[1] + ")"
-                        : qsTr("Layout of the chosen profile");
-            }
-            color: UiSettings.themeText
-            font.pixelSize: 10
+            width: parent.width * 0.44
+            text: qsTr("Action")
+            color: UiSettings.themeTextDim
+            font.pixelSize: 9
             font.bold: true
         }
-
         Label {
-            id: layoutHint
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: layoutTitle.bottom
-            anchors.topMargin: 2
-            height: 14
-            text: qsTr("pick a controller above to see its profile's layout here")
-            visible: devicesBlock.chosen < 0
+            width: parent.width * 0.30
+            text: qsTr("Organ")
             color: UiSettings.themeTextDim
-            font.pixelSize: 10
+            font.pixelSize: 9
+            font.bold: true
         }
-
-        ListView {
-            id: bindingList
-            objectName: "bindingRows"
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: layoutHint.bottom
-            anchors.bottom: parent.bottom
-            anchors.topMargin: 4
-            anchors.bottomMargin: 2
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
-            // Re-read whenever the picked controller (or its profile choice) changes: the value depends on the pick.
-            model: {
-                const parts = devicesBlock.chosenParts();
-                if (parts.length < 6 || parts[5] === "") {
-                    return [];
-                }
-                return Settings.bindingRows(parts[1], parts[5]);
-            }
-
-            delegate: Rectangle {
-                required property var modelData
-                required property int index
-                height: 18
-                width: bindingList.width
-                color: index % 2 === 0 ? "transparent" : UiSettings.themeRaised
-                border.color: "transparent"
-
-                Label {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 2
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: String(modelData)
-                    color: UiSettings.themeText
-                    font.pixelSize: 10
-                    elide: Text.ElideRight
-                }
-            }
+        Label {
+            width: parent.width * 0.26
+            text: qsTr("Detect / Clear")
+            color: UiSettings.themeTextDim
+            font.pixelSize: 9
+            font.bold: true
         }
     }
+
+    Label {
+        id: buttonsTitle
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: bindingsHead.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 6
+        height: 14
+        text: sectionTitle(qsTr("Buttons"))
+        color: UiSettings.themeText
+        font.pixelSize: 10
+        font.bold: true
+    }
+    ListView {
+        id: buttonsView
+        objectName: "editorButtons"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: buttonsTitle.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 2
+        height: 148
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        model: {
+            const list = [];
+            for (let i = 0; i < devicesBlock.pushOrgans.length; i += 1) {
+                const organ = devicesBlock.pushOrgans[i];
+                list.push({ organText: organ, shift: false, section: "buttons", rowIndex: i * 2 });
+                list.push({ organText: organ, shift: true, section: "buttons", rowIndex: i * 2 + 1 });
+            }
+            return list;
+        }
+        delegate: bindingRowDelegate
+    }
+
+    Label {
+        id: slidersTitle
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: buttonsView.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 6
+        height: 14
+        text: sectionTitle(qsTr("Sliders"))
+        color: UiSettings.themeText
+        font.pixelSize: 10
+        font.bold: true
+    }
+    ListView {
+        id: slidersView
+        objectName: "editorSliders"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: slidersTitle.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 2
+        height: 84
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        model: {
+            const list = [];
+            for (let i = 0; i < devicesBlock.slideOrgans.length; i += 1) {
+                const organ = devicesBlock.slideOrgans[i];
+                list.push({ organText: organ, shift: false, section: "sliders", rowIndex: i * 2 });
+                list.push({ organText: organ, shift: true, section: "sliders", rowIndex: i * 2 + 1 });
+            }
+            return list;
+        }
+        delegate: bindingRowDelegate
+    }
+
 }
