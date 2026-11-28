@@ -107,7 +107,11 @@ impl Library {
     /// would put "default" into the list twice — owner's report).
     pub fn list(&self, family: &str) -> Result<Vec<String>, ProfileError> {
         let folder = self.root.join(family);
-        let mut names = vec!["default".to_string()];
+        // Only the files; "default" is the compiled-in profile and is put first at the end (a default.toml is
+        // ignored — the built-in is not a file). Sorting before the insert would otherwise push "default" after any
+        // name starting with a digit, and the "insert at 0 if not first" fallback added it again (owner's report:
+        // two "default" entries).
+        let mut names: Vec<String> = Vec::new();
         let entries = std::fs::read_dir(&folder).map_err(ProfileError::Io)?;
         for entry in entries {
             let entry = entry.map_err(ProfileError::Io)?;
@@ -121,9 +125,8 @@ impl Library {
             }
         }
         names.sort();
-        if names.first().is_some_and(|first| first == "default") {
-            // keep default first
-        } else {
+        names.dedup();
+        if !names.iter().any(|name| name == "default") {
             names.insert(0, "default".to_string());
         }
         Ok(names)
