@@ -162,6 +162,365 @@ mod family_tests {
 
 const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>]";
 
+/// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
+///
+/// The F1 is a pad bank, not a deck panel: it never declares the panel's presence (the window's transport buttons
+/// stay put), and it owns no pitch-fader state of its own — its pads ask about the decks (cues, loops), its faders
+/// and play keys say where the decks and the mix should go, and its knobs reach for the headphone and master buses.
+/// The mapping is this build's first answer and the probe with the owner is where it bends.
+fn f1_pad_deck(pad: u8) -> dj_domain::DeckId {
+    // Pads 1–8 sit on deck A, pads 9–16 on deck B — the two decks the F1's own layout answers to.
+    if pad <= 8 {
+        dj_domain::DeckId::A
+    } else {
+        dj_domain::DeckId::B
+    }
+}
+
+/// What one pad asks, by what the deck holds (the same rule the S4 pads live by).
+fn f1_pad_command(pad: u8, store: bool, state: &DeckFactsShared) -> Option<dj_domain::DjCommand> {
+    let deck = f1_pad_deck(pad);
+    let slot = (pad - 1) % 8;
+    let index = deck_index(deck);
+    if store {
+        return Some(dj_domain::DjCommand::Cue {
+            deck,
+            action: dj_domain::CueAction::Set(slot),
+        });
+    }
+    if state.cues[index][usize::from(slot)] || state.loops[index][usize::from(slot)] {
+        Some(dj_domain::DjCommand::Cue {
+            deck,
+            action: dj_domain::CueAction::Jump(slot),
+        })
+    } else if state.active_loop[index] {
+        Some(dj_domain::DjCommand::SetPadLoop { deck, slot })
+    } else {
+        Some(dj_domain::DjCommand::Cue {
+            deck,
+            action: dj_domain::CueAction::Set(slot),
+        })
+    }
+}
+
+/// Turns one event of the F1 driver into the commands it asks for.
+fn f1_commands(
+    event: &dj_controller_core::ControlEvent,
+    shift: &mut bool,
+    state: &DeckFactsShared,
+) -> Vec<dj_domain::DjCommand> {
+    let control = event.control.as_str();
+    let mut commands = Vec::with_capacity(1);
+    match control {
+        "f1.shift" => *shift = event.value > 0.5,
+        // The transport goes to the deck the number names; only the press asks, the release is nothing.
+        "f1.play1" | "f1.play2" | "f1.play3" | "f1.play4" if event.value > 0.5 => {
+            let deck = match control {
+                "f1.play2" => dj_domain::DeckId::B,
+                "f1.play3" => dj_domain::DeckId::C,
+                "f1.play4" => dj_domain::DeckId::D,
+                _ => dj_domain::DeckId::A,
+            };
+            let index = deck_index(deck);
+            commands.push(dj_domain::DjCommand::Play {
+                deck,
+                enabled: !state.playing[index],
+            });
+        }
+        // The browser: the encoder steps one row per twist, the push asks for the opposite of what the window shows.
+        "f1.encoder" => {
+            commands.push(dj_domain::DjCommand::BrowserStep {
+                delta: if event.value > 0.0 { 1 } else { -1 },
+            });
+        }
+        "f1.select_push" if event.value > 0.5 => {
+            commands.push(dj_domain::DjCommand::BrowserShow {
+                open: !state.browser_open,
+            });
+        }
+        _ if control.starts_with("f1.grid") && event.value > 0.5 => {
+            let Some(pad) = control
+                .strip_prefix("f1.grid")
+                .and_then(|text| text.parse::<u8>().ok())
+            else {
+                return commands;
+            };
+            if let Some(command) = f1_pad_command(pad, *shift, state) {
+                commands.push(command);
+            }
+        }
+        // The faders are channel faders: the level a hand rides during a mix.
+        "f1.fader1" | "f1.fader2" | "f1.fader3" | "f1.fader4" => {
+            let deck = match control {
+                "f1.fader2" => dj_domain::DeckId::B,
+                "f1.fader3" => dj_domain::DeckId::C,
+                "f1.fader4" => dj_domain::DeckId::D,
+                _ => dj_domain::DeckId::A,
+            };
+            commands.push(dj_domain::DjCommand::SetChannelFader {
+                deck,
+                position: event.value,
+            });
+        }
+        // The knobs: headphones volume, headphones mix and the master gain.
+        "f1.knob1" => commands.push(dj_domain::DjCommand::SetCueGain {
+            linear_gain: event.value,
+        }),
+        "f1.knob2" => commands.push(dj_domain::DjCommand::SetCueMix { mix: event.value }),
+        "f1.knob3" => commands.push(dj_domain::DjCommand::SetMasterGain {
+            linear_gain: event.value,
+        }),
+        // The rest is said out loud instead of guessed: a button with no meaning yet must not be silent.
+        "f1.sync" | "f1.capture" | "f1.quant" | "f1.size" | "f1.type" | "f1.reverse"
+        | "f1.browse" | "f1.knob4"
+            if event.value > 0.5 =>
+        {
+            println!("dj-controller: {control} is not bound yet; nothing asked for");
+        }
+        _ => {}
+    }
+    commands
+}
+
+/// Sends what must go out at once; a command that cannot reach the engine is said aloud, and the link is dropped so
+/// the next send starts fresh.
+fn f1_send(link: &mut Option<EngineLink>, endpoint: &str, commands: &[dj_domain::DjCommand]) {
+    if commands.is_empty() {
+        return;
+    }
+    if link.is_none() {
+        match EngineLink::connect(endpoint) {
+            Ok(open) => *link = Some(open),
+            Err(reason) => {
+                println!("dj-controller: the F1 cannot reach the engine yet: {reason}");
+                return;
+            }
+        }
+    }
+    let Some(open) = link.as_mut() else {
+        return;
+    };
+    for command in commands {
+        if let Err(reason) = open.send(command) {
+            println!("dj-controller: the F1's word did not reach the engine: {reason}");
+            *link = None;
+            return;
+        }
+    }
+}
+
+/// Flushes the newest level of every moving control: a fast hand makes the engine a present of the position it
+/// stopped at, not the whole staircase it travelled.
+fn f1_flush(
+    pending: &mut std::collections::HashMap<String, dj_domain::DjCommand>,
+    link: &mut Option<EngineLink>,
+    endpoint: &str,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let commands: Vec<dj_domain::DjCommand> = pending.drain().map(|(_, command)| command).collect();
+    f1_send(link, endpoint, &commands);
+}
+
+/// Reads the F1 and sends what a hand asked for, until the device goes away.
+///
+/// Errors are said once and then swallowed: a device that stops answering must not take the service with it.
+fn f1_loop(reports: std::sync::mpsc::Receiver<Vec<u8>>, endpoint: &str, playing: Playing) {
+    let mut driver = dj_controller_f1::F1::new();
+    let mut link: Option<EngineLink> = None;
+    let mut shift = false;
+    let mut pending: std::collections::HashMap<String, dj_domain::DjCommand> =
+        std::collections::HashMap::new();
+    let mut last_flush = std::time::Instant::now();
+    loop {
+        let report = match reports.recv_timeout(std::time::Duration::from_millis(10)) {
+            Ok(report) => report,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if last_flush.elapsed() >= std::time::Duration::from_millis(10) {
+                    f1_flush(&mut pending, &mut link, endpoint);
+                    last_flush = std::time::Instant::now();
+                }
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                println!("dj-controller: the F1 stopped answering; no more presses");
+                return;
+            }
+        };
+        if let Ok(state) = playing.lock() {
+            for event in driver.feed(&report) {
+                let commands = f1_commands(&event, &mut shift, &state);
+                if event.control.starts_with("f1.fader") || event.control.starts_with("f1.knob") {
+                    for command in commands {
+                        pending.insert(event.control.clone(), command);
+                    }
+                } else {
+                    f1_send(&mut link, endpoint, &commands);
+                }
+            }
+        }
+        if last_flush.elapsed() >= std::time::Duration::from_millis(10) {
+            f1_flush(&mut pending, &mut link, endpoint);
+            last_flush = std::time::Instant::now();
+        }
+    }
+}
+
+/// One channel that carries every F1 node's reports; a node is only ever read, never written (read-only probe rule).
+fn f1_reader(devices: &[DeviceInfo]) -> Result<std::sync::mpsc::Receiver<Vec<u8>>, String> {
+    if devices.is_empty() {
+        return Err("no F1 node was offered by this system's HID transport".to_string());
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    for device in devices {
+        let inner = spawn_reader(device)?;
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            for report in inner {
+                if sender.send(report).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    Ok(receiver)
+}
+
+#[cfg(test)]
+mod f1_worker_tests {
+    use super::*;
+
+    fn events(control: &str) -> dj_controller_core::ControlEvent {
+        dj_controller_core::ControlEvent::button(control, true)
+    }
+
+    #[test]
+    fn a_pad_follows_what_the_deck_holds() {
+        let mut state = DeckFactsShared::default();
+        // An empty deck A: the pad stores a cue point.
+        let commands = f1_commands(&events("f1.grid1"), &mut false, &state);
+        assert_eq!(
+            commands,
+            vec![dj_domain::DjCommand::Cue {
+                deck: dj_domain::DeckId::A,
+                action: dj_domain::CueAction::Set(0)
+            }]
+        );
+        // A slot that holds a cue: the pad jumps to it.
+        state.cues[0][0] = true;
+        let commands = f1_commands(&events("f1.grid1"), &mut false, &state);
+        assert_eq!(
+            commands,
+            vec![dj_domain::DjCommand::Cue {
+                deck: dj_domain::DeckId::A,
+                action: dj_domain::CueAction::Jump(0)
+            }]
+        );
+        // A deck with an active loop: the empty pad takes it.
+        let mut state = DeckFactsShared::default();
+        state.active_loop[0] = true;
+        let commands = f1_commands(&events("f1.grid2"), &mut false, &state);
+        assert_eq!(
+            commands,
+            vec![dj_domain::DjCommand::SetPadLoop {
+                deck: dj_domain::DeckId::A,
+                slot: 1
+            }]
+        );
+        // Pads 9–16 sit on deck B, and shift turns the press into a plain store.
+        let state = DeckFactsShared::default();
+        let mut shift = true;
+        let commands = f1_commands(&events("f1.grid9"), &mut shift, &state);
+        assert_eq!(
+            commands,
+            vec![dj_domain::DjCommand::Cue {
+                deck: dj_domain::DeckId::B,
+                action: dj_domain::CueAction::Set(0)
+            }]
+        );
+    }
+
+    #[test]
+    fn the_play_keys_ask_the_deck_what_it_is_doing() {
+        let mut state = DeckFactsShared::default();
+        state.playing[0] = true;
+        state.playing[1] = false;
+        let commands = f1_commands(&events("f1.play1"), &mut false, &state);
+        assert_eq!(
+            commands,
+            vec![dj_domain::DjCommand::Play {
+                deck: dj_domain::DeckId::A,
+                enabled: false
+            }]
+        );
+        let commands = f1_commands(&events("f1.play2"), &mut false, &state);
+        assert_eq!(
+            commands,
+            vec![dj_domain::DjCommand::Play {
+                deck: dj_domain::DeckId::B,
+                enabled: true
+            }]
+        );
+        // A release is nothing.
+        let release = dj_controller_core::ControlEvent::button("f1.play1", false);
+        assert!(f1_commands(&release, &mut false, &state).is_empty());
+    }
+
+    #[test]
+    fn the_faders_and_knobs_find_their_bus() {
+        let state = DeckFactsShared::default();
+        let level = dj_controller_core::ControlEvent::level("f1.fader3", 0.625);
+        let commands = f1_commands(&level, &mut false, &state);
+        assert_eq!(
+            commands,
+            vec![dj_domain::DjCommand::SetChannelFader {
+                deck: dj_domain::DeckId::C,
+                position: 0.625
+            }]
+        );
+        let knob = dj_controller_core::ControlEvent::level("f1.knob2", 0.5);
+        assert_eq!(
+            f1_commands(&knob, &mut false, &state),
+            vec![dj_domain::DjCommand::SetCueMix { mix: 0.5 }]
+        );
+        let knob = dj_controller_core::ControlEvent::level("f1.knob3", 0.8);
+        assert_eq!(
+            f1_commands(&knob, &mut false, &state),
+            vec![dj_domain::DjCommand::SetMasterGain { linear_gain: 0.8 }]
+        );
+    }
+
+    #[test]
+    fn the_encoder_steps_and_the_push_toggles_the_browser() {
+        let mut state = DeckFactsShared::default();
+        let twist = dj_controller_core::ControlEvent::level("f1.encoder", -3.0);
+        assert_eq!(
+            f1_commands(&twist, &mut false, &state),
+            vec![dj_domain::DjCommand::BrowserStep { delta: -1 }]
+        );
+        state.browser_open = true;
+        let push = events("f1.select_push");
+        assert_eq!(
+            f1_commands(&push, &mut false, &state),
+            vec![dj_domain::DjCommand::BrowserShow { open: false }]
+        );
+    }
+
+    #[test]
+    fn shift_marks_the_faders_buttons_meaning() {
+        // f1.shift не шлёт команд, а меняет модификатор.
+        let state = DeckFactsShared::default();
+        let mut shift = false;
+        let press = events("f1.shift");
+        assert!(f1_commands(&press, &mut shift, &state).is_empty());
+        assert!(shift);
+        let release = dj_controller_core::ControlEvent::button("f1.shift", false);
+        let _ = f1_commands(&release, &mut shift, &state);
+        assert!(!shift);
+    }
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match run(&arguments) {
@@ -690,14 +1049,17 @@ fn run(arguments: &[String]) -> Result<(), String> {
             serve(
                 &devices,
                 engine.as_deref(),
-                sweep_body_only,
-                night,
-                &palette,
-                inputs_map.as_deref(),
-                PanelTaste {
-                    pfl: s4.map(|section| section.pfl).unwrap_or_default(),
-                    scratch_scale: s4.map(|section| section.scratch_scale).unwrap_or(8.0),
-                    nudge_scale: s4.map(|section| section.nudge_scale).unwrap_or(4.0e-4),
+                ServeOptions {
+                    body_only: sweep_body_only,
+                    night,
+                    palette: &palette,
+                    inputs_file: inputs_map.as_deref(),
+                    plans: &plans,
+                    taste: PanelTaste {
+                        pfl: s4.map(|section| section.pfl).unwrap_or_default(),
+                        scratch_scale: s4.map(|section| section.scratch_scale).unwrap_or(8.0),
+                        nudge_scale: s4.map(|section| section.nudge_scale).unwrap_or(4.0e-4),
+                    },
                 },
             )
         }
@@ -1163,14 +1525,20 @@ struct PanelTaste {
 /// Two jobs and one device: the lights come from the engine's snapshots, the presses go back to the engine as commands.
 /// Reading and writing the same HID node from two processes would split the reports between them, so the reading happens
 /// on a thread of this process and the writing stays where it was.
+/// Everything a `--serve` run needs from its caller, so the function itself stays findable.
+struct ServeOptions<'a> {
+    body_only: bool,
+    night: bool,
+    palette: &'a dj_controller_s4mk3::lights::Palette,
+    inputs_file: Option<&'a str>,
+    plans: &'a [Family],
+    taste: PanelTaste,
+}
+
 fn serve(
     devices: &[DeviceInfo],
     engine: Option<&str>,
-    body_only: bool,
-    night: bool,
-    palette: &dj_controller_s4mk3::lights::Palette,
-    inputs_file: Option<&str>,
-    taste: PanelTaste,
+    options: ServeOptions<'_>,
 ) -> Result<(), String> {
     let Some(endpoint) = engine else {
         return Err(format!("--serve wants --engine <endpoint>. {USAGE}"));
@@ -1178,7 +1546,7 @@ fn serve(
     // The panel streams the wheels at ~500 Hz only after the jog-light init: without it report 3 comes at 4 Hz and every
     // scratch is four samples a second (owner's measurement, 25.11). Sent once, before anything is read.
     send_wheel_init(devices);
-    let map = load_inputs(inputs_file)?;
+    let map = load_inputs(options.inputs_file)?;
     if map.is_empty() {
         println!(
             "dj-controller: no control has been learned yet, so presses ask for nothing; \
@@ -1188,7 +1556,8 @@ fn serve(
     let playing: Playing = std::sync::Arc::new(std::sync::Mutex::new(DeckFactsShared::default()));
     // The effect each select key loads, distilled from the palette's (index, colour) pairs: the press handler needs the
     // effect, the lights need the colour.
-    let fx_effects = palette
+    let fx_effects = options
+        .palette
         .fx_keys
         .map(|(kind, _)| dj_domain::FxKind::from_index(kind).unwrap_or(dj_domain::FxKind::Filter));
     if !map.is_empty() {
@@ -1207,10 +1576,45 @@ fn serve(
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
-                inputs_loop(reports, &endpoint, map, state, fx_effects, taste);
+                inputs_loop(reports, &endpoint, map, state, fx_effects, options.taste);
             }
             Err(reason) => println!("dj-controller: {reason}; presses ask for nothing"),
         });
+    }
+    // The F1 is a second source of commands, on a loop of its own. It never declares the panel's presence: its pads
+    // and play keys drive decks, but the window's transport row belongs to the deck panel's word, not to a pad bank's.
+    if options.plans.contains(&Family::F1) {
+        let nodes: Vec<DeviceInfo> = devices
+            .iter()
+            .filter(|device| device.is(Family::VENDOR, Family::F1.product()))
+            .cloned()
+            .collect();
+        if nodes.is_empty() {
+            println!(
+                "dj-controller: the settings claim an F1, but no F1 node is plugged in; the F1 stays idle"
+            );
+        } else {
+            let endpoint = endpoint.to_string();
+            let state = std::sync::Arc::clone(&playing);
+            std::thread::spawn(move || {
+                let reports = match f1_reader(&nodes) {
+                    Ok(reports) => reports,
+                    Err(reason) => {
+                        println!("dj-controller: {reason}; the F1 asks for nothing");
+                        return;
+                    }
+                };
+                println!(
+                    "dj-controller: the F1 is read from {}",
+                    nodes
+                        .iter()
+                        .map(|node| node.path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                f1_loop(reports, &endpoint, state);
+            });
+        }
     }
     // The screens are a thread of their own: a frame is a hundred and fifty kilobytes and a HID read is a few bytes,
     // and a slow write must never hold a press back (owner's request, 25.11).
@@ -1225,9 +1629,9 @@ fn serve(
     if let Err(reason) = lights_show(
         devices,
         Some(endpoint),
-        body_only,
-        night,
-        palette,
+        options.body_only,
+        options.night,
+        options.palette,
         Some(&playing),
     ) {
         println!("dj-controller: the lights stopped: {reason}; presses and screens keep running");
