@@ -16,6 +16,7 @@ dj-controller-f1 = { path = "../../crates/dj-controller-f1" }
 dj-controller-s4mk3 = { path = "../../crates/dj-controller-s4mk3" }
 dj-hid = { path = "../../crates/dj-hid" }
 dj-paths = { path = "../../crates/dj-paths" }
+dj-profiles = { path = "../../crates/dj-profiles" }
 
 [lints]
 workspace = true

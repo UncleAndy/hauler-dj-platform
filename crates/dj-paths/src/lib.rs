@@ -96,6 +96,15 @@ pub fn config_dir_raw() -> Option<PathBuf> {
     config_dir()
 }
 
+/// The controller profiles: `<data>/hauler-dj/profiles`, one folder per family (`f1`, `s4mk3`, …).
+///
+/// A profile is a file (`<family>/<name>.toml`) so that it can be copied, hand-edited, and carried to another
+/// machine on a stick; the folder is data, not settings, because a profile is a person's own layout of a device,
+/// not the program's configuration (owner's instruction, 28.11).
+pub fn profiles_dir() -> Option<PathBuf> {
+    data_dir().map(|base| base.join("hauler-dj").join("profiles"))
+}
+
 /// Root of the user's caches: `$XDG_CACHE_HOME` as it comes, else `$HOME/.cache`.
 #[cfg(unix)]
 pub fn cache_dir() -> Option<PathBuf> {

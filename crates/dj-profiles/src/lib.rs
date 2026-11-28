@@ -1,0 +1,335 @@
+//! Controller profiles: the `organ = "action"` layout a person gives a device.
+//!
+//! A profile is data: a file `<data>/hauler-dj/profiles/<family>/<name>.toml` that says what each organ asks for.
+//! The family's own default layout is compiled in (a fresh install works before any file exists), and every other
+//! profile is a file the person made — duplicated, renamed, edited by hand, carried on a stick (owner's decision,
+//! 28.11: "профили — файлами; управлять: добавлять, сохранять, удалять").
+//!
+//! The right side of a binding is the small closed vocabulary of [`dj_controller_core::Action`]; a spelling this
+//! build does not know is an error at load, never a silent dead button.
+//!
+//! The library is the only place that writes profile files — the settings window and the command line both come
+//! through here, so two writers can never disagree about the same file.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+
+use dj_controller_core::Action;
+use serde::{Deserialize, Serialize};
+
+/// One profile: a family, a name, a title for the eye, and the table of bindings.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Profile {
+    /// The file name's stem; the file must agree with this.
+    pub name: String,
+    /// A human title, shown in the window's profile list.
+    pub title: String,
+    /// The bindings: organ (`f1.grid1`) → action (`deck_a.hotcue_1`).
+    pub bindings: BTreeMap<String, String>,
+}
+
+/// Why a profile could not be read or written.
+#[derive(Debug)]
+pub enum ProfileError {
+    /// The folder or file could not be read/written.
+    Io(std::io::Error),
+    /// The file exists but is not a profile this build understands.
+    Parse(String),
+    /// The file does not exist.
+    NotFound(String),
+    /// A binding or the shape of the profile is wrong.
+    Invalid(String),
+}
+
+impl fmt::Display for ProfileError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProfileError::Io(error) => write!(formatter, "profile: {error}"),
+            ProfileError::Parse(text) => write!(formatter, "profile: {text}"),
+            ProfileError::NotFound(text) => write!(formatter, "profile: {text}"),
+            ProfileError::Invalid(text) => write!(formatter, "profile: {text}"),
+        }
+    }
+}
+
+/// Profile files under one root (normally [`dj_pahts::profiles_dir`]).
+#[derive(Debug, Clone)]
+pub struct Library {
+    root: PathBuf,
+}
+
+impl Library {
+    /// A library over a given root; the folder does not have to exist yet by `save`.
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// The family's compiled-in default layout, or `None` for families that ship no default yet.
+    #[must_use]
+    pub fn builtin(family: &str) -> Option<Profile> {
+        match family {
+            "f1" => Some(f1_default()),
+            _ => None,
+        }
+    }
+
+    /// Loads a profile by family and name for the eye; `"default"` is the family's compiled-in layout, anything
+    /// else is `<family>/<name>.toml`.
+    pub fn load(&self, family: &str, name: &str) -> Result<Profile, ProfileError> {
+        if name == "default" {
+            return Self::builtin(family).ok_or_else(|| {
+                ProfileError::NotFound(format!("{family} has no default profile yet"))
+            });
+        }
+        if !safe_name(name) {
+            return Err(ProfileError::Invalid(format!(
+                "the profile name {name:?} is not a plain file name"
+            )));
+        }
+        let file = self.root.join(family).join(format!("{name}.toml"));
+        let text = std::fs::read_to_string(&file)
+            .map_err(|_error| ProfileError::NotFound(file.display().to_string()))?;
+        let mut profile: Profile = toml::from_str(&text)
+            .map_err(|error| ProfileError::Parse(format!("{}: {error}", file.display())))?;
+        if profile.name != name {
+            // The name a person reads is the file's, not a claim inside it.
+            profile.name = name.to_string();
+        }
+        validate_bindings(&profile)?;
+        Ok(profile)
+    }
+
+    /// The names of the profiles a family has on disk (files only, `default` is compiled in and listed first).
+    pub fn list(&self, family: &str) -> Result<Vec<String>, ProfileError> {
+        let folder = self.root.join(family);
+        let mut names = vec!["default".to_string()];
+        let entries = std::fs::read_dir(&folder).map_err(ProfileError::Io)?;
+        for entry in entries {
+            let entry = entry.map_err(ProfileError::Io)?;
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "toml")
+                && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
+                && safe_name(stem)
+            {
+                names.push(stem.to_string());
+            }
+        }
+        names.sort();
+        if names.first().is_some_and(|first| first == "default") {
+            // keep default first
+        } else {
+            names.insert(0, "default".to_string());
+        }
+        Ok(names)
+    }
+
+    /// Writes a profile to `<family>/<name>.toml`, creating the folder when needed.
+    pub fn save(&self, family: &str, profile: &Profile) -> Result<PathBuf, ProfileError> {
+        if profile.name == "default" {
+            return Err(ProfileError::Invalid(
+                "default is the compiled-in layout; copy it to a new name instead of writing over it"
+                    .to_string(),
+            ));
+        }
+        if !safe_name(&profile.name) {
+            return Err(ProfileError::Invalid(format!(
+                "the profile name {:?} is not a plain file name",
+                profile.name
+            )));
+        }
+        validate_bindings(profile)?;
+        let folder = self.root.join(family);
+        std::fs::create_dir_all(&folder).map_err(ProfileError::Io)?;
+        let text =
+            toml::to_string(profile).map_err(|error| ProfileError::Parse(error.to_string()))?;
+        let file = folder.join(format!("{}.toml", profile.name));
+        std::fs::write(&file, text).map_err(ProfileError::Io)?;
+        Ok(file)
+    }
+
+    /// Copies one profile to a new name (both on disk; `default` is never written over — the copy of a compiled-in
+    /// default is a real file with a new name, built from the compiled-in layout).
+    pub fn copy(&self, family: &str, from: &str, to: &str) -> Result<PathBuf, ProfileError> {
+        if !safe_name(to) {
+            return Err(ProfileError::Invalid(format!(
+                "the profile name {to:?} is not a plain file name"
+            )));
+        }
+        if from == to {
+            return Err(ProfileError::Invalid(format!("{from} is already {from}")));
+        }
+        let mut profile = self.load(family, from)?;
+        profile.name = to.to_string();
+        self.save(family, &profile)
+    }
+
+    /// Removes a profile file; the compiled-in `default` cannot be removed.
+    pub fn remove(&self, family: &str, name: &str) -> Result<(), ProfileError> {
+        if name == "default" {
+            return Err(ProfileError::Invalid(
+                "the family's default layout is compiled in and cannot be removed".to_string(),
+            ));
+        }
+        if !safe_name(name) {
+            return Err(ProfileError::Invalid(format!(
+                "the profile name {name:?} is not a plain file name"
+            )));
+        }
+        let file = self.root.join(family).join(format!("{name}.toml"));
+        std::fs::remove_file(&file).map_err(ProfileError::Io)
+    }
+}
+
+/// A name that is safe as a file name and predictable to type: letters, digits, `-` and `_`, no dots.
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+/// Every binding's destination must be an action this build knows; a typo must fail the load.
+fn validate_bindings(profile: &Profile) -> Result<(), ProfileError> {
+    for (organ, action) in &profile.bindings {
+        if organ.trim().is_empty() {
+            return Err(ProfileError::Invalid(format!(
+                "{}: an organ is empty",
+                profile.name
+            )));
+        }
+        if Action::parse(action).is_none() {
+            return Err(ProfileError::Invalid(format!(
+                "{}: {organ} = {action:?} is not an action this build knows",
+                profile.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The F1's compiled-in layout: the same mapping the first builds wrote in code, now data.
+fn f1_default() -> Profile {
+    let mut profile = Profile {
+        name: "default".to_string(),
+        title: "The first layout: hotcues on A/B, transport, faders, phones and master".to_string(),
+        bindings: BTreeMap::new(),
+    };
+    for slot in 1..=8 {
+        profile
+            .bindings
+            .insert(format!("f1.grid{slot}"), format!("deck_a.hotcue_{slot}"));
+    }
+    for slot in 1..=8 {
+        profile.bindings.insert(
+            format!("f1.grid{}", slot + 8),
+            format!("deck_b.hotcue_{slot}"),
+        );
+    }
+    for (deck, letter) in [("1", "a"), ("2", "b"), ("3", "c"), ("4", "d")] {
+        profile
+            .bindings
+            .insert(format!("f1.play{deck}"), format!("deck_{letter}.play"));
+    }
+    profile
+        .bindings
+        .insert("f1.fader1".to_string(), "channel_fader_a".to_string());
+    profile
+        .bindings
+        .insert("f1.fader2".to_string(), "channel_fader_b".to_string());
+    profile
+        .bindings
+        .insert("f1.fader3".to_string(), "channel_fader_c".to_string());
+    profile
+        .bindings
+        .insert("f1.fader4".to_string(), "channel_fader_d".to_string());
+    profile
+        .bindings
+        .insert("f1.knob1".to_string(), "cue_gain".to_string());
+    profile
+        .bindings
+        .insert("f1.knob2".to_string(), "cue_mix".to_string());
+    profile
+        .bindings
+        .insert("f1.knob3".to_string(), "master_gain".to_string());
+    profile
+        .bindings
+        .insert("f1.encoder".to_string(), "browser_step".to_string());
+    profile
+        .bindings
+        .insert("f1.select_push".to_string(), "browser_show".to_string());
+    profile
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn scratch() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dj-profiles-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_default();
+        dir
+    }
+
+    #[test]
+    fn the_f1_default_is_the_first_layout_and_loads_without_a_file() {
+        let library = Library::new(scratch());
+        let profile = library
+            .load("f1", "default")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(profile.bindings.len(), 8 + 8 + 4 + 4 + 3 + 2);
+        assert_eq!(profile.bindings["f1.grid1"], "deck_a.hotcue_1");
+        assert_eq!(profile.bindings["f1.grid9"], "deck_b.hotcue_1");
+        assert_eq!(profile.bindings["f1.play4"], "deck_d.play");
+        assert_eq!(profile.bindings["f1.knob3"], "master_gain");
+    }
+
+    #[test]
+    fn a_saved_profile_round_trips_and_list_names_it() {
+        let library = Library::new(scratch());
+        let profile = library
+            .load("f1", "default")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let copy = library
+            .copy("f1", "default", "fx-bank")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(copy.is_file());
+        let names = library.list("f1").unwrap_or_else(|error| panic!("{error}"));
+        assert!(names.contains(&"fx-bank".to_string()), "{names:?}");
+        let loaded = library
+            .load("f1", "fx-bank")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(loaded.bindings, profile.bindings);
+        assert_eq!(loaded.name, "fx-bank");
+        library
+            .remove("f1", "fx-bank")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(!copy.exists());
+        assert!(library.load("f1", "fx-bank").is_err());
+    }
+
+    #[test]
+    fn a_typo_in_a_binding_fails_the_load() {
+        let library = Library::new(scratch());
+        let mut profile = library
+            .load("f1", "default")
+            .unwrap_or_else(|error| panic!("{error}"));
+        profile.name = "broken".to_string();
+        profile
+            .bindings
+            .insert("f1.grid1".to_string(), "deck_x_hotcue_1".to_string());
+        assert!(library.save("f1", &profile).is_err());
+    }
+
+    #[test]
+    fn default_cannot_be_removed_and_bad_names_are_refused() {
+        let library = Library::new(scratch());
+        assert!(library.remove("f1", "default").is_err());
+        assert!(library.remove("f1", ".. / evil").is_err());
+        assert!(library.save("f1", &Profile::default()).is_err());
+    }
+}

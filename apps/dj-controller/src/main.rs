@@ -170,122 +170,129 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
 /// The F1 is a pad bank, not a deck panel: it never declares the panel's presence (the window's transport buttons
 /// stay put), and it owns no pitch-fader state of its own — its pads ask about the decks (cues, loops), its faders
 /// and play keys say where the decks and the mix should go, and its knobs reach for the headphone and master buses.
-/// The mapping is this build's first answer and the probe with the owner is where it bends.
-fn f1_pad_deck(pad: u8) -> dj_domain::DeckId {
-    // Pads 1–8 sit on deck A, pads 9–16 on deck B — the two decks the F1's own layout answers to.
-    if pad <= 8 {
-        dj_domain::DeckId::A
-    } else {
-        dj_domain::DeckId::B
+/// What every organ asks is the device's profile (`f1.grid1 = "deck_a.hotcue_1"`), not this function: the mapping is
+/// data (owner's request, 28.11) and this function only turns a bound action into the engine's command.
+fn deck_id(index: u8) -> dj_domain::DeckId {
+    match index {
+        1 => dj_domain::DeckId::B,
+        2 => dj_domain::DeckId::C,
+        3 => dj_domain::DeckId::D,
+        _ => dj_domain::DeckId::A,
     }
 }
 
-/// What one pad asks, by what the deck holds (the same rule the S4 pads live by).
-fn f1_pad_command(pad: u8, store: bool, state: &DeckFactsShared) -> Option<dj_domain::DjCommand> {
-    let deck = f1_pad_deck(pad);
-    let slot = (pad - 1) % 8;
+/// What a bound pad asks, by what the deck holds (the same rule the S4 pads live by).
+fn f1_hotcue_command(
+    deck: dj_domain::DeckId,
+    slot: u8,
+    store: bool,
+    state: &DeckFactsShared,
+) -> Option<dj_domain::DjCommand> {
     let index = deck_index(deck);
+    let slot_index = slot.saturating_sub(1);
     if store {
         return Some(dj_domain::DjCommand::Cue {
             deck,
-            action: dj_domain::CueAction::Set(slot),
+            action: dj_domain::CueAction::Set(slot_index),
         });
     }
-    if state.cues[index][usize::from(slot)] || state.loops[index][usize::from(slot)] {
+    if state.cues[index][usize::from(slot_index)] || state.loops[index][usize::from(slot_index)] {
         Some(dj_domain::DjCommand::Cue {
             deck,
-            action: dj_domain::CueAction::Jump(slot),
+            action: dj_domain::CueAction::Jump(slot_index),
         })
     } else if state.active_loop[index] {
-        Some(dj_domain::DjCommand::SetPadLoop { deck, slot })
+        Some(dj_domain::DjCommand::SetPadLoop {
+            deck,
+            slot: slot_index,
+        })
     } else {
         Some(dj_domain::DjCommand::Cue {
             deck,
-            action: dj_domain::CueAction::Set(slot),
+            action: dj_domain::CueAction::Set(slot_index),
         })
     }
 }
 
-/// Turns one event of the F1 driver into the commands it asks for.
 fn f1_commands(
     event: &dj_controller_core::ControlEvent,
     shift: &mut bool,
     state: &DeckFactsShared,
+    bindings: &std::collections::BTreeMap<String, String>,
 ) -> Vec<dj_domain::DjCommand> {
     let control = event.control.as_str();
     let mut commands = Vec::with_capacity(1);
-    match control {
-        "f1.shift" => *shift = event.value > 0.5,
-        // The transport goes to the deck the number names; only the press asks, the release is nothing.
-        "f1.play1" | "f1.play2" | "f1.play3" | "f1.play4" if event.value > 0.5 => {
-            let deck = match control {
-                "f1.play2" => dj_domain::DeckId::B,
-                "f1.play3" => dj_domain::DeckId::C,
-                "f1.play4" => dj_domain::DeckId::D,
-                _ => dj_domain::DeckId::A,
-            };
+    // Shift is a modifier, not a bound organ: it turns any pad press into the plain cue-point store.
+    if control == "f1.shift" {
+        *shift = event.value > 0.5;
+        return commands;
+    }
+    let Some(spelling) = bindings.get(control) else {
+        if event.value > 0.5 {
+            println!("dj-controller: {control} is not bound yet; nothing asked for");
+        }
+        return commands;
+    };
+    let Some(action) = dj_controller_core::Action::parse(spelling) else {
+        // Verified when the profile was loaded; reaching here would be a bug in the profile library, and silence
+        // would be worse than saying it.
+        println!("dj-controller: {control} asks for {spelling:?}, which this build cannot do");
+        return commands;
+    };
+    match action {
+        // The transport goes to the deck the binding names; only the press asks, the release is nothing.
+        dj_controller_core::Action::DeckPlay { deck } if event.value > 0.5 => {
+            let deck = deck_id(deck);
             let index = deck_index(deck);
             commands.push(dj_domain::DjCommand::Play {
                 deck,
                 enabled: !state.playing[index],
             });
         }
-        // The browser: the encoder steps one row per twist, the push asks for the opposite of what the window shows.
-        "f1.encoder" => {
-            commands.push(dj_domain::DjCommand::BrowserStep {
-                delta: if event.value > 0.0 { 1 } else { -1 },
-            });
-        }
-        "f1.select_push" if event.value > 0.5 => {
-            commands.push(dj_domain::DjCommand::BrowserShow {
-                open: !state.browser_open,
-            });
-        }
-        _ if control.starts_with("f1.grid") && event.value > 0.5 => {
-            let Some(pad) = control
-                .strip_prefix("f1.grid")
-                .and_then(|text| text.parse::<u8>().ok())
-            else {
-                return commands;
-            };
-            if let Some(command) = f1_pad_command(pad, *shift, state) {
+        // A pad follows what the deck holds; shift turns it into the plain store.
+        dj_controller_core::Action::Hotcue { deck, slot } if event.value > 0.5 => {
+            if let Some(command) = f1_hotcue_command(deck_id(deck), slot, *shift, state) {
                 commands.push(command);
             }
         }
         // The faders are channel faders: the level a hand rides during a mix.
-        "f1.fader1" | "f1.fader2" | "f1.fader3" | "f1.fader4" => {
-            let deck = match control {
-                "f1.fader2" => dj_domain::DeckId::B,
-                "f1.fader3" => dj_domain::DeckId::C,
-                "f1.fader4" => dj_domain::DeckId::D,
-                _ => dj_domain::DeckId::A,
-            };
+        dj_controller_core::Action::ChannelFader { channel } => {
             commands.push(dj_domain::DjCommand::SetChannelFader {
-                deck,
+                deck: deck_id(channel),
                 position: event.value,
             });
         }
-        // The knobs: headphones volume, headphones mix and the master gain.
-        "f1.knob1" => commands.push(dj_domain::DjCommand::SetCueGain {
-            linear_gain: event.value,
-        }),
-        "f1.knob2" => commands.push(dj_domain::DjCommand::SetCueMix { mix: event.value }),
-        "f1.knob3" => commands.push(dj_domain::DjCommand::SetMasterGain {
-            linear_gain: event.value,
-        }),
-        // The rest is said out loud instead of guessed: a button with no meaning yet must not be silent.
-        "f1.sync" | "f1.capture" | "f1.quant" | "f1.size" | "f1.type" | "f1.reverse"
-        | "f1.browse" | "f1.knob4"
-            if event.value > 0.5 =>
-        {
-            println!("dj-controller: {control} is not bound yet; nothing asked for");
+        // The knobs reach for the headphone and master buses.
+        dj_controller_core::Action::CueGain => {
+            commands.push(dj_domain::DjCommand::SetCueGain {
+                linear_gain: event.value,
+            });
+        }
+        dj_controller_core::Action::CueMix => {
+            commands.push(dj_domain::DjCommand::SetCueMix { mix: event.value });
+        }
+        dj_controller_core::Action::MasterGain => {
+            commands.push(dj_domain::DjCommand::SetMasterGain {
+                linear_gain: event.value,
+            });
+        }
+        // The browser: one row per twist, and the push asks for the opposite of what the window shows.
+        dj_controller_core::Action::BrowserStep => {
+            commands.push(dj_domain::DjCommand::BrowserStep {
+                delta: if event.value > 0.0 { 1 } else { -1 },
+            });
+        }
+        dj_controller_core::Action::BrowserShow if event.value > 0.5 => {
+            commands.push(dj_domain::DjCommand::BrowserShow {
+                open: !state.browser_open,
+            });
         }
         _ => {}
     }
@@ -336,7 +343,12 @@ fn f1_flush(
 /// Reads the F1 and sends what a hand asked for, until the device goes away.
 ///
 /// Errors are said once and then swallowed: a device that stops answering must not take the service with it.
-fn f1_loop(reports: std::sync::mpsc::Receiver<Vec<u8>>, endpoint: &str, playing: Playing) {
+fn f1_loop(
+    reports: std::sync::mpsc::Receiver<Vec<u8>>,
+    endpoint: &str,
+    playing: Playing,
+    bindings: &std::collections::BTreeMap<String, String>,
+) {
     let mut driver = dj_controller_f1::F1::new();
     let mut link: Option<EngineLink> = None;
     let mut shift = false;
@@ -360,7 +372,7 @@ fn f1_loop(reports: std::sync::mpsc::Receiver<Vec<u8>>, endpoint: &str, playing:
         };
         if let Ok(state) = playing.lock() {
             for event in driver.feed(&report) {
-                let commands = f1_commands(&event, &mut shift, &state);
+                let commands = f1_commands(&event, &mut shift, &state, bindings);
                 if event.control.starts_with("f1.fader") || event.control.starts_with("f1.knob") {
                     for command in commands {
                         pending.insert(event.control.clone(), command);
@@ -405,11 +417,21 @@ mod f1_worker_tests {
         dj_controller_core::ControlEvent::button(control, true)
     }
 
+    fn bindings() -> &'static std::collections::BTreeMap<String, String> {
+        use std::sync::OnceLock;
+        static MAP: OnceLock<std::collections::BTreeMap<String, String>> = OnceLock::new();
+        MAP.get_or_init(|| {
+            dj_profiles::Library::builtin("f1")
+                .unwrap_or_else(|| panic!("the f1 default profile is compiled in"))
+                .bindings
+        })
+    }
+
     #[test]
     fn a_pad_follows_what_the_deck_holds() {
         let mut state = DeckFactsShared::default();
         // An empty deck A: the pad stores a cue point.
-        let commands = f1_commands(&events("f1.grid1"), &mut false, &state);
+        let commands = f1_commands(&events("f1.grid1"), &mut false, &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Cue {
@@ -419,7 +441,7 @@ mod f1_worker_tests {
         );
         // A slot that holds a cue: the pad jumps to it.
         state.cues[0][0] = true;
-        let commands = f1_commands(&events("f1.grid1"), &mut false, &state);
+        let commands = f1_commands(&events("f1.grid1"), &mut false, &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Cue {
@@ -430,7 +452,7 @@ mod f1_worker_tests {
         // A deck with an active loop: the empty pad takes it.
         let mut state = DeckFactsShared::default();
         state.active_loop[0] = true;
-        let commands = f1_commands(&events("f1.grid2"), &mut false, &state);
+        let commands = f1_commands(&events("f1.grid2"), &mut false, &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::SetPadLoop {
@@ -441,7 +463,7 @@ mod f1_worker_tests {
         // Pads 9–16 sit on deck B, and shift turns the press into a plain store.
         let state = DeckFactsShared::default();
         let mut shift = true;
-        let commands = f1_commands(&events("f1.grid9"), &mut shift, &state);
+        let commands = f1_commands(&events("f1.grid9"), &mut shift, &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Cue {
@@ -456,7 +478,7 @@ mod f1_worker_tests {
         let mut state = DeckFactsShared::default();
         state.playing[0] = true;
         state.playing[1] = false;
-        let commands = f1_commands(&events("f1.play1"), &mut false, &state);
+        let commands = f1_commands(&events("f1.play1"), &mut false, &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Play {
@@ -464,7 +486,7 @@ mod f1_worker_tests {
                 enabled: false
             }]
         );
-        let commands = f1_commands(&events("f1.play2"), &mut false, &state);
+        let commands = f1_commands(&events("f1.play2"), &mut false, &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Play {
@@ -474,14 +496,14 @@ mod f1_worker_tests {
         );
         // A release is nothing.
         let release = dj_controller_core::ControlEvent::button("f1.play1", false);
-        assert!(f1_commands(&release, &mut false, &state).is_empty());
+        assert!(f1_commands(&release, &mut false, &state, bindings()).is_empty());
     }
 
     #[test]
     fn the_faders_and_knobs_find_their_bus() {
         let state = DeckFactsShared::default();
         let level = dj_controller_core::ControlEvent::level("f1.fader3", 0.625);
-        let commands = f1_commands(&level, &mut false, &state);
+        let commands = f1_commands(&level, &mut false, &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::SetChannelFader {
@@ -491,12 +513,12 @@ mod f1_worker_tests {
         );
         let knob = dj_controller_core::ControlEvent::level("f1.knob2", 0.5);
         assert_eq!(
-            f1_commands(&knob, &mut false, &state),
+            f1_commands(&knob, &mut false, &state, bindings()),
             vec![dj_domain::DjCommand::SetCueMix { mix: 0.5 }]
         );
         let knob = dj_controller_core::ControlEvent::level("f1.knob3", 0.8);
         assert_eq!(
-            f1_commands(&knob, &mut false, &state),
+            f1_commands(&knob, &mut false, &state, bindings()),
             vec![dj_domain::DjCommand::SetMasterGain { linear_gain: 0.8 }]
         );
     }
@@ -506,13 +528,13 @@ mod f1_worker_tests {
         let mut state = DeckFactsShared::default();
         let twist = dj_controller_core::ControlEvent::level("f1.encoder", -3.0);
         assert_eq!(
-            f1_commands(&twist, &mut false, &state),
+            f1_commands(&twist, &mut false, &state, bindings()),
             vec![dj_domain::DjCommand::BrowserStep { delta: -1 }]
         );
         state.browser_open = true;
         let push = events("f1.select_push");
         assert_eq!(
-            f1_commands(&push, &mut false, &state),
+            f1_commands(&push, &mut false, &state, bindings()),
             vec![dj_domain::DjCommand::BrowserShow { open: false }]
         );
     }
@@ -523,10 +545,10 @@ mod f1_worker_tests {
         let state = DeckFactsShared::default();
         let mut shift = false;
         let press = events("f1.shift");
-        assert!(f1_commands(&press, &mut shift, &state).is_empty());
+        assert!(f1_commands(&press, &mut shift, &state, bindings()).is_empty());
         assert!(shift);
         let release = dj_controller_core::ControlEvent::button("f1.shift", false);
-        let _ = f1_commands(&release, &mut shift, &state);
+        let _ = f1_commands(&release, &mut shift, &state, bindings());
         assert!(!shift);
     }
 }
@@ -582,6 +604,40 @@ fn run(arguments: &[String]) -> Result<(), String> {
                         "--family: no controller called {name:?}; this build knows s4mk3, z1 and f1"
                     )
                 })?);
+                index += 1;
+            }
+            "--profile" => {
+                let Some(sub) = arguments.get(index + 1) else {
+                    return Err(format!("--profile wants list|show|copy|remove. {USAGE}"));
+                };
+                if !matches!(sub.as_str(), "list" | "show" | "copy" | "remove") {
+                    return Err(format!(
+                        "--profile: no such action {sub:?}; this build knows list, show, copy and remove"
+                    ));
+                }
+                mode = Mode::Profile {
+                    action: sub.clone(),
+                    name: None,
+                    new_name: None,
+                };
+                index += 1;
+            }
+            "--name" => {
+                let Some(name) = arguments.get(index + 1) else {
+                    return Err(format!("--name wants a profile name. {USAGE}"));
+                };
+                if let Mode::Profile { name: slot, .. } = &mut mode {
+                    *slot = Some(name.clone());
+                }
+                index += 1;
+            }
+            "--new-name" => {
+                let Some(name) = arguments.get(index + 1) else {
+                    return Err(format!("--new-name wants a profile name. {USAGE}"));
+                };
+                if let Mode::Profile { new_name: slot, .. } = &mut mode {
+                    *slot = Some(name.clone());
+                }
                 index += 1;
             }
             "--replay" => {
@@ -983,6 +1039,39 @@ fn run(arguments: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
+    // The F1's layout is a profile: the device's name picks the file, "default" is the compiled-in first layout.
+    // A profile that cannot be read is said out loud and the F1 stays idle — the same honesty as a missing node.
+    // Two F1 instances share one worker for now; the split into one worker per instance is the next step.
+    let f1_bindings: Option<std::collections::BTreeMap<String, String>> = match config
+        .controller
+        .devices()
+        .iter()
+        .find(|device| device.family.name() == "f1")
+    {
+        None => None,
+        Some(device) => {
+            let name = device.profile.as_deref().unwrap_or("default");
+            match dj_paths::profiles_dir() {
+                None => {
+                    println!("dj-controller: no data directory for profiles; the F1 stays idle");
+                    None
+                }
+                Some(root) => {
+                    let library = dj_profiles::Library::new(root);
+                    match library.load("f1", name) {
+                        Ok(profile) => Some(profile.bindings),
+                        Err(error) => {
+                            println!(
+                                "dj-controller: the F1's profile {name:?} cannot be read: {error}; the F1 stays idle"
+                            );
+                            None
+                        }
+                    }
+                }
+            }
+        }
+    };
+
     // The colours the panel shows are settings: the file decides, and `--rest` overrides one of them for a night of
     // trying colours out. Each family keeps its own settings in its own section; a run without the S4 section has no
     // S4 panel to light, so the defaults are the honest answer.
@@ -1065,6 +1154,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                     palette: &palette,
                     inputs_file: inputs_map.as_deref(),
                     plans: &plans,
+                    bindings: f1_bindings.as_ref(),
                     taste: PanelTaste {
                         pfl: s4.map(|section| section.pfl).unwrap_or_default(),
                         scratch_scale: s4.map(|section| section.scratch_scale).unwrap_or(8.0),
@@ -1073,6 +1163,11 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 },
             )
         }
+        Mode::Profile {
+            action,
+            name,
+            new_name,
+        } => run_profile(&action, family, name.as_deref(), new_name.as_deref()),
         Mode::InputsWatch => inputs_watch(&devices, watch_seconds),
         Mode::NodeRates => node_rates(&devices, watch_seconds),
         Mode::WheelInit => wheel_init(&devices, watch_seconds),
@@ -1139,6 +1234,12 @@ enum Mode {
     NodeRates,
     WheelInit,
     InputsLearn,
+    /// Work with the profile files of a family: `--profile list|show|copy|remove`.
+    Profile {
+        action: String,
+        name: Option<String>,
+        new_name: Option<String>,
+    },
     /// Bind the screens' interface to WinUSB, or say what is missing. Windows only, and never guessed at elsewhere.
     ScreensDriver {
         check: bool,
@@ -1542,6 +1643,7 @@ struct ServeOptions<'a> {
     palette: &'a dj_controller_s4mk3::lights::Palette,
     inputs_file: Option<&'a str>,
     plans: &'a [Family],
+    bindings: Option<&'a std::collections::BTreeMap<String, String>>,
     taste: PanelTaste,
 }
 
@@ -1603,9 +1705,10 @@ fn serve(
             println!(
                 "dj-controller: the settings claim an F1, but no F1 node is plugged in; the F1 stays idle"
             );
-        } else {
+        } else if let Some(bindings) = options.bindings {
             let endpoint = endpoint.to_string();
             let state = std::sync::Arc::clone(&playing);
+            let bindings = bindings.clone();
             std::thread::spawn(move || {
                 let reports = match f1_reader(&nodes) {
                     Ok(reports) => reports,
@@ -1622,8 +1725,12 @@ fn serve(
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
-                f1_loop(reports, &endpoint, state);
+                f1_loop(reports, &endpoint, state, &bindings);
             });
+        } else {
+            println!(
+                "dj-controller: the settings claim an F1, but its profile could not be read; the F1 stays idle"
+            );
         }
     }
     // The screens are a thread of their own: a frame is a hundred and fifty kilobytes and a HID read is a few bytes,
@@ -4946,6 +5053,68 @@ fn screens_driver_windows(
         )),
     }
     Ok(())
+}
+
+/// Works with the profile files of a family: `--profile list|show|copy|remove --family <name>`.
+///
+/// The window's profile manager sends the same words, so there is one writer of profile files and the window and the
+/// command line cannot disagree.
+fn run_profile(
+    action: &str,
+    family: Option<Family>,
+    name: Option<&str>,
+    new_name: Option<&str>,
+) -> Result<(), String> {
+    let Some(family) = family else {
+        return Err(format!("--profile {action} wants --family. {USAGE}"));
+    };
+    let root = dj_paths::profiles_dir().ok_or("no data directory for profiles")?;
+    let library = dj_profiles::Library::new(root);
+    match action {
+        "list" => {
+            for profile in library
+                .list(family.name())
+                .map_err(|error| error.to_string())?
+            {
+                println!("dj-controller: {profile}");
+            }
+            Ok(())
+        }
+        "show" => {
+            let name = name.ok_or("--profile show wants --name")?;
+            let profile = library
+                .load(family.name(), name)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "dj-controller: {} / {} — {}",
+                family.name(),
+                profile.name,
+                profile.title
+            );
+            for (organ, action) in &profile.bindings {
+                println!("  {organ} = {action}");
+            }
+            Ok(())
+        }
+        "copy" => {
+            let from = name.ok_or("--profile copy wants --name")?;
+            let to = new_name.ok_or("--profile copy wants --new-name")?;
+            let file = library
+                .copy(family.name(), from, to)
+                .map_err(|error| error.to_string())?;
+            println!("dj-controller: copied {from} to {to} at {}", file.display());
+            Ok(())
+        }
+        "remove" => {
+            let name = name.ok_or("--profile remove wants --name")?;
+            library
+                .remove(family.name(), name)
+                .map_err(|error| error.to_string())?;
+            println!("dj-controller: removed {name}");
+            Ok(())
+        }
+        _ => Err(format!("--profile: no such action {action:?}")),
+    }
 }
 
 fn status(devices: &[DeviceInfo], family: Family) -> Result<(), String> {
