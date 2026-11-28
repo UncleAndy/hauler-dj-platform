@@ -66,25 +66,28 @@ impl Default for Config {
 /// mouse-and-keyboard one it was before controllers existed — no process is started, no HID node is opened, and no
 /// branch in the audio or the picture changes.
 ///
-/// Each family has its own optional section, and a section that is present means that device is on. The sections have
-/// different shapes on purpose — every controller owns different organs and calibrates different numbers — so a single
-/// `driver` enum would have to know every family the build will ever hold, and every family would inherit every other's
-/// settings. Several sections can be present at once: the service starts one device per section.
+/// Who is on is the list of **devices**: registered instances, each with a name, a family, an optional USB physical
+/// path and an optional profile. Two identical controllers are two instances of one family. The family sections
+/// (`[controller.s4mk3]`, …) hold settings only — they no longer switch anything on; every old file that used them
+/// (up to the first multi-device builds) migrates to an instance on load.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ControllerSettings {
     /// Whether a controller is used at all.
     pub enabled: bool,
-    /// Native Instruments Traktor Kontrol S4 MK3 — the deck panel with screens, pads and wheels.
+    /// The registered controllers: who is on, what tells two identical ones apart, which profile each uses.
+    #[serde(default)]
+    pub devices: Vec<Device>,
+    /// The S4 MK3's settings: colours, FX keys, the platter's feel. A family section holds numbers, not a switch.
     #[serde(default)]
     pub s4mk3: Option<S4Mk3Settings>,
-    /// Native Instruments Traktor Kontrol Z1 — the two-channel mixer on the desk.
+    /// The Z1's settings.
     #[serde(default)]
     pub z1: Option<Z1Settings>,
-    /// Native Instruments Traktor Kontrol F1 — sixteen RGB pads, four knobs, four faders, an encoder.
+    /// The F1's settings.
     #[serde(default)]
     pub f1: Option<F1Settings>,
-    /// Native Instruments Traktor Kontrol X1 — four decks' transport, EQ and FX.
+    /// The X1's settings.
     #[serde(default)]
     pub x1: Option<X1Settings>,
     // Legacy (files up to 0.2.1): a single `driver` and its flat settings at the `[controller]` level. They are read
@@ -107,46 +110,73 @@ pub struct ControllerSettings {
 }
 
 impl ControllerSettings {
-    /// The names of the families whose sections are present: the devices to start, in a stable order.
+    /// The registered devices, in the order the file lists them.
     #[must_use]
-    pub fn configured(&self) -> Vec<&'static str> {
-        let mut names = Vec::new();
-        for (name, present) in [
-            ("s4mk3", self.s4mk3.is_some()),
-            ("z1", self.z1.is_some()),
-            ("f1", self.f1.is_some()),
-            ("x1", self.x1.is_some()),
-        ] {
-            if present {
-                names.push(name);
-            }
-        }
-        names
+    pub fn devices(&self) -> &[Device] {
+        &self.devices
     }
 
-    /// Moves a legacy `[controller] driver = "s4mk3"` file into the `[controller.s4mk3]` section.
+    /// The families that have at least one registered device, in file order.
+    #[must_use]
+    pub fn families(&self) -> Vec<&'static str> {
+        self.devices
+            .iter()
+            .map(|device| device.family.name())
+            .collect()
+    }
+
+    /// Moves an old file into the devices list.
     ///
-    /// The legacy flat fields are the ones the first build wrote, so any of them appearing without a section means an
-    /// old file. A `driver = "none"` alone is "on, but nothing claimed" and stays that way — no section is created.
+    /// Two generations of old files arrive here: files up to 0.2.1 with a flat `driver` and its flat fields at the
+    /// `[controller]` level, and the first multi-device builds with family sections. The flat fields belonged to the
+    /// S4 and move into the `s4mk3` section first (so the settings survive), then every section that is present
+    /// becomes a registered device, named after its family. New files already carry `devices` and get none of this;
+    /// a `driver = "none"` alone was "on, but nothing claimed" and stays that way — no device is created.
     fn migrate_legacy(&mut self) {
-        if self.s4mk3.is_none()
-            && (self.driver == Some(ControllerDriver::S4Mk3)
+        if self.devices.is_empty() {
+            // Files up to 0.2.1 wrote the S4's settings flat at the `[controller]` level; they move into the s4mk3
+            // section so the numbers survive, and every section that is present becomes a registered device, named
+            // after its family. A `driver = "none"` alone was "on, but nothing claimed" and stays that way — no
+            // device is created.
+            let first_build_layout = self.driver == Some(ControllerDriver::S4Mk3)
                 || self.device.is_some()
                 || self.pfl.is_some()
                 || self.lights.is_some()
                 || self.fx.is_some()
                 || self.scratch_scale.is_some()
-                || self.nudge_scale.is_some())
-        {
-            let s4 = S4Mk3Settings {
-                device: self.device.take(),
-                pfl: self.pfl.take().unwrap_or_default(),
-                lights: self.lights.take().unwrap_or_default(),
-                fx: self.fx.take().unwrap_or_default(),
-                scratch_scale: self.scratch_scale.take().unwrap_or(8.0),
-                nudge_scale: self.nudge_scale.take().unwrap_or(4.0e-4),
-            };
-            self.s4mk3 = Some(s4);
+                || self.nudge_scale.is_some();
+            if first_build_layout && self.s4mk3.is_none() {
+                self.s4mk3 = Some(S4Mk3Settings {
+                    device: self.device.take(),
+                    pfl: self.pfl.take().unwrap_or_default(),
+                    lights: self.lights.take().unwrap_or_default(),
+                    fx: self.fx.take().unwrap_or_default(),
+                    scratch_scale: self.scratch_scale.take().unwrap_or(8.0),
+                    nudge_scale: self.nudge_scale.take().unwrap_or(4.0e-4),
+                });
+            }
+            if self.s4mk3.is_some() || self.driver == Some(ControllerDriver::S4Mk3) {
+                self.devices.push(Device {
+                    name: "s4mk3".to_string(),
+                    family: DeviceFamily::S4Mk3,
+                    physical: None,
+                    profile: None,
+                });
+            }
+            for (present, device_family, name) in [
+                (self.z1.is_some(), DeviceFamily::Z1, "z1"),
+                (self.f1.is_some(), DeviceFamily::F1, "f1"),
+                (self.x1.is_some(), DeviceFamily::X1, "x1"),
+            ] {
+                if present {
+                    self.devices.push(Device {
+                        name: name.to_string(),
+                        family: device_family,
+                        physical: None,
+                        profile: None,
+                    });
+                }
+            }
         }
         self.driver = None;
         self.device = None;
@@ -155,6 +185,67 @@ impl ControllerSettings {
         self.fx = None;
         self.scratch_scale = None;
         self.nudge_scale = None;
+    }
+}
+
+/// Which controller family a registered device belongs to.
+///
+/// The family is the driver: it names the code that reads the device, its VID/PID and its organs' dictionary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceFamily {
+    /// Native Instruments Traktor Kontrol S4 MK3.
+    S4Mk3,
+    /// Native Instruments Traktor Kontrol Z1.
+    Z1,
+    /// Native Instruments Traktor Kontrol F1.
+    F1,
+    /// Native Instruments Traktor Kontrol X1.
+    X1,
+}
+
+impl DeviceFamily {
+    /// The family's section name, spelled as the settings and the service both say it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::S4Mk3 => "s4mk3",
+            Self::Z1 => "z1",
+            Self::F1 => "f1",
+            Self::X1 => "x1",
+        }
+    }
+}
+
+/// One registered controller.
+///
+/// A name to tell instances apart, a family to pick the driver, a physical node to tell two identical ones apart
+/// (required by validation when a family appears more than once; `HID_PHYS`, e.g. `usb-0000:00:14.0-8/input0`), and
+/// a profile to pick how the organs behave.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Device {
+    /// Unique name of this instance; the same name never appears twice in the list.
+    pub name: String,
+    /// The family that reads this device.
+    pub family: DeviceFamily,
+    /// The USB physical path. Empty means "any node of the family": fine for the family's only instance, forbidden
+    /// once a second one is registered.
+    #[serde(default)]
+    pub physical: Option<String>,
+    /// The profile this instance uses; empty means the family's default profile.
+    #[serde(default)]
+    pub profile: Option<String>,
+}
+
+impl Default for Device {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            family: DeviceFamily::S4Mk3,
+            physical: None,
+            profile: None,
+        }
     }
 }
 
@@ -1119,6 +1210,42 @@ impl Config {
                 self.realtime.priority
             )));
         }
+        // Controllers: unique names, and two instances of one family must be told apart by their physical node —
+        // otherwise the service would guess which hand is which after a reconnect, and a wrong guess is a hand that
+        // stops answering for the other one.
+        let mut seen_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut families: std::collections::HashMap<&'static str, usize> =
+            std::collections::HashMap::new();
+        for device in &self.controller.devices {
+            if device.name.trim().is_empty() {
+                return Err(ConfigError::Invalid(
+                    "controller.devices: a device needs a name".to_string(),
+                ));
+            }
+            if !seen_names.insert(device.name.as_str()) {
+                return Err(ConfigError::Invalid(format!(
+                    "controller.devices: the name {} is used twice",
+                    device.name
+                )));
+            }
+            *families.entry(device.family.name()).or_insert(0) += 1;
+        }
+        for (family, count) in families {
+            if count > 1 {
+                let unnamed = self
+                    .controller
+                    .devices
+                    .iter()
+                    .filter(|device| device.family.name() == family && device.physical.is_none())
+                    .count();
+                if unnamed > 0 {
+                    return Err(ConfigError::Invalid(format!(
+                        "controller.devices: {} is registered {count} times; every instance needs a physical node to tell them apart",
+                        family
+                    )));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -1144,7 +1271,11 @@ impl Config {
 /// places to look for the same thing (owner's instruction, 23.11: "в режиме работы через контроллер не нужно ручками
 /// в приложении регулировать громкость наушников и степень микса").
 pub fn hardware_owns_cue(controller: &crate::ControllerSettings) -> bool {
-    controller.enabled && controller.s4mk3.is_some()
+    controller.enabled
+        && controller
+            .devices
+            .iter()
+            .any(|device| device.family == DeviceFamily::S4Mk3)
 }
 
 pub fn chosen_output_device(cli: Option<&str>, configured: Option<&str>) -> Option<String> {
@@ -1168,12 +1299,12 @@ mod tests {
     fn a_controller_is_off_until_the_file_says_otherwise() {
         let config = Config::default();
         assert!(!config.controller.enabled);
-        assert!(config.controller.configured().is_empty());
+        assert!(config.controller.devices().is_empty());
     }
 
     /// The setting has to survive a round trip through the file, because the window writes it and the service reads it.
     #[test]
-    fn the_s4mk3_section_is_written_and_read_back() {
+    fn the_devices_section_is_written_and_read_back() {
         let file = toml::to_string(&Config::default()).unwrap_or_default();
         assert!(file.contains("[controller]"), "{file}");
         assert!(file.contains("enabled = false"), "{file}");
@@ -1184,6 +1315,12 @@ mod tests {
         let turned_on = Config {
             controller: ControllerSettings {
                 enabled: true,
+                devices: vec![Device {
+                    name: "s4mk3".to_string(),
+                    family: DeviceFamily::S4Mk3,
+                    physical: None,
+                    profile: None,
+                }],
                 s4mk3: Some(S4Mk3Settings::default()),
                 ..Default::default()
             },
@@ -1192,7 +1329,9 @@ mod tests {
         let text = toml::to_string(&turned_on).unwrap_or_default();
         let back: Config = toml::from_str(&text).unwrap_or_default();
         assert!(back.controller.enabled);
-        assert_eq!(back.controller.configured(), vec!["s4mk3"]);
+        assert_eq!(back.controller.families(), vec!["s4mk3"]);
+        assert!(text.contains("[[controller.devices]]"), "{text}");
+        assert!(text.contains("name = \"s4mk3\""), "{text}");
         assert!(text.contains("[controller.s4mk3]"), "{text}");
         assert!(!text.contains("driver"), "{text}");
     }
@@ -1203,7 +1342,14 @@ mod tests {
     fn a_legacy_driver_file_becomes_the_s4mk3_section() {
         let text = "version = 1\n\n[controller]\nenabled = true\ndriver = \"s4mk3\"\nscratch_scale = 30.0\n\n[controller.lights]\nplay = \"red\"\n\n[controller.fx]\nkey1_effect = \"noise\"\n";
         let config = Config::from_toml(text).unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(config.controller.configured(), vec!["s4mk3"]);
+        assert_eq!(config.controller.families(), vec!["s4mk3"]);
+        let device = &config.controller.devices()[0];
+        assert_eq!(device.name, "s4mk3");
+        assert_eq!(device.family, DeviceFamily::S4Mk3);
+        assert!(
+            device.physical.is_none(),
+            "a single s4mk3 needs no physical node"
+        );
         let s4 = match config.controller.s4mk3.as_ref() {
             Some(s4) => s4,
             None => panic!("the section exists"),
@@ -1223,30 +1369,143 @@ mod tests {
         let written = toml::to_string(&config).unwrap_or_default();
         assert!(!written.contains("driver ="), "{written}");
         let reparsed = Config::from_toml(&written).unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(reparsed.controller.configured(), vec!["s4mk3"]);
+        assert_eq!(reparsed.controller.families(), vec!["s4mk3"]);
     }
 
-    /// "On" without any section is the old `driver = "none"`: said out loud by the launcher, not a device.
+    /// "On" without any device is the old `driver = "none"`: said out loud by the launcher, not a device.
     #[test]
-    fn enabled_without_a_section_reads_nothing() {
+    fn enabled_without_a_device_reads_nothing() {
         let config = Config::from_toml("version = 1\n\n[controller]\nenabled = true\n")
             .unwrap_or_else(|err| panic!("{err}"));
         assert!(config.controller.enabled);
-        assert!(config.controller.configured().is_empty());
+        assert!(config.controller.devices().is_empty());
     }
 
     /// Several families at once: the window and the service must be able to tell them apart.
     #[test]
-    fn sections_are_independent_and_can_coexist() {
+    fn section_files_become_one_device_each() {
         let text =
             "version = 1\n\n[controller]\nenabled = true\n[controller.s4mk3]\n[controller.f1]\n";
         let config = Config::from_toml(text).unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(config.controller.configured(), vec!["s4mk3", "f1"]);
+        assert_eq!(config.controller.families(), vec!["s4mk3", "f1"]);
         // A key that no family knows is refused even though the section exists.
         let bad = Config::from_toml("version = 1\n\n[controller.f1]\npad_brightness = 77\n");
         assert!(
             matches!(bad, Err(ConfigError::Parse(_))),
             "unknown family key must fail"
+        );
+    }
+
+    /// Two identical controllers are allowed, but only when their physical nodes tell them apart: a reconnect must
+    /// never hand the wrong node to the wrong hand.
+    #[test]
+    fn two_identical_instances_need_physical_nodes() {
+        let devices = || {
+            vec![
+                Device {
+                    name: "f1-left".to_string(),
+                    family: DeviceFamily::F1,
+                    physical: None,
+                    profile: None,
+                },
+                Device {
+                    name: "f1-right".to_string(),
+                    family: DeviceFamily::F1,
+                    physical: None,
+                    profile: None,
+                },
+            ]
+        };
+        let no_nodes = Config {
+            controller: ControllerSettings {
+                enabled: true,
+                devices: devices(),
+                ..Default::default()
+            },
+            ..Config::default()
+        };
+        let refused = no_nodes.validate();
+        assert!(
+            matches!(refused, Err(ConfigError::Invalid(_))),
+            "{refused:?}"
+        );
+
+        let with_nodes = Config {
+            controller: ControllerSettings {
+                enabled: true,
+                devices: vec![
+                    Device {
+                        name: "f1-left".to_string(),
+                        family: DeviceFamily::F1,
+                        physical: Some("usb-0000:00:14.0-8/input0".to_string()),
+                        profile: None,
+                    },
+                    Device {
+                        name: "f1-right".to_string(),
+                        family: DeviceFamily::F1,
+                        physical: Some("usb-0000:00:14.0-9/input0".to_string()),
+                        profile: None,
+                    },
+                ],
+                ..Default::default()
+            },
+            ..Config::default()
+        };
+        with_nodes.validate().unwrap_or_else(|err| panic!("{err}"));
+
+        // Two s4mk3s are allowed as well (a second deck panel, say): the physical rule is per family.
+        let two_s4 = Config {
+            controller: ControllerSettings {
+                enabled: true,
+                devices: vec![
+                    Device {
+                        name: "panel-a".to_string(),
+                        family: DeviceFamily::S4Mk3,
+                        physical: Some("usb-0000:00:14.0-4/input0".to_string()),
+                        profile: None,
+                    },
+                    Device {
+                        name: "panel-b".to_string(),
+                        family: DeviceFamily::S4Mk3,
+                        physical: Some("usb-0000:00:14.0-5/input0".to_string()),
+                        profile: None,
+                    },
+                ],
+                ..Default::default()
+            },
+            ..Config::default()
+        };
+        two_s4.validate().unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Names are how the window and the status tell instances apart: a duplicate would be two hands with one name.
+    #[test]
+    fn device_names_are_unique() {
+        let config = Config {
+            controller: ControllerSettings {
+                enabled: true,
+                devices: vec![
+                    Device {
+                        name: "f1".to_string(),
+                        family: DeviceFamily::F1,
+                        physical: Some("usb-0000:00:14.0-8/input0".to_string()),
+                        profile: None,
+                    },
+                    Device {
+                        name: "f1".to_string(),
+                        family: DeviceFamily::F1,
+                        physical: Some("usb-0000:00:14.0-9/input0".to_string()),
+                        profile: None,
+                    },
+                ],
+                ..Default::default()
+            },
+            ..Config::default()
+        };
+        let refused = config.validate();
+        assert!(
+            matches!(refused, Err(ConfigError::Invalid(_))),
+            "{refused:?}"
         );
     }
 

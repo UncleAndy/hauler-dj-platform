@@ -17,7 +17,7 @@
 
 pub mod write;
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::io;
 use std::path::PathBuf;
 
@@ -39,6 +39,10 @@ pub struct DeviceInfo {
     /// Which interface of the device this node is, as the system numbers them. A composite panel has several, and the
     /// one that carries the buttons is not necessarily the first.
     pub interface: i32,
+    /// The USB physical path (`HID_PHYS`, e.g. `usb-0000:00:14.0-8/input0`): what tells two identical controllers
+    /// apart after a reconnect when their hidraw numbers were never meant to be stable. Missing on systems that do
+    /// not expose it (Windows) and in tests that build nodes from parts.
+    pub physical: Option<String>,
 }
 
 impl DeviceInfo {
@@ -59,6 +63,7 @@ impl DeviceInfo {
             product,
             name: name.unwrap_or_default().to_owned(),
             interface,
+            physical: None,
         }
     }
 
@@ -118,13 +123,15 @@ impl Transport for HidTransport {
         let mut devices: Vec<DeviceInfo> = api
             .device_list()
             .map(|node| {
-                DeviceInfo::from_parts(
+                let mut device = DeviceInfo::from_parts(
                     node.vendor_id(),
                     node.product_id(),
                     node.path().to_bytes().to_vec(),
                     node.product_string(),
                     node.interface_number(),
-                )
+                );
+                device.physical = physical_of(node.path());
+                device
             })
             .collect();
         devices.sort_by(|left, right| left.path.cmp(&right.path));
@@ -139,6 +146,35 @@ impl Transport for HidTransport {
         let handle = api.open_path(&path).map_err(hid_error)?;
         Ok(Box::new(HidReader { handle }))
     }
+}
+
+/// The USB physical path of a node, when the operating system says one.
+///
+/// Linux names it in the hidraw device's `uevent` as `HID_PHYS` — the port the box answers on, `usb-0000:00:14.0-8/
+/// input0`. hidraw numbers shift when a box is plugged elsewhere (and renumber on reboot); the physical path a box
+/// keeps for as long as it stays in the same port is what tells two identical controllers apart (owner's request,
+/// 28.11: "два одинаковых контроллера одновременно"). Other systems expose no such identity here; nothing invented.
+#[cfg(target_os = "linux")]
+fn physical_of(path: &CStr) -> Option<String> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let node = PathBuf::from(OsStr::from_bytes(path.to_bytes()));
+    let name = node.file_name()?.to_str()?;
+    let uevent = PathBuf::from("/sys/class/hidraw")
+        .join(name)
+        .join("device")
+        .join("uevent");
+    let text = std::fs::read_to_string(uevent).ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("HID_PHYS="))
+        .map(str::to_owned)
+}
+
+/// Non-Linux systems get no physical path for now; registrations that need a second identical controller document the
+/// limitation instead of guessing.
+#[cfg(not(target_os = "linux"))]
+fn physical_of(_path: &CStr) -> Option<String> {
+    None
 }
 
 /// A node opened through `hidapi`.
@@ -220,6 +256,15 @@ impl ReportSource for Recorded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_node_has_no_physical_path_until_the_system_names_one() {
+        let node = DeviceInfo::from_parts(0x17cc, 0x1720, b"/dev/hidraw3".to_vec(), None, 3);
+        assert!(node.physical.is_none());
+        // A node that does not exist has no uevent to read: the search must end in None, not an error.
+        let nowhere = std::ffi::CString::new("/dev/hidraw999").unwrap_or_else(|_| panic!("no NUL"));
+        assert_eq!(physical_of(&nowhere), None);
+    }
 
     #[test]
     fn a_node_is_named_by_the_system_and_opened_by_its_own_bytes() {

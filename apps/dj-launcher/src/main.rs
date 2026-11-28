@@ -268,7 +268,7 @@ fn start_controller(folder: &Path, options: &Options) -> Option<Child> {
         );
         return None;
     }
-    if config.controller.configured().is_empty() {
+    if config.controller.devices().is_empty() {
         say(
             options,
             "controller: switched on in settings, but no device is chosen — nothing to start",

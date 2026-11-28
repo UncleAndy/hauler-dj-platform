@@ -6,7 +6,7 @@
 // A failing expectation in a test is a failure message; the workspace forbids them in library code.
 #![allow(clippy::expect_used)]
 
-use dj_config::{Config, S4Mk3Settings, hardware_owns_cue};
+use dj_config::{Config, Device, DeviceFamily, S4Mk3Settings, hardware_owns_cue};
 
 #[test]
 fn a_fresh_settings_file_keeps_the_knobs_in_the_window() {
@@ -19,6 +19,12 @@ fn the_controller_takes_the_knobs_over() {
     let mut config = Config::default();
     config.controller.enabled = true;
     config.controller.s4mk3 = Some(S4Mk3Settings::default());
+    config.controller.devices.push(Device {
+        name: "s4mk3".to_string(),
+        family: DeviceFamily::S4Mk3,
+        physical: None,
+        profile: None,
+    });
     assert!(hardware_owns_cue(&config.controller));
 }
 
@@ -27,7 +33,7 @@ fn the_controller_takes_the_knobs_over() {
 fn a_switch_without_a_device_takes_nothing() {
     let mut config = Config::default();
     config.controller.enabled = true;
-    assert!(config.controller.configured().is_empty());
+    assert!(config.controller.devices().is_empty());
     assert!(!hardware_owns_cue(&config.controller));
 }
 
@@ -36,6 +42,12 @@ fn a_switch_without_a_device_takes_nothing() {
 fn a_known_driver_that_is_switched_off_owns_nothing() {
     let mut config = Config::default();
     config.controller.s4mk3 = Some(S4Mk3Settings::default());
+    config.controller.devices.push(Device {
+        name: "s4mk3".to_string(),
+        family: DeviceFamily::S4Mk3,
+        physical: None,
+        profile: None,
+    });
     assert!(!hardware_owns_cue(&config.controller));
 }
 

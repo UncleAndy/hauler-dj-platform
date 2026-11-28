@@ -96,12 +96,12 @@ fn find_family_device(devices: &[DeviceInfo], family: Family) -> Option<&DeviceI
         .find(|device| device.is(Family::VENDOR, family.product()))
 }
 
-/// The families whose settings sections are present — the devices this run should serve.
+/// The families that have a registered device — the devices this run should serve, one worker per instance.
 fn device_plans(config: &dj_config::ControllerSettings) -> Vec<Family> {
     config
-        .configured()
+        .devices()
         .iter()
-        .filter_map(|name| Family::by_name(name))
+        .filter_map(|device| Family::by_name(device.family.name()))
         .collect()
 }
 
@@ -147,11 +147,21 @@ mod family_tests {
     }
 
     #[test]
-    fn plans_name_the_families_the_settings_claim() {
+    fn plans_name_the_families_the_devices_claim() {
         let mut config = dj_config::Config::default();
         config.controller.enabled = true;
-        config.controller.s4mk3 = Some(dj_config::S4Mk3Settings::default());
-        config.controller.f1 = Some(dj_config::F1Settings::default());
+        config.controller.devices.push(dj_config::Device {
+            name: "s4mk3".to_string(),
+            family: dj_config::DeviceFamily::S4Mk3,
+            physical: None,
+            profile: None,
+        });
+        config.controller.devices.push(dj_config::Device {
+            name: "f1".to_string(),
+            family: dj_config::DeviceFamily::F1,
+            physical: None,
+            profile: None,
+        });
         let plans = device_plans(&config.controller);
         assert_eq!(
             plans.iter().map(|family| family.name()).collect::<Vec<_>>(),
@@ -4950,7 +4960,14 @@ fn status(devices: &[DeviceInfo], family: Family) -> Result<(), String> {
         family.name()
     );
     for device in &ours {
-        println!("  {} ({})", device.path.display(), device.name);
+        match device.physical.as_deref() {
+            Some(physical) => println!(
+                "  {} ({}) phys={physical}",
+                device.path.display(),
+                device.name
+            ),
+            None => println!("  {} ({})", device.path.display(), device.name),
+        }
     }
     if ours.is_empty() {
         println!(
