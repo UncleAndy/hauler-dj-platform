@@ -1262,9 +1262,10 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let lights = s4.map(|section| &section.lights).unwrap_or(&default_lights);
     let fx = s4.map(|section| &section.fx).unwrap_or(&default_fx);
     let mut palette = palette_from(lights, fx);
-    // The scan is the settings window's eyes: its lines become device rows, and a skeleton line like the palette
-    // would be parsed as a controller named "palette …" (owner's live report). The panel light talks for itself.
-    if !matches!(mode, Mode::DeviceScan) {
+    // The palette line is talk for the service that lights the panel — not for the human-facing stores whose output
+    // the settings window parses line by line ("palette hotcue …" once became a controller; a doubled ''default'' was
+    // the old CLI printing it twice — owner's live reports). Only the panel jobs may speak it.
+    if matches!(mode, Mode::Serve | Mode::LightsShow) {
         println!(
             "dj-controller: palette hotcue {:?}, loop {:?}, resting {:?}, night {}",
             palette.hotcue, palette.loop_, palette.resting, lights.night
