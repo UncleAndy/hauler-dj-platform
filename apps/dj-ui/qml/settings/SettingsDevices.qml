@@ -115,16 +115,21 @@ Rectangle {
         font.bold: true
     }
 
-    Row {
+    Rectangle {
         id: headerRow
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: blockTitle.bottom
         anchors.leftMargin: 8
-        anchors.rightMargin: 8
+        anchors.rightMargin: 28
         anchors.topMargin: 6
         height: 16
-        spacing: 0
+        border.width: 1
+        border.color: UiSettings.themeTextDim
+        color: "transparent"
+        Row {
+            anchors.fill: parent
+            spacing: 0
         Label {
             width: parent.width * 0.48
             height: parent.height
@@ -151,6 +156,7 @@ Rectangle {
             color: UiSettings.themeTextDim
             font.pixelSize: 10
             font.bold: true
+        }
         }
     }
 
@@ -220,8 +226,13 @@ Rectangle {
                 anchors.leftMargin: 4
                 verticalAlignment: Text.AlignVCenter
                 text: {
+                    // The FULL model the system reports is the title: a row called "f1" tells nothing about the
+                    // hardware (owner's 7d.7 report).
                     const name = devicesBlock.splitRow(modelData)[0];
-                    return name !== "" ? name : (modelName !== "" ? modelName : "(new) " + rowFamily);
+                    if (modelName !== "") {
+                        return name !== "" ? name + " · " + modelName : modelName;
+                    }
+                    return name !== "" ? name : "(new) " + rowFamily;
                 }
                 color: UiSettings.themeText
                 font.pixelSize: 10
@@ -522,12 +533,21 @@ Rectangle {
             height: 40
             width: ListView.view.width
             color: index % 2 === 0 ? "transparent" : UiSettings.themeRaised
-            border.color: "transparent"
+            // A cell grid: every table carries its borders and row lines now (owner's 7d.7 report).
+            border.color: UiSettings.themeTextDim
+            border.width: 1
 
-            Component.onCompleted: {
-                action = modelData.action;
-                isSlide = modelData.isSlide;
+            // ListView recycles delegates on scroll: the action must follow the row it is given, or half the rows
+            // forget their keys once the table turns (owner's 7d.7: привязки исчезают после прокрутки).
+            function applyData() {
+                if (modelData) {
+                    action = modelData.action;
+                    isSlide = modelData.isSlide;
+                    syncFromBindings();
+                }
             }
+            Component.onCompleted: applyData()
+            onModelDataChanged: applyData()
 
             function syncFromBindings() {
                 organsList.text = devicesBlock.actionOrgans(action).map(devicesBlock.organLabelForKey).join(", ");
@@ -544,13 +564,21 @@ Rectangle {
                 }
             }
 
+            // The Action column is the longest value plus 3% (owner's 7d.7: Clear must fit, not be pushed out).
+            TextMetrics {
+                id: actionMetrics
+                font.pixelSize: 9
+                text: "deck_a.hotcue_1"
+            }
+            readonly property real actionWidth: actionMetrics.width * 1.03 + 2
+
             Row {
                 anchors.fill: parent
                 anchors.margins: 2
                 spacing: 3
 
                 Label {
-                    width: parent.width * 0.24
+                    width: parent.parent.actionWidth
                     anchors.verticalCenter: parent.verticalCenter
                     text: parent.parent.action
                     color: UiSettings.themeText
@@ -559,7 +587,7 @@ Rectangle {
                 }
                 Label {
                     id: organsList
-                    width: parent.width * 0.34
+                    width: parent.width - parent.parent.actionWidth - 76 - 42 - 54 - 46 - 15
                     anchors.verticalCenter: parent.verticalCenter
                     text: ""
                     color: UiSettings.themeAccent
@@ -569,7 +597,7 @@ Rectangle {
                 ComboBox {
                     id: organAdd
                     objectName: "editOrgan"
-                    width: parent.width * 0.13
+                    width: 76
                     height: 22
                     anchors.verticalCenter: parent.verticalCenter
                     font.pixelSize: 8
@@ -582,7 +610,7 @@ Rectangle {
                 }
                 Button {
                     objectName: "editAdd"
-                    width: parent.width * 0.07
+                    width: 42
                     height: 22
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Add")
@@ -592,22 +620,24 @@ Rectangle {
                 }
                 Button {
                     objectName: "editDetect"
-                    width: parent.width * 0.11
+                    width: 54
                     height: 22
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Detect")
                     font.pixelSize: 8
                     padding: 2
                     onClicked: {
+                        // Detect FILLS the picker; the DJ then presses Add (owner's 7d.7: «Что-бы пользователь мог
+                        // нажать Add далее»).
                         const organ = Settings.detectOrgan();
-                        if (organ !== "" && devicesBlock.bind(organ, action)) {
-                            syncFromBindings();
+                        if (organ !== "") {
+                            organAdd.editText = devicesBlock.organLabelForKey(organ);
                         }
                     }
                 }
                 Button {
                     objectName: "editClear"
-                    width: parent.width * 0.11
+                    width: 46
                     height: 22
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Clear")
@@ -624,16 +654,21 @@ Rectangle {
         }
     }
 
-    Row {
+    Rectangle {
         id: bindingsHead
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: verbsRow.bottom
         anchors.leftMargin: 8
-        anchors.rightMargin: 8
+        anchors.rightMargin: 28
         anchors.topMargin: 8
         height: 14
-        spacing: 4
+        border.width: 1
+        border.color: UiSettings.themeTextDim
+        color: "transparent"
+        Row {
+            anchors.fill: parent
+            spacing: 4
         Label {
             width: parent.width * 0.24
             text: qsTr("Action")
@@ -654,6 +689,7 @@ Rectangle {
             color: UiSettings.themeTextDim
             font.pixelSize: 9
             font.bold: true
+        }
         }
     }
 
