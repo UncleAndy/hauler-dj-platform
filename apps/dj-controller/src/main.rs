@@ -5305,11 +5305,15 @@ fn pads_probe(devices: &[DeviceInfo]) -> Result<(), String> {
         std::thread::sleep(breather);
     }
 
-    // The four play keys under the pads.
+    // The four play keys under the pads. A key answers to two bytes (the sweep showed pairs 73/74, 75/76, 77/78,
+    // 79/80 for keys 1..4), so a key is shown with its full pair.
     for key in 0..4 {
         let mut packet = dj_controller_f1::lights::lights_packet();
         dj_controller_f1::lights::paint_play(&mut packet, key, 0x7f);
-        println!("dj-controller: play keys — key #{} lit", key + 1);
+        println!(
+            "dj-controller: play keys — key #{} lit (full pair)",
+            key + 1
+        );
         sink.send(&packet)
             .map_err(|error| format!("the panel did not take the play packet: {error}"))?;
         std::thread::sleep(pause);
@@ -5318,17 +5322,45 @@ fn pads_probe(devices: &[DeviceInfo]) -> Result<(), String> {
         std::thread::sleep(breather);
     }
 
-    // The two 7-segment indicators: the right one first, then the left one — all seven segments plus the point, so
-    // the digits read “88.” when everything works.
-    for (which, side) in [
-        (dj_controller_f1::lights::Segment::Right, "right"),
-        (dj_controller_f1::lights::Segment::Left, "left"),
+    // The 7-segment indicator(s) near the encoder: the panel answers "8."-shaped digits. A sweep of only the
+    // offset-1 digit, only the offset-9 digit, and both at once tells whether there is one physical digit (both
+    // offsets write to it) or two digits of one display (each offset is one digit). The point and all seven
+    // segments are lit, so a digit answers as "8.".
+    for (which, label) in [
+        (
+            dj_controller_f1::lights::Segment::Right,
+            "the offset-1 digit",
+        ),
+        (
+            dj_controller_f1::lights::Segment::Left,
+            "the offset-9 digit",
+        ),
     ] {
         let mut packet = dj_controller_f1::lights::lights_packet();
         dj_controller_f1::lights::paint_segment(&mut packet, which, true, [true; 7]);
-        println!(
-            "dj-controller: segments — the {side} indicator lit as 88. — is the one near the encoder answering?"
+        println!("dj-controller: segments — {label} lit as 8. — what do you see now?");
+        sink.send(&packet)
+            .map_err(|error| format!("the panel did not take the segment packet: {error}"))?;
+        std::thread::sleep(pause);
+        sink.send(&dark)
+            .map_err(|error| format!("the panel did not take the dark packet: {error}"))?;
+        std::thread::sleep(breather);
+    }
+    {
+        let mut packet = dj_controller_f1::lights::lights_packet();
+        dj_controller_f1::lights::paint_segment(
+            &mut packet,
+            dj_controller_f1::lights::Segment::Right,
+            true,
+            [true; 7],
         );
+        dj_controller_f1::lights::paint_segment(
+            &mut packet,
+            dj_controller_f1::lights::Segment::Left,
+            true,
+            [true; 7],
+        );
+        println!("dj-controller: segments — both offsets lit as 88. — and now?");
         sink.send(&packet)
             .map_err(|error| format!("the panel did not take the segment packet: {error}"))?;
         std::thread::sleep(pause);
@@ -5338,7 +5370,12 @@ fn pads_probe(devices: &[DeviceInfo]) -> Result<(), String> {
     }
 
     println!(
-        "dj-controller: done. Please answer by the numbers: 1) did the pads march 1..16 left-to-right, top-to-bottom          without gaps; 2) which command buttons lit, in which order (browse, size, type, reverse, shift, capture,          quant, sync); 3) did four play keys light in order #1..#4, and which one is where on the panel; 4) when the          right and when the left indicator burned 88., did the one near the encoder answer, and did it sit left or          right of the encoder; 5) anything that stayed dark or lit a different control."
+        "dj-controller: done. Please answer by the numbers: 1) did the pads march 1..16 left-to-right, top-to-bottom \
+         without gaps; 2) which command buttons lit, in which order (browse, size, type, reverse, shift, capture, \
+         quant, sync); 3) the four play keys (#1..#4) — answer where each lit up on the panel (leftmost .. rightmost) \
+         and whether all four are visible; 4) for each of the three segment steps (offset-1 digit, offset-9 digit, \
+         both) — how many digits lit and on which side of the encoder; 5) anything that stayed dark or lit a \
+         different control."
     );
     Ok(())
 }

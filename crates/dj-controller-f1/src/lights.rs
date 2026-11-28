@@ -110,9 +110,18 @@ pub fn paint_button(packet: &mut [u8; LIGHTS_LEN], index: usize, brightness: u8)
     packet[BUTTONS_AT.saturating_add(index.min(7))] = brightness.min(0x7f);
 }
 
-/// The brightness of one play key (play_4_1 … play_1_2 in the notes' order), 0…0x7f.
+/// The brightness of one play key, 0…0x7f.
+///
+/// The live light sweep (28.11) showed that a key answers to **two** bytes, not one: keys 1..=4 sit on the byte pairs
+/// `73/74`, `75/76`, `77/78`, `79/80` (the probes of `74` and `76` alone lit the same keys as `73` and `75` — the pair
+/// is one key, the second byte being a second thing about it, a colour or a level). A key is painted by setting both
+/// bytes of its pair, so a swept key is a fully lit key.
 pub fn paint_play(packet: &mut [u8; LIGHTS_LEN], index: usize, brightness: u8) {
-    packet[PLAYS_AT.saturating_add(index.min(7))] = brightness.min(0x7f);
+    let key = index.min(3);
+    let at = PLAYS_AT + 2 * key;
+    let level = brightness.min(0x7f);
+    packet[at] = level;
+    packet[at + 1] = level;
 }
 
 #[cfg(test)]
@@ -169,7 +178,8 @@ mod tests {
         assert_eq!(packet[BUTTONS_AT + 7], 0x7f);
         let mut packet = lights_packet();
         paint_play(&mut packet, 3, 200);
-        assert_eq!(packet[PLAYS_AT + 3], 0x7f);
+        assert_eq!(packet[PLAYS_AT + 6], 0x7f);
+        assert_eq!(packet[PLAYS_AT + 7], 0x7f);
     }
 
     #[test]
