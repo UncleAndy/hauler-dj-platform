@@ -565,10 +565,27 @@ Rectangle {
 
     function writeRow(row, value) {
         if (row.path !== undefined) {
-            return Settings.set(row.path, value);
+            // The engine's and the layout's settings are written by the window at once; nothing to keep here. The value
+            // goes as the receiving property's own type: a switch handed the text "on" is a switch left off, because a
+            // boolean property reads only `true` (owner's report, 29.11: the deck buttons stayed on screen).
+            let typed = value;
+            if (row.kind === "switch") {
+                typed = value === true || value === "on" || value === "true";
+            } else if (row.kind === "level") {
+                typed = Number(value);
+            }
+            return Settings.set(row.path, typed);
         }
         devicesBlock.setSetting(row.key, String(value));
-        return true;
+        // A preference that lives in the profile is written to the profile in the same breath: a switch that is only
+        // remembered until the window closes is exactly what the owner reported (29.11). `default` is the compiled-in
+        // layout and cannot be written — its settings hold for this run until the profile is copied under a name.
+        const family = devicesBlock.chosenFamily();
+        const profile = devicesBlock.chosenProfile();
+        if (family === "" || profile === "" || profile === "default") {
+            return true;
+        }
+        return Settings.saveProfile(family, profile, devicesBlock.bindingsFromEditor());
     }
 
     property var lightingSettings: [
@@ -1083,7 +1100,7 @@ Rectangle {
             readonly property string current: devicesBlock.rowValue(modelData)
             // The profile spells a switch `on`/`off`; the engine's settings hold a boolean.
             checked: current === "on" || current === "true"
-            onToggled: devicesBlock.writeRow(modelData, checked ? "on" : "off")
+            onToggled: devicesBlock.writeRow(modelData, checked)
         }
     }
 }

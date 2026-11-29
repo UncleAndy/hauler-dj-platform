@@ -607,6 +607,47 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         std::fprintf(stderr, "dj-ui: the Lighting and Modes tables write profile lines like the bindings do\n");
     }
 
+    // A preference that lives in the profile is written the moment it changes and reads back from the file: the
+    // owner's report is that the switches returned to their old positions after a restart (29.11). The check keeps its
+    // profiles in a folder of its own (`XDG_DATA_HOME`), so a real controller's file is never touched.
+    if (auto *model = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                          QAnyStringView("Settings"))) {
+        if (!qEnvironmentVariableIsEmpty("XDG_DATA_HOME")
+            && qEnvironmentVariableIsEmpty("DJ_UI_SETTINGS_CHECK_NO_PROFILE_WRITE")) {
+            QMetaObject::invokeMethod(model, "createProfile", Q_ARG(QString, QStringLiteral("f1")),
+                                      Q_ARG(QString, QStringLiteral("lamp-check")));
+            const QStringList rows { QStringLiteral("f1.grid1 = deck_a.hotcue_1"),
+                                     QStringLiteral("f1.lights.hotcue = red"),
+                                     QStringLiteral("f1.lights.brightness = 40"),
+                                     QStringLiteral("f1.modes.shift_lock = on") };
+            bool saved = false;
+            if (!QMetaObject::invokeMethod(model, "saveProfile", Q_RETURN_ARG(bool, saved),
+                                           Q_ARG(QString, QStringLiteral("f1")),
+                                           Q_ARG(QString, QStringLiteral("lamp-check")),
+                                           Q_ARG(QStringList, rows))
+                || !saved) {
+                std::fprintf(stderr, "dj-ui: the profile would not take a lighting line\n");
+                return 1;
+            }
+            QStringList back;
+            if (!QMetaObject::invokeMethod(model, "bindingRows", Q_RETURN_ARG(QStringList, back),
+                                           Q_ARG(QString, QStringLiteral("f1")),
+                                           Q_ARG(QString, QStringLiteral("lamp-check")))) {
+                std::fprintf(stderr, "dj-ui: the saved profile cannot be read back\n");
+                return 1;
+            }
+            for (const char *wanted : { "f1.lights.hotcue = red", "f1.lights.brightness = 40",
+                                        "f1.modes.shift_lock = on" }) {
+                if (!back.contains(QString::fromLatin1(wanted))) {
+                    std::fprintf(stderr, "dj-ui: the profile lost \"%s\"\n", wanted);
+                    return 1;
+                }
+            }
+            std::fprintf(stderr,
+                         "dj-ui: a lighting line written to a profile is in the file and reads back after a reload\n");
+        }
+    }
+
     // The F1's Modes carries the same behaviours the S4's does — the headphone button, the panel-wide light, the deck
     // buttons — plus its own Shift lock; and the night light stands in one table only, because one switch in two tables
     // is one thing with two places to set it (owner's instruction, 29.11).

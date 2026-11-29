@@ -925,7 +925,23 @@ fn f1_loop(
     let mut last_flush = std::time::Instant::now();
     let mut last_rest = std::time::Instant::now();
     let mut last_shown: Vec<String> = Vec::new();
+    // The window folds its deck buttons away while a panel is here, and the engine learns that from the panel's own
+    // service over the connection that carries its presses: the S4's path has said it for months, and the F1's never
+    // did, so the switch «Hide deck buttons with a controller» did nothing on an F1 (owner's report, 29.11). Said once a
+    // second until the engine takes it; the engine drops it when this connection ends, so a killed service leaves no
+    // hidden buttons behind.
+    let mut said_present_at: Option<std::time::Instant> = None;
     loop {
+        if link.is_none()
+            && said_present_at.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
+        {
+            said_present_at = Some(std::time::Instant::now());
+            f1_send(
+                &mut link,
+                endpoint,
+                &[dj_domain::DjCommand::PanelPresent { present: true }],
+            );
+        }
         // The resting light is renewed on the same thread that reads the presses: the panel must stay lit even when
         // nothing is pressed, which is most of a dark booth's night.
         if last_rest.elapsed() >= std::time::Duration::from_millis(400) {
@@ -2219,7 +2235,14 @@ fn run(arguments: &[String]) -> Result<(), String> {
 
     let (config, file) = dj_config::Config::load_or_default(None)
         .map_err(|error| format!("the settings file cannot be read: {error}"))?;
-    if !config.controller.enabled {
+    // The profile files and the device list are files, not the panel: they answer whether controller support is on or
+    // off. With the switch off the window could not read a profile back nor list the controllers it is offering the
+    // switch for — and a setting written to a profile would look lost on the next start (owner's report, 29.11).
+    let files_only = matches!(
+        mode,
+        Mode::Profile { .. } | Mode::Device { .. } | Mode::DeviceScan
+    );
+    if !config.controller.enabled && !files_only {
         // The important line: with the setting off, nothing is opened and nothing is started.
         println!(
             "dj-controller: controller support is off in {}; nothing to do",
@@ -2234,7 +2257,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     // The settings name devices by sections; with none of them present, the switch is on but nothing is claimed —
     // the same words the launcher prints before spawning us, here on the service's own log.
     let plans = device_plans(&config.controller);
-    if plans.is_empty() {
+    if plans.is_empty() && !files_only {
         println!(
             "dj-controller: controller support is on, but no settings section names a device; nothing to do"
         );
