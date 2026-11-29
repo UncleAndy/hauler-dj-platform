@@ -621,21 +621,55 @@ fn f1_lights_sink(nodes: &[DeviceInfo]) -> Option<dj_hid::write::HidSink> {
     }
 }
 
-/// The window's own cue palette (`DeckPanel.qml`: `cuePalette`), colour for colour: a point without a written colour
-/// looks like the slot it stands in, and a pad that painted it any other way would be a second opinion.
-const CUE_PALETTE: [[u8; 3]; 8] = [
-    [0xff, 0x4d, 0x4d],
-    [0xff, 0x9f, 0x1a],
-    [0x7c, 0xf0, 0x3d],
-    [0x00, 0xe0, 0xc6],
-    [0x3d, 0x9b, 0xff],
-    [0xb0, 0x7b, 0xff],
-    [0xff, 0x5c, 0xc8],
-    [0xff, 0xff, 0xff],
-];
+/// How this controller's panel lights, as its profile asks: the colour of a cue's pad, of a loop's pad and of
+/// everything at rest, the level of the keys, and whether idle keys glow at all.
+///
+/// These are the profile's own lines (`f1.lights.hotcue = green`), not the engine's settings: two controllers side by
+/// side can carry two palettes, and the file that binds a key is the file that says what it looks like (owner's
+/// design, 29.11). A profile that says nothing keeps the panel's first layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct F1Lights {
+    hotcue: dj_controller_core::lighting::Colour,
+    loop_: dj_controller_core::lighting::Colour,
+    resting: dj_controller_core::lighting::Colour,
+    brightness: u8,
+    night: bool,
+}
 
-/// The window's loop colour (`DeckPanel.qml`: `loopColor`): loops are yellow, and points never are.
-const LOOP_COLOUR: [u8; 3] = [0xff, 0xd4, 0x00];
+impl Default for F1Lights {
+    fn default() -> Self {
+        use dj_controller_core::lighting::Colour;
+        Self {
+            hotcue: Colour::Green,
+            loop_: Colour::Yellow,
+            resting: Colour::White,
+            // The resting light is a sign of life in a dark booth, not illumination (owner's request, 28.11).
+            brightness: 0x18,
+            night: true,
+        }
+    }
+}
+
+impl F1Lights {
+    /// Reads the profile's lighting lines, leaving the default wherever the profile is silent.
+    fn from_bindings(bindings: &std::collections::BTreeMap<String, String>) -> Self {
+        use dj_controller_core::lighting::{LightSetting, Setting};
+        let mut lights = Self::default();
+        for (key, value) in bindings {
+            let Some(Ok(Setting::Light(setting))) = Setting::parse(key, value) else {
+                continue;
+            };
+            match setting {
+                LightSetting::Hotcue(colour) => lights.hotcue = colour,
+                LightSetting::Loop(colour) => lights.loop_ = colour,
+                LightSetting::Resting(colour) => lights.resting = colour,
+                LightSetting::Brightness(level) => lights.brightness = level,
+                LightSetting::Night(on) => lights.night = on,
+            }
+        }
+        lights
+    }
+}
 
 /// Which pads carry a cue or a loop, as `grid3=A5` lines: what the panel is showing, said in one place.
 /// The letter of a deck for a line a person reads.
@@ -718,10 +752,20 @@ fn f1_packet_for(
     state: &DeckFactsShared,
 ) -> [u8; dj_controller_f1::lights::LIGHTS_LEN] {
     use dj_controller_f1::lights::{Rgb, greeting, lights_packet, paint_pad};
+    let lights = F1Lights::from_bindings(bindings);
     let mut packet = lights_packet();
-    // Pads at the floor of the panel's range: the resting light is a sign of life in a dark booth, not illumination
-    // (owner's request, 29.11: «снизить яркость падов до минимума»).
-    greeting(&mut packet, Rgb::new(0x06, 0x05, 0x04), 0x18);
+    if lights.night {
+        // The resting light is dim on purpose: the colour says what is idle, the level says it must not blind a DJ in
+        // the dark. Pads get the colour at that level, not the colour at full (owner's request, 28.11).
+        let [red, green, blue] = lights.resting.rgb();
+        let dim =
+            |value: u8| (u16::from(panel_level(value)) * u16::from(lights.brightness) / 0x7f) as u8;
+        greeting(
+            &mut packet,
+            Rgb::new(dim(red), dim(green), dim(blue)),
+            lights.brightness,
+        );
+    }
     for (organ, action) in bindings {
         let Some(pad) = organ
             .strip_prefix("f1.grid")
@@ -760,9 +804,9 @@ fn f1_packet_for(
             let [mut red, mut green, mut blue] = state.cue_rgb[index][slot];
             if red | green | blue == 0 {
                 [red, green, blue] = if has_loop {
-                    LOOP_COLOUR
+                    lights.loop_.rgb()
                 } else {
-                    CUE_PALETTE[slot.min(CUE_PALETTE.len() - 1)]
+                    lights.hotcue.rgb()
                 };
             }
             paint_pad(
@@ -1161,21 +1205,37 @@ mod f1_worker_tests {
         let mut state = DeckFactsShared::default();
         state.cues[0][2] = true;
         let packet = f1_packet_for(&bindings, &state);
-        // Slot 3 (index 2) in the window's palette is #7cf03d; the report spells a colour blue, red, green and in 0…0x7f.
-        let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
+        // A point the file never painted wears the profile's hotcue colour — green unless the profile says otherwise.
         let third = 25 + 2 * 3;
         assert_eq!(
             &packet[third..third + 3],
-            &[shade(0x3d), shade(0x7c), shade(0xf0)],
-            "a cue without a colour did not take its slot colour"
+            &[0x00, 0x00, 0x7f],
+            "a cue without a colour did not take the profile's cue colour"
         );
-        // The same slot as a loop is the window's yellow.
+        // The same slot as a loop wears the profile's loop colour.
         state.loops[0][2] = true;
         let packet = f1_packet_for(&bindings, &state);
         assert_eq!(
             &packet[third..third + 3],
-            &[shade(0x00), shade(0xff), shade(0xd4)],
-            "a loop without a colour did not take the loop colour"
+            &[0x00, 0x7f, 0x7f],
+            "a loop without a colour did not take the profile's loop colour"
+        );
+        // And the profile's word is what the pad follows: a red cue, a blue loop.
+        let mut lights = bindings;
+        lights.insert("f1.lights.hotcue".to_string(), "red".to_string());
+        lights.insert("f1.lights.loop".to_string(), "blue".to_string());
+        let packet = f1_packet_for(&lights, &state);
+        assert_eq!(
+            &packet[third..third + 3],
+            &[0x7f, 0x00, 0x00],
+            "the loop's colour from the profile is not on the pad"
+        );
+        state.loops[0][2] = false;
+        let packet = f1_packet_for(&lights, &state);
+        assert_eq!(
+            &packet[third..third + 3],
+            &[0x00, 0x7f, 0x00],
+            "the cue's colour from the profile is not on the pad"
         );
     }
 
@@ -1251,10 +1311,12 @@ mod f1_worker_tests {
             &[0x10, 0x65, 0x08],
             "the cue's colour is not on its pad"
         );
+        // An empty slot keeps the resting light: white at the profile's brightness (0x18 of 0x7f), in the report's
+        // blue-red-green order.
         let second = first + 3;
         assert_eq!(
             &packet[second..second + 3],
-            &[0x04, 0x06, 0x05],
+            &[0x18, 0x18, 0x18],
             "an empty cue left its pad painted"
         );
     }
