@@ -6489,6 +6489,37 @@ fn hex_rgb(text: &str) -> Option<[u8; 3]> {
 ///
 /// The lights loop fills the same facts for the S4; on a rig whose settings claim only the F1 there is no such loop, and
 /// every press then judged an empty state (a load with no row, a deck that looked stopped because nothing said it played).
+/// Everything a key may ask about, taken from one snapshot.
+///
+/// Both paths read it — the S4's lights loop and the F1's facts loop — because a fact that is fresh on one panel and
+/// stale on the other is a key that answers a question about the wrong moment. The F1's loop used to fill only the
+/// playing flags, so its monitoring key toggled from «always off»: on it turned the headphones on, again it turned them
+/// on again, and the switch could not be closed (owner's report, 29.11).
+fn apply_engine_snapshot(state: &mut DeckFactsShared, snapshot: &dj_domain::Snapshot) {
+    for (index, deck) in snapshot.decks.iter().enumerate().take(4) {
+        state.playing[index] = deck.playing;
+        state.synced[index] = !deck.sync.is_off();
+        state.master[index] = deck.master;
+        state.reversed[index] = deck.reverse;
+        state.slipped[index] = deck.slip;
+        state.monitoring[index] = deck.cue;
+        state.end_warning[index] = deck.end_warning;
+        for slot in 0..8 {
+            state.cues[index][slot] = deck.hotcues.get(slot).is_some_and(Option::is_some);
+            state.loops[index][slot] = deck.pad_loops.get(slot).is_some_and(Option::is_some);
+            state.cue_text[index][slot] = deck.cue_colors.get(slot).cloned().flatten();
+            state.cue_rgb[index][slot] = state.cue_text[index][slot]
+                .as_deref()
+                .and_then(hex_rgb)
+                .unwrap_or([0, 0, 0]);
+        }
+    }
+    state.browser_open = snapshot.browser.open;
+    state.browser_cursor = snapshot.browser.cursor.clone();
+    state.panel_left = snapshot.panel.left;
+    state.panel_right = snapshot.panel.right;
+}
+
 fn facts_show(endpoint: &str, playing: Playing) {
     loop {
         let (mut client, _welcome) = match dj_bridge::connect_with_timeout(
@@ -6507,23 +6538,19 @@ fn facts_show(endpoint: &str, playing: Playing) {
                 continue;
             };
             if let Ok(mut state) = playing.lock() {
-                for (index, deck) in snapshot.decks.iter().enumerate().take(4) {
-                    state.playing[index] = deck.playing;
-                    state.end_warning[index] = deck.end_warning;
-                    for slot in 0..8 {
-                        state.cues[index][slot] =
-                            deck.hotcues.get(slot).is_some_and(Option::is_some);
-                        state.cue_text[index][slot] = deck.cue_colors.get(slot).cloned().flatten();
-                        state.cue_rgb[index][slot] = state.cue_text[index][slot]
-                            .as_deref()
-                            .and_then(hex_rgb)
-                            .unwrap_or([0, 0, 0]);
-                    }
+                let before = state.monitoring;
+                apply_engine_snapshot(&mut state, &snapshot);
+                // Said once per change: a monitoring key is a toggle, and a toggle that never hears the engine
+                // answers «on» twice (owner's report, 29.11). The log shows the state the key reads.
+                if before != state.monitoring {
+                    println!(
+                        "dj-controller: f1: monitoring a={} b={} c={} d={}",
+                        state.monitoring[0],
+                        state.monitoring[1],
+                        state.monitoring[2],
+                        state.monitoring[3]
+                    );
                 }
-                state.browser_open = snapshot.browser.open;
-                state.browser_cursor = snapshot.browser.cursor.clone();
-                state.panel_left = snapshot.panel.left;
-                state.panel_right = snapshot.panel.right;
             }
         }
     }
@@ -6631,14 +6658,7 @@ fn lights_show(
             if let Some(playing) = playing
                 && let Ok(mut state) = playing.lock()
             {
-                for (index, deck) in facts.iter().enumerate() {
-                    state.playing[index] = deck.playing;
-                    state.synced[index] = deck.sync;
-                    state.master[index] = deck.master;
-                    state.reversed[index] = deck.reversed;
-                    state.slipped[index] = deck.slipped;
-                    state.monitoring[index] = deck.monitoring;
-                }
+                apply_engine_snapshot(&mut state, &snapshot);
                 for (index, deck) in snapshot.decks.iter().enumerate().take(4) {
                     if let Some(asked) = state.fader_asked[index]
                         && (deck.fader - asked).abs() > 0.01
