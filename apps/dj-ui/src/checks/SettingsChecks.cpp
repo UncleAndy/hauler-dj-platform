@@ -605,126 +605,100 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
             }
         }
         std::fprintf(stderr, "dj-ui: the Lighting and Modes tables write profile lines like the bindings do\n");
-        // A lamp rule is a line of its own: an event, a lamp, a colour and a mode, written where the service reads them.
-        QVariant ruleSaved;
-        if (!QMetaObject::invokeMethod(
-                block, "setLampRule", Q_RETURN_ARG(QVariant, ruleSaved),
-                Q_ARG(QVariant, QVariant(QString())),
-                Q_ARG(QVariant, QVariant(QStringLiteral("grid5"))),
-                Q_ARG(QVariant, QVariant(QStringLiteral("end_warning_a"))),
-                Q_ARG(QVariant, QVariant(QStringLiteral("red"))),
-                Q_ARG(QVariant, QVariant(QStringLiteral("blink"))))) {
-            std::fprintf(stderr, "dj-ui: the editor does not take a lamp rule\n");
+        // The lamp table reads as the list of everything that can happen: a row for every state, and the lamps that
+        // answer a state are added inside its row (owner's design, 29.11).
+        const int stateCount = block->property("lampEvents").toList().size();
+        if (stateCount <= 0) {
+            std::fprintf(stderr, "dj-ui: the editor does not list the states\n");
             return 1;
         }
-        const QVariantMap lamps = block->property("editorBindings").toMap();
-        if (lamps.value(QStringLiteral("f1.lights.grid5.end_warning_a")).toString()
-            != QStringLiteral("red/blink")) {
-            std::fprintf(stderr, "dj-ui: a lamp rule did not reach the editor\n");
-            return 1;
-        }
-        QVariant rules;
-        if (!QMetaObject::invokeMethod(block, "lampRules", Q_RETURN_ARG(QVariant, rules))) {
-            std::fprintf(stderr, "dj-ui: the editor does not list its lamp rules\n");
-            return 1;
-        }
-        bool seen = false;
-        for (const QVariant &row : rules.toList()) {
-            const QVariantMap map = row.toMap();
-            if (map.value(QStringLiteral("organ")).toString() == QStringLiteral("grid5")
-                && map.value(QStringLiteral("event")).toString() == QStringLiteral("end_warning_a")
-                && map.value(QStringLiteral("colour")).toString() == QStringLiteral("red")
-                && map.value(QStringLiteral("mode")).toString() == QStringLiteral("blink")) {
-                seen = true;
-            }
-        }
-        if (!seen) {
-            std::fprintf(stderr, "dj-ui: the lamp rule is not in the table\n");
-            return 1;
-        }
-        std::fprintf(stderr,
-                     "dj-ui: a lamp rule carries its lamp, event, colour and mode into the profile\n");
-        // The button itself: pressing it has to add a row, not just exist. A button that answers nothing is exactly the
-        // report the owner made (29.11).
-        QVariant before;
-        QMetaObject::invokeMethod(block, "lampRules", Q_RETURN_ARG(QVariant, before));
-        const int rowsBefore = before.toList().size();
-        QQuickItem *add = findInWindow(QStringLiteral("lampAddRule"));
-        if (add == nullptr) {
-            std::fprintf(stderr, "dj-ui: the Lighting table has no Add a lamp rule button\n");
-            return 1;
-        }
-        if (!press(add)) {
-            std::fprintf(stderr, "dj-ui: the Add a lamp rule button does not answer a click\n");
-            return 1;
-        }
-        // A button that answers a click from a script but sits outside the block is a button the DJ cannot reach: the
-        // last table used to hang below the frame and this is the same class of fault (owner's report, 29.11).
-        if (!add->isVisible() || add->width() <= 0 || add->height() <= 0) {
-            std::fprintf(stderr, "dj-ui: the Add a lamp rule button has no room on the page\n");
-            return 1;
-        }
-        const qreal bottom = add->mapToItem(block, QPointF(0, add->height())).y();
-        if (bottom > block->height()) {
-            std::fprintf(stderr,
-                         "dj-ui: the Add a lamp rule button ends at %.0f px in a %.0f px block\n",
-                         bottom, block->height());
-            return 1;
-        }
-        settle(120);
-        QVariant after;
-        QMetaObject::invokeMethod(block, "lampRules", Q_RETURN_ARG(QVariant, after));
-        if (after.toList().size() <= rowsBefore) {
-            std::fprintf(stderr,
-                         "dj-ui: Add a lamp rule left the table at %d row(s)\n", rowsBefore);
-            return 1;
-        }
-        // Twice more: each press has to give a row of its own, not the same row again.
-        press(add);
-        settle(80);
-        press(add);
-        settle(80);
-        QVariant lampRows;
-        QMetaObject::invokeMethod(block, "lampRules", Q_RETURN_ARG(QVariant, lampRows));
-        QStringList organs;
-        for (const QVariant &row : lampRows.toList()) {
-            organs.append(row.toMap().value(QStringLiteral("organ")).toString());
-        }
-        if (lampRows.toList().size() != rowsBefore + 3) {
-            std::fprintf(stderr,
-                         "dj-ui: three presses gave %d row(s) where %d were expected\n",
-                         static_cast<int>(lampRows.toList().size()), rowsBefore + 3);
-            return 1;
-        }
-        if (QSet<QString>(organs.begin(), organs.end()).size() != organs.size()) {
-            std::fprintf(stderr, "dj-ui: two lamp rules name the same lamp: %s\n",
-                         qPrintable(organs.join(QStringLiteral(", "))));
-            return 1;
-        }
-        std::fprintf(stderr,
-                     "dj-ui: Add a lamp rule puts a row in the table (%d -> %d), each on its own lamp\n",
-                     rowsBefore, static_cast<int>(lampRows.toList().size()));
-        // The table on the page, not only the data behind it: the owner presses the button and looks at the screen.
         QQuickItem *lampView = findInWindow(QStringLiteral("editorLampRules"));
         if (lampView == nullptr) {
             std::fprintf(stderr, "dj-ui: the page has no lamp rules table\n");
             return 1;
         }
-        const int drawn = lampView->property("count").toInt();
-        if (drawn <= 0) {
-            std::fprintf(stderr,
-                         "dj-ui: the lamp rules table shows %d row(s) after three presses\n",
-                         drawn);
+        if (lampView->property("count").toInt() != stateCount) {
+            std::fprintf(stderr, "dj-ui: the lamp table shows %d row(s) for %d state(s)\n",
+                         lampView->property("count").toInt(), stateCount);
             return 1;
         }
-        if (lampView->height() < 40.0 * drawn) {
-            std::fprintf(stderr,
-                         "dj-ui: the lamp rules table is %.0f px tall with %d row(s)\n",
-                         lampView->height(), drawn);
+        std::fprintf(stderr, "dj-ui: the lamp table lists all %d states of the program\n", stateCount);
+
+        // Two lamps on one state: the row's plus adds another lamp, not another state.
+        QQuickItem *addA = findInWindow(QStringLiteral("lampAdd_playing_a"));
+        if (addA == nullptr) {
+            std::fprintf(stderr, "dj-ui: the row of playing_a offers no way to add a lamp\n");
             return 1;
         }
-        std::fprintf(stderr, "dj-ui: the lamp rules table shows %d row(s) and is tall enough\n",
-                     drawn);
+        for (int round = 0; round < 2; round += 1) {
+            // The row is rebuilt after every change, so the button of the previous round is gone by now.
+            QQuickItem *plus = findInWindow(QStringLiteral("lampAdd_playing_a"));
+            if (plus == nullptr || !press(plus)) {
+                std::fprintf(stderr, "dj-ui: the row's plus does not answer a click\n");
+                return 1;
+            }
+            settle(120);
+        }
+        QVariant rules;
+        QMetaObject::invokeMethod(block, "rulesOf", Q_RETURN_ARG(QVariant, rules),
+                                  Q_ARG(QVariant, QVariant(QStringLiteral("playing_a"))));
+        if (rules.toList().size() != 2) {
+            std::fprintf(stderr, "dj-ui: playing_a answers with %d lamp(s), expected 2\n",
+                         static_cast<int>(rules.toList().size()));
+            return 1;
+        }
+        QStringList lamps;
+        for (const QVariant &row : rules.toList()) {
+            lamps.append(row.toMap().value(QStringLiteral("organ")).toString());
+        }
+        if (QSet<QString>(lamps.begin(), lamps.end()).size() != 2) {
+            std::fprintf(stderr, "dj-ui: both lamps of playing_a are the same one: %s\n",
+                         qPrintable(lamps.join(QStringLiteral(", "))));
+            return 1;
+        }
+        const QVariantMap lamps0 = block->property("editorBindings").toMap();
+        for (const QString &lamp : lamps) {
+            if (!lamps0.contains(QStringLiteral("f1.lights.") + lamp
+                                 + QStringLiteral(".playing_a"))) {
+                std::fprintf(stderr, "dj-ui: the lamp %s did not reach the profile\n",
+                             qPrintable(lamp));
+                return 1;
+            }
+        }
+        std::fprintf(stderr, "dj-ui: one state carries several lamps (%s), each a profile line\n",
+                     qPrintable(lamps.join(QStringLiteral(", "))));
+
+        // And the row shows them: the table's own row grew.
+        QQuickItem *row = lampView->property("contentItem").value<QQuickItem *>();
+        Q_UNUSED(row);
+        if (lampView->height() < lampView->property("contentHeight").toReal()) {
+            std::fprintf(stderr, "dj-ui: the lamp table is shorter than its rows\n");
+            return 1;
+        }
+
+        // Clear: the state forgets every lamp it answered.
+        QQuickItem *clearA = findInWindow(QStringLiteral("lampClear_playing_a"));
+        if (clearA == nullptr || !press(clearA)) {
+            std::fprintf(stderr, "dj-ui: the row of playing_a has no Clear that answers\n");
+            return 1;
+        }
+        settle(120);
+        QVariant left;
+        QMetaObject::invokeMethod(block, "rulesOf", Q_RETURN_ARG(QVariant, left),
+                                  Q_ARG(QVariant, QVariant(QStringLiteral("playing_a"))));
+        if (!left.toList().isEmpty()) {
+            std::fprintf(stderr, "dj-ui: Clear left %d lamp(s) on playing_a\n",
+                         static_cast<int>(left.toList().size()));
+            return 1;
+        }
+        for (const QString &lamp : lamps) {
+            if (block->property("editorBindings").toMap().contains(
+                    QStringLiteral("f1.lights.") + lamp + QStringLiteral(".playing_a"))) {
+                std::fprintf(stderr, "dj-ui: Clear kept %s in the profile\n", qPrintable(lamp));
+                return 1;
+            }
+        }
+        std::fprintf(stderr, "dj-ui: Clear empties a state and takes its lamps off the profile\n");
     }
 
     // Every family with a driver carries profiles, not only the F1: the same list, the same editor, the same files

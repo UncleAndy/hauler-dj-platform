@@ -660,19 +660,35 @@ Rectangle {
         return list;
     }
     property var lampModes: ["steady", "blink"]
-    /// The table's own model, filled by `refreshLampRules`: the editor's map is a plain object, and a table bound to a
-    /// function over it showed nothing after the button was pressed (owner's report, 29.11).
-    function refreshLampRules() {
-        lampModel.clear();
-        for (const row of devicesBlock.lampRules()) {
-            lampModel.append({
-                ruleKey: row.key,
-                organName: row.organ,
-                eventName: row.event,
-                colourName: row.colour,
-                modeName: row.mode
+    /// The table has a row for **every** state the program can be in, and each row carries the lamps that answer it:
+    /// the DJ reads the table as the list of what can happen, not as a list of what he has already filled in.
+    function refreshLampEvents() {
+        lampEventModel.clear();
+        for (const event of devicesBlock.lampEvents) {
+            lampEventModel.append({
+                eventName: event,
+                ruleCount: devicesBlock.rulesOf(event).length
             });
         }
+    }
+
+    /// The lamps that answer one state, in the order the profile carries them.
+    function rulesOf(event) {
+        return devicesBlock.lampRules().filter((row) => row.event === event);
+    }
+
+    /// The first lamp of the panel that does not answer this state yet — what the row offers before the DJ picks.
+    function freeOrganFor(event) {
+        const used = {};
+        for (const row of devicesBlock.rulesOf(event)) {
+            used[row.organ] = true;
+        }
+        for (const organ of devicesBlock.lampOrgans) {
+            if (used[organ] !== true) {
+                return organ;
+            }
+        }
+        return devicesBlock.lampOrgans[0];
     }
 
     /// The lamp rules the profile carries, as rows: `f1.lights.grid1.playing_a = green/blink`.
@@ -712,42 +728,29 @@ Rectangle {
         return Settings.saveProfile(family, profile, devicesBlock.bindingsFromEditor());
     }
 
-    /// A rule changed: its key carries the lamp and the event, so a change of either means a new line and the old one
-    /// goes — a profile that keeps both silently has two lamps where the DJ made one.
-    function setLampRule(oldKey, organ, event, colour, mode) {
-        if (oldKey !== "" && oldKey !== ("f1.lights." + organ + "." + event)) {
-            delete devicesBlock.editorBindings[oldKey];
+    /// The row's plus: this lamp answers this state, in this colour, lit or blinking.
+    function addLampFor(event, organ, colour, mode) {
+        if (event === "" || organ === "" || colour === "") {
+            return false;
         }
         devicesBlock.editorBindings["f1.lights." + organ + "." + event] =
             mode === "steady" ? colour : colour + "/" + mode;
-        devicesBlock.refreshLampRules();
+        devicesBlock.refreshLampEvents();
         return devicesBlock.saveProfileNow();
     }
 
-    /// A new rule takes the first lamp that has none: pressing the button twice must give two rows, not the same row
-    /// twice (the owner pressed it and the table did not change, 29.11).
-    function addLampRule() {
-        const taken = {};
-        for (const row of devicesBlock.lampRules()) {
-            taken[row.organ] = true;
+    /// The row's clear: the state answers nothing any more, and every lamp it named forgets it.
+    function clearLampEvent(event) {
+        for (const row of devicesBlock.rulesOf(event)) {
+            delete devicesBlock.editorBindings[row.key];
         }
-        for (const organ of devicesBlock.lampOrgans) {
-            if (taken[organ] !== true) {
-                return devicesBlock.setLampRule("", organ, "playing_a", "green", "steady");
-            }
-        }
-        // Every lamp already answers something: the rule goes to the first lamp with a second event.
-        for (const row of devicesBlock.lampRules()) {
-            if (row.event !== "paused_a") {
-                return devicesBlock.setLampRule("", row.organ, "paused_a", "blue", "steady");
-            }
-        }
-        return false;
+        devicesBlock.refreshLampEvents();
+        return devicesBlock.saveProfileNow();
     }
 
     function removeLampRule(key) {
         delete devicesBlock.editorBindings[key];
-        devicesBlock.refreshLampRules();
+        devicesBlock.refreshLampEvents();
         return devicesBlock.saveProfileNow();
     }
 
@@ -885,6 +888,8 @@ Rectangle {
     // The editor is re-read by hand (never reactively): the profile lives on the command line.
     function reloadEditor() {
         devicesBlock.editorBindings = {};
+        // The table of states is complete before any profile is chosen: what can happen does not depend on the file.
+        devicesBlock.refreshLampEvents();
         const family = devicesBlock.chosenFamily();
         const profile = devicesBlock.chosenProfile();
         if (family === "" || profile === "") {
@@ -906,7 +911,7 @@ Rectangle {
             }
         }
         // The lamp rules come from the same file: a reloaded profile brings its own.
-        devicesBlock.refreshLampRules();
+        devicesBlock.refreshLampEvents();
     }
 
     Component {
@@ -1139,6 +1144,8 @@ Rectangle {
         font.pixelSize: 10
         font.bold: true
     }
+    // The same shape as Buttons and Sliders: one row per thing that can happen, its content on the right. No Detect —
+    // a lamp cannot be seen by pressing a control — and Clear drops every lamp the state answers.
     ListView {
         id: lampView
         objectName: "editorLampRules"
@@ -1148,31 +1155,18 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * lampModel.count + 2
+        height: contentHeight + 2
         interactive: false
-        model: lampModel
-        delegate: lampRowDelegate
+        model: lampEventModel
+        delegate: lampEventDelegate
     }
-    ListModel { id: lampModel }
-
-    Button {
-        id: lampAdd
-        objectName: "lampAddRule"
-        anchors.left: parent.left
-        anchors.top: lampView.bottom
-        anchors.leftMargin: 8
-        anchors.topMargin: 4
-        height: 24
-        text: qsTr("Add a lamp rule")
-        font.pixelSize: 9
-        onClicked: devicesBlock.addLampRule()
-    }
+    ListModel { id: lampEventModel }
 
     Label {
         id: slidersTitle
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: lampAdd.bottom
+        anchors.top: lampView.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 6
@@ -1238,82 +1232,145 @@ Rectangle {
         delegate: bindingRowDelegate
     }
 
-    /// One lamp rule: which lamp, which event, which colour, and whether it blinks.
+    /// One chip: a lamp already answering this state, with its colour and its mode, and a cross that forgets it.
     Component {
-        id: lampRowDelegate
+        id: lampChipDelegate
 
         Rectangle {
-            required property string ruleKey
-            required property string organName
+            required property var modelData
+            height: 22
+            width: chipLabel.width + 34
+            radius: 3
+            color: UiSettings.themeRaised
+            border.width: 1
+            border.color: UiSettings.themeTextDim
+
+            Label {
+                id: chipLabel
+                anchors.left: parent.left
+                anchors.leftMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                text: modelData.organ + ": " + modelData.colour
+                      + (modelData.mode === "steady" ? "" : "/" + modelData.mode)
+                color: UiSettings.themeText
+                font.pixelSize: 9
+            }
+            Button {
+                objectName: "lampChipRemove"
+                anchors.right: parent.right
+                anchors.rightMargin: 2
+                anchors.verticalCenter: parent.verticalCenter
+                width: 20
+                height: 18
+                text: "\u00d7"
+                font.pixelSize: 9
+                onClicked: devicesBlock.removeLampRule(modelData.key)
+            }
+        }
+    }
+
+    /// One state of the program: its name on the left, the lamps that answer it on the right, and the row where the
+    /// next lamp is picked — the table reads as the list of everything that can happen (owner's design, 29.11).
+    Component {
+        id: lampEventDelegate
+
+        Rectangle {
             required property string eventName
-            required property string colourName
-            required property string modeName
+            required property int ruleCount
             required property int index
-            height: 40
             width: ListView.view.width
+            height: content.height + 10
             color: index % 2 === 1 ? UiSettings.themeRaised : "transparent"
             border.width: 1
             border.color: UiSettings.themeTextDim
 
-            // Four pickers on one line: the lamp, the event, the colour and the mode.
-            ComboBox {
-                id: lampOrganPick
+            Column {
+                id: content
                 anchors.left: parent.left
-                anchors.leftMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width * 0.18
-                font.pixelSize: 9
-                model: devicesBlock.lampOrgans
-                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampOrgans.indexOf(organName))
-                onActivated: devicesBlock.setLampRule(ruleKey, devicesBlock.lampOrgans[index],
-                                                      eventName, colourName, modeName)
-            }
-            ComboBox {
-                id: lampEventPick
-                anchors.left: lampOrganPick.right
-                anchors.leftMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width * 0.26
-                font.pixelSize: 9
-                model: devicesBlock.lampEvents
-                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampEvents.indexOf(eventName))
-                onActivated: devicesBlock.setLampRule(ruleKey, organName,
-                                                      devicesBlock.lampEvents[index], colourName, modeName)
-            }
-            ComboBox {
-                id: lampColourPick
-                anchors.left: lampEventPick.right
-                anchors.leftMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width * 0.2
-                font.pixelSize: 9
-                model: devicesBlock.colourNames
-                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.colourNames.indexOf(colourName))
-                onActivated: devicesBlock.setLampRule(ruleKey, organName, eventName,
-                                                      devicesBlock.colourNames[index], modeName)
-            }
-            ComboBox {
-                id: lampModePick
-                anchors.left: lampColourPick.right
-                anchors.leftMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width * 0.16
-                font.pixelSize: 9
-                model: devicesBlock.lampModes
-                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampModes.indexOf(modeName))
-                onActivated: devicesBlock.setLampRule(ruleKey, organName, eventName, colourName,
-                                                      devicesBlock.lampModes[index])
-            }
-            Button {
-                objectName: "lampRemove"
                 anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 4
                 anchors.rightMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                width: 28
-                height: 24
-                text: "\u00d7"
-                font.pixelSize: 9
-                onClicked: devicesBlock.removeLampRule(ruleKey)
+                anchors.topMargin: 4
+                spacing: 3
+
+                Row {
+                    width: parent.width
+                    height: 22
+                    Label {
+                        width: content.width * 0.28
+                        height: parent.height
+                        verticalAlignment: Text.AlignVCenter
+                        text: eventName
+                        color: UiSettings.themeText
+                        font.pixelSize: 9
+                        elide: Text.ElideRight
+                    }
+                    Flow {
+                        width: content.width * 0.72 - 8
+                        spacing: 3
+                        Repeater {
+                            model: devicesBlock.rulesOf(eventName)
+                            delegate: lampChipDelegate
+                        }
+                        Label {
+                            visible: ruleCount === 0
+                            height: 22
+                            verticalAlignment: Text.AlignVCenter
+                            text: qsTr("nothing yet")
+                            color: UiSettings.themeTextDim
+                            font.pixelSize: 9
+                        }
+                    }
+                }
+                Row {
+                    width: parent.width
+                    spacing: 4
+                    ComboBox {
+                        id: organPick
+                        objectName: "lampOrgan_" + eventName
+                        width: content.width * 0.2
+                        height: 24
+                        font.pixelSize: 9
+                        model: devicesBlock.lampOrgans
+                        Component.onCompleted: {
+                            const free = devicesBlock.freeOrganFor(eventName);
+                            currentIndex = Math.max(0, devicesBlock.lampOrgans.indexOf(free));
+                        }
+                    }
+                    ComboBox {
+                        id: colourPick
+                        width: content.width * 0.18
+                        height: 24
+                        font.pixelSize: 9
+                        model: devicesBlock.colourNames
+                        currentIndex: Math.max(0, devicesBlock.colourNames.indexOf("green"))
+                    }
+                    ComboBox {
+                        id: modePick
+                        width: content.width * 0.16
+                        height: 24
+                        font.pixelSize: 9
+                        model: devicesBlock.lampModes
+                    }
+                    Button {
+                        objectName: "lampAdd_" + eventName
+                        width: 28
+                        height: 24
+                        text: "+"
+                        font.pixelSize: 11
+                        onClicked: devicesBlock.addLampFor(eventName, organPick.currentText,
+                                                           colourPick.currentText, modePick.currentText)
+                    }
+                    Button {
+                        objectName: "lampClear_" + eventName
+                        width: 44
+                        height: 24
+                        text: qsTr("Clear")
+                        font.pixelSize: 9
+                        onClicked: devicesBlock.clearLampEvent(eventName)
+                    }
+                }
             }
         }
     }

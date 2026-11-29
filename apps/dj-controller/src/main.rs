@@ -1488,12 +1488,12 @@ mod f1_worker_tests {
             &[0x00, 0x00, 0x00],
             "a lamp told `off` was painted"
         );
-        // Play keys carry brightness, not colour: `aqua` means lit.
-        assert_eq!(packet[73], 0x40, "the play key's lamp stayed dark");
+        // Play keys carry brightness, not colour: `aqua` means lit. The first key is the report's last pair.
+        assert_eq!(packet[79], 0x40, "the play key's lamp stayed dark");
         // Without the engine link the «connected» lamp goes out.
         let unlinked = f1_packet_with(&bindings, &state, false, true, false);
         assert_eq!(
-            unlinked[73], 0x18,
+            unlinked[79], 0x18,
             "the lamp of a dead link kept its own level instead of falling back to the resting one"
         );
     }
