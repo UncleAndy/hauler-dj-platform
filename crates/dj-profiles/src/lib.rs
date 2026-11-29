@@ -289,9 +289,24 @@ fn s4mk3_default() -> Profile {
         "s4mk3.mixer.crossfader".to_string(),
         "crossfader".to_string(),
     );
-    // The tempo fader, the browser's knob and the screen's keys are deliberately absent: the panel's pitch moves by how
-    // far the fader travelled (a difference, not a position), and its knob counts positions the driver turns into steps.
-    // A profile line for those would be a promise the service cannot keep, so the compiled-in reading keeps them.
+    // The browser's keys and both knobs: the panel's VIEW toggles the list, either knob walks the rows, its press loads
+    // the row under the cursor into a stopped deck on its own side, and with Shift the same knobs walk the rail. The
+    // driver already turns a relative field into a direction, so these are ordinary keys (owner's instruction, 29.11).
+    for (organ, action) in [
+        ("panel.view", "browser_show"),
+        ("panel.encoder", "browser_step"),
+        ("panel.encoder_right", "browser_step"),
+        ("shift+panel.encoder", "browser_place_step"),
+        ("shift+panel.encoder_right", "browser_place_step"),
+        ("panel.encoder_press", "load_stopped_left"),
+        ("panel.encoder_press_right", "load_stopped_right"),
+    ] {
+        profile
+            .bindings
+            .insert(format!("s4mk3.{organ}"), action.to_string());
+    }
+    // The tempo fader and the jog's moves stay out of the profile on purpose: their value is a travel, not a position,
+    // and a line for them would promise what the service cannot keep.
     profile
 }
 

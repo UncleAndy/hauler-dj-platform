@@ -513,12 +513,14 @@ Rectangle {
                 list.push("channel_" + letter + ".eq_" + band);
             }
         }
-        // No tempo faders, no browser knob and no screen keys: those move by differences and positions the driver reads
-        // itself, so a profile line for them would not be kept. The list offers only what the service can honour.
+        // The browser's keys: the panel's VIEW toggles the list, either knob's press loads the row under the cursor.
+        list.push("panel.view", "panel.encoder_press", "panel.encoder_press_right");
+        // No tempo faders and no jogs: those move by differences the driver reads itself, so a profile line for them
+        // would not be kept. The list offers only what the service can honour.
         return list;
     }
     property var s4SlideOrgans: {
-        const list = ["mixer.crossfader"];
+        const list = ["mixer.crossfader", "panel.encoder", "panel.encoder_right"];
         for (const letter of ["a", "b", "c", "d"]) {
             list.push("channel_" + letter + ".fader");
         }
@@ -671,14 +673,18 @@ Rectangle {
         const pieces = String(label).split(" + ");
         const organ = pieces[pieces.length - 1];
         const mods = pieces.slice(0, pieces.length - 1).map(m => m.toLowerCase()).join("+");
-        return "f1." + (mods === "" ? "" : mods + "+") + organ;
+        // The family is the chosen controller's, not the F1's: an S4 key belongs to the S4's profile.
+        const family = devicesBlock.chosenFamily() === "" ? "f1" : devicesBlock.chosenFamily();
+        return family + "." + (mods === "" ? "" : mods + "+") + organ;
     }
 
     // Labels for display from a key, and the reverse lookup: which organs a profile binds to one action.
     function organLabelForKey(key) {
         let rest = key;
-        if (rest.startsWith("f1.")) {
-            rest = rest.slice(3);
+        // Any family: `f1.grid1` and `s4mk3.panel.view` both lose their prefix here.
+        const dot = rest.indexOf(".");
+        if (dot > 0) {
+            rest = rest.slice(dot + 1);
         }
         // The modifiers live between "f1." and the organ; "shift+grid3" -> "Shift + grid3".
         const plus = rest.indexOf("+");
@@ -754,7 +760,7 @@ Rectangle {
 
     function bind(organLabel, action) {
         const key = devicesBlock.keyFor(organLabel);
-        if (key !== "f1." && key.indexOf("f1.") === 0 && action !== "") {
+        if (key.indexOf(".") > 0 && !key.endsWith(".") && action !== "") {
             devicesBlock.editorBindings[key] = action;
             return true;
         }

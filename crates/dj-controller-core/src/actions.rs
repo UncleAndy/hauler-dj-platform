@@ -79,6 +79,8 @@ pub enum Action {
     Crossfader,
     /// Walk the browser's left block — the collection, the playlists and the files — a row down or up.
     BrowserPlaceStep { down: bool },
+    /// The same walk, in the direction the knob turned: a rail whose two keys both walked down is a rail nobody set up.
+    BrowserPlaceStepByTurn,
     /// Open or close the level the left block's cursor stands on.
     BrowserPlaceToggle,
 }
@@ -170,6 +172,7 @@ impl Action {
             "browser_show" => Some(Action::BrowserShow),
             "load_stopped_left" => Some(Action::LoadStoppedLeft),
             "load_stopped_right" => Some(Action::LoadStoppedRight),
+            "browser_place_step" => Some(Action::BrowserPlaceStepByTurn),
             "browser_place_step_down" => Some(Action::BrowserPlaceStep { down: true }),
             "browser_place_step_up" => Some(Action::BrowserPlaceStep { down: false }),
             "browser_place_toggle" => Some(Action::BrowserPlaceToggle),
@@ -234,6 +237,7 @@ impl Action {
                 "browser_place_step_up"
             }
             .to_string(),
+            Action::BrowserPlaceStepByTurn => "browser_place_step".to_string(),
             Action::BrowserPlaceToggle => "browser_place_toggle".to_string(),
         }
     }

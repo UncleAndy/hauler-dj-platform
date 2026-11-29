@@ -346,14 +346,17 @@ fn f1_commands(
     let mut commands = Vec::with_capacity(1);
     // Shift is a modifier, not a bound organ: a profile may bind "f1.shift+grid9" to something of its own, and that
     // binding wins while Shift is down; without one the press keeps the plain store rule below.
-    if control == "f1.shift" {
+    // The family is part of the organ's name (`f1.grid1`, `s4mk3.panel.view`): one command builder serves every panel,
+    // so a profile line means the same thing whichever controller wrote it (owner's instruction, 29.11).
+    let (family, rest) = control.split_once('.').unwrap_or(("", control));
+    if rest == "shift" {
         modifiers.shift_key(event.value > 0.5);
         return commands;
     }
-    let shifted = modifiers.shift && control.starts_with("f1.");
+    let shifted = modifiers.shift && !family.is_empty();
     let spelling = if shifted {
         bindings
-            .get(&format!("f1.shift+{}", &control[3..]))
+            .get(&format!("{family}.shift+{rest}"))
             .or_else(|| bindings.get(control))
     } else {
         bindings.get(control)
@@ -564,6 +567,12 @@ fn f1_commands(
                 load_into_stopped(state, &[dj_domain::DeckId::B, dj_domain::DeckId::D])
             {
                 commands.push(command);
+            }
+        }
+        dj_controller_core::Action::BrowserPlaceStepByTurn => {
+            let step = event.value.round() as i32;
+            if step != 0 {
+                commands.push(dj_domain::DjCommand::BrowserPlaceStep { delta: step });
             }
         }
         dj_controller_core::Action::BrowserShow if event.value > 0.5 => {
@@ -1610,6 +1619,68 @@ mod f1_worker_tests {
         assert!(
             matches!(jump.first(), Some(dj_domain::DjCommand::Cue { .. })),
             "a hotcue key on the S4 asks for nothing: {jump:?}"
+        );
+    }
+
+    #[test]
+    fn the_s4_browser_walks_from_its_profile() {
+        let Some(layout) = dj_profiles::Library::builtin("s4mk3") else {
+            panic!("the S4 has no compiled-in layout");
+        };
+        let state = DeckFactsShared::default();
+        // A turn: the driver says which way, the profile says what a turn does — one row of the list, per detent.
+        let right = dj_controller_core::ControlEvent::level("s4mk3.panel.encoder", 1.0);
+        assert_eq!(
+            f1_commands(
+                &right,
+                &mut F1Modifiers::new(false),
+                &state,
+                &layout.bindings
+            ),
+            vec![dj_domain::DjCommand::BrowserStep { delta: 1 }]
+        );
+        // The S4's branch turns the driver's "zero means left" into a signed step before the profile sees it; the step
+        // below is that normalised value.
+        let left = dj_controller_core::ControlEvent::level("s4mk3.panel.encoder_right", -1.0);
+        assert_eq!(
+            f1_commands(
+                &left,
+                &mut F1Modifiers::new(false),
+                &state,
+                &layout.bindings
+            ),
+            vec![dj_domain::DjCommand::BrowserStep { delta: -1 }],
+            "the right knob's left turn is a step of zero — the knob would not walk"
+        );
+        // The VIEW key asks the engine to toggle the list, and a knob press loads into a stopped deck of its own side.
+        let view = events("s4mk3.panel.view");
+        assert_eq!(
+            f1_commands(
+                &view,
+                &mut F1Modifiers::new(false),
+                &state,
+                &layout.bindings
+            ),
+            vec![dj_domain::DjCommand::BrowserToggle]
+        );
+        let press = events("s4mk3.panel.encoder_press");
+        let commands = f1_commands(
+            &press,
+            &mut F1Modifiers::new(false),
+            &state,
+            &layout.bindings,
+        );
+        assert!(
+            commands.is_empty() || matches!(commands[0], dj_domain::DjCommand::Load { .. }),
+            "a knob press asks for something other than a load: {commands:?}"
+        );
+        // With Shift the same knobs walk the rail, in the direction of the turn.
+        let mut shifted = F1Modifiers::new(false);
+        shifted.shift = true;
+        let rail = dj_controller_core::ControlEvent::level("s4mk3.panel.encoder", -1.0);
+        assert_eq!(
+            f1_commands(&rail, &mut shifted, &state, &layout.bindings),
+            vec![dj_domain::DjCommand::BrowserPlaceStep { delta: -1 }]
         );
     }
 
@@ -3609,20 +3680,36 @@ fn inputs_loop(
             // Controls the driver reads by difference or by position (the tempo fader, the jog's moves, the browser's
             // knob, the screen's keys and Shift itself) are not the profile's: a line for them would be a promise the
             // service cannot keep, so they always take their own path.
+            // Controls the driver reads as a travel (the tempo fader, the jog's moves, the loop knobs) stay out of the
+            // profile: their value is how far a hand moved, and a profile line would promise what the service cannot keep.
+            // The screen's keys and both browse encoders are ordinary organs — the driver already turns a relative field
+            // into a direction, so they are the profile's like any button (owner's instruction, 29.11).
             let special = event.control.ends_with(".tempo")
-                || event.control.ends_with(".shift")
                 || event.control.ends_with(".move")
                 || event.control.ends_with(".loop")
-                || event.control.ends_with(".loop_press")
-                || event.control.starts_with("panel.");
+                || event.control.ends_with(".loop_press");
             let organ = format!("s4mk3.{}", event.control);
             if !special && bindings.contains_key(&organ) {
                 let mut named = event.clone();
                 named.control = organ;
-                let commands = match playing.lock() {
+                if named.control.ends_with("panel.encoder")
+                    || named.control.ends_with("panel.encoder_right")
+                {
+                    // The driver says which way the knob turned (one is right, zero is left) where the command builder
+                    // wants a signed step: a left turn would otherwise be a step of zero — no walk at all.
+                    named.value = if event.value > 0.5 { 1.0 } else { -1.0 };
+                }
+                let shifted = match playing.lock() {
                     Ok(state) => {
-                        f1_commands(&named, &mut F1Modifiers::new(false), &state, bindings)
+                        state.shift.first().copied().unwrap_or(false)
+                            || state.shift.get(1).copied().unwrap_or(false)
                     }
+                    Err(_) => false,
+                };
+                let mut modifiers = F1Modifiers::new(false);
+                modifiers.shift = shifted;
+                let commands = match playing.lock() {
+                    Ok(state) => f1_commands(&named, &mut modifiers, &state, bindings),
                     Err(_) => Vec::new(),
                 };
                 for command in commands {
