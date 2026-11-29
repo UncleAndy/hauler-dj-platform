@@ -7283,6 +7283,22 @@ fn run_profile(
 /// Listens for the first control a hand touches and prints its name.
 ///
 /// The binding editor's "Detect" needs to know which organ a press came from, and the window must not peek at HID
+/// What the press is called in a profile: a plain organ, or the same organ under a modifier.
+///
+/// Detect is the DJ's own hand: he holds Shift and touches a key, and the editor has to offer exactly that key —
+/// `f1.shift+grid3`, the line the service looks up while Shift is down (owner's report, 29.11: Detect reported the
+/// plain press, so a shifted binding could not be made by hand at all).
+fn detected_spelling(control: &str, shift_down: bool) -> Option<String> {
+    if control.is_empty() || control.ends_with(".shift") || control == "shift" {
+        return None;
+    }
+    let (family, rest) = control.split_once('.').unwrap_or(("", control));
+    if shift_down && !family.is_empty() {
+        return Some(format!("{family}.shift+{rest}"));
+    }
+    Some(control.to_string())
+}
+
 /// reports itself: this command listens for up to `seconds` and prints `detected=<organ>` (or admits no press).
 fn organ_detect(devices: &[DeviceInfo], seconds: f64) -> Result<(), String> {
     use dj_hid::Transport as _;
@@ -7300,13 +7316,23 @@ fn organ_detect(devices: &[DeviceInfo], seconds: f64) -> Result<(), String> {
     std::thread::spawn(move || {
         let mut driver = dj_controller_f1::F1::new();
         let mut buffer = [0_u8; 128];
+        // Shift is held, not pressed-and-done: the report carries its level, and the organ under it is the one the
+        // DJ means. Only a press names an organ — a release names nothing.
+        let mut shift_down = false;
         loop {
             match source.read_report(&mut buffer) {
                 Ok(0) | Err(_) => return,
                 Ok(read) => {
                     for event in driver.feed(&buffer[..read]) {
-                        if !event.control.is_empty() {
-                            let _ = sender.send(event.control);
+                        if event.control.ends_with(".shift") || event.control == "shift" {
+                            shift_down = event.value > 0.5;
+                            continue;
+                        }
+                        if event.value <= 0.5 {
+                            continue;
+                        }
+                        if let Some(spelling) = detected_spelling(&event.control, shift_down) {
+                            let _ = sender.send(spelling);
                             return;
                         }
                     }
@@ -7324,6 +7350,33 @@ fn organ_detect(devices: &[DeviceInfo], seconds: f64) -> Result<(), String> {
             println!("no press within {seconds:.0} s");
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod detect_tests {
+    use super::detected_spelling;
+
+    #[test]
+    fn a_plain_press_keeps_its_own_name() {
+        assert_eq!(
+            detected_spelling("f1.grid3", false).as_deref(),
+            Some("f1.grid3")
+        );
+    }
+
+    #[test]
+    fn a_press_under_shift_is_named_with_it() {
+        assert_eq!(
+            detected_spelling("f1.grid3", true).as_deref(),
+            Some("f1.shift+grid3")
+        );
+    }
+
+    #[test]
+    fn the_shift_key_itself_is_no_organ() {
+        assert_eq!(detected_spelling("f1.shift", true), None);
+        assert_eq!(detected_spelling("", true), None);
     }
 }
 
