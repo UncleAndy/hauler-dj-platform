@@ -1964,9 +1964,10 @@ fn serve(
         .palette
         .fx_keys
         .map(|(kind, _)| dj_domain::FxKind::from_index(kind).unwrap_or(dj_domain::FxKind::Filter));
-    if !map.is_empty() {
+    if !map.is_empty() && options.plans.contains(&Family::S4Mk3) {
         // Opening the nodes takes a moment, and the panel must light at once: the search happens on the same thread that
-        // will then read the presses.
+        // will then read the presses. The learned map belongs to the S4's panel: on a rig where the settings claim only
+        // the F1 it produced a wall of "no S4 node was offered" lines and read nothing (owner's report, 29.11).
         let devices = devices.to_vec();
         let endpoint = endpoint.to_string();
         let state = std::sync::Arc::clone(&playing);
