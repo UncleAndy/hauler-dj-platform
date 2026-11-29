@@ -778,6 +778,7 @@ fn f1_paint(
     sink: &mut Option<dj_hid::write::HidSink>,
     bindings: &std::collections::BTreeMap<String, String>,
     playing: &Playing,
+    dump: bool,
 ) {
     use dj_hid::write::ReportSink;
     let Some(sink) = sink else {
@@ -787,6 +788,25 @@ fn f1_paint(
         Ok(state) => f1_packet_for(bindings, &state),
         Err(_) => return,
     };
+    // The pads' bytes as the panel will read them (blue, red, green per pad, from byte 25): what the service believes
+    // it is showing, so a pad that looks wrong can be traced to the report rather than to the eye. Said once per change
+    // of frame, not every 400 ms.
+    if dump {
+        let first_pads: String = (0..5)
+            .map(|pad| {
+                let at = 25 + pad * 3;
+                format!(
+                    "grid{}={:02x},{:02x},{:02x}",
+                    pad + 1,
+                    packet[at],
+                    packet[at + 1],
+                    packet[at + 2]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!("dj-controller: f1: report {first_pads}");
+    }
     let _ = sink.send(&packet);
 }
 
@@ -809,10 +829,15 @@ fn f1_loop(
         // The resting light is renewed on the same thread that reads the presses: the panel must stay lit even when
         // nothing is pressed, which is most of a dark booth's night.
         if last_rest.elapsed() >= std::time::Duration::from_millis(400) {
-            f1_paint(&mut sink, bindings, &playing);
+            let shown_now = match playing.lock() {
+                Ok(state) => f1_shown_pads(bindings, &state),
+                Err(_) => Vec::new(),
+            };
+            let changed = shown_now != last_shown;
+            f1_paint(&mut sink, bindings, &playing, changed);
             if let Ok(state) = playing.lock() {
                 let shown = f1_shown_pads(bindings, &state);
-                if shown != last_shown {
+                if changed {
                     println!(
                         "dj-controller: f1: pads {}",
                         if shown.is_empty() {
@@ -2814,7 +2839,7 @@ fn serve(
                     if sink.is_some() {
                         println!("dj-controller: {name}: the panel rests lit");
                     }
-                    f1_paint(&mut sink, &bindings, &state);
+                    f1_paint(&mut sink, &bindings, &state, false);
                     f1_loop(reports, &endpoint, state, &bindings, sink);
                 }));
             }
