@@ -1369,9 +1369,16 @@ fn run(arguments: &[String]) -> Result<(), String> {
         Mode::PadsProbe => pads_probe(&devices),
         Mode::OrganDetect { seconds } => organ_detect(&devices, seconds),
         Mode::Serve => {
-            if !plans.contains(&Family::S4Mk3) {
+            // The service serves every family the build knows: the S4 MK3 has the deck panel and the lights, and the F1
+            // has its pads, its play keys and its resting light. A build asked for a family it does not have says so;
+            // an F1-only rig used to be refused here, and its panel stayed dark because the service never started
+            // (owner's report, 29.11: "this build serves only the S4 MK3, and the settings claim f1").
+            if !plans
+                .iter()
+                .any(|family| matches!(family, Family::S4Mk3 | Family::F1))
+            {
                 println!(
-                    "dj-controller: this build serves only the S4 MK3, and the settings claim {}; nothing to do",
+                    "dj-controller: this build serves the S4 MK3 and the F1, and the settings claim {}; nothing to do",
                     plans
                         .iter()
                         .map(|family| family.name())
