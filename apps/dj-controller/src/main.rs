@@ -621,22 +621,75 @@ fn f1_lights_sink(nodes: &[DeviceInfo]) -> Option<dj_hid::write::HidSink> {
     }
 }
 
-/// The panel's resting light: every key softly lit, sent again every so often (the panel keeps its own snapshot, but
-/// a re-send is what makes the light survive a replug or a packet lost in a busy bus). Soft on purpose: this is the
-/// sign that the controller is with the program, not a hot cue — the DJ works in the dark.
-fn f1_rest_light(sink: &mut Option<dj_hid::write::HidSink>) {
+/// The panel's light: every key softly lit, and every pad whose organ is bound to a cue of the loaded track painted in
+/// that cue's own colour.
+///
+/// The pads are RGB keys with a profile behind them (`f1.grid1 = deck_a.hotcue_1`), so what a pad shows is the point the
+/// DJ stored there — a track's coloured cues light the grid exactly as they light the deck's own pads (owner's report,
+/// 29.11: the cues were loaded and the pads stayed at the resting colour).
+fn f1_packet_for(
+    bindings: &std::collections::BTreeMap<String, String>,
+    state: &DeckFactsShared,
+) -> [u8; dj_controller_f1::lights::LIGHTS_LEN] {
+    use dj_controller_f1::lights::{Rgb, greeting, lights_packet, paint_pad};
+    let mut packet = lights_packet();
+    // Pads at the floor of the panel's range: the resting light is a sign of life in a dark booth, not illumination
+    // (owner's request, 29.11: «снизить яркость падов до минимума»).
+    greeting(&mut packet, Rgb::new(0x06, 0x05, 0x04), 0x18);
+    for (organ, action) in bindings {
+        let Some(pad) = organ
+            .strip_prefix("f1.grid")
+            .and_then(|number| number.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        if !(1..=16).contains(&pad) {
+            continue;
+        }
+        let Some(dj_controller_core::Action::Hotcue { deck, slot }) =
+            dj_controller_core::Action::parse(action)
+        else {
+            continue;
+        };
+        let index = usize::from(deck);
+        let slot = usize::from(slot).saturating_sub(1);
+        let painted = state
+            .cues
+            .get(index)
+            .and_then(|row| row.get(slot))
+            .copied()
+            .unwrap_or(false);
+        if painted {
+            let [red, green, blue] = state.cue_rgb[index][slot];
+            if red | green | blue != 0 {
+                // The file speaks 0…255, the panel's keys 0…0x7f: a colour that is not scaled would be clamped and a
+                // white cue would come out dark red.
+                let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
+                paint_pad(
+                    &mut packet,
+                    pad,
+                    Rgb::new(shade(red), shade(green), shade(blue)),
+                );
+            }
+        }
+    }
+    packet
+}
+
+/// Send the panel's light once.
+fn f1_paint(
+    sink: &mut Option<dj_hid::write::HidSink>,
+    bindings: &std::collections::BTreeMap<String, String>,
+    playing: &Playing,
+) {
     use dj_hid::write::ReportSink;
     let Some(sink) = sink else {
         return;
     };
-    let mut packet = dj_controller_f1::lights::lights_packet();
-    // Pads at the floor of the panel's range: the resting light is a sign of life in a dark booth, not illumination
-    // (owner's request, 29.11: «снизить яркость падов до минимума»).
-    dj_controller_f1::lights::greeting(
-        &mut packet,
-        dj_controller_f1::lights::Rgb::new(0x06, 0x05, 0x04),
-        0x18,
-    );
+    let packet = match playing.lock() {
+        Ok(state) => f1_packet_for(bindings, &state),
+        Err(_) => return,
+    };
     let _ = sink.send(&packet);
 }
 
@@ -658,7 +711,7 @@ fn f1_loop(
         // The resting light is renewed on the same thread that reads the presses: the panel must stay lit even when
         // nothing is pressed, which is most of a dark booth's night.
         if last_rest.elapsed() >= std::time::Duration::from_millis(400) {
-            f1_rest_light(&mut sink);
+            f1_paint(&mut sink, bindings, &playing);
             last_rest = std::time::Instant::now();
         }
         let report = match reports.recv_timeout(std::time::Duration::from_millis(10)) {
@@ -941,6 +994,44 @@ mod f1_worker_tests {
             }
             other => panic!("the pitch fader asked for {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_colour_is_read_the_way_files_spell_it() {
+        assert_eq!(hex_rgb("#cc1122"), Some([0xcc, 0x11, 0x22]));
+        assert_eq!(hex_rgb("  #00ff7f "), Some([0x00, 0xff, 0x7f]));
+        assert_eq!(
+            hex_rgb("cc1122"),
+            None,
+            "without the hash it is not a colour"
+        );
+        assert_eq!(hex_rgb("#cc112"), None, "a short colour is not one");
+        assert_eq!(hex_rgb("#gg1122"), None, "not hexadecimal");
+    }
+
+    #[test]
+    fn a_pad_shows_the_colour_of_the_cue_it_is_bound_to() {
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert("f1.grid1".to_string(), "deck_a.hotcue_1".to_string());
+        bindings.insert("f1.grid2".to_string(), "deck_a.hotcue_2".to_string());
+        let mut state = DeckFactsShared::default();
+        state.cues[0][0] = true;
+        state.cue_rgb[0][0] = [0xcc, 0x11, 0x22];
+        let packet = f1_packet_for(&bindings, &state);
+        // Pads start at byte 25 of the report (the F1's own layout), and a pad is three bytes in blue-green-red order.
+        // The report spells a colour as blue, red, green; the file's 0xcc becomes 0x65 in the panel's 0…0x7f range.
+        let first = 25;
+        assert_eq!(
+            &packet[first..first + 3],
+            &[0x10, 0x65, 0x08],
+            "the cue's colour is not on its pad"
+        );
+        let second = first + 3;
+        assert_eq!(
+            &packet[second..second + 3],
+            &[0x04, 0x06, 0x05],
+            "an empty cue left its pad painted"
+        );
     }
 
     #[test]
@@ -2523,7 +2614,7 @@ fn serve(
                     if sink.is_some() {
                         println!("dj-controller: {name}: the panel rests lit");
                     }
-                    f1_rest_light(&mut sink);
+                    f1_paint(&mut sink, &bindings, &state);
                     f1_loop(reports, &endpoint, state, &bindings, sink);
                 }));
             }
@@ -4132,6 +4223,9 @@ struct DeckFactsShared {
     reversed: [bool; 4],
     slipped: [bool; 4],
     cues: [[bool; 8]; 4],
+    /// The colour of each cue, as the file spells it (`#rrggbb`), so a pad can show the point's own colour on the
+    /// controller's RGB keys (owner's report, 29.11: a track's coloured cues lit nothing).
+    cue_rgb: [[[u8; 3]; 8]; 4],
     /// Pads that hold a loop rather than a cue: the two are jumped to the same way and must not be taken for empty.
     loops: [[bool; 8]; 4],
     /// Whether the deck has a loop of its own that an empty pad would take.
@@ -4182,6 +4276,7 @@ impl Default for DeckFactsShared {
             reversed: [false; 4],
             slipped: [false; 4],
             cues: [[false; 8]; 4],
+            cue_rgb: [[[0; 3]; 8]; 4],
             loops: [[false; 8]; 4],
             active_loop: [false; 4],
             monitoring: [false; 4],
@@ -5345,6 +5440,16 @@ fn facts_from(
     facts
 }
 
+/// A colour as a file spells it (`#rrggbb`), in the order the panel wants: red, green, blue.
+fn hex_rgb(text: &str) -> Option<[u8; 3]> {
+    let digits = text.trim().strip_prefix('#')?;
+    if digits.len() != 6 {
+        return None;
+    }
+    let byte = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
 /// Keeps the shared facts current while the engine publishes: which decks play, where the browser's cursor stands,
 /// which deck each side of a panel drives.
 ///
@@ -5370,6 +5475,16 @@ fn facts_show(endpoint: &str, playing: Playing) {
             if let Ok(mut state) = playing.lock() {
                 for (index, deck) in snapshot.decks.iter().enumerate().take(4) {
                     state.playing[index] = deck.playing;
+                    for slot in 0..8 {
+                        state.cues[index][slot] =
+                            deck.hotcues.get(slot).is_some_and(Option::is_some);
+                        state.cue_rgb[index][slot] = deck
+                            .cue_colors
+                            .get(slot)
+                            .and_then(|colour| colour.as_deref())
+                            .and_then(hex_rgb)
+                            .unwrap_or([0, 0, 0]);
+                    }
                 }
                 state.browser_open = snapshot.browser.open;
                 state.browser_cursor = snapshot.browser.cursor.clone();
