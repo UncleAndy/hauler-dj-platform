@@ -1988,6 +1988,24 @@ fn serve(
     }
     // The F1 is a second source of commands, on a loop of its own. It never declares the panel's presence: its pads
     // and play keys drive decks, but the window's transport row belongs to the deck panel's word, not to a pad bank's.
+    println!(
+        "dj-controller: f1: plans [{}], {} F1 node(s), {} enabled instance(s)",
+        options
+            .plans
+            .iter()
+            .map(|family| family.name())
+            .collect::<Vec<_>>()
+            .join(", "),
+        devices
+            .iter()
+            .filter(|device| device.is(Family::VENDOR, Family::F1.product()))
+            .count(),
+        options
+            .devices
+            .iter()
+            .filter(|device| device.family.name() == "f1" && device.enabled)
+            .count()
+    );
     if options.plans.contains(&Family::F1) {
         let nodes: Vec<DeviceInfo> = devices
             .iter()
