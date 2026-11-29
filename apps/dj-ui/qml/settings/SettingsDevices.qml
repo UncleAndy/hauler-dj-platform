@@ -457,6 +457,49 @@ Rectangle {
         }
         return list;
     }
+    /// The table carries more than a hundred actions; the owner could not find the headphones among them, so the list
+    /// is searched and the actions this controller already answers come first (29.11).
+    property string actionFilter: ""
+
+    function actionIsAssigned(action) {
+        for (const key of Object.keys(devicesBlock.editorBindings)) {
+            if (String(devicesBlock.editorBindings[key]) === action) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function refreshButtons() {
+        buttonsModel.clear();
+        const assigned = [];
+        const rest = [];
+        const needle = String(devicesBlock.actionFilter).toLowerCase();
+        for (const action of devicesBlock.pushActions) {
+            const hay = (action + " " + devicesBlock.actionLabel(action)).toLowerCase();
+            if (needle !== "" && hay.indexOf(needle) < 0) {
+                continue;
+            }
+            if (devicesBlock.actionIsAssigned(action)) {
+                assigned.push(action);
+            } else {
+                rest.push(action);
+            }
+        }
+        for (const action of assigned.concat(rest)) {
+            buttonsModel.append({ action: action, isSlide: false });
+        }
+    }
+
+    /// The rows the search leaves, for the check and for the DJ: the same list the table draws.
+    function visibleActions() {
+        const list = [];
+        for (let i = 0; i < buttonsModel.count; i += 1) {
+            list.push(buttonsModel.get(i).action);
+        }
+        return list;
+    }
+
     property var pushActions: devicesBlock.deckActionNames().concat([
         "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d",
         "browser_show", "browser_place_step_up", "browser_place_step_down", "browser_place_toggle",
@@ -850,11 +893,11 @@ Rectangle {
             // `channel_cue_x` is what the mixer's headphone button sends (`SetChannelCue`): it belongs in the headphones,
             // not merely «PFL» — the owner looked for «Headphone Monitor A» and found no such row (29.11).
             const names = {
-                "fader": qsTr("Channel fader "),
-                "cue": qsTr("Headphone monitor "),
-                "gain": qsTr("Trim ")
+                "fader": qsTr("Channel fader"),
+                "cue": qsTr("Headphone monitor"),
+                "gain": qsTr("Trim")
             };
-            return names[channel[1]] + channel[2].toUpperCase();
+            return channel[2].toUpperCase() + " · " + names[channel[1]];
         }
         const eq = /^channel_eq_(low|mid|high)_([a-d])$/.exec(action);
         if (eq !== null) {
@@ -918,6 +961,7 @@ Rectangle {
         }
         // The lamp rules come from the same file: a reloaded profile brings its own.
         devicesBlock.refreshLampEvents();
+        devicesBlock.refreshButtons();
     }
 
     Component {
@@ -1217,26 +1261,38 @@ Rectangle {
         font.pixelSize: 10
         font.bold: true
     }
-    ListView {
-        id: buttonsView
-        objectName: "editorButtons"
+    TextField {
+        id: buttonsFind
+        objectName: "buttonsFind"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: buttonsTitle.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * devicesBlock.pushActions.length + 2
-        interactive: false
-        model: {
-            const list = [];
-            for (const action of devicesBlock.pushActions) {
-                list.push({ action: action, isSlide: false });
-            }
-            return list;
+        height: 24
+        placeholderText: qsTr("Find a button — «headphone», «hotcue», …")
+        font.pixelSize: 9
+        onTextChanged: {
+            devicesBlock.actionFilter = text;
+            devicesBlock.refreshButtons();
         }
+    }
+    ListView {
+        id: buttonsView
+        objectName: "editorButtons"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: buttonsFind.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 28
+        anchors.topMargin: 2
+        height: 40 * buttonsModel.count + 2
+        interactive: false
+        model: buttonsModel
         delegate: bindingRowDelegate
     }
+    ListModel { id: buttonsModel }
 
     /// One chip: a lamp already answering this state, with its colour and its mode, and a cross that forgets it.
     Component {

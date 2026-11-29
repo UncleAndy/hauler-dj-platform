@@ -632,8 +632,8 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
                 std::fprintf(stderr, "dj-ui: the editor does not name %s\n", action);
                 return 1;
             }
-            const QString wanted = QStringLiteral("Headphone monitor ")
-                                   + QString::fromLatin1(action + 12).toUpper();
+            const QString wanted = QString::fromLatin1(action + 12).toUpper()
+                                   + QStringLiteral(" · Headphone monitor");
             if (label.toString() != wanted) {
                 std::fprintf(stderr, "dj-ui: %s is called \"%s\", not \"%s\"\n", action,
                              qPrintable(label.toString()), qPrintable(wanted));
@@ -650,7 +650,37 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
                 return 1;
             }
         }
-        std::fprintf(stderr, "dj-ui: the headphones of A to D are rows of Buttons, named «Headphone monitor»\n");
+        // The table is searched: typing «headphone» has to leave the four headphone rows and nothing else.
+        block->setProperty("actionFilter", QStringLiteral("headphone"));
+        if (!QMetaObject::invokeMethod(block, "refreshButtons")) {
+            std::fprintf(stderr, "dj-ui: the Buttons table does not take a search\n");
+            return 1;
+        }
+        QVariant found;
+        if (!QMetaObject::invokeMethod(block, "visibleActions", Q_RETURN_ARG(QVariant, found))) {
+            std::fprintf(stderr, "dj-ui: the Buttons table does not say what it shows\n");
+            return 1;
+        }
+        QStringList headphoneRows;
+        for (const QVariant &row : found.toList()) {
+            headphoneRows.append(row.toString());
+        }
+        for (const char *action : { "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d" }) {
+            if (!headphoneRows.contains(QString::fromLatin1(action))) {
+                std::fprintf(stderr, "dj-ui: the search for «headphone» hides %s\n", action);
+                return 1;
+            }
+        }
+        for (const QString &row : headphoneRows) {
+            if (!row.startsWith(QStringLiteral("channel_cue_"))) {
+                std::fprintf(stderr, "dj-ui: the search for «headphone» kept %s\n", qPrintable(row));
+                return 1;
+            }
+        }
+        block->setProperty("actionFilter", QString());
+        QMetaObject::invokeMethod(block, "refreshButtons");
+        std::fprintf(stderr,
+                     "dj-ui: the headphones of A to D are rows of Buttons, named «A · Headphone monitor», and the search finds them\n");
 
         // Two lamps on one state: the row's plus adds another lamp, not another state.
         QQuickItem *addA = findInWindow(QStringLiteral("lampAdd_playing_a"));
