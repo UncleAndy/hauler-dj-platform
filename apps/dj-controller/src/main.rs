@@ -460,9 +460,11 @@ fn f1_rest_light(sink: &mut Option<dj_hid::write::HidSink>) {
         return;
     };
     let mut packet = dj_controller_f1::lights::lights_packet();
+    // Pads at the floor of the panel's range: the resting light is a sign of life in a dark booth, not illumination
+    // (owner's request, 29.11: «снизить яркость падов до минимума»).
     dj_controller_f1::lights::greeting(
         &mut packet,
-        dj_controller_f1::lights::Rgb::new(0x20, 0x1c, 0x14),
+        dj_controller_f1::lights::Rgb::new(0x06, 0x05, 0x04),
         0x18,
     );
     let _ = sink.send(&packet);
@@ -4260,8 +4262,38 @@ fn exit_reports() -> [dj_controller_s4mk3::lights::LightsReport; 2] {
 /// machine, and the next person cannot tell whether the program is running. Said twice, because the panel has been
 /// seen to miss the first report after a burst.
 fn lights_off(devices: &[DeviceInfo]) -> Result<(), String> {
-    if devices.is_empty() {
-        println!("dj-controller: no panel to darken");
+    // The F1 keeps the last packet it was given: only a dark one tells it the program has gone (owner's request,
+    // 29.11). Its port is its own, and the deck panel's state is a separate report.
+    if let Some(node) = devices
+        .iter()
+        .find(|device| device.is(Family::VENDOR, Family::F1.product()))
+    {
+        use dj_hid::write::{HidSink, ReportSink};
+        match HidSink::open(node) {
+            Ok(mut sink) => {
+                let dark = dj_controller_f1::lights::lights_packet();
+                if let Err(error) = sink.send(&dark) {
+                    println!(
+                        "dj-controller: {} did not take the dark report: {error}",
+                        node.path.display()
+                    );
+                } else {
+                    println!("dj-controller: {} is dark", node.path.display());
+                }
+            }
+            Err(error) => println!(
+                "dj-controller: {} cannot be darkened: {error}",
+                node.path.display()
+            ),
+        }
+    }
+    if !devices
+        .iter()
+        .any(|device| device.is(Family::VENDOR, Family::S4Mk3.product()))
+    {
+        if devices.is_empty() {
+            println!("dj-controller: no panel to darken");
+        }
         return Ok(());
     }
     let mut sink = open_lights(devices)?;
