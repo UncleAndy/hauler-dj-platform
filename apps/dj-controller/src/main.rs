@@ -2025,6 +2025,13 @@ fn serve(
                 .filter(|device| device.family.name() == "f1" && device.enabled)
                 .collect();
             for instance in instances {
+                println!(
+                    "dj-controller: f1: instance {:?}, family {}, physical {:?}, enabled {}",
+                    instance.name,
+                    instance.family.name(),
+                    instance.physical,
+                    instance.enabled
+                );
                 let node_refs = match pick_instance_nodes(&nodes, instance) {
                     Ok(picked) => picked,
                     Err(reason) => {
@@ -2032,6 +2039,7 @@ fn serve(
                         continue;
                     }
                 };
+                println!("dj-controller: f1: {} node(s) picked", node_refs.len());
                 let profile_name = instance.profile.as_deref().unwrap_or("default").to_string();
                 let bindings = match options.profiles {
                     Some(library) => match library.load("f1", &profile_name) {
@@ -2052,11 +2060,16 @@ fn serve(
                         continue;
                     }
                 };
+                println!(
+                    "dj-controller: f1: profile {profile_name:?}, {} binding(s)",
+                    bindings.len()
+                );
                 let nodes = node_refs.into_iter().cloned().collect::<Vec<DeviceInfo>>();
                 let endpoint = endpoint.to_string();
                 let state = std::sync::Arc::clone(&playing);
                 let name = instance.name.clone();
                 std::thread::spawn(move || {
+                    println!("dj-controller: f1: opening the reader for {name}");
                     let reports = match f1_reader(&nodes) {
                         Ok(reports) => reports,
                         Err(reason) => {
@@ -2064,6 +2077,7 @@ fn serve(
                             return;
                         }
                     };
+                    println!("dj-controller: f1: reader open for {name}");
                     println!(
                         "dj-controller: {name} ({profile_name}) is read from {}",
                         nodes
