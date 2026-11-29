@@ -623,6 +623,34 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
             return 1;
         }
         std::fprintf(stderr, "dj-ui: the lamp table lists all %d states of the program\n", stateCount);
+        // The headphones of every channel are rows of their own, named the way the mixer names them — a DJ looking for
+        // «Headphone Monitor A» must find it, not «PFL A» (owner's report, 29.11).
+        for (const char *action : { "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d" }) {
+            QVariant label;
+            if (!QMetaObject::invokeMethod(block, "actionLabel", Q_RETURN_ARG(QVariant, label),
+                                           Q_ARG(QVariant, QVariant(QString::fromLatin1(action))))) {
+                std::fprintf(stderr, "dj-ui: the editor does not name %s\n", action);
+                return 1;
+            }
+            const QString wanted = QStringLiteral("Headphone monitor ")
+                                   + QString::fromLatin1(action + 12).toUpper();
+            if (label.toString() != wanted) {
+                std::fprintf(stderr, "dj-ui: %s is called \"%s\", not \"%s\"\n", action,
+                             qPrintable(label.toString()), qPrintable(wanted));
+                return 1;
+            }
+        }
+        QStringList buttons;
+        for (const QVariant &row : block->property("pushActions").toList()) {
+            buttons.append(row.toString());
+        }
+        for (const char *action : { "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d" }) {
+            if (!buttons.contains(QString::fromLatin1(action))) {
+                std::fprintf(stderr, "dj-ui: the Buttons table has no row for %s\n", action);
+                return 1;
+            }
+        }
+        std::fprintf(stderr, "dj-ui: the headphones of A to D are rows of Buttons, named «Headphone monitor»\n");
 
         // Two lamps on one state: the row's plus adds another lamp, not another state.
         QQuickItem *addA = findInWindow(QStringLiteral("lampAdd_playing_a"));

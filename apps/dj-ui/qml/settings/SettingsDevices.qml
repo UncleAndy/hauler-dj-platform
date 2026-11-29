@@ -831,8 +831,8 @@ Rectangle {
             "browser_place_toggle": qsTr("Rail open/close"),
             "load_stopped_left": qsTr("Load to stopped left"),
             "load_stopped_right": qsTr("Load to stopped right"),
-            "cue_gain": qsTr("Cue gain"),
-            "cue_mix": qsTr("Cue mix"),
+            "cue_gain": qsTr("Headphones gain"),
+            "cue_mix": qsTr("Headphones mix"),
             "master_gain": qsTr("Master gain")
         };
         if (named[action] !== undefined) {
@@ -847,7 +847,13 @@ Rectangle {
         }
         const channel = /^channel_(fader|cue|gain)_([a-d])$/.exec(action);
         if (channel !== null) {
-            const names = { "fader": qsTr("Channel fader "), "cue": qsTr("PFL "), "gain": qsTr("Trim ") };
+            // `channel_cue_x` is what the mixer's headphone button sends (`SetChannelCue`): it belongs in the headphones,
+            // not merely «PFL» — the owner looked for «Headphone Monitor A» and found no such row (29.11).
+            const names = {
+                "fader": qsTr("Channel fader "),
+                "cue": qsTr("Headphone monitor "),
+                "gain": qsTr("Trim ")
+            };
             return names[channel[1]] + channel[2].toUpperCase();
         }
         const eq = /^channel_eq_(low|mid|high)_([a-d])$/.exec(action);
