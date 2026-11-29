@@ -40,6 +40,11 @@ Rectangle {
             if (parts.length > 2) {
                 Settings.chooseDevice(parts[2]);
             }
+            // The refresh above ran while nothing was chosen yet, so it loaded no keys: the first controller is picked
+            // after it, and the editor has to be read again — otherwise a fresh page shows every table empty until the
+            // DJ clicks a row (owner's report: назначения default не видны сразу).
+            devicesBlock.reloadEditor();
+            devicesBlock.syncProfilePick();
         }
     }
 

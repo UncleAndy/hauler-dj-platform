@@ -112,7 +112,15 @@ impl Library {
         // name starting with a digit, and the "insert at 0 if not first" fallback added it again (owner's report:
         // two "default" entries).
         let mut names: Vec<String> = Vec::new();
-        let entries = std::fs::read_dir(&folder).map_err(ProfileError::Io)?;
+        // A family with no folder yet has nothing but the built-in profile: a missing folder is not an error, it is the
+        // first run (the command line used to fail with "No such file or directory" and the window showed no profiles).
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(vec!["default".to_string()]);
+            }
+            Err(error) => return Err(ProfileError::Io(error)),
+        };
         for entry in entries {
             let entry = entry.map_err(ProfileError::Io)?;
             let path = entry.path();

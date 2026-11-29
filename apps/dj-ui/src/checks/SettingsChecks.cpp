@@ -523,6 +523,13 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         std::fprintf(stderr, "dj-ui: the global controller switch is back — the 28.11 layout has one switch per controller\n");
         return 1;
     }
+    // The controllers block is built only for its own line, so its section is opened the way the DJ opens it before
+    // anything of the block can be looked at.
+    if (!press(findInWindow(QStringLiteral("settingsSection_controller")))) {
+        std::fprintf(stderr, "dj-ui: the controller section does not answer a click\n");
+        return 1;
+    }
+    settle(60);
     if (findInWindow(QStringLiteral("deviceRows")) == nullptr) {
         std::fprintf(stderr, "dj-ui: the controllers table (deviceRows) is missing\n");
         return 1;

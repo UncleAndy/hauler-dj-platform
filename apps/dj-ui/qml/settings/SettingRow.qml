@@ -527,12 +527,28 @@ Item {
         // The registered controllers, in a framed block of their own: who is registered, which profile each uses, and
         // the add / remove / re-profile verbs. The block routes the controller's own command line, so the window and a
         // person typing commands agree about the same file.
-        SettingsDevices {
+        // Only the controllers line carries this block. Declared here unconditionally it was built for every settings
+        // line — dozens of copies per page, each asking the controller program about devices and each starting with
+        // nothing chosen (owner's report: no keys shown, and a chosen profile never stayed; the window's log showed
+        // the same two commands repeating twenty times a second).
+        Loader {
+            id: controllersLoader
             visible: row.kind === "devices"
+            active: row.kind === "devices"
             // Narrower than the page and shorter than the window's own scroll bar area: the block's frame must not
             // run under the window's scrollbar or let its lists draw past its bottom border (owner's 7d.7 report).
             width: parent.width - 28
             height: 700
+            sourceComponent: controllersBlock
+        }
+
+        Component {
+            id: controllersBlock
+
+            SettingsDevices {
+                width: controllersLoader.width
+                height: controllersLoader.height
+            }
         }
 
         TextField {
