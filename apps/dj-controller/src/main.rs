@@ -1958,6 +1958,10 @@ fn serve(
         );
     }
     let playing: Playing = std::sync::Arc::new(std::sync::Mutex::new(DeckFactsShared::default()));
+    // The service is the process, not a launcher of threads: a worker that is still reading (the F1's, when the rig has
+    // no deck panel) would be killed the moment this function returned, and the panel went dark right after wiring up
+    // (owner's report, 29.11 — the F1 branch printed its steps and then the process was gone).
+    let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
     // The effect each select key loads, distilled from the palette's (index, colour) pairs: the press handler needs the
     // effect, the lights need the colour.
     let fx_effects = options
@@ -2068,7 +2072,7 @@ fn serve(
                 let endpoint = endpoint.to_string();
                 let state = std::sync::Arc::clone(&playing);
                 let name = instance.name.clone();
-                std::thread::spawn(move || {
+                workers.push(std::thread::spawn(move || {
                     println!("dj-controller: f1: opening the reader for {name}");
                     let reports = match f1_reader(&nodes) {
                         Ok(reports) => reports,
@@ -2094,7 +2098,7 @@ fn serve(
                     }
                     f1_rest_light(&mut sink);
                     f1_loop(reports, &endpoint, state, &bindings, sink);
-                });
+                }));
             }
         }
     }
@@ -2120,6 +2124,11 @@ fn serve(
         )
     {
         println!("dj-controller: the lights stopped: {reason}; presses and screens keep running");
+    }
+    // A worker runs for as long as the panel is on the bus: joining it is what makes the service live exactly that
+    // long, instead of exiting the moment the last thread was started.
+    for worker in workers {
+        let _ = worker.join();
     }
     Ok(())
 }
