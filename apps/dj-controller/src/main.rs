@@ -451,28 +451,21 @@ fn f1_lights_sink(nodes: &[DeviceInfo]) -> Option<dj_hid::write::HidSink> {
     }
 }
 
-/// Every key of the F1 softly lit, two dimmer steps, then dark: the greeting that says the program has this
-/// controller. Soft on purpose — this is a sign of life, not a hot cue.
-fn f1_greet(sink: &mut Option<dj_hid::write::HidSink>) {
+/// The panel's resting light: every key softly lit, sent again every so often (the panel keeps its own snapshot, but
+/// a re-send is what makes the light survive a replug or a packet lost in a busy bus). Soft on purpose: this is the
+/// sign that the controller is with the program, not a hot cue — the DJ works in the dark.
+fn f1_rest_light(sink: &mut Option<dj_hid::write::HidSink>) {
     use dj_hid::write::ReportSink;
     let Some(sink) = sink else {
         return;
     };
-    for level in [0x50_u8, 0x2c, 0x12] {
-        let mut packet = dj_controller_f1::lights::lights_packet();
-        let shade = level / 2;
-        dj_controller_f1::lights::greeting(
-            &mut packet,
-            dj_controller_f1::lights::Rgb::new(shade, shade, shade),
-            level,
-        );
-        if sink.send(&packet).is_err() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(450));
-    }
-    let dark = dj_controller_f1::lights::lights_packet();
-    let _ = sink.send(&dark);
+    let mut packet = dj_controller_f1::lights::lights_packet();
+    dj_controller_f1::lights::greeting(
+        &mut packet,
+        dj_controller_f1::lights::Rgb::new(0x20, 0x1c, 0x14),
+        0x18,
+    );
+    let _ = sink.send(&packet);
 }
 
 fn f1_loop(
@@ -480,6 +473,7 @@ fn f1_loop(
     endpoint: &str,
     playing: Playing,
     bindings: &std::collections::BTreeMap<String, String>,
+    mut sink: Option<dj_hid::write::HidSink>,
 ) {
     let mut driver = dj_controller_f1::F1::new();
     let mut link: Option<EngineLink> = None;
@@ -487,7 +481,14 @@ fn f1_loop(
     let mut pending: std::collections::HashMap<String, dj_domain::DjCommand> =
         std::collections::HashMap::new();
     let mut last_flush = std::time::Instant::now();
+    let mut last_rest = std::time::Instant::now();
     loop {
+        // The resting light is renewed on the same thread that reads the presses: the panel must stay lit even when
+        // nothing is pressed, which is most of a dark booth's night.
+        if last_rest.elapsed() >= std::time::Duration::from_millis(400) {
+            f1_rest_light(&mut sink);
+            last_rest = std::time::Instant::now();
+        }
         let report = match reports.recv_timeout(std::time::Duration::from_millis(10)) {
             Ok(report) => report,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -2037,12 +2038,14 @@ fn serve(
                             .collect::<Vec<_>>()
                             .join(", ")
                     );
-                    // The panel says hello the moment the program attaches to it (owner's request, 29.11): every key
-                    // softly lit, two dimmer steps, then the panel goes dark. A controller that is wired but silent
-                    // looks exactly like one that is not there.
+                    // The panel stays softly lit while the program has it (owner's request, 29.11): the DJ works in
+                    // the dark, and a controller that is wired but dark reads as one that is not there.
                     let mut sink = f1_lights_sink(&nodes);
-                    f1_greet(&mut sink);
-                    f1_loop(reports, &endpoint, state, &bindings);
+                    if sink.is_some() {
+                        println!("dj-controller: {name}: the panel rests lit");
+                    }
+                    f1_rest_light(&mut sink);
+                    f1_loop(reports, &endpoint, state, &bindings, sink);
                 });
             }
         }
