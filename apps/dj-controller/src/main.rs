@@ -303,9 +303,42 @@ fn f1_hotcue_command(
     }
 }
 
+/// Shift as the profile wants it: down while held, or held down by the lock until the next press.
+///
+/// The lock is a line of the profile (`f1.modes.shift_lock = on`), so it belongs to the instrument: a DJ working a
+/// modifier chord with one hand sets it on that controller and not on the other. `down` is the key's own position,
+/// which is what tells a fresh press from the one that is already holding Shift down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct F1Modifiers {
+    shift: bool,
+    down: bool,
+    lock: bool,
+}
+
+impl F1Modifiers {
+    fn new(lock: bool) -> Self {
+        Self {
+            shift: false,
+            down: false,
+            lock,
+        }
+    }
+
+    /// The Shift key changed: with the lock on, one press holds it down and the next lets it go.
+    fn shift_key(&mut self, pressed: bool) {
+        if pressed && !self.down {
+            self.shift = if self.lock { !self.shift } else { true };
+        }
+        if !pressed && !self.lock {
+            self.shift = false;
+        }
+        self.down = pressed;
+    }
+}
+
 fn f1_commands(
     event: &dj_controller_core::ControlEvent,
-    shift: &mut bool,
+    modifiers: &mut F1Modifiers,
     state: &DeckFactsShared,
     bindings: &std::collections::BTreeMap<String, String>,
 ) -> Vec<dj_domain::DjCommand> {
@@ -314,10 +347,10 @@ fn f1_commands(
     // Shift is a modifier, not a bound organ: a profile may bind "f1.shift+grid9" to something of its own, and that
     // binding wins while Shift is down; without one the press keeps the plain store rule below.
     if control == "f1.shift" {
-        *shift = event.value > 0.5;
+        modifiers.shift_key(event.value > 0.5);
         return commands;
     }
-    let shifted = *shift && control.starts_with("f1.");
+    let shifted = modifiers.shift && control.starts_with("f1.");
     let spelling = if shifted {
         bindings
             .get(&format!("f1.shift+{}", &control[3..]))
@@ -349,7 +382,7 @@ fn f1_commands(
         }
         // A pad follows what the deck holds; shift turns it into the plain store.
         dj_controller_core::Action::Hotcue { deck, slot } if event.value > 0.5 => {
-            if let Some(command) = f1_hotcue_command(deck_id(deck), slot, *shift, state) {
+            if let Some(command) = f1_hotcue_command(deck_id(deck), slot, modifiers.shift, state) {
                 commands.push(command);
             }
         }
@@ -634,6 +667,8 @@ struct F1Lights {
     resting: dj_controller_core::lighting::Colour,
     brightness: u8,
     night: bool,
+    /// Shift stays down after one press (`modes.shift_lock`): a modifier chord with one hand.
+    shift_lock: bool,
 }
 
 impl Default for F1Lights {
@@ -646,6 +681,7 @@ impl Default for F1Lights {
             // The resting light is a sign of life in a dark booth, not illumination (owner's request, 28.11).
             brightness: 0x18,
             night: true,
+            shift_lock: false,
         }
     }
 }
@@ -653,18 +689,19 @@ impl Default for F1Lights {
 impl F1Lights {
     /// Reads the profile's lighting lines, leaving the default wherever the profile is silent.
     fn from_bindings(bindings: &std::collections::BTreeMap<String, String>) -> Self {
-        use dj_controller_core::lighting::{LightSetting, Setting};
+        use dj_controller_core::lighting::{LightSetting, ModeSetting, Setting};
         let mut lights = Self::default();
         for (key, value) in bindings {
-            let Some(Ok(Setting::Light(setting))) = Setting::parse(key, value) else {
-                continue;
-            };
-            match setting {
-                LightSetting::Hotcue(colour) => lights.hotcue = colour,
-                LightSetting::Loop(colour) => lights.loop_ = colour,
-                LightSetting::Resting(colour) => lights.resting = colour,
-                LightSetting::Brightness(level) => lights.brightness = level,
-                LightSetting::Night(on) => lights.night = on,
+            match Setting::parse(key, value) {
+                Some(Ok(Setting::Light(setting))) => match setting {
+                    LightSetting::Hotcue(colour) => lights.hotcue = colour,
+                    LightSetting::Loop(colour) => lights.loop_ = colour,
+                    LightSetting::Resting(colour) => lights.resting = colour,
+                    LightSetting::Brightness(level) => lights.brightness = level,
+                    LightSetting::Night(on) => lights.night = on,
+                },
+                Some(Ok(Setting::Mode(ModeSetting::ShiftLock(on)))) => lights.shift_lock = on,
+                _ => {}
             }
         }
         lights
@@ -751,7 +788,17 @@ fn f1_packet_for(
     bindings: &std::collections::BTreeMap<String, String>,
     state: &DeckFactsShared,
 ) -> [u8; dj_controller_f1::lights::LIGHTS_LEN] {
-    use dj_controller_f1::lights::{Rgb, greeting, lights_packet, paint_pad};
+    f1_packet_with(bindings, state, false)
+}
+
+/// The same frame, saying whether Shift is held down by the lock: a lock nobody can see is a lock the DJ forgets, and
+/// the next pad press would then mean something else. The key is lit at a readable level, not at the resting one.
+fn f1_packet_with(
+    bindings: &std::collections::BTreeMap<String, String>,
+    state: &DeckFactsShared,
+    shift_held: bool,
+) -> [u8; dj_controller_f1::lights::LIGHTS_LEN] {
+    use dj_controller_f1::lights::{Rgb, greeting, lights_packet, paint_button, paint_pad};
     let lights = F1Lights::from_bindings(bindings);
     let mut packet = lights_packet();
     if lights.night {
@@ -765,6 +812,10 @@ fn f1_packet_for(
             Rgb::new(dim(red), dim(green), dim(blue)),
             lights.brightness,
         );
+    }
+    if shift_held {
+        // The command keys are named in the panel's own order: browse, size, type, reverse, shift, capture, quant, sync.
+        paint_button(&mut packet, 4, lights.brightness.max(0x40));
     }
     for (organ, action) in bindings {
         let Some(pad) = organ
@@ -825,13 +876,14 @@ fn f1_paint(
     bindings: &std::collections::BTreeMap<String, String>,
     playing: &Playing,
     dump: bool,
+    shift_held: bool,
 ) {
     use dj_hid::write::ReportSink;
     let Some(sink) = sink else {
         return;
     };
     let packet = match playing.lock() {
-        Ok(state) => f1_packet_for(bindings, &state),
+        Ok(state) => f1_packet_with(bindings, &state, shift_held),
         Err(_) => return,
     };
     // The pads' bytes as the panel will read them (blue, red, green per pad, from byte 25): what the service believes
@@ -865,7 +917,8 @@ fn f1_loop(
 ) {
     let mut driver = dj_controller_f1::F1::new();
     let mut link: Option<EngineLink> = None;
-    let mut shift = false;
+    // The profile decides whether Shift stays down (its own line `f1.modes.shift_lock`).
+    let mut modifiers = F1Modifiers::new(F1Lights::from_bindings(bindings).shift_lock);
     let mut pending: std::collections::HashMap<String, dj_domain::DjCommand> =
         std::collections::HashMap::new();
     let mut last_flush = std::time::Instant::now();
@@ -880,7 +933,7 @@ fn f1_loop(
                 Err(_) => Vec::new(),
             };
             let changed = shown_now != last_shown;
-            f1_paint(&mut sink, bindings, &playing, changed);
+            f1_paint(&mut sink, bindings, &playing, changed, modifiers.shift);
             if let Ok(state) = playing.lock() {
                 let shown = f1_shown_pads(bindings, &state);
                 if changed {
@@ -913,7 +966,7 @@ fn f1_loop(
         };
         if let Ok(state) = playing.lock() {
             for event in driver.feed(&report) {
-                let commands = f1_commands(&event, &mut shift, &state, bindings);
+                let commands = f1_commands(&event, &mut modifiers, &state, bindings);
                 if event.control.starts_with("f1.fader") || event.control.starts_with("f1.knob") {
                     for command in commands {
                         pending.insert(event.control.clone(), command);
@@ -988,7 +1041,7 @@ mod f1_worker_tests {
     fn a_pad_follows_what_the_deck_holds() {
         let mut state = DeckFactsShared::default();
         // An empty deck A: the pad stores a cue point.
-        let commands = f1_commands(&events("f1.grid1"), &mut false, &state, bindings());
+        let commands = f1_commands(&events("f1.grid1"), &mut F1Modifiers::new(false), &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Cue {
@@ -998,7 +1051,7 @@ mod f1_worker_tests {
         );
         // A slot that holds a cue: the pad jumps to it.
         state.cues[0][0] = true;
-        let commands = f1_commands(&events("f1.grid1"), &mut false, &state, bindings());
+        let commands = f1_commands(&events("f1.grid1"), &mut F1Modifiers::new(false), &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Cue {
@@ -1009,7 +1062,7 @@ mod f1_worker_tests {
         // A deck with an active loop: the empty pad takes it.
         let mut state = DeckFactsShared::default();
         state.active_loop[0] = true;
-        let commands = f1_commands(&events("f1.grid2"), &mut false, &state, bindings());
+        let commands = f1_commands(&events("f1.grid2"), &mut F1Modifiers::new(false), &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::SetPadLoop {
@@ -1019,8 +1072,12 @@ mod f1_worker_tests {
         );
         // Pads 9–16 sit on deck B, and shift turns the press into a plain store.
         let state = DeckFactsShared::default();
-        let mut shift = true;
-        let commands = f1_commands(&events("f1.grid9"), &mut shift, &state, bindings());
+        let mut modifiers = F1Modifiers {
+            shift: true,
+            down: true,
+            lock: false,
+        };
+        let commands = f1_commands(&events("f1.grid9"), &mut modifiers, &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Cue {
@@ -1035,7 +1092,7 @@ mod f1_worker_tests {
         let mut state = DeckFactsShared::default();
         state.playing[0] = true;
         state.playing[1] = false;
-        let commands = f1_commands(&events("f1.play1"), &mut false, &state, bindings());
+        let commands = f1_commands(&events("f1.play1"), &mut F1Modifiers::new(false), &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Play {
@@ -1043,7 +1100,7 @@ mod f1_worker_tests {
                 enabled: false
             }]
         );
-        let commands = f1_commands(&events("f1.play2"), &mut false, &state, bindings());
+        let commands = f1_commands(&events("f1.play2"), &mut F1Modifiers::new(false), &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Play {
@@ -1053,14 +1110,14 @@ mod f1_worker_tests {
         );
         // A release is nothing.
         let release = dj_controller_core::ControlEvent::button("f1.play1", false);
-        assert!(f1_commands(&release, &mut false, &state, bindings()).is_empty());
+        assert!(f1_commands(&release, &mut F1Modifiers::new(false), &state, bindings()).is_empty());
     }
 
     #[test]
     fn the_faders_and_knobs_find_their_bus() {
         let state = DeckFactsShared::default();
         let level = dj_controller_core::ControlEvent::level("f1.fader3", 0.625);
-        let commands = f1_commands(&level, &mut false, &state, bindings());
+        let commands = f1_commands(&level, &mut F1Modifiers::new(false), &state, bindings());
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::SetChannelFader {
@@ -1070,12 +1127,12 @@ mod f1_worker_tests {
         );
         let knob = dj_controller_core::ControlEvent::level("f1.knob2", 0.5);
         assert_eq!(
-            f1_commands(&knob, &mut false, &state, bindings()),
+            f1_commands(&knob, &mut F1Modifiers::new(false), &state, bindings()),
             vec![dj_domain::DjCommand::SetCueMix { mix: 0.5 }]
         );
         let knob = dj_controller_core::ControlEvent::level("f1.knob3", 0.8);
         assert_eq!(
-            f1_commands(&knob, &mut false, &state, bindings()),
+            f1_commands(&knob, &mut F1Modifiers::new(false), &state, bindings()),
             vec![dj_domain::DjCommand::SetMasterGain { linear_gain: 0.8 }]
         );
     }
@@ -1091,7 +1148,7 @@ mod f1_worker_tests {
         let press = dj_controller_core::ControlEvent::button("f1.browse", true);
         let one_command = |action: &str, state: &DeckFactsShared| {
             let map = one(action);
-            let commands = f1_commands(&press, &mut false, state, &map);
+            let commands = f1_commands(&press, &mut F1Modifiers::new(false), state, &map);
             assert_eq!(commands.len(), 1, "{action} asked for {commands:?}");
             commands[0].clone()
         };
@@ -1168,7 +1225,7 @@ mod f1_worker_tests {
         let bottom = dj_controller_core::ControlEvent::level("f1.fader1", 0.0);
         let mut map = std::collections::BTreeMap::new();
         map.insert("f1.fader1".to_string(), "deck_a.pitch".to_string());
-        match f1_commands(&bottom, &mut false, &state, &map).as_slice() {
+        match f1_commands(&bottom, &mut F1Modifiers::new(false), &state, &map).as_slice() {
             [dj_domain::DjCommand::SetTempoRatio { ratio, .. }] => {
                 assert!(
                     (ratio - 0.92).abs() < 1e-9,
@@ -1328,7 +1385,7 @@ mod f1_worker_tests {
             let mut map = std::collections::BTreeMap::new();
             map.insert("f1.knob1".to_string(), action.to_string());
             let event = dj_controller_core::ControlEvent::level("f1.knob1", value);
-            f1_commands(&event, &mut false, &state, &map)
+            f1_commands(&event, &mut F1Modifiers::new(false), &state, &map)
         };
         // Trim: the centre of the knob is unity, the ends are silence and twice that.
         match knob(0.5, "channel_gain_b").as_slice() {
@@ -1375,7 +1432,7 @@ mod f1_worker_tests {
         let left = dj_controller_core::ControlEvent::button("f1.browse", true);
         match f1_commands(
             &left,
-            &mut false,
+            &mut F1Modifiers::new(false),
             &state,
             load_bindings("load_stopped_left"),
         ) {
@@ -1390,7 +1447,7 @@ mod f1_worker_tests {
         }
         match f1_commands(
             &left,
-            &mut false,
+            &mut F1Modifiers::new(false),
             &state,
             load_bindings("load_stopped_right"),
         ) {
@@ -1404,7 +1461,7 @@ mod f1_worker_tests {
         state.playing[0] = true;
         match f1_commands(
             &left,
-            &mut false,
+            &mut F1Modifiers::new(false),
             &state,
             load_bindings("load_stopped_left"),
         ) {
@@ -1417,7 +1474,7 @@ mod f1_worker_tests {
         state.playing[1] = true;
         match f1_commands(
             &left,
-            &mut false,
+            &mut F1Modifiers::new(false),
             &state,
             load_bindings("load_stopped_right"),
         ) {
@@ -1441,7 +1498,7 @@ mod f1_worker_tests {
         assert!(
             f1_commands(
                 &right,
-                &mut false,
+                &mut F1Modifiers::new(false),
                 &state,
                 load_bindings("load_stopped_right")
             )
@@ -1451,7 +1508,7 @@ mod f1_worker_tests {
         assert!(
             f1_commands(
                 &right,
-                &mut false,
+                &mut F1Modifiers::new(false),
                 &state,
                 load_bindings("load_stopped_right")
             )
@@ -1465,14 +1522,14 @@ mod f1_worker_tests {
         // The driver turns a position delta into a step: three detents one way are three rows that way.
         let twist = dj_controller_core::ControlEvent::level("f1.encoder", -3.0);
         assert_eq!(
-            f1_commands(&twist, &mut false, &state, bindings()),
+            f1_commands(&twist, &mut F1Modifiers::new(false), &state, bindings()),
             vec![dj_domain::DjCommand::BrowserStep { delta: -3 }]
         );
         // The push asks for a toggle, not a direction: this worker holds no snapshot on a rig without a deck panel, and
         // the engine is the one that knows whether the browser is on screen.
         let push = events("f1.select_push");
         assert_eq!(
-            f1_commands(&push, &mut false, &state, bindings()),
+            f1_commands(&push, &mut F1Modifiers::new(false), &state, bindings()),
             vec![dj_domain::DjCommand::BrowserToggle]
         );
     }
@@ -1481,13 +1538,39 @@ mod f1_worker_tests {
     fn shift_marks_the_faders_buttons_meaning() {
         // f1.shift не шлёт команд, а меняет модификатор.
         let state = DeckFactsShared::default();
-        let mut shift = false;
+        let mut modifiers = F1Modifiers::new(false);
         let press = events("f1.shift");
-        assert!(f1_commands(&press, &mut shift, &state, bindings()).is_empty());
-        assert!(shift);
+        assert!(f1_commands(&press, &mut modifiers, &state, bindings()).is_empty());
+        assert!(modifiers.shift);
         let release = dj_controller_core::ControlEvent::button("f1.shift", false);
-        let _ = f1_commands(&release, &mut shift, &state, bindings());
-        assert!(!shift);
+        let _ = f1_commands(&release, &mut modifiers, &state, bindings());
+        assert!(!modifiers.shift);
+    }
+
+    #[test]
+    fn the_shift_lock_holds_shift_down_until_the_next_press() {
+        // `f1.modes.shift_lock = on`: one press holds Shift, the release does not drop it, the next press lets it go —
+        // a modifier chord that takes one hand (owner's design, 29.11).
+        let state = DeckFactsShared::default();
+        let mut modifiers = F1Modifiers::new(true);
+        let press = events("f1.shift");
+        let release = dj_controller_core::ControlEvent::button("f1.shift", false);
+        let _ = f1_commands(&press, &mut modifiers, &state, bindings());
+        assert!(modifiers.shift, "the press did not hold Shift down");
+        let _ = f1_commands(&release, &mut modifiers, &state, bindings());
+        assert!(modifiers.shift, "the release dropped a held Shift");
+        let _ = f1_commands(&press, &mut modifiers, &state, bindings());
+        assert!(!modifiers.shift, "the second press did not let Shift go");
+        let _ = f1_commands(&release, &mut modifiers, &state, bindings());
+        assert!(!modifiers.shift, "the lock came back on its own");
+    }
+
+    #[test]
+    fn the_profile_turns_the_shift_lock_on() {
+        let mut bindings = bindings().clone();
+        assert!(!F1Lights::from_bindings(&bindings).shift_lock);
+        bindings.insert("f1.modes.shift_lock".to_string(), "on".to_string());
+        assert!(F1Lights::from_bindings(&bindings).shift_lock);
     }
 }
 
@@ -3000,7 +3083,7 @@ fn serve(
                     if sink.is_some() {
                         println!("dj-controller: {name}: the panel rests lit");
                     }
-                    f1_paint(&mut sink, &bindings, &state, false);
+                    f1_paint(&mut sink, &bindings, &state, false, false);
                     f1_loop(reports, &endpoint, state, &bindings, sink);
                 }));
             }
