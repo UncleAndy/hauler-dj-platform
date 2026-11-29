@@ -500,7 +500,7 @@ Rectangle {
     /// How tall the block has to be for its own content: the bottom of the last table plus the frame's margin. The row
     /// that holds the block reads this instead of a guessed number, so no table can hang below the frame (owner's
     /// report, 29.11: the last table ran out of the block).
-    readonly property real contentHeight: modesView.y + modesView.height + 12
+    readonly property real contentHeight: buttonsView.y + buttonsView.height + 12
 
     // The profile's other half: the lines that are not bindings but the controller's own preferences (owner's design,
     // 29.11). They are edited in tables of their own, one row per preference, and they travel in the same file — so a
@@ -910,7 +910,7 @@ Rectangle {
     }
 
     Label {
-        id: buttonsTitle
+        id: modesTitle
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: bindingsHead.bottom
@@ -918,76 +918,33 @@ Rectangle {
         anchors.rightMargin: 8
         anchors.topMargin: 6
         height: 14
-        text: qsTr("Buttons")
+        text: qsTr("Modes")
         color: UiSettings.themeText
         font.pixelSize: 10
         font.bold: true
     }
     ListView {
-        id: buttonsView
-        objectName: "editorButtons"
+        id: modesView
+        objectName: "editorModes"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: buttonsTitle.bottom
+        anchors.top: modesTitle.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 240
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
-        model: {
-            const list = [];
-            for (const action of devicesBlock.pushActions) {
-                list.push({ action: action, isSlide: false });
-            }
-            return list;
-        }
-        delegate: bindingRowDelegate
-    }
-
-    Label {
-        id: slidersTitle
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: buttonsView.bottom
-        anchors.leftMargin: 8
-        anchors.rightMargin: 8
-        anchors.topMargin: 6
-        height: 14
-        text: qsTr("Sliders")
-        color: UiSettings.themeText
-        font.pixelSize: 10
-        font.bold: true
-    }
-    ListView {
-        id: slidersView
-        objectName: "editorSliders"
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: slidersTitle.bottom
-        anchors.leftMargin: 8
-        anchors.rightMargin: 28
-        anchors.topMargin: 2
-        height: 170
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
-        model: {
-            const list = [];
-            for (const action of devicesBlock.slideActions) {
-                list.push({ action: action, isSlide: true });
-            }
-            return list;
-        }
-        delegate: bindingRowDelegate
+        // Every table stands at its full height: a table one has to scroll inside a page one scrolls is two scrolls for
+        // one list (owner's instruction, 29.11).
+        height: 40 * devicesBlock.modeRows().length + 2
+        interactive: false
+        model: devicesBlock.modeRows()
+        delegate: settingRowDelegate
     }
 
     Label {
         id: lightingTitle
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: slidersView.bottom
+        anchors.top: modesView.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 6
@@ -1007,15 +964,13 @@ Rectangle {
         anchors.rightMargin: 28
         anchors.topMargin: 2
         height: 40 * devicesBlock.lightingRows().length + 2
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
+        interactive: false
         model: devicesBlock.lightingRows()
         delegate: settingRowDelegate
     }
 
     Label {
-        id: modesTitle
+        id: slidersTitle
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: lightingView.bottom
@@ -1023,26 +978,65 @@ Rectangle {
         anchors.rightMargin: 8
         anchors.topMargin: 6
         height: 14
-        text: qsTr("Modes")
+        text: qsTr("Sliders")
         color: UiSettings.themeText
         font.pixelSize: 10
         font.bold: true
     }
     ListView {
-        id: modesView
-        objectName: "editorModes"
+        id: slidersView
+        objectName: "editorSliders"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: modesTitle.bottom
+        anchors.top: slidersTitle.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * devicesBlock.modeRows().length + 2
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
-        model: devicesBlock.modeRows()
-        delegate: settingRowDelegate
+        height: 40 * devicesBlock.slideActions.length + 2
+        interactive: false
+        model: {
+            const list = [];
+            for (const action of devicesBlock.slideActions) {
+                list.push({ action: action, isSlide: true });
+            }
+            return list;
+        }
+        delegate: bindingRowDelegate
+    }
+
+    Label {
+        id: buttonsTitle
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: slidersView.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 6
+        height: 14
+        text: qsTr("Buttons")
+        color: UiSettings.themeText
+        font.pixelSize: 10
+        font.bold: true
+    }
+    ListView {
+        id: buttonsView
+        objectName: "editorButtons"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: buttonsTitle.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 28
+        anchors.topMargin: 2
+        height: 40 * devicesBlock.pushActions.length + 2
+        interactive: false
+        model: {
+            const list = [];
+            for (const action of devicesBlock.pushActions) {
+                list.push({ action: action, isSlide: false });
+            }
+            return list;
+        }
+        delegate: bindingRowDelegate
     }
 
     /// One line of the Lighting or Modes table: the preference's name, and the value the profile keeps for it.
