@@ -284,28 +284,14 @@ fn s4mk3_default() -> Profile {
                 format!("channel_eq_{band}_{letter}"),
             );
         }
-        profile.bindings.insert(
-            format!("s4mk3.deck_{letter}.tempo"),
-            format!("deck_{letter}.pitch"),
-        );
     }
     profile.bindings.insert(
         "s4mk3.mixer.crossfader".to_string(),
         "crossfader".to_string(),
     );
-    // The browser: the panel's view key shows and hides the list, its knob walks the rows, its press loads the row
-    // under the cursor into a stopped deck.
-    profile
-        .bindings
-        .insert("s4mk3.panel.view".to_string(), "browser_show".to_string());
-    profile.bindings.insert(
-        "s4mk3.panel.encoder".to_string(),
-        "browser_step".to_string(),
-    );
-    profile.bindings.insert(
-        "s4mk3.panel.encoder_press".to_string(),
-        "load_stopped_left".to_string(),
-    );
+    // The tempo fader, the browser's knob and the screen's keys are deliberately absent: the panel's pitch moves by how
+    // far the fader travelled (a difference, not a position), and its knob counts positions the driver turns into steps.
+    // A profile line for those would be a promise the service cannot keep, so the compiled-in reading keeps them.
     profile
 }
 

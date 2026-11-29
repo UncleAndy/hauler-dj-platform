@@ -1577,6 +1577,43 @@ mod f1_worker_tests {
     }
 
     #[test]
+    fn the_s4_plays_from_its_own_profile() {
+        // The S4 is on a profile like the F1: its compiled-in layout names every control the protocol carries, and a
+        // key the layout binds is answered through the same command builder the F1 uses (owner's instruction, 29.11).
+        let Some(layout) = dj_profiles::Library::builtin("s4mk3") else {
+            panic!("the S4 has no compiled-in layout");
+        };
+        let state = DeckFactsShared::default();
+        let play = f1_commands(
+            &events("s4mk3.deck_a.play_pause"),
+            &mut F1Modifiers::new(false),
+            &state,
+            &layout.bindings,
+        );
+        assert_eq!(
+            play,
+            vec![dj_domain::DjCommand::Play {
+                deck: dj_domain::DeckId::A,
+                enabled: true
+            }],
+            "PLAY on deck A does not ask the engine to play"
+        );
+        // A filled hotcue slot jumps to it, an empty one stores a point — the panel's own rule, kept by the profile.
+        let mut state = DeckFactsShared::default();
+        state.cues[0][2] = true;
+        let jump = f1_commands(
+            &events("s4mk3.deck_a.hotcue3"),
+            &mut F1Modifiers::new(false),
+            &state,
+            &layout.bindings,
+        );
+        assert!(
+            matches!(jump.first(), Some(dj_domain::DjCommand::Cue { .. })),
+            "a hotcue key on the S4 asks for nothing: {jump:?}"
+        );
+    }
+
+    #[test]
     fn shift_marks_the_faders_buttons_meaning() {
         // f1.shift не шлёт команд, а меняет модификатор.
         let state = DeckFactsShared::default();
@@ -3004,6 +3041,7 @@ fn serve(
         .palette
         .fx_keys
         .map(|(kind, _)| dj_domain::FxKind::from_index(kind).unwrap_or(dj_domain::FxKind::Filter));
+    let s4_bindings = s4_profile_bindings(options.profiles, options.devices);
     if !map.is_empty() && options.plans.contains(&Family::S4Mk3) {
         // Opening the nodes takes a moment, and the panel must light at once: the search happens on the same thread that
         // will then read the presses. The learned map belongs to the S4's panel: on a rig where the settings claim only
@@ -3011,6 +3049,7 @@ fn serve(
         let devices = devices.to_vec();
         let endpoint = endpoint.to_string();
         let state = std::sync::Arc::clone(&playing);
+        let bindings = s4_bindings.clone();
         std::thread::spawn(move || match pick_talkative(&devices) {
             Ok((nodes, reports)) => {
                 println!(
@@ -3021,7 +3060,15 @@ fn serve(
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
-                inputs_loop(reports, &endpoint, map, state, fx_effects, options.taste);
+                inputs_loop(
+                    reports,
+                    &endpoint,
+                    map,
+                    state,
+                    fx_effects,
+                    options.taste,
+                    &bindings,
+                );
             }
             Err(reason) => println!("dj-controller: {reason}; presses ask for nothing"),
         });
@@ -3304,6 +3351,45 @@ fn screens_show(endpoint: &str, playing: &Playing) {
     }
 }
 
+/// The S4's layout, read from the profile its device names: the same file format, the same commands and the same editor
+/// as the F1's (owner's instruction, 29.11).
+///
+/// A profile that cannot be read is said out loud and leaves the compiled-in reading in place — a panel that answers
+/// nothing because a file has a typo is worse than one that says which file it is.
+fn s4_profile_bindings(
+    profiles: Option<&dj_profiles::Library>,
+    devices: &[dj_config::Device],
+) -> std::collections::BTreeMap<String, String> {
+    let Some(library) = profiles else {
+        return std::collections::BTreeMap::new();
+    };
+    let Some(device) = devices
+        .iter()
+        .find(|device| device.family.name() == "s4mk3")
+    else {
+        return std::collections::BTreeMap::new();
+    };
+    let name = device
+        .profile
+        .clone()
+        .unwrap_or_else(|| "default".to_string());
+    match library.load("s4mk3", &name) {
+        Ok(profile) => {
+            println!(
+                "dj-controller: the S4's profile {name:?} carries {} binding(s)",
+                profile.bindings.len()
+            );
+            profile.bindings
+        }
+        Err(error) => {
+            println!(
+                "dj-controller: the S4's profile {name:?} cannot be read ({error}); the compiled-in reading stays"
+            );
+            std::collections::BTreeMap::new()
+        }
+    }
+}
+
 /// The map the presses are read with: the file named on the command line, else the one learned on this machine, else
 /// the map the program ships with.
 ///
@@ -3347,6 +3433,7 @@ fn inputs_loop(
     playing: Playing,
     fx: [dj_domain::FxKind; 4],
     taste: PanelTaste,
+    bindings: &std::collections::BTreeMap<String, String>,
 ) {
     let mapping = Mapping::new();
     let mut previous = std::collections::HashMap::new();
@@ -3516,6 +3603,38 @@ fn inputs_loop(
             // Every event is written down with its time: "the deck started by itself" is answered by reading what came
             // in and when, not by guessing (owner's report, 24.11).
             let now = started.elapsed().as_millis();
+            // The profile is this panel's layout: a key it binds does what the profile says, and a key it does not name
+            // keeps the compiled-in reading below — so an untouched profile behaves exactly as the panel always did, and
+            // a hand that rebinds a key is followed (owner's instruction, 29.11).
+            // Controls the driver reads by difference or by position (the tempo fader, the jog's moves, the browser's
+            // knob, the screen's keys and Shift itself) are not the profile's: a line for them would be a promise the
+            // service cannot keep, so they always take their own path.
+            let special = event.control.ends_with(".tempo")
+                || event.control.ends_with(".shift")
+                || event.control.ends_with(".move")
+                || event.control.ends_with(".loop")
+                || event.control.ends_with(".loop_press")
+                || event.control.starts_with("panel.");
+            let organ = format!("s4mk3.{}", event.control);
+            if !special && bindings.contains_key(&organ) {
+                let mut named = event.clone();
+                named.control = organ;
+                let commands = match playing.lock() {
+                    Ok(state) => {
+                        f1_commands(&named, &mut F1Modifiers::new(false), &state, bindings)
+                    }
+                    Err(_) => Vec::new(),
+                };
+                for command in commands {
+                    println!(
+                        "dj-controller: at {now} ms {} = {:.0} (report {report}) → the S4's profile asks for it",
+                        event.control, event.value
+                    );
+                    pending.push((event.control.clone(), command));
+                }
+                flush_pending(&mut pending, &mut link, endpoint, &mut waiting_said);
+                continue;
+            }
             // The browser is not a deck's: one VIEW button and one encoder serve both decks and the window, so they are
             // answered before the binding table, which speaks only about decks.
             if event.control.starts_with("panel.deck_") {

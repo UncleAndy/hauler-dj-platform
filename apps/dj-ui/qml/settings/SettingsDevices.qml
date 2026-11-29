@@ -513,16 +513,14 @@ Rectangle {
                 list.push("channel_" + letter + ".eq_" + band);
             }
         }
-        list.push("panel.view", "panel.encoder_press");
+        // No tempo faders, no browser knob and no screen keys: those move by differences and positions the driver reads
+        // itself, so a profile line for them would not be kept. The list offers only what the service can honour.
         return list;
     }
     property var s4SlideOrgans: {
-        const list = ["mixer.crossfader", "panel.encoder"];
+        const list = ["mixer.crossfader"];
         for (const letter of ["a", "b", "c", "d"]) {
             list.push("channel_" + letter + ".fader");
-        }
-        for (const deck of ["a", "b"]) {
-            list.push("deck_" + deck + ".tempo");
         }
         return list;
     }
