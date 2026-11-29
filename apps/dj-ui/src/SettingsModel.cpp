@@ -407,6 +407,12 @@ namespace {
 // the same words a person types, so a command-line edit and a window edit can never disagree about the same file.
 QString controllerBinary()
 {
+    // The launcher knows which controller program belongs to this build and says so; the path is only a fallback,
+    // where an older copy installed on the machine may stand first (owner's report: the window read nothing).
+    const QString hinted = QString::fromLocal8Bit(qgetenv("DJ_CONTROLLER"));
+    if (!hinted.isEmpty() && QFileInfo::exists(hinted)) {
+        return hinted;
+    }
     return QStandardPaths::findExecutable(QStringLiteral("dj-controller"));
 }
 

@@ -190,6 +190,16 @@ fn run(options: &Options) -> Result<u8, String> {
         // engine's own flags answer that. This process started the engine, so it is the one that knows where it is.
         .arg("--engine")
         .arg(&engine)
+        // And the shell's controllers page talks to the controller program: this process was started from the folder
+        // that holds it, so it says which one — a copy installed elsewhere on the path used to answer instead, with
+        // an older set of arguments (owner's report: the settings window read nothing from it).
+        .env(
+            "DJ_CONTROLLER",
+            std::path::Path::new(&engine)
+                .parent()
+                .map(|folder| folder.join(program("dj-controller")))
+                .unwrap_or_default(),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
