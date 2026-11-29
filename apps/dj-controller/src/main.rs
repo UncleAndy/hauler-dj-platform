@@ -798,7 +798,7 @@ fn f1_packet_for(
     bindings: &std::collections::BTreeMap<String, String>,
     state: &DeckFactsShared,
 ) -> [u8; dj_controller_f1::lights::LIGHTS_LEN] {
-    f1_packet_with(bindings, state, false)
+    f1_packet_with(bindings, state, false, true, true)
 }
 
 /// The same frame, saying whether Shift is held down by the lock: a lock nobody can see is a lock the DJ forgets, and
@@ -807,8 +807,12 @@ fn f1_packet_with(
     bindings: &std::collections::BTreeMap<String, String>,
     state: &DeckFactsShared,
     shift_held: bool,
+    blink_on: bool,
+    connected: bool,
 ) -> [u8; dj_controller_f1::lights::LIGHTS_LEN] {
-    use dj_controller_f1::lights::{Rgb, greeting, lights_packet, paint_button, paint_pad};
+    use dj_controller_f1::lights::{
+        Rgb, greeting, lights_packet, paint_button, paint_pad, paint_play,
+    };
     let lights = F1Lights::from_bindings(bindings);
     let mut packet = lights_packet();
     if lights.night {
@@ -826,6 +830,45 @@ fn f1_packet_with(
     if shift_held {
         // The command keys are named in the panel's own order: browse, size, type, reverse, shift, capture, quant, sync.
         paint_button(&mut packet, 4, lights.brightness.max(0x40));
+    }
+    // The profile's own lamp rules come last, over everything: a pad whose lamp answers «the deck is playing» says that,
+    // and a lamp that blinks is dark in the half of its cycle that is off (owner's design, 29.11).
+    let rules = lamp_rules(bindings);
+    if !rules.is_empty() {
+        use dj_controller_core::lighting::{Blink, Colour};
+        for pad in 1..=16usize {
+            if let Some((colour, mode)) = lamp_for(&rules, &format!("grid{pad}"), state, connected)
+            {
+                let [red, green, blue] = if mode == Blink::Steady || blink_on {
+                    colour.rgb()
+                } else {
+                    [0, 0, 0]
+                };
+                paint_pad(
+                    &mut packet,
+                    pad,
+                    Rgb::new(panel_level(red), panel_level(green), panel_level(blue)),
+                );
+            }
+        }
+        // The command keys and the play keys carry one level each: their rule says lit or dark, and blinks the same way.
+        let keys = [
+            "browse", "size", "type", "reverse", "shift", "capture", "quant", "sync",
+        ];
+        for (index, organ) in keys.iter().enumerate() {
+            if let Some((colour, mode)) = lamp_for(&rules, organ, state, connected) {
+                let lit = (mode == Blink::Steady || blink_on) && colour != Colour::Off;
+                paint_button(&mut packet, index, if lit { 0x40 } else { 0 });
+            }
+        }
+        for key in 0..4usize {
+            if let Some((colour, mode)) =
+                lamp_for(&rules, &format!("play{}", key + 1), state, connected)
+            {
+                let lit = (mode == Blink::Steady || blink_on) && colour != Colour::Off;
+                paint_play(&mut packet, key, if lit { 0x40 } else { 0 });
+            }
+        }
     }
     for (organ, action) in bindings {
         let Some(pad) = organ
@@ -887,13 +930,15 @@ fn f1_paint(
     playing: &Playing,
     dump: bool,
     shift_held: bool,
+    blink_on: bool,
+    connected: bool,
 ) {
     use dj_hid::write::ReportSink;
     let Some(sink) = sink else {
         return;
     };
     let packet = match playing.lock() {
-        Ok(state) => f1_packet_with(bindings, &state, shift_held),
+        Ok(state) => f1_packet_with(bindings, &state, shift_held, blink_on, connected),
         Err(_) => return,
     };
     // The pads' bytes as the panel will read them (blue, red, green per pad, from byte 25): what the service believes
@@ -933,6 +978,8 @@ fn f1_loop(
         std::collections::HashMap::new();
     let mut last_flush = std::time::Instant::now();
     let mut last_rest = std::time::Instant::now();
+    // The blink's own clock: a lamp that blinks must blink whether or not anything changed.
+    let began = std::time::Instant::now();
     let mut last_shown: Vec<String> = Vec::new();
     // The window folds its deck buttons away while a panel is here, and the engine learns that from the panel's own
     // service over the connection that carries its presses: the S4's path has said it for months, and the F1's never
@@ -953,13 +1000,24 @@ fn f1_loop(
         }
         // The resting light is renewed on the same thread that reads the presses: the panel must stay lit even when
         // nothing is pressed, which is most of a dark booth's night.
-        if last_rest.elapsed() >= std::time::Duration::from_millis(400) {
+        if last_rest.elapsed() >= std::time::Duration::from_millis(120) {
             let shown_now = match playing.lock() {
                 Ok(state) => f1_shown_pads(bindings, &state),
                 Err(_) => Vec::new(),
             };
             let changed = shown_now != last_shown;
-            f1_paint(&mut sink, bindings, &playing, changed, modifiers.shift);
+            // Blink twice a second, and say whether the engine link is up: a lamp that answers «connected» must go out the
+            // moment the link does, not at the next change of a pad's colour.
+            let blink_on = (began.elapsed().as_millis() / 250).is_multiple_of(2);
+            f1_paint(
+                &mut sink,
+                bindings,
+                &playing,
+                changed,
+                modifiers.shift,
+                blink_on,
+                link.is_some(),
+            );
             if let Ok(state) = playing.lock() {
                 let shown = f1_shown_pads(bindings, &state);
                 if changed {
@@ -1356,6 +1414,110 @@ mod f1_worker_tests {
         assert_eq!(panel_level(0x00), 0x00);
         assert_eq!(ramp_step(16, 0xff), 0xff, "the ramp itself runs to full");
         assert_eq!(panel_level(ramp_step(16, 0xff)), 0x7f);
+    }
+
+    #[test]
+    fn a_lamp_answers_the_deck_it_watches() {
+        // `f1.lights.grid1.playing_a = green`: the pad says the deck is running, and goes dark when it stands.
+        let mut bindings = bindings().clone();
+        bindings.insert("f1.lights.grid1.playing_a".to_string(), "green".to_string());
+        let mut state = DeckFactsShared::default();
+        let dark = f1_packet_with(&bindings, &state, false, true, true);
+        let first = 25;
+        // Nothing holds, so the pad keeps the resting light — not the lamp's colour.
+        assert_eq!(
+            &dark[first..first + 3],
+            &[0x18, 0x18, 0x18],
+            "a standing deck lit its pad with the lamp's colour"
+        );
+        state.playing[0] = true;
+        let lit = f1_packet_with(&bindings, &state, false, true, true);
+        assert_eq!(
+            &lit[first..first + 3],
+            &[0x00, 0x00, 0x7f],
+            "a running deck did not light its pad"
+        );
+    }
+
+    #[test]
+    fn the_end_of_the_track_wins_over_the_ordinariness() {
+        // Two rules hold at once; the warning is the one the DJ must see, and it blinks.
+        let mut bindings = bindings().clone();
+        bindings.insert("f1.grid2".to_string(), "deck_a.hotcue_2".to_string());
+        bindings.insert("f1.lights.grid2.playing_a".to_string(), "green".to_string());
+        bindings.insert(
+            "f1.lights.grid2.end_warning_a".to_string(),
+            "red/blink".to_string(),
+        );
+        let mut state = DeckFactsShared::default();
+        state.playing[0] = true;
+        state.end_warning[0] = true;
+        let second = 25 + 3;
+        let on = f1_packet_with(&bindings, &state, false, true, true);
+        assert_eq!(
+            &on[second..second + 3],
+            &[0x00, 0x7f, 0x00],
+            "the warning did not paint the pad red"
+        );
+        let off = f1_packet_with(&bindings, &state, false, false, true);
+        assert_eq!(
+            &off[second..second + 3],
+            &[0x00, 0x00, 0x00],
+            "the blinking lamp stayed lit in its dark half"
+        );
+        // With the warning gone the ordinary rule is back.
+        state.end_warning[0] = false;
+        let ordinary = f1_packet_with(&bindings, &state, false, true, true);
+        assert_eq!(
+            &ordinary[second..second + 3],
+            &[0x00, 0x00, 0x7f],
+            "the playing rule did not take over again"
+        );
+    }
+
+    #[test]
+    fn a_dark_lamp_has_no_colour_and_a_key_is_one_level() {
+        let mut bindings = bindings().clone();
+        bindings.insert("f1.lights.grid3.connected".to_string(), "off".to_string());
+        bindings.insert("f1.lights.play1.connected".to_string(), "aqua".to_string());
+        let state = DeckFactsShared::default();
+        let packet = f1_packet_with(&bindings, &state, false, true, true);
+        let third = 25 + 2 * 3;
+        assert_eq!(
+            &packet[third..third + 3],
+            &[0x00, 0x00, 0x00],
+            "a lamp told `off` was painted"
+        );
+        // Play keys carry brightness, not colour: `aqua` means lit.
+        assert_eq!(packet[73], 0x40, "the play key's lamp stayed dark");
+        // Without the engine link the «connected» lamp goes out.
+        let unlinked = f1_packet_with(&bindings, &state, false, true, false);
+        assert_eq!(
+            unlinked[73], 0x18,
+            "the lamp of a dead link kept its own level instead of falling back to the resting one"
+        );
+    }
+
+    #[test]
+    fn a_standing_deck_with_a_track_is_paused() {
+        let mut bindings = bindings().clone();
+        bindings.insert("f1.lights.grid4.paused_a".to_string(), "blue".to_string());
+        let mut state = DeckFactsShared::default();
+        let fourth = 25 + 3 * 3;
+        // An empty deck is not paused — there is nothing to be paused.
+        let empty = f1_packet_with(&bindings, &state, false, true, true);
+        assert_eq!(
+            &empty[fourth..fourth + 3],
+            &[0x18, 0x18, 0x18],
+            "an empty deck was read as paused"
+        );
+        state.cue_text[0][0] = Some("#ff0000".to_string());
+        let loaded = f1_packet_with(&bindings, &state, false, true, true);
+        assert_eq!(
+            &loaded[fourth..fourth + 3],
+            &[0x7f, 0x00, 0x00],
+            "a loaded, standing deck did not read as paused"
+        );
     }
 
     #[test]
@@ -3389,7 +3551,7 @@ fn serve(
                     if sink.is_some() {
                         println!("dj-controller: {name}: the panel rests lit");
                     }
-                    f1_paint(&mut sink, &bindings, &state, false, false);
+                    f1_paint(&mut sink, &bindings, &state, false, false, true, false);
                     f1_loop(reports, &endpoint, state, &bindings, sink);
                 }));
             }
@@ -5096,6 +5258,8 @@ struct DeckFactsShared {
     loops: [[bool; 8]; 4],
     /// Whether the deck has a loop of its own that an empty pad would take.
     active_loop: [bool; 4],
+    /// Whether the track is inside its last seconds: the panel's warning lamps answer it.
+    end_warning: [bool; 4],
     /// Whether the channel feeds the headphones: the PFL button toggles against this, not against a guess.
     monitoring: [bool; 4],
     /// Each deck's effect, whole: the patch travels complete, so a knob or a key reads the current kind, amount and
@@ -5146,6 +5310,7 @@ impl Default for DeckFactsShared {
             cue_text: std::array::from_fn(|_| std::array::from_fn(|_| None)),
             loops: [[false; 8]; 4],
             active_loop: [false; 4],
+            end_warning: [false; 4],
             monitoring: [false; 4],
             fx: [dj_domain::FxPatch::default(); 4],
             fader_asked: [None; 4],
@@ -6344,6 +6509,7 @@ fn facts_show(endpoint: &str, playing: Playing) {
             if let Ok(mut state) = playing.lock() {
                 for (index, deck) in snapshot.decks.iter().enumerate().take(4) {
                     state.playing[index] = deck.playing;
+                    state.end_warning[index] = deck.end_warning;
                     for slot in 0..8 {
                         state.cues[index][slot] =
                             deck.hotcues.get(slot).is_some_and(Option::is_some);
@@ -6495,6 +6661,7 @@ fn lights_show(
                             deck.pad_loops.get(slot).is_some_and(Option::is_some);
                     }
                     state.active_loop[index] = deck.loop_region.is_some();
+                    state.end_warning[index] = deck.end_warning;
                     state.tempo_ratio[index] = deck.tempo_ratio;
                     // Sync, a new track or a refused command: the engine's pitch is not the one the panel asked for, and
                     // once the hand has been away long enough the engine's is the truth again.
@@ -7265,6 +7432,66 @@ fn parse_pad_set(text: &str) -> Result<(u8, [u8; 3]), String> {
     let colour = hex_rgb(colour)
         .ok_or_else(|| format!("--pad-set wants six hex digits after the colon, not {colour:?}"))?;
     Ok((pad, colour))
+}
+
+/// The lamp rules a profile carries: what each lamp does while the program is in one state or another.
+fn lamp_rules(
+    bindings: &std::collections::BTreeMap<String, String>,
+) -> Vec<dj_controller_core::lighting::Rule> {
+    use dj_controller_core::lighting::Setting;
+    let mut rules = Vec::new();
+    for (key, value) in bindings {
+        if let Some(Ok(Setting::Lamp(rule))) = Setting::parse(key, value) {
+            rules.push(rule);
+        }
+    }
+    rules
+}
+
+/// Whether the program is in the state this rule answers.
+fn rule_holds(
+    event: dj_controller_core::lighting::Event,
+    state: &DeckFactsShared,
+    connected: bool,
+) -> bool {
+    use dj_controller_core::lighting::Event;
+    let index = |deck: u8| usize::from(deck).min(3);
+    match event {
+        Event::Playing(deck) => state.playing[index(deck)],
+        // A deck is paused when a track stands on it and it is not running.
+        Event::Paused(deck) => {
+            let deck = index(deck);
+            !state.playing[deck] && state.cue_text[deck].iter().any(Option::is_some)
+        }
+        Event::EndWarning(deck) => state.end_warning[index(deck)],
+        Event::Master(deck) => state.master[index(deck)],
+        Event::Synced(deck) => state.synced[index(deck)],
+        Event::Reversed(deck) => state.reversed[index(deck)],
+        Event::Slipped(deck) => state.slipped[index(deck)],
+        Event::LoopActive(deck) => state.active_loop[index(deck)],
+        Event::BrowserOpen => state.browser_open,
+        Event::Connected => connected,
+    }
+}
+
+/// What a lamp shows now: the rule that holds and weighs most, or nothing.
+///
+/// One lamp answers one thing: «the track is nearly over» has to win over «the deck is playing», or the warning is
+/// never seen (owner's design, 29.11).
+fn lamp_for(
+    rules: &[dj_controller_core::lighting::Rule],
+    organ: &str,
+    state: &DeckFactsShared,
+    connected: bool,
+) -> Option<(
+    dj_controller_core::lighting::Colour,
+    dj_controller_core::lighting::Blink,
+)> {
+    rules
+        .iter()
+        .filter(|rule| rule.organ == organ && rule_holds(rule.event, state, connected))
+        .max_by_key(|rule| rule.event.weight())
+        .map(|rule| (rule.colour, rule.mode))
 }
 
 /// A component from the file's 0…255 into the 0…0x7f this panel answers.

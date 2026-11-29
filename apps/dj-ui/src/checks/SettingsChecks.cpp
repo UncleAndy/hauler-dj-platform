@@ -605,6 +605,45 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
             }
         }
         std::fprintf(stderr, "dj-ui: the Lighting and Modes tables write profile lines like the bindings do\n");
+        // A lamp rule is a line of its own: an event, a lamp, a colour and a mode, written where the service reads them.
+        QVariant ruleSaved;
+        if (!QMetaObject::invokeMethod(
+                block, "setLampRule", Q_RETURN_ARG(QVariant, ruleSaved),
+                Q_ARG(QVariant, QVariant(QString())),
+                Q_ARG(QVariant, QVariant(QStringLiteral("grid5"))),
+                Q_ARG(QVariant, QVariant(QStringLiteral("end_warning_a"))),
+                Q_ARG(QVariant, QVariant(QStringLiteral("red"))),
+                Q_ARG(QVariant, QVariant(QStringLiteral("blink"))))) {
+            std::fprintf(stderr, "dj-ui: the editor does not take a lamp rule\n");
+            return 1;
+        }
+        const QVariantMap lamps = block->property("editorBindings").toMap();
+        if (lamps.value(QStringLiteral("f1.lights.grid5.end_warning_a")).toString()
+            != QStringLiteral("red/blink")) {
+            std::fprintf(stderr, "dj-ui: a lamp rule did not reach the editor\n");
+            return 1;
+        }
+        QVariant rules;
+        if (!QMetaObject::invokeMethod(block, "lampRules", Q_RETURN_ARG(QVariant, rules))) {
+            std::fprintf(stderr, "dj-ui: the editor does not list its lamp rules\n");
+            return 1;
+        }
+        bool seen = false;
+        for (const QVariant &row : rules.toList()) {
+            const QVariantMap map = row.toMap();
+            if (map.value(QStringLiteral("organ")).toString() == QStringLiteral("grid5")
+                && map.value(QStringLiteral("event")).toString() == QStringLiteral("end_warning_a")
+                && map.value(QStringLiteral("colour")).toString() == QStringLiteral("red")
+                && map.value(QStringLiteral("mode")).toString() == QStringLiteral("blink")) {
+                seen = true;
+            }
+        }
+        if (!seen) {
+            std::fprintf(stderr, "dj-ui: the lamp rule is not in the table\n");
+            return 1;
+        }
+        std::fprintf(stderr,
+                     "dj-ui: a lamp rule carries its lamp, event, colour and mode into the profile\n");
     }
 
     // Every family with a driver carries profiles, not only the F1: the same list, the same editor, the same files

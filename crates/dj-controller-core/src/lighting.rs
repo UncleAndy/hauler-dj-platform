@@ -166,11 +166,184 @@ pub enum ModeSetting {
     HideDeckButtons(bool),
 }
 
-/// A preference found in a profile's bindings, which is not a binding.
+/// One thing the program can be doing, as a lamp may answer it.
+///
+/// A lamp that only knows its colour is a lamp that says nothing: the deck's own buttons answer what the deck does, and
+/// a panel's pads are no different — playing, paused, nearly over, master, synced, looping, with the browser open
+/// (owner's design, 29.11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// The deck is running.
+    Playing(u8),
+    /// The deck stands.
+    Paused(u8),
+    /// The track is inside its last seconds.
+    EndWarning(u8),
+    /// The deck holds the lead.
+    Master(u8),
+    /// The deck follows a master.
+    Synced(u8),
+    /// The deck plays backwards.
+    Reversed(u8),
+    /// The deck slips under a loop or a scratch.
+    Slipped(u8),
+    /// The deck runs a loop.
+    LoopActive(u8),
+    /// The browser is on screen.
+    BrowserOpen,
+    /// The service is talking to the engine.
+    Connected,
+}
+
+impl Event {
+    /// What a profile may write for an event: `playing_a`, `end_warning_b`, `browser_open`, …
+    #[must_use]
+    pub fn name(self) -> String {
+        match self {
+            Self::Playing(deck) => format!("playing_{}", deck_letter(deck)),
+            Self::Paused(deck) => format!("paused_{}", deck_letter(deck)),
+            Self::EndWarning(deck) => format!("end_warning_{}", deck_letter(deck)),
+            Self::Master(deck) => format!("master_{}", deck_letter(deck)),
+            Self::Synced(deck) => format!("synced_{}", deck_letter(deck)),
+            Self::Reversed(deck) => format!("reversed_{}", deck_letter(deck)),
+            Self::Slipped(deck) => format!("slipped_{}", deck_letter(deck)),
+            Self::LoopActive(deck) => format!("loop_{}", deck_letter(deck)),
+            Self::BrowserOpen => "browser_open".to_string(),
+            Self::Connected => "connected".to_string(),
+        }
+    }
+
+    /// Reads an event's name.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim().to_ascii_lowercase();
+        match text.as_str() {
+            "browser_open" => return Some(Self::BrowserOpen),
+            "connected" => return Some(Self::Connected),
+            _ => {}
+        }
+        let (what, letter) = text.rsplit_once('_')?;
+        let deck = match letter {
+            "a" => 0,
+            "b" => 1,
+            "c" => 2,
+            "d" => 3,
+            _ => return None,
+        };
+        match what {
+            "playing" => Some(Self::Playing(deck)),
+            "paused" => Some(Self::Paused(deck)),
+            "end_warning" => Some(Self::EndWarning(deck)),
+            "master" => Some(Self::Master(deck)),
+            "synced" => Some(Self::Synced(deck)),
+            "reversed" => Some(Self::Reversed(deck)),
+            "slipped" => Some(Self::Slipped(deck)),
+            "loop" => Some(Self::LoopActive(deck)),
+            _ => None,
+        }
+    }
+
+    /// How a lamp weighs this event against another that also holds.
+    ///
+    /// A lamp answers one thing, and «the track is nearly over» has to win over «the deck is playing», or the warning
+    /// is never seen: the panel would be telling the DJ the ordinary news while the record is about to end.
+    #[must_use]
+    pub fn weight(self) -> u8 {
+        match self {
+            Self::EndWarning(_) => 90,
+            Self::Paused(_) => 70,
+            Self::Playing(_) => 60,
+            Self::Reversed(_) | Self::Slipped(_) => 50,
+            Self::Master(_) => 40,
+            Self::Synced(_) => 30,
+            Self::LoopActive(_) => 20,
+            Self::BrowserOpen => 10,
+            Self::Connected => 5,
+        }
+    }
+}
+
+/// Which deck letter an index stands for.
+fn deck_letter(deck: u8) -> char {
+    match deck {
+        1 => 'b',
+        2 => 'c',
+        3 => 'd',
+        _ => 'a',
+    }
+}
+
+/// How a lamp is lit: steady, or blinking at the panel's blink rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blink {
+    /// Lit while the event holds.
+    Steady,
+    /// Lit and dark in turn, twice a second.
+    Blink,
+}
+
+/// One line of a lamp's own table: when this event holds, this lamp wears this colour this way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    /// The lamp: an organ of this family without its prefix (`grid1`, `play2`, `browse`, `panel.encoder`).
+    pub organ: String,
+    /// The event the lamp answers.
+    pub event: Event,
+    /// The colour it wears while the event holds.
+    pub colour: Colour,
+    /// Whether it blinks.
+    pub mode: Blink,
+}
+
+impl Rule {
+    /// Reads `lights.<organ>.<event> = <colour>[/blink]`.
+    ///
+    /// `None` when the line is not a lamp rule at all (no third word), `Some(Err)` when it is one but does not make
+    /// sense — a misspelled event, a colour that does not exist, a mode nobody has.
+    #[must_use]
+    pub fn parse(rest: &str, value: &str) -> Option<Result<Self, String>> {
+        let (organ, event) = rest.rsplit_once('.')?;
+        if organ.is_empty() || event.is_empty() {
+            return Some(Err(format!(
+                "a lamp rule needs a lamp and an event, not {rest:?}"
+            )));
+        }
+        let Some(event) = Event::parse(event) else {
+            return Some(Err(format!("no such event: {event}")));
+        };
+        let (colour_text, mode_text) = match value.split_once('/') {
+            Some((colour, mode)) => (colour.trim(), Some(mode.trim())),
+            None => (value.trim(), None),
+        };
+        let Some(colour) = Colour::parse(colour_text) else {
+            return Some(Err(format!(
+                "a lamp rule wants a colour name, not {colour_text:?}"
+            )));
+        };
+        let mode = match mode_text {
+            None => Blink::Steady,
+            Some(text) => match text.to_ascii_lowercase().as_str() {
+                "steady" | "on" => Blink::Steady,
+                "blink" | "flash" => Blink::Blink,
+                other => return Some(Err(format!("a lamp is steady or blinking, not {other:?}"))),
+            },
+        };
+        Some(Ok(Self {
+            organ: organ.to_string(),
+            event,
+            colour,
+            mode,
+        }))
+    }
+}
+
+/// A preference found in a profile's bindings, which is not a binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting {
     /// A lighting preference.
     Light(LightSetting),
+    /// A lamp's own rule: an event of the program, and what the lamp does while it holds.
+    Lamp(Rule),
     /// A behavioural one.
     Mode(ModeSetting),
 }
@@ -195,6 +368,10 @@ impl Setting {
             .map_or(key, |at| &key[at..]);
         let value = value.trim();
         if let Some(name) = body.strip_prefix(LIGHTS) {
+            // `lights.<organ>.<event>` is a lamp's rule; `lights.hotcue` (one word) is a palette preference.
+            if let Some(rule) = Rule::parse(name, value) {
+                return Some(rule.map(Self::Lamp));
+            }
             return Some(parse_light(name, value).map(Self::Light));
         }
         if let Some(name) = body.strip_prefix(MODES) {
@@ -373,6 +550,117 @@ mod tests {
         assert_eq!(
             Setting::parse("f1.lights.night", "on"),
             Some(Ok(Setting::Light(LightSetting::Night(true))))
+        );
+    }
+
+    #[test]
+    fn every_event_speaks_and_reads_back() {
+        let mut events = vec![Event::BrowserOpen, Event::Connected];
+        for deck in 0..4u8 {
+            events.extend([
+                Event::Playing(deck),
+                Event::Paused(deck),
+                Event::EndWarning(deck),
+                Event::Master(deck),
+                Event::Synced(deck),
+                Event::Reversed(deck),
+                Event::Slipped(deck),
+                Event::LoopActive(deck),
+            ]);
+        }
+        for event in events {
+            let name = event.name();
+            assert_eq!(
+                Event::parse(&name),
+                Some(event),
+                "{name:?} does not read back"
+            );
+        }
+        assert_eq!(Event::parse("playing_e"), None);
+        assert_eq!(Event::parse("nearly_over_a"), None);
+    }
+
+    #[test]
+    fn the_end_of_the_track_outweighs_the_ordinary_news() {
+        // A lamp answers one thing: the warning has to win over "playing", or it is never seen.
+        assert!(Event::EndWarning(0).weight() > Event::Paused(0).weight());
+        assert!(Event::Paused(0).weight() > Event::Playing(0).weight());
+        assert!(Event::Playing(0).weight() > Event::Master(0).weight());
+        assert!(Event::Master(0).weight() > Event::Synced(0).weight());
+        assert!(Event::Synced(0).weight() > Event::LoopActive(0).weight());
+        assert!(Event::LoopActive(0).weight() > Event::BrowserOpen.weight());
+    }
+
+    #[test]
+    fn a_lamp_rule_is_read_from_its_key_and_value() {
+        assert_eq!(
+            Rule::parse("grid1.playing_a", "green"),
+            Some(Ok(Rule {
+                organ: "grid1".to_string(),
+                event: Event::Playing(0),
+                colour: Colour::Green,
+                mode: Blink::Steady,
+            }))
+        );
+        assert_eq!(
+            Rule::parse("grid4.end_warning_a", "red/blink"),
+            Some(Ok(Rule {
+                organ: "grid4".to_string(),
+                event: Event::EndWarning(0),
+                colour: Colour::Red,
+                mode: Blink::Blink,
+            })),
+            "a lamp that warns has to blink"
+        );
+        assert_eq!(
+            Rule::parse("play2.paused_b", "blue / steady"),
+            Some(Ok(Rule {
+                organ: "play2".to_string(),
+                event: Event::Paused(1),
+                colour: Colour::Blue,
+                mode: Blink::Steady,
+            }))
+        );
+    }
+
+    #[test]
+    fn a_lamp_rule_that_makes_no_sense_is_refused() {
+        assert!(matches!(
+            Rule::parse("grid1.nearly_over_a", "green"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            Rule::parse("grid1.playing_a", "chartreuse"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            Rule::parse("grid1.playing_a", "green/flicker"),
+            Some(Err(_))
+        ));
+        assert_eq!(
+            Rule::parse("grid1", "green"),
+            None,
+            "one word is the palette's, not a lamp's rule"
+        );
+        // Two words are the palette's, not a lamp's rule.
+        assert_eq!(Rule::parse("hotcue", "green"), None);
+    }
+
+    #[test]
+    fn a_lamp_rule_travels_with_the_profile_lines() {
+        assert_eq!(
+            Setting::parse("f1.lights.grid1.playing_a", "green/blink"),
+            Some(Ok(Setting::Lamp(Rule {
+                organ: "grid1".to_string(),
+                event: Event::Playing(0),
+                colour: Colour::Green,
+                mode: Blink::Blink,
+            })))
+        );
+        // The palette's own words stay palette preferences.
+        assert_eq!(
+            Setting::parse("f1.lights.hotcue", "green"),
+            Some(Ok(Setting::Light(LightSetting::Hotcue(Colour::Green))))
         );
     }
 
