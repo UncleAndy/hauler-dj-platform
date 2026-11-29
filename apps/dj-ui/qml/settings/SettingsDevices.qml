@@ -651,7 +651,9 @@ Rectangle {
                         // нажать Add далее»).
                         const organ = Settings.detectOrgan();
                         if (organ !== "") {
-                            parent.parent.organAdd.editText = devicesBlock.organLabelForKey(organ);
+                            // The picker answers to its id inside this component's scope; an id is not a property of
+                            // the row, so "parent.organAdd" would be nobody (owner's report: Detect stopped filling).
+                            organAdd.editText = devicesBlock.organLabelForKey(organ);
                         }
                     }
                 }

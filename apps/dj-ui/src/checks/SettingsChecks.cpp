@@ -8,6 +8,10 @@
 
 #include <QDir>
 #include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QVariantMap>
 #include <QQmlApplicationEngine>
 #include <QSet>
 #include <QTimer>
@@ -619,6 +623,76 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         return 1;
     }
     std::fprintf(stderr, "dj-ui: Clear takes only its own action's keys off the row, and the row shows it\n");
+
+    // Detect asks the controller service, which is a command-line program: a stand-in on the path answers the press
+    // with a known organ, so the check proves the picker receives it and Add binds it — no hardware on the bus.
+    const QString fakeDir = QDir::tempPath() + QStringLiteral("/hauler-fake-controller");
+    QDir().mkpath(fakeDir);
+    const QString fakeCli = fakeDir + QStringLiteral("/dj-controller");
+    {
+        QFile script(fakeCli);
+        if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            std::fprintf(stderr, "dj-ui: the stand-in controller could not be written\n");
+            return 1;
+        }
+        // The shebang must name a shell that exists here: a machine without /bin/sh (the stand has none) would make
+        // this stand-in un-runnable and the check would pass by measuring nothing.
+        const QString shellPath = QStandardPaths::findExecutable(QStringLiteral("sh"));
+        if (shellPath.isEmpty()) {
+            std::fprintf(stderr, "dj-ui: no shell to run the stand-in controller with\n");
+            return 1;
+        }
+        script.write(("#!" + shellPath + "\n"
+                      "case \"$1\" in\n"
+                      "  --organ-detect) echo \"detected=f1.browse\" ;;\n"
+                      "  *) exit 0 ;;\n"
+                      "esac\n")
+                         .toUtf8());
+        script.close();
+        QFile::setPermissions(fakeCli, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                                           | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                                           | QFileDevice::ReadOther | QFileDevice::ExeOther);
+    }
+    const QByteArray pathBefore = qgetenv("PATH");
+    qputenv("PATH", (fakeDir + QLatin1Char(':') + QString::fromLocal8Bit(pathBefore)).toLocal8Bit());
+    auto *detectButton = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editDetect")));
+    if (detectButton == nullptr) {
+        qputenv("PATH", pathBefore);
+        std::fprintf(stderr, "dj-ui: the row for deck_a.hotcue_1 has no Detect button\n");
+        return 1;
+    }
+    if (!press(detectButton)) {
+        qputenv("PATH", pathBefore);
+        std::fprintf(stderr, "dj-ui: the Detect button of a bindings row does not answer a click\n");
+        return 1;
+    }
+    settle(60);
+    qputenv("PATH", pathBefore);
+    auto *organPicker = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editOrgan")));
+    if (organPicker == nullptr) {
+        std::fprintf(stderr, "dj-ui: the row for deck_a.hotcue_1 has no organ picker\n");
+        return 1;
+    }
+    const QString picked = organPicker->property("editText").toString();
+    if (picked != QStringLiteral("browse")) {
+        std::fprintf(stderr, "dj-ui: Detect found f1.browse and the picker shows \"%s\"\n", qPrintable(picked));
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: Detect puts the organ into the picker of its own row\n");
+    // And Add binds what the picker holds, to the action of that row.
+    auto *bindAddButton = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editAdd")));
+    if (bindAddButton == nullptr || !press(bindAddButton)) {
+        std::fprintf(stderr, "dj-ui: the Add button of a bindings row does not answer a click\n");
+        return 1;
+    }
+    settle(40);
+    const QVariantMap afterAdd = bindingsRoot->property("editorBindings").toMap();
+    if (afterAdd.value(QStringLiteral("f1.browse")).toString() != QStringLiteral("deck_a.hotcue_1")) {
+        std::fprintf(stderr, "dj-ui: Add did not bind f1.browse to deck_a.hotcue_1: the editor holds %lld keys\n",
+                     static_cast<long long>(afterAdd.size()));
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: Detect then Add binds the picked organ to the row's action\n");
 
     // A boolean row is a switch, not a "Check" button: the kind is what the row shows, and a boolean wearing the device
     // probe's kind offers a button that answers `no output device matching "true"` (owner's report, 25.11). The row is
