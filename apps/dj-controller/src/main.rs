@@ -621,6 +621,64 @@ fn f1_lights_sink(nodes: &[DeviceInfo]) -> Option<dj_hid::write::HidSink> {
     }
 }
 
+/// Which pads carry a cue or a loop, as `grid3=A5` lines: what the panel is showing, said in one place.
+/// The letter of a deck for a line a person reads.
+fn deck_letter_of(deck: u8) -> char {
+    match deck {
+        1 => 'B',
+        2 => 'C',
+        3 => 'D',
+        _ => 'A',
+    }
+}
+
+fn f1_shown_pads(
+    bindings: &std::collections::BTreeMap<String, String>,
+    state: &DeckFactsShared,
+) -> Vec<String> {
+    let mut shown = Vec::new();
+    for (organ, action) in bindings {
+        let Some(pad) = organ
+            .strip_prefix("f1.grid")
+            .and_then(|number| number.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        if !(1..=16).contains(&pad) {
+            continue;
+        }
+        let Some(dj_controller_core::Action::Hotcue { deck, slot }) =
+            dj_controller_core::Action::parse(action)
+        else {
+            continue;
+        };
+        let index = usize::from(deck);
+        let slot = usize::from(slot).saturating_sub(1);
+        let has_cue = state
+            .cues
+            .get(index)
+            .and_then(|row| row.get(slot))
+            .copied()
+            .unwrap_or(false);
+        let has_loop = state
+            .loops
+            .get(index)
+            .and_then(|row| row.get(slot))
+            .copied()
+            .unwrap_or(false);
+        if has_cue || has_loop {
+            shown.push(format!(
+                "grid{pad}={}{}{}",
+                deck_letter_of(deck),
+                slot + 1,
+                if has_loop { " loop" } else { "" }
+            ));
+        }
+    }
+    shown.sort();
+    shown
+}
+
 /// The panel's light: every key softly lit, and every pad whose organ is bound to a cue of the loaded track painted in
 /// that cue's own colour.
 ///
@@ -653,12 +711,20 @@ fn f1_packet_for(
         };
         let index = usize::from(deck);
         let slot = usize::from(slot).saturating_sub(1);
+        // A pad stands for a point or for a loop the track carries in that slot: the engine publishes the two apart, and
+        // a file whose hotcues are loops would otherwise leave half the grid at the resting light.
         let painted = state
             .cues
             .get(index)
             .and_then(|row| row.get(slot))
             .copied()
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || state
+                .loops
+                .get(index)
+                .and_then(|row| row.get(slot))
+                .copied()
+                .unwrap_or(false);
         if painted {
             let [red, green, blue] = state.cue_rgb[index][slot];
             if red | green | blue != 0 {
@@ -707,11 +773,26 @@ fn f1_loop(
         std::collections::HashMap::new();
     let mut last_flush = std::time::Instant::now();
     let mut last_rest = std::time::Instant::now();
+    let mut last_shown: Vec<String> = Vec::new();
     loop {
         // The resting light is renewed on the same thread that reads the presses: the panel must stay lit even when
         // nothing is pressed, which is most of a dark booth's night.
         if last_rest.elapsed() >= std::time::Duration::from_millis(400) {
             f1_paint(&mut sink, bindings, &playing);
+            if let Ok(state) = playing.lock() {
+                let shown = f1_shown_pads(bindings, &state);
+                if shown != last_shown {
+                    println!(
+                        "dj-controller: f1: pads {}",
+                        if shown.is_empty() {
+                            "at rest".to_string()
+                        } else {
+                            shown.join(", ")
+                        }
+                    );
+                    last_shown = shown;
+                }
+            }
             last_rest = std::time::Instant::now();
         }
         let report = match reports.recv_timeout(std::time::Duration::from_millis(10)) {
@@ -994,6 +1075,25 @@ mod f1_worker_tests {
             }
             other => panic!("the pitch fader asked for {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_pad_shows_a_loop_point_as_well_as_a_cue() {
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert("f1.grid3".to_string(), "deck_a.hotcue_3".to_string());
+        let mut state = DeckFactsShared::default();
+        // The engine publishes a loop apart from a cue: the pad still stands for it.
+        state.loops[0][2] = true;
+        state.cue_rgb[0][2] = [0x00, 0x7f, 0x00];
+        let packet = f1_packet_for(&bindings, &state);
+        let third = 25 + 2 * 3;
+        assert_eq!(
+            &packet[third..third + 3],
+            &[0x00, 0x00, 0x3f],
+            "a loop point left its pad at the resting light"
+        );
+        let shown = f1_shown_pads(&bindings, &state);
+        assert_eq!(shown, vec!["grid3=A3 loop".to_string()]);
     }
 
     #[test]
