@@ -570,12 +570,14 @@ Rectangle {
         { key: "lights.hotcue", label: qsTr("Hotcue colour"), kind: "colour", fallback: "green" },
         { key: "lights.loop", label: qsTr("Loop colour"), kind: "colour", fallback: "yellow" },
         { key: "lights.resting", label: qsTr("Resting colour"), kind: "colour", fallback: "white" },
-        { key: "lights.brightness", label: qsTr("Brightness"), kind: "level", fallback: "24" },
-        { key: "lights.night", label: qsTr("Glow when idle"), kind: "switch", fallback: "on" }
+        { key: "lights.brightness", label: qsTr("Brightness"), kind: "level", fallback: "24" }
     ]
     property var effectNames: ["filter", "echo", "roll", "flanger", "phaser", "bitcrusher", "noise"]
     property var pflNames: ["hold", "toggle"]
     property var modeSettings: [
+        { path: "engine:controller.pfl", label: qsTr("Headphone button"), kind: "pfl", fallback: "hold" },
+        { key: "lights.night", label: qsTr("Light the whole panel"), kind: "switch", fallback: "on" },
+        { path: "layout:hideDeckButtonsWithController", label: qsTr("Hide deck buttons with a controller"), kind: "switch", fallback: "false" },
         { key: "modes.shift_lock", label: qsTr("Shift lock"), kind: "switch", fallback: "off" }
     ]
 

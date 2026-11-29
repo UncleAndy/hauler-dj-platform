@@ -607,6 +607,39 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         std::fprintf(stderr, "dj-ui: the Lighting and Modes tables write profile lines like the bindings do\n");
     }
 
+    // The F1's Modes carries the same behaviours the S4's does — the headphone button, the panel-wide light, the deck
+    // buttons — plus its own Shift lock; and the night light stands in one table only, because one switch in two tables
+    // is one thing with two places to set it (owner's instruction, 29.11).
+    if (QQuickItem *block = findInWindow(QStringLiteral("devicesBlock"))) {
+        QStringList wanted { QStringLiteral("engine:controller.pfl"),
+                             QStringLiteral("lights.night"),
+                             QStringLiteral("layout:hideDeckButtonsWithController"),
+                             QStringLiteral("modes.shift_lock") };
+        QStringList have;
+        for (const QVariant &row : block->property("modeSettings").toList()) {
+            const QVariantMap map = row.toMap();
+            have.append(map.value(QStringLiteral("path")).toString().isEmpty()
+                            ? map.value(QStringLiteral("key")).toString()
+                            : map.value(QStringLiteral("path")).toString());
+        }
+        for (const QString &want : wanted) {
+            if (!have.contains(want)) {
+                std::fprintf(stderr, "dj-ui: the F1's Modes has no row for %s\n", qPrintable(want));
+                return 1;
+            }
+        }
+        for (const QVariant &row : block->property("lightingSettings").toList()) {
+            const QVariantMap map = row.toMap();
+            if (map.value(QStringLiteral("key")).toString() == QStringLiteral("lights.night")) {
+                std::fprintf(stderr,
+                             "dj-ui: the night light stands in Lighting as well as Modes\n");
+                return 1;
+            }
+        }
+        std::fprintf(stderr,
+                     "dj-ui: the F1's Modes is the headphone button, the panel light, the deck buttons and Shift lock, with no second night switch in Lighting\n");
+    }
+
     // A row's Clear takes that row's keys out of the editor (owner's report: the button is pressed and nothing
     // happens). The editor is filled by hand: the button edits the store its own row reads, so no controller has to
     // be on the bus to prove it. Everything else on the row — its action, its own keys — must stay untouched.
