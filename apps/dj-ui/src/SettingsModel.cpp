@@ -1,3 +1,4 @@
+#include "BridgeClient.h"
 #include "SettingsModel.h"
 
 #include "EngineSettings.h"
@@ -413,26 +414,31 @@ QString controllerBinary()
     if (!hinted.isEmpty() && QFileInfo::exists(hinted)) {
         return hinted;
     }
-    return QStandardPaths::findExecutable(QStringLiteral("dj-controller"));
+    const QString found = QStandardPaths::findExecutable(QStringLiteral("dj-controller"));
+    uiLogAt(3, QStringLiteral("controller binary: hinted \"%1\", on the path \"%2\"").arg(hinted, found));
+    return found;
 }
 
 bool runController(const QStringList &arguments, QString *output = nullptr)
 {
     const QString binary = controllerBinary();
     if (binary.isEmpty()) {
-        std::fprintf(stderr, "dj-ui: no dj-controller on the path; the window cannot ask it anything\n");
+        uiLogAt(1, QStringLiteral("no dj-controller to ask: nothing will show the devices or their keys"));
         return false;
     }
+    uiLogAt(2, QStringLiteral("controller: %1 %2").arg(binary, arguments.join(QLatin1Char(' '))));
     QProcess process;
     process.start(binary, arguments);
     if (!process.waitForStarted(3000) || !process.waitForFinished(5000)) {
         return false;
     }
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        std::fprintf(stderr, "dj-ui: controller exited %d: %s\n", process.exitCode(),
-                     qPrintable(QString::fromUtf8(process.readAllStandardError()).trimmed()));
+        uiLogAt(1, QStringLiteral("controller exited %1: %2")
+                       .arg(process.exitCode())
+                       .arg(QString::fromUtf8(process.readAllStandardError()).trimmed()));
         return false;
     }
+    uiLogAt(3, QStringLiteral("controller answered %1 bytes").arg(process.bytesAvailable()));
     if (output) {
         *output = QString::fromUtf8(process.readAllStandardOutput());
     }
