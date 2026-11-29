@@ -1280,14 +1280,16 @@ impl StateCells {
         guard.place_toggle_seq = guard.place_toggle_seq.wrapping_add(1);
     }
 
-    /// Count a nudge from the panel: the sequence number is what makes each turn applied exactly once.
+    /// Count a nudge from the panel: the sequence number is what makes each turn applied once, and the rows are summed
+    /// here because a hand turns faster than the publisher draws — keeping only the last nudge lost the rest, and the
+    /// cursor lagged behind the hand (owner's report, 29.11).
     pub fn note_browser_step(&self, delta: i32) {
         let mut guard = self
             .browser
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         guard.step_seq = guard.step_seq.wrapping_add(1);
-        guard.step = delta;
+        guard.step = guard.step.saturating_add(delta);
     }
 
     /// What the publisher reads for one deck.
@@ -1860,11 +1862,18 @@ impl StateCells {
             // The page is not an atomic cell: it is written and read on the engine's own thread, under
             // the mutex that guards the import for the same reason.
             panel: *self.panel.lock().unwrap_or_else(|error| error.into_inner()),
-            browser: self
-                .browser
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .clone(),
+            // The nudges a reader has not seen yet are handed over once: the sum is what the window applies, and the
+            // cell starts from zero again.
+            browser: {
+                let mut guard = self
+                    .browser
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                let mut state = guard.clone();
+                state.step = std::mem::take(&mut guard.step);
+                state.place_step = std::mem::take(&mut guard.place_step);
+                state
+            },
             collection: self
                 .collection
                 .lock()

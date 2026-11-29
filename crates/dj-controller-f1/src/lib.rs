@@ -93,10 +93,11 @@ pub struct F1 {
     learned: bool,
     last_word: u32,
     last_analog: [u16; 8],
-    /// The last non-zero encoder step. The byte carries the step for several reports while the hand turns, and every
-    /// repetition would be a phantom twist — the live capture showed `f1.encoder=7.000` riding along on pad presses
-    /// (28.11). A step goes out only when it differs from the previous one; a return to zero sends nothing.
-    last_encoder: i8,
+    /// The encoder's last reported position. The byte is a **position**, not a step: a live turn walked
+    /// `-22, -21, …, -12` and then back `-13, …, -41`. Read as a step it meant "turn down" for as long as the counter
+    /// stayed negative, and the direction flipped only when it crossed zero (owner's report, 29.11). The step is the
+    /// difference between two reports, in wrapping arithmetic — the field is one signed byte wide.
+    encoder_position: i8,
 }
 
 impl F1 {
@@ -136,7 +137,7 @@ impl Driver for F1 {
             for (index, &(at, _)) in ANALOG.iter().enumerate() {
                 self.last_analog[index] = u16::from(report[at]) | (u16::from(report[at + 1]) << 8);
             }
-            self.last_encoder = report[ENCODER_AT] as i8;
+            self.encoder_position = report[ENCODER_AT] as i8;
             return Vec::new();
         }
         let mut events = Vec::with_capacity(16);
@@ -149,12 +150,13 @@ impl Driver for F1 {
         }
         self.last_word = word;
 
-        // The encoder is relative and signed: a twist is one event with the step (and its direction) as the value,
-        // sent only when the step changes — the same byte stays in the snapshot until the hand stops (28.11).
+        // A turn is the change of the encoder's position since the previous report. Nothing changes while the hand is
+        // still, so a resting encoder sends nothing at all.
         let encoder = report[ENCODER_AT] as i8;
-        if encoder != 0 && encoder != self.last_encoder {
-            events.push(ControlEvent::level("f1.encoder", f32::from(encoder)));
-            self.last_encoder = encoder;
+        let step = encoder.wrapping_sub(self.encoder_position);
+        self.encoder_position = encoder;
+        if step != 0 {
+            events.push(ControlEvent::level("f1.encoder", f32::from(step)));
         }
 
         // The knobs and faders are twelve bits in a sixteen-bit field, little-endian; the level is the share of the
@@ -274,45 +276,37 @@ mod tests {
 
     #[test]
     fn the_encoder_carries_its_step_and_direction() {
+        fn report(encoder: u8) -> Vec<u8> {
+            let mut bytes = [0_u8; 19];
+            bytes[ENCODER_AT - 1] = encoder;
+            input(&bytes).to_vec()
+        }
         let mut driver = F1::new();
-        let _ = driver.feed(&input(&[
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00,
-        ]));
-        let events = driver.feed(&input(&[
-            0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00,
-        ]));
+        // The first report teaches the position and says nothing.
+        assert!(driver.feed(&report(0)).is_empty());
+        // Three detents one way: the step is three rows that way.
+        let events = driver.feed(&report(3));
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].control, "f1.encoder");
         assert!((events[0].value - 3.0).abs() < f32::EPSILON);
-        // The same step again: no phantom twist (the byte lingers while the hand turns).
-        assert!(
-            driver
-                .feed(&input(&[
-                    0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x00, 0x00, 0x00, 0x00
-                ]))
-                .is_empty()
-        );
-        let events = driver.feed(&input(&[
-            0x00, 0x00, 0x00, 0x00, 0xfe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00,
-        ]));
+        // The byte stays put while the hand does: nothing to send.
+        assert!(driver.feed(&report(3)).is_empty());
+        // Back two detents: the step is the difference, and it is negative.
+        let events = driver.feed(&report(1));
         assert_eq!(events.len(), 1);
         assert!(
             (events[0].value + 2.0).abs() < f32::EPSILON,
-            "minus two steps: {}",
+            "minus two rows: {}",
             events[0].value
         );
-        // A return to zero carries nothing.
+        // A position is one signed byte: it wraps, and the step across the wrap is still one detent.
+        let _ = driver.feed(&report(127));
+        let events = driver.feed(&report(-128_i8 as u8));
+        assert_eq!(events.len(), 1);
         assert!(
-            driver
-                .feed(&input(&[
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x00, 0x00, 0x00, 0x00
-                ]))
-                .is_empty()
+            (events[0].value - 1.0).abs() < f32::EPSILON,
+            "one row across the wrap: {}",
+            events[0].value
         );
     }
 

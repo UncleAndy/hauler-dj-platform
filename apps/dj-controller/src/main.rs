@@ -376,9 +376,12 @@ fn f1_commands(
         }
         // The browser: one row per twist, and the push asks for the opposite of what the window shows.
         dj_controller_core::Action::BrowserStep => {
-            commands.push(dj_domain::DjCommand::BrowserStep {
-                delta: if event.value > 0.0 { 1 } else { -1 },
-            });
+            // The step comes from the driver as the distance the hand turned, already signed: one detent is one row, and
+            // a flick of several detents is several rows, in the direction of that flick.
+            let step = event.value.round() as i32;
+            if step != 0 {
+                commands.push(dj_domain::DjCommand::BrowserStep { delta: step });
+            }
         }
         dj_controller_core::Action::BrowserShow if event.value > 0.5 => {
             // The press toggles the browser, and the engine decides which way: this worker has no snapshots on a rig
@@ -662,10 +665,11 @@ mod f1_worker_tests {
     #[test]
     fn the_encoder_steps_and_the_push_toggles_the_browser() {
         let state = DeckFactsShared::default();
+        // The driver turns a position delta into a step: three detents one way are three rows that way.
         let twist = dj_controller_core::ControlEvent::level("f1.encoder", -3.0);
         assert_eq!(
             f1_commands(&twist, &mut false, &state, bindings()),
-            vec![dj_domain::DjCommand::BrowserStep { delta: -1 }]
+            vec![dj_domain::DjCommand::BrowserStep { delta: -3 }]
         );
         // The push asks for a toggle, not a direction: this worker holds no snapshot on a rig without a deck panel, and
         // the engine is the one that knows whether the browser is on screen.

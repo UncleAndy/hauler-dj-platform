@@ -1660,13 +1660,18 @@ fn the_browser_keeps_its_place_in_the_snapshot() {
     cells.set_browser_open(false);
     cells.note_browser_step(1);
     cells.note_browser_step(-1);
+    cells.note_browser_step(3);
     cells.set_browser_cursor(Some("/music/a.flac".to_string()));
     let snapshot = cells.read(&[], 48_000, 1, 1);
     assert!(!snapshot.browser.open, "folded away");
-    assert_eq!(snapshot.browser.step_seq, 2, "every turn is counted");
+    assert_eq!(snapshot.browser.step_seq, 3, "every turn is counted");
     assert_eq!(
-        snapshot.browser.step, -1,
-        "the last one is what a reader applies"
+        snapshot.browser.step, 3,
+        "the sum of the nudges not yet applied is what a reader applies"
     );
     assert_eq!(snapshot.browser.cursor.as_deref(), Some("/music/a.flac"));
+    // A second read must not apply the same rows again: the cell starts from zero once it has been handed over.
+    let again = cells.read(&[], 48_000, 1, 2);
+    assert_eq!(again.browser.step, 0, "the nudges were handed over once");
+    assert_eq!(again.browser.step_seq, 3, "the count stays");
 }
