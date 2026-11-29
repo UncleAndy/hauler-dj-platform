@@ -667,8 +667,13 @@ fn f1_shown_pads(
             .copied()
             .unwrap_or(false);
         if has_cue || has_loop {
+            let [red, green, blue] = if has_cue || has_loop {
+                state.cue_rgb[index][slot]
+            } else {
+                [0, 0, 0]
+            };
             shown.push(format!(
-                "grid{pad}={}{}{}",
+                "grid{pad}={}{}{} #{red:02x}{green:02x}{blue:02x}",
                 deck_letter_of(deck),
                 slot + 1,
                 if has_loop { " loop" } else { "" }
@@ -713,21 +718,30 @@ fn f1_packet_for(
         let slot = usize::from(slot).saturating_sub(1);
         // A pad stands for a point or for a loop the track carries in that slot: the engine publishes the two apart, and
         // a file whose hotcues are loops would otherwise leave half the grid at the resting light.
-        let painted = state
+        let has_cue = state
             .cues
             .get(index)
             .and_then(|row| row.get(slot))
             .copied()
-            .unwrap_or(false)
-            || state
-                .loops
-                .get(index)
-                .and_then(|row| row.get(slot))
-                .copied()
-                .unwrap_or(false);
-        if painted {
-            let [red, green, blue] = state.cue_rgb[index][slot];
-            if red | green | blue != 0 {
+            .unwrap_or(false);
+        let has_loop = state
+            .loops
+            .get(index)
+            .and_then(|row| row.get(slot))
+            .copied()
+            .unwrap_or(false);
+        if has_cue || has_loop {
+            // A point the DJ never painted still has a colour of its own: a loop is the palette's yellow, a cue the
+            // palette's hotcue colour. A pad left dark for "no colour written" reads as a point that did not load.
+            let [mut red, mut green, mut blue] = state.cue_rgb[index][slot];
+            if red | green | blue == 0 {
+                if has_loop {
+                    [red, green, blue] = [0xcc, 0xcc, 0x00];
+                } else {
+                    [red, green, blue] = [0x00, 0xcc, 0x00];
+                }
+            }
+            {
                 // The file speaks 0…255, the panel's keys 0…0x7f: a colour that is not scaled would be clamped and a
                 // white cue would come out dark red.
                 let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
@@ -1093,7 +1107,7 @@ mod f1_worker_tests {
             "a loop point left its pad at the resting light"
         );
         let shown = f1_shown_pads(&bindings, &state);
-        assert_eq!(shown, vec!["grid3=A3 loop".to_string()]);
+        assert_eq!(shown, vec!["grid3=A3 loop #007f00".to_string()]);
     }
 
     #[test]
