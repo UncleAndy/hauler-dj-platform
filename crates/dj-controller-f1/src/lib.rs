@@ -108,6 +108,24 @@ impl F1 {
     }
 
     /// Forgets what it saw, for a device that was unplugged and plugged back in.
+    /// Whether a key is down **now**, not whether it just changed.
+    ///
+    /// `feed` answers changes; the first report only teaches, so a key already held when the program opens the panel is
+    /// invisible as an event. Detect needs the level itself: the DJ presses Shift first and touches the key after
+    /// (owner's report, 29.11: a shifted press was still detected as a plain one).
+    pub fn is_down(&self, control: &str) -> Option<bool> {
+        if !self.learned {
+            return None;
+        }
+        for &(byte, mask, name) in BUTTONS {
+            if name == control {
+                let bit = u32::from(mask) << (8 * u32::from(byte - 1));
+                return Some(self.last_word & bit != 0);
+            }
+        }
+        None
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -326,6 +344,39 @@ mod tests {
         let events = driver.feed(&REST);
         assert_eq!(events.len(), 1);
         assert!(events[0].value.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_held_key_can_be_asked_about_without_a_change() {
+        // The DJ holds Shift before the listener opens the panel: no event will ever announce it, so the level itself
+        // has to be readable.
+        let mut driver = F1::new();
+        // Shift is the third button byte's top bit, grid_1 the first one's (the notes' bit masks).
+        let held = input(&[0x00, 0x00, 0x80]);
+        assert!(driver.feed(&held).is_empty(), "the first snapshot teaches");
+        assert_eq!(
+            driver.is_down("f1.shift"),
+            Some(true),
+            "the held Shift is invisible"
+        );
+        assert_eq!(
+            driver.is_down("f1.grid1"),
+            Some(false),
+            "an untouched key is down"
+        );
+        let touched = input(&[0x80, 0x00, 0x80]);
+        let events = driver.feed(&touched);
+        assert!(
+            events.iter().any(|event| event.control == "f1.grid1"),
+            "the touched key announced nothing: {events:?}"
+        );
+        let released = input(&[0x80, 0x00, 0x00]);
+        let _ = driver.feed(&released);
+        assert_eq!(
+            driver.is_down("f1.shift"),
+            Some(false),
+            "the released Shift is still down"
+        );
     }
 
     #[test]

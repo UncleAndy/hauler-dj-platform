@@ -7316,21 +7316,21 @@ fn organ_detect(devices: &[DeviceInfo], seconds: f64) -> Result<(), String> {
     std::thread::spawn(move || {
         let mut driver = dj_controller_f1::F1::new();
         let mut buffer = [0_u8; 128];
-        // Shift is held, not pressed-and-done: the report carries its level, and the organ under it is the one the
-        // DJ means. Only a press names an organ — a release names nothing.
-        let mut shift_down = false;
         loop {
             match source.read_report(&mut buffer) {
                 Ok(0) | Err(_) => return,
                 Ok(read) => {
                     for event in driver.feed(&buffer[..read]) {
                         if event.control.ends_with(".shift") || event.control == "shift" {
-                            shift_down = event.value > 0.5;
                             continue;
                         }
+                        // Only a press names an organ — a release names nothing.
                         if event.value <= 0.5 {
                             continue;
                         }
+                        // The level is read from the driver, not tracked from events: the DJ holds Shift before the
+                        // listener opens the panel, and that hold is never announced as a change (owner's report, 29.11).
+                        let shift_down = driver.is_down("f1.shift").unwrap_or(false);
                         if let Some(spelling) = detected_spelling(&event.control, shift_down) {
                             let _ = sender.send(spelling);
                             return;
