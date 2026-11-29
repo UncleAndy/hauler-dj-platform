@@ -475,6 +475,11 @@ pub enum DjCommand {
         /// True to put the browser on screen, false to fold it away.
         open: bool,
     },
+    /// Fold the browser away if it is on screen, show it if it is not.
+    ///
+    /// The engine holds that state, so the engine decides: a controller that cannot see the snapshots (an F1 on a rig
+    /// without a deck panel) would otherwise repeat the same request forever (owner's report, 29.11).
+    BrowserToggle,
     /// Say which deck a side of the panel is driving, so the window can show it and a press knows where to load.
     /// Say whether a controller is present: the service that owns the panel says yes while it is connected, and the
     /// engine says no when that connection ends — a service that is killed leaves no hidden buttons behind.
@@ -933,6 +938,7 @@ impl DjCommand {
             | DjCommand::PanelDeck { .. }
             | DjCommand::PanelPresent { .. }
             | DjCommand::BrowserShow { .. }
+            | DjCommand::BrowserToggle
             | DjCommand::BrowserCursor { .. }
             | DjCommand::AnalyzeTempo { .. }
             | DjCommand::EditGrid { .. }

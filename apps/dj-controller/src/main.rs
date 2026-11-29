@@ -381,9 +381,10 @@ fn f1_commands(
             });
         }
         dj_controller_core::Action::BrowserShow if event.value > 0.5 => {
-            commands.push(dj_domain::DjCommand::BrowserShow {
-                open: !state.browser_open,
-            });
+            // The press toggles the browser, and the engine decides which way: this worker has no snapshots on a rig
+            // without a deck panel, so a local "current state" was always the initial one and every press asked for
+            // the same thing (owner's report, 29.11: first press nothing, second folded it away, then silence).
+            commands.push(dj_domain::DjCommand::BrowserToggle);
         }
         _ => {}
     }
@@ -660,17 +661,18 @@ mod f1_worker_tests {
 
     #[test]
     fn the_encoder_steps_and_the_push_toggles_the_browser() {
-        let mut state = DeckFactsShared::default();
+        let state = DeckFactsShared::default();
         let twist = dj_controller_core::ControlEvent::level("f1.encoder", -3.0);
         assert_eq!(
             f1_commands(&twist, &mut false, &state, bindings()),
             vec![dj_domain::DjCommand::BrowserStep { delta: -1 }]
         );
-        state.browser_open = true;
+        // The push asks for a toggle, not a direction: this worker holds no snapshot on a rig without a deck panel, and
+        // the engine is the one that knows whether the browser is on screen.
         let push = events("f1.select_push");
         assert_eq!(
             f1_commands(&push, &mut false, &state, bindings()),
-            vec![dj_domain::DjCommand::BrowserShow { open: false }]
+            vec![dj_domain::DjCommand::BrowserToggle]
         );
     }
 

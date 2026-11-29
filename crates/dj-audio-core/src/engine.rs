@@ -186,6 +186,7 @@ impl Engine {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
             DjCommand::BrowserShow { .. }
+            | DjCommand::BrowserToggle
             | DjCommand::BrowserCursor { .. }
             | DjCommand::BrowserStep { .. }
             | DjCommand::BrowserPlaceStep { .. }

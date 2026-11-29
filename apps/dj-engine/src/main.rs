@@ -2339,6 +2339,10 @@ fn serve_client(
                         use dj_engine::BrowserChange;
                         match change {
                             BrowserChange::Open(open) => cells.set_browser_open(open),
+                            BrowserChange::Toggle => {
+                                let now = cells.browser_open();
+                                cells.set_browser_open(!now);
+                            }
                             BrowserChange::Cursor(path) => cells.set_browser_cursor(path),
                             BrowserChange::Step(delta) => cells.note_browser_step(delta),
                             BrowserChange::PlaceStep(delta) => cells.note_browser_place(delta),

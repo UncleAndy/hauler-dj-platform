@@ -1234,6 +1234,15 @@ impl StateCells {
         }
     }
 
+    /// Whether the browser is on screen, as the publisher will find it.
+    pub fn browser_open(&self) -> bool {
+        let guard = self
+            .browser
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        guard.open
+    }
+
     /// Show or fold away the browser where the publisher will find it.
     pub fn set_browser_open(&self, open: bool) {
         let mut guard = self
@@ -2394,6 +2403,8 @@ pub fn collection_row(row: &dj_library::TrackRow) -> dj_domain::CollectionRow {
 pub enum BrowserChange {
     /// Show the browser or fold it away.
     Open(bool),
+    /// Fold it away if it is on screen, show it if it is not — decided where the state lives.
+    Toggle,
     /// The row the cursor stands on.
     Cursor(Option<String>),
     /// Move the cursor a row down (positive) or up.
@@ -2418,6 +2429,7 @@ pub fn route(command: &ScheduledCommand) -> Routed {
             deck: *deck,
         },
         DjCommand::BrowserShow { open } => Routed::Browser(BrowserChange::Open(*open)),
+        DjCommand::BrowserToggle => Routed::Browser(BrowserChange::Toggle),
         DjCommand::BrowserCursor { path } => {
             Routed::Browser(BrowserChange::Cursor(Some(path.clone())))
         }
@@ -3986,4 +3998,43 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod browser_toggle_tests {
+    use super::*;
+    use dj_domain::{DjCommand, ScheduledCommand};
+
+    fn scheduled(command: DjCommand) -> ScheduledCommand {
+        ScheduledCommand {
+            id: 1,
+            effective_sample: 0,
+            command,
+        }
+    }
+
+    #[test]
+    fn a_toggle_is_routed_as_a_toggle() {
+        let routed = route(&scheduled(DjCommand::BrowserToggle));
+        assert!(matches!(routed, Routed::Browser(BrowserChange::Toggle)));
+    }
+
+    #[test]
+    fn an_open_request_still_says_which_way() {
+        let routed = route(&scheduled(DjCommand::BrowserShow { open: false }));
+        match routed {
+            Routed::Browser(BrowserChange::Open(open)) => assert!(!open),
+            _ => panic!("an open request was not routed as one"),
+        }
+    }
+
+    #[test]
+    fn the_cells_remember_which_way_the_browser_is() {
+        let cells = StateCells::new();
+        let was = cells.browser_open();
+        cells.set_browser_open(!was);
+        assert_eq!(cells.browser_open(), !was);
+        cells.set_browser_open(was);
+        assert_eq!(cells.browser_open(), was);
+    }
 }
