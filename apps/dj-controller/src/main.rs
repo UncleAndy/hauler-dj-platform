@@ -784,6 +784,7 @@ fn f1_shown_pads(
 /// The pads are RGB keys with a profile behind them (`f1.grid1 = deck_a.hotcue_1`), so what a pad shows is the point the
 /// DJ stored there — a track's coloured cues light the grid exactly as they light the deck's own pads (owner's report,
 /// 29.11: the cues were loaded and the pads stayed at the resting colour).
+#[cfg(test)]
 fn f1_packet_for(
     bindings: &std::collections::BTreeMap<String, String>,
     state: &DeckFactsShared,
@@ -1041,7 +1042,12 @@ mod f1_worker_tests {
     fn a_pad_follows_what_the_deck_holds() {
         let mut state = DeckFactsShared::default();
         // An empty deck A: the pad stores a cue point.
-        let commands = f1_commands(&events("f1.grid1"), &mut F1Modifiers::new(false), &state, bindings());
+        let commands = f1_commands(
+            &events("f1.grid1"),
+            &mut F1Modifiers::new(false),
+            &state,
+            bindings(),
+        );
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Cue {
@@ -1051,7 +1057,12 @@ mod f1_worker_tests {
         );
         // A slot that holds a cue: the pad jumps to it.
         state.cues[0][0] = true;
-        let commands = f1_commands(&events("f1.grid1"), &mut F1Modifiers::new(false), &state, bindings());
+        let commands = f1_commands(
+            &events("f1.grid1"),
+            &mut F1Modifiers::new(false),
+            &state,
+            bindings(),
+        );
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Cue {
@@ -1062,7 +1073,12 @@ mod f1_worker_tests {
         // A deck with an active loop: the empty pad takes it.
         let mut state = DeckFactsShared::default();
         state.active_loop[0] = true;
-        let commands = f1_commands(&events("f1.grid2"), &mut F1Modifiers::new(false), &state, bindings());
+        let commands = f1_commands(
+            &events("f1.grid2"),
+            &mut F1Modifiers::new(false),
+            &state,
+            bindings(),
+        );
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::SetPadLoop {
@@ -1092,7 +1108,12 @@ mod f1_worker_tests {
         let mut state = DeckFactsShared::default();
         state.playing[0] = true;
         state.playing[1] = false;
-        let commands = f1_commands(&events("f1.play1"), &mut F1Modifiers::new(false), &state, bindings());
+        let commands = f1_commands(
+            &events("f1.play1"),
+            &mut F1Modifiers::new(false),
+            &state,
+            bindings(),
+        );
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Play {
@@ -1100,7 +1121,12 @@ mod f1_worker_tests {
                 enabled: false
             }]
         );
-        let commands = f1_commands(&events("f1.play2"), &mut F1Modifiers::new(false), &state, bindings());
+        let commands = f1_commands(
+            &events("f1.play2"),
+            &mut F1Modifiers::new(false),
+            &state,
+            bindings(),
+        );
         assert_eq!(
             commands,
             vec![dj_domain::DjCommand::Play {
