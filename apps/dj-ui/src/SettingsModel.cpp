@@ -11,6 +11,8 @@
 #include <QGuiApplication>
 #include <QMetaObject>
 #include <QProcess>
+
+#include <cstdio>
 #include <QPixmap>
 #include <QStandardPaths>
 #include <QStringList>
@@ -412,6 +414,7 @@ bool runController(const QStringList &arguments, QString *output = nullptr)
 {
     const QString binary = controllerBinary();
     if (binary.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: no dj-controller on the path; the window cannot ask it anything\n");
         return false;
     }
     QProcess process;
@@ -420,6 +423,8 @@ bool runController(const QStringList &arguments, QString *output = nullptr)
         return false;
     }
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        std::fprintf(stderr, "dj-ui: controller exited %d: %s\n", process.exitCode(),
+                     qPrintable(QString::fromUtf8(process.readAllStandardError()).trimmed()));
         return false;
     }
     if (output) {

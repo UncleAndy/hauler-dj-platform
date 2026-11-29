@@ -69,8 +69,18 @@
           repo="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
           target="''${CARGO_TARGET_DIR:-$repo/target}"
           binary=""
+          # The newer of the two builds wins: a release left over from an earlier day used to be picked just because
+          # of its name, and the window then talked to a program that did not know the arguments it was given
+          # («unknown argument: --devices» in the settings window's log).
+          newest=0
           for candidate in "$target/release/dj-controller" "$target/debug/dj-controller"; do
-            [ -x "$candidate" ] && binary="$candidate" && break
+            if [ -x "$candidate" ]; then
+              stamp=$(stat -c %Y "$candidate" 2>/dev/null || echo 0)
+              if [ "$stamp" -gt "$newest" ]; then
+                newest="$stamp"
+                binary="$candidate"
+              fi
+            fi
           done
           if [ -z "$binary" ]; then
             echo "dj-controller: not built yet — run 'dj-build' (or 'cargo build --release -p dj-controller')" >&2
