@@ -252,7 +252,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --devices | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --devices | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -1391,6 +1391,8 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let mut rest_colour: Option<dj_controller_s4mk3::Colour> = None;
     let mut night = false;
     let mut rounds = 3usize;
+    // How long a colour probe holds the panel: long enough to walk over to the controller and look.
+    let mut pads_seconds = 6.0f32;
     let mut shifted = false;
     let mut pick_out: Option<String> = None;
     let mut screen_panel = dj_controller_s4mk3::Screen::Left;
@@ -1617,6 +1619,35 @@ fn run(arguments: &[String]) -> Result<(), String> {
             "--ring-probe" => mode = Mode::RingProbe,
             // The F1's lights are a probe like the S4's ring is: the panel's own numbering is asked, not guessed.
             "--pads-probe" => mode = Mode::PadsProbe,
+            "--pads-walk" => {
+                mode = Mode::PadsColour {
+                    colour: None,
+                    walk: true,
+                    seconds: pads_seconds,
+                }
+            }
+            "--pads-colour" => {
+                let Some(arg) = arguments.get(index + 1) else {
+                    return Err(format!("--pads-colour wants six hex digits. {USAGE}"));
+                };
+                index += 1;
+                let colour = hex_rgb(arg)
+                    .ok_or_else(|| format!("--pads-colour wants six hex digits, not {arg:?}"))?;
+                mode = Mode::PadsColour {
+                    colour: Some(colour),
+                    walk: false,
+                    seconds: pads_seconds,
+                }
+            }
+            "--pads-seconds" => {
+                let Some(arg) = arguments.get(index + 1) else {
+                    return Err(format!("--pads-seconds wants a number. {USAGE}"));
+                };
+                index += 1;
+                pads_seconds = arg
+                    .parse::<f32>()
+                    .map_err(|_| format!("--pads-seconds wants a number, not {arg:?}"))?;
+            }
             "--organ-detect" => mode = Mode::OrganDetect { seconds: 8.0 },
             "--serve" => mode = Mode::Serve,
             "--inputs-watch" => mode = Mode::InputsWatch,
@@ -2041,6 +2072,11 @@ fn run(arguments: &[String]) -> Result<(), String> {
         Mode::LightsOff => lights_off(&devices),
         Mode::RingProbe => ring_probe(&devices),
         Mode::PadsProbe => pads_probe(&devices),
+        Mode::PadsColour {
+            colour,
+            walk,
+            seconds,
+        } => pads_colour(&devices, colour, walk, seconds),
         Mode::OrganDetect { seconds } => organ_detect(&devices, seconds),
         Mode::Serve => {
             // The service serves every family the build knows: the S4 MK3 has the deck panel and the lights, and the F1
@@ -2171,6 +2207,14 @@ enum Mode {
     LightsOff,
     RingProbe,
     PadsProbe,
+    /// Paint every pad one colour (`--pads-colour rrggbb`) or walk the pure channels (`--pads-walk`), so a pad whose
+    /// channel has died, and a report whose channels are not the ones the notes name, can both be told apart by eye.
+    PadsColour {
+        /// The colour to paint; `None` with `walk` set walks the channels instead.
+        colour: Option<[u8; 3]>,
+        walk: bool,
+        seconds: f32,
+    },
     OrganDetect {
         seconds: f64,
     },
@@ -6457,6 +6501,85 @@ fn organ_detect(devices: &[DeviceInfo], seconds: f64) -> Result<(), String> {
 /// 7-segment indicators (the right one then the left one — the digits “88.”: all segments and the point). Between
 /// every step the whole panel goes dark, so something that never lights is seen as dark, not as a colour the eye
 /// skipped.
+/// Fill every pad with one colour, or walk the pure channels one after another.
+///
+/// Two questions this answers by eye and by nothing else: does every pad light on every channel (a dead channel in one
+/// pad shows as that pad missing one of the three fills), and does the panel's blue-red-green order match the notes
+/// (red fill must look red — if it looks blue, the report's channels are not the ones the notes name).
+fn pads_colour(
+    devices: &[DeviceInfo],
+    colour: Option<[u8; 3]>,
+    walk: bool,
+    seconds: f32,
+) -> Result<(), String> {
+    use dj_controller_f1::lights::{LIGHTS_LEN, Rgb, lights_packet, paint_pad};
+    use dj_hid::write::{HidSink, ReportSink};
+
+    let Some(node) = devices
+        .iter()
+        .find(|device| device.is(Family::VENDOR, Family::F1.product()))
+    else {
+        return Err("no F1 is plugged in, so there is nothing to light".to_string());
+    };
+    let mut sink = HidSink::open(node)
+        .map_err(|error| format!("{}: the F1 cannot be written: {error}", node.path.display()))?;
+
+    // The file and the window speak 0…255, the panel's keys 0…0x7f. The same scaling the service uses, so a probe
+    // and the real light agree about what "full red" means.
+    let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
+    let fill = |packet: &mut [u8; LIGHTS_LEN], colour: [u8; 3]| {
+        let [red, green, blue] = colour;
+        for pad in 1..=16 {
+            paint_pad(packet, pad, Rgb::new(shade(red), shade(green), shade(blue)));
+        }
+    };
+    let hold = std::time::Duration::from_secs_f32(seconds.clamp(0.5, 600.0));
+    let say = |name: &str, colour: [u8; 3]| {
+        let [red, green, blue] = colour;
+        println!(
+            "dj-controller: pads — all 16 as {name}: #{red:02x}{green:02x}{blue:02x} \
+             sent as blue {:02x}, red {:02x}, green {:02x}",
+            shade(blue),
+            shade(red),
+            shade(green)
+        );
+    };
+
+    if walk {
+        let steps = [
+            ("red", [0xff, 0x00, 0x00]),
+            ("green", [0x00, 0xff, 0x00]),
+            ("blue", [0x00, 0x00, 0xff]),
+            ("white", [0xff, 0xff, 0xff]),
+        ];
+        for (name, colour) in steps {
+            let mut packet = lights_packet();
+            fill(&mut packet, colour);
+            say(name, colour);
+            sink.send(&packet)
+                .map_err(|error| format!("the panel did not take the {name} fill: {error}"))?;
+            std::thread::sleep(hold);
+        }
+        let dark = lights_packet();
+        let _ = sink.send(&dark);
+        println!("dj-controller: pads — dark again");
+        return Ok(());
+    }
+
+    let Some(colour) = colour else {
+        return Err("the pad probe wants a colour or --pads-walk".to_string());
+    };
+    let mut packet = lights_packet();
+    fill(&mut packet, colour);
+    say("one colour", colour);
+    sink.send(&packet)
+        .map_err(|error| format!("the panel did not take the fill: {error}"))?;
+    std::thread::sleep(hold);
+    let dark = lights_packet();
+    let _ = sink.send(&dark);
+    Ok(())
+}
+
 fn pads_probe(devices: &[DeviceInfo]) -> Result<(), String> {
     use dj_hid::write::{HidSink, ReportSink};
     let Some(node) = devices
