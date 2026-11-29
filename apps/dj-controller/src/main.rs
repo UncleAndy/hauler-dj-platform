@@ -252,7 +252,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --devices | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --devices | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -1183,6 +1183,17 @@ mod f1_worker_tests {
     }
 
     #[test]
+    fn the_ramp_runs_from_dark_to_full() {
+        assert_eq!(ramp_step(1, 0xff), 0x00, "pad 1 is the dark end");
+        assert_eq!(ramp_step(16, 0xff), 0xff, "pad 16 is the full colour");
+        assert_eq!(ramp_step(16, 0x00), 0x00, "a channel that is off stays off");
+        assert!(
+            ramp_step(9, 0xff) > ramp_step(8, 0xff),
+            "the steps rise towards the sixteenth pad"
+        );
+    }
+
+    #[test]
     fn a_colour_is_read_the_way_files_spell_it() {
         assert_eq!(hex_rgb("#cc1122"), Some([0xcc, 0x11, 0x22]));
         assert_eq!(hex_rgb("  #00ff7f "), Some([0x00, 0xff, 0x7f]));
@@ -1656,6 +1667,26 @@ fn run(arguments: &[String]) -> Result<(), String> {
                     seconds: pads_seconds,
                 }
             }
+            "--pads-ramp" => {
+                let Some(arg) = arguments.get(index + 1) else {
+                    return Err(format!("--pads-ramp wants six hex digits. {USAGE}"));
+                };
+                index += 1;
+                let colour = hex_rgb(arg)
+                    .ok_or_else(|| format!("--pads-ramp wants six hex digits, not {arg:?}"))?;
+                mode = Mode::PadsRamp {
+                    colour: Some(colour),
+                    walk: false,
+                    seconds: pads_seconds,
+                }
+            }
+            "--pads-ramp-walk" => {
+                mode = Mode::PadsRamp {
+                    colour: None,
+                    walk: true,
+                    seconds: pads_seconds,
+                }
+            }
             "--pads-colour" => {
                 let Some(arg) = arguments.get(index + 1) else {
                     return Err(format!("--pads-colour wants six hex digits. {USAGE}"));
@@ -2107,6 +2138,11 @@ fn run(arguments: &[String]) -> Result<(), String> {
             walk,
             seconds,
         } => pads_colour(&devices, colour, walk, seconds),
+        Mode::PadsRamp {
+            colour,
+            walk,
+            seconds,
+        } => pads_ramp(&devices, colour, walk, seconds),
         Mode::OrganDetect { seconds } => organ_detect(&devices, seconds),
         Mode::Serve => {
             // The service serves every family the build knows: the S4 MK3 has the deck panel and the lights, and the F1
@@ -2241,6 +2277,14 @@ enum Mode {
     /// channel has died, and a report whose channels are not the ones the notes name, can both be told apart by eye.
     PadsColour {
         /// The colour to paint; `None` with `walk` set walks the channels instead.
+        colour: Option<[u8; 3]>,
+        walk: bool,
+        seconds: f32,
+    },
+    /// The same colour on all sixteen pads at sixteen brightness steps, or that ramp for each pure channel in turn: the
+    /// panel's own gradation, read off the keys instead of assumed.
+    PadsRamp {
+        /// The colour to ramp; `None` with `walk` set ramps red, green, blue and white one after another.
         colour: Option<[u8; 3]>,
         walk: bool,
         seconds: f32,
@@ -6610,6 +6654,88 @@ fn pads_colour(
     std::thread::sleep(hold);
     let dark = lights_packet();
     let _ = sink.send(&dark);
+    Ok(())
+}
+
+/// One step of the ramp: pad 1 is dark, pad 16 is `full`, fifteen steps between them.
+fn ramp_step(pad: usize, full: u8) -> u8 {
+    let share = (pad.saturating_sub(1)) as u32 * 0x7f / 15;
+    (u32::from(full) * share / 0x7f) as u8
+}
+
+/// Sixteen brightness steps of one colour, one per pad.
+///
+/// The panel's own gradation, seen on the keys: where a channel saturates, whether red, green and blue reach their
+/// ceiling at the same step, and whether equal components of all three really read as white or drift towards yellow
+/// (owner's observation, 29.11: a pad sent `7f,7f,7f` looked nearer yellow than white).
+fn pads_ramp(
+    devices: &[DeviceInfo],
+    colour: Option<[u8; 3]>,
+    walk: bool,
+    seconds: f32,
+) -> Result<(), String> {
+    use dj_controller_f1::lights::{LIGHTS_LEN, Rgb, lights_packet, paint_pad};
+    use dj_hid::write::{HidSink, ReportSink};
+
+    let Some(node) = devices
+        .iter()
+        .find(|device| device.is(Family::VENDOR, Family::F1.product()))
+    else {
+        return Err("no F1 is plugged in, so there is nothing to light".to_string());
+    };
+    let mut sink = HidSink::open(node)
+        .map_err(|error| format!("{}: the F1 cannot be written: {error}", node.path.display()))?;
+
+    let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
+    let hold = std::time::Duration::from_secs_f32(seconds.clamp(0.5, 600.0));
+    let step = ramp_step;
+    let ramp = |packet: &mut [u8; LIGHTS_LEN], colour: [u8; 3], level: &mut Vec<String>| {
+        let [red, green, blue] = colour;
+        for pad in 1..=16 {
+            let [r, g, b] = [step(pad, red), step(pad, green), step(pad, blue)];
+            paint_pad(packet, pad, Rgb::new(shade(r), shade(g), shade(b)));
+            level.push(format!(
+                "{pad}:{:02x}{:02x}{:02x}",
+                shade(r),
+                shade(g),
+                shade(b)
+            ));
+        }
+    };
+
+    let steps: Vec<(&str, [u8; 3])> = if walk {
+        vec![
+            ("red", [0xff, 0x00, 0x00]),
+            ("green", [0x00, 0xff, 0x00]),
+            ("blue", [0x00, 0x00, 0xff]),
+            ("white", [0xff, 0xff, 0xff]),
+        ]
+    } else {
+        let Some(colour) = colour else {
+            return Err("the ramp wants a colour or --pads-ramp-walk".to_string());
+        };
+        vec![("one colour", colour)]
+    };
+
+    for (name, colour) in steps {
+        let mut packet = lights_packet();
+        let mut level = Vec::new();
+        ramp(&mut packet, colour, &mut level);
+        println!(
+            "dj-controller: pads — {name} ramp, pad 1 dark to pad 16 at #{}: {}",
+            colour
+                .iter()
+                .map(|part| format!("{part:02x}"))
+                .collect::<String>(),
+            level.join(" ")
+        );
+        sink.send(&packet)
+            .map_err(|error| format!("the panel did not take the {name} ramp: {error}"))?;
+        std::thread::sleep(hold);
+    }
+    let dark = lights_packet();
+    let _ = sink.send(&dark);
+    println!("dj-controller: pads — dark again");
     Ok(())
 }
 
