@@ -71,6 +71,12 @@ pub enum Action {
     DeckPitch { deck: u8 },
     /// The channel's monitor (PFL) as a switch.
     ChannelCue { channel: u8 },
+    /// The channel's trim (gain) as a level: the knob at the top of the channel.
+    ChannelGain { channel: u8 },
+    /// One band of a channel's three-band equaliser, as a level. `band`: 0 low, 1 mid, 2 high.
+    ChannelEq { channel: u8, band: u8 },
+    /// The crossfader as a level: 0 is the left side, 1 the right.
+    Crossfader,
     /// Walk the browser's left block — the collection, the playlists and the files — a row down or up.
     BrowserPlaceStep { down: bool },
     /// Open or close the level the left block's cursor stands on.
@@ -126,6 +132,25 @@ impl Action {
                 }
                 None => None,
             };
+        }
+        if name == "crossfader" {
+            return Some(Action::Crossfader);
+        }
+        if let Some(text) = name.strip_prefix("channel_gain_") {
+            return Some(Action::ChannelGain {
+                channel: deck_index(text)?,
+            });
+        }
+        for (band, prefix) in ["channel_eq_low_", "channel_eq_mid_", "channel_eq_high_"]
+            .iter()
+            .enumerate()
+        {
+            if let Some(text) = name.strip_prefix(prefix) {
+                return Some(Action::ChannelEq {
+                    channel: deck_index(text)?,
+                    band: band as u8,
+                });
+            }
         }
         if let Some(text) = name.strip_prefix("channel_cue_") {
             return Some(Action::ChannelCue {
@@ -192,6 +217,17 @@ impl Action {
             Action::ChannelCue { channel } => {
                 format!("channel_cue_{}", deck_letter(channel))
             }
+            Action::ChannelGain { channel } => {
+                format!("channel_gain_{}", deck_letter(channel))
+            }
+            Action::ChannelEq { channel, band } => format!(
+                "channel_eq_{}_{}",
+                ["low", "mid", "high"]
+                    .get(usize::from(band))
+                    .unwrap_or(&"low"),
+                deck_letter(channel)
+            ),
+            Action::Crossfader => "crossfader".to_string(),
             Action::BrowserPlaceStep { down } => if down {
                 "browser_place_step_down"
             } else {
@@ -253,6 +289,7 @@ mod tests {
             Action::BrowserPlaceStep { down: true },
             Action::BrowserPlaceStep { down: false },
             Action::BrowserPlaceToggle,
+            Action::Crossfader,
         ] {
             assert_eq!(Action::parse(&action.name()), Some(action));
         }

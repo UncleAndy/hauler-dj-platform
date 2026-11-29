@@ -477,6 +477,38 @@ fn f1_commands(
         dj_controller_core::Action::BrowserPlaceToggle if event.value > 0.5 => {
             commands.push(dj_domain::DjCommand::BrowserPlaceToggle);
         }
+        // The mixer's knobs: trim and the three EQ bands, each a level over the knob's own travel.
+        dj_controller_core::Action::ChannelGain { channel } => {
+            let linear_gain = (event.value.clamp(0.0, 1.0) * 2.0).clamp(0.0, 4.0);
+            commands.push(dj_domain::DjCommand::SetChannelGain {
+                deck: deck_id(channel),
+                linear_gain,
+            });
+        }
+        dj_controller_core::Action::ChannelEq { channel, band } => {
+            let level = f64::from(event.value.clamp(0.0, 1.0));
+            // The knob's centre is unity: the lower half travels down to silence, the upper half up to the boost.
+            let gain_db = if level < 0.5 {
+                f64::from(dj_domain::EQ_FLOOR_DB) * (1.0 - level / 0.5)
+            } else {
+                f64::from(dj_domain::EQ_BOOST_DB) * ((level - 0.5) / 0.5)
+            } as f32;
+            let band = match band {
+                1 => dj_domain::EqBand::Mid,
+                2 => dj_domain::EqBand::High,
+                _ => dj_domain::EqBand::Low,
+            };
+            commands.push(dj_domain::DjCommand::SetChannelEq {
+                deck: deck_id(channel),
+                band,
+                gain_db,
+            });
+        }
+        dj_controller_core::Action::Crossfader => {
+            commands.push(dj_domain::DjCommand::SetCrossfader {
+                position: event.value.clamp(0.0, 1.0),
+            });
+        }
         // A pitch fader is a level: the fader's own travel, mapped onto the deck's tempo range of ±8 %.
         dj_controller_core::Action::DeckPitch { deck } => {
             let ratio = 1.0 + (f64::from(event.value.clamp(0.0, 1.0)) - 0.5) * 0.16;
@@ -908,6 +940,51 @@ mod f1_worker_tests {
                 )
             }
             other => panic!("the pitch fader asked for {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_mixer_knobs_speak_the_engine_register() {
+        let state = DeckFactsShared::default();
+        let knob = |value: f32, action: &str| -> Vec<dj_domain::DjCommand> {
+            let mut map = std::collections::BTreeMap::new();
+            map.insert("f1.knob1".to_string(), action.to_string());
+            let event = dj_controller_core::ControlEvent::level("f1.knob1", value);
+            f1_commands(&event, &mut false, &state, &map)
+        };
+        // Trim: the centre of the knob is unity, the ends are silence and twice that.
+        match knob(0.5, "channel_gain_b").as_slice() {
+            [dj_domain::DjCommand::SetChannelGain { deck, linear_gain }] => {
+                assert_eq!(*deck, dj_domain::DeckId::B);
+                assert!((linear_gain - 1.0).abs() < 1e-6, "centre is {linear_gain}");
+            }
+            other => panic!("the trim asked for {other:?}"),
+        }
+        // EQ: centre is 0 dB, the bottom is the floor, the top is the boost.
+        let db = |value: f32, band: &str| -> f32 {
+            match knob(value, band).as_slice() {
+                [dj_domain::DjCommand::SetChannelEq { gain_db, .. }] => *gain_db,
+                other => panic!("the eq asked for {other:?}"),
+            }
+        };
+        assert!(
+            db(0.5, "channel_eq_mid_c").abs() < 1e-6,
+            "eq centre is not unity"
+        );
+        assert!((db(0.0, "channel_eq_low_a") - dj_domain::EQ_FLOOR_DB).abs() < 1e-3);
+        assert!((db(1.0, "channel_eq_high_a") - dj_domain::EQ_BOOST_DB).abs() < 1e-3);
+        match knob(0.75, "channel_eq_high_a").as_slice() {
+            [dj_domain::DjCommand::SetChannelEq { band, .. }] => {
+                assert_eq!(*band, dj_domain::EqBand::High)
+            }
+            other => panic!("the eq band asked for {other:?}"),
+        }
+        // The crossfader is the fader's own travel.
+        match knob(0.25, "crossfader").as_slice() {
+            [dj_domain::DjCommand::SetCrossfader { position }] => {
+                assert!((position - 0.25).abs() < 1e-6, "crossfader is {position}")
+            }
+            other => panic!("the crossfader asked for {other:?}"),
         }
     }
 

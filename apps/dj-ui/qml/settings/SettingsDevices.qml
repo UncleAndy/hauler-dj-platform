@@ -461,10 +461,23 @@ Rectangle {
         "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d",
         "browser_show", "browser_place_step_up", "browser_place_step_down", "browser_place_toggle",
         "load_stopped_left", "load_stopped_right"])
-    property var slideActions: [
-        "channel_fader_a", "channel_fader_b", "channel_fader_c", "channel_fader_d",
+    // The mixer's levels: the channel faders and trims, the three bands of each channel's equaliser, the crossfader,
+    // the deck pitches and the monitoring controls (owner's request, 29.11).
+    function mixerActionNames() {
+        const list = [];
+        for (const letter of ["a", "b", "c", "d"]) {
+            list.push("channel_fader_" + letter);
+            list.push("channel_gain_" + letter);
+            for (const band of ["low", "mid", "high"]) {
+                list.push("channel_eq_" + band + "_" + letter);
+            }
+        }
+        return list;
+    }
+    property var slideActions: mixerActionNames().concat([
+        "crossfader",
         "deck_a.pitch", "deck_b.pitch", "deck_c.pitch", "deck_d.pitch",
-        "cue_gain", "cue_mix", "master_gain", "browser_step"]
+        "cue_gain", "cue_mix", "master_gain", "browser_step"])
 
     // The organs of the F1 — every button the panel carries (pads, the four play keys, the encoder's push and the
     // command keys: browse, size, type, reverse, capture, quant, sync). The same editor takes another family's list
@@ -554,10 +567,17 @@ Rectangle {
                 .replace("nudge_forward", "Nudge +").replace("nudge_back", "Nudge −");
             return deck[1].toUpperCase() + " · " + rest.charAt(0).toUpperCase() + rest.slice(1);
         }
-        const channel = /^channel_(fader|cue)_([a-d])$/.exec(action);
+        const channel = /^channel_(fader|cue|gain)_([a-d])$/.exec(action);
         if (channel !== null) {
-            return (channel[1] === "fader" ? qsTr("Channel fader ") : qsTr("PFL "))
-                + channel[2].toUpperCase();
+            const names = { "fader": qsTr("Channel fader "), "cue": qsTr("PFL "), "gain": qsTr("Trim ") };
+            return names[channel[1]] + channel[2].toUpperCase();
+        }
+        const eq = /^channel_eq_(low|mid|high)_([a-d])$/.exec(action);
+        if (eq !== null) {
+            return qsTr("EQ ") + eq[1] + " " + eq[2].toUpperCase();
+        }
+        if (action === "crossfader") {
+            return qsTr("Crossfader");
         }
         return action;
     }
