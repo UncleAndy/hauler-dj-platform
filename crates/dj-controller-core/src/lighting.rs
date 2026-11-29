@@ -179,6 +179,8 @@ pub enum Event {
     Paused(u8),
     /// The track is inside its last seconds.
     EndWarning(u8),
+    /// The channel is in the headphones (monitoring) — the app's own state, not the panel's.
+    Monitoring(u8),
     /// The deck holds the lead.
     Master(u8),
     /// The deck follows a master.
@@ -203,6 +205,7 @@ impl Event {
             Self::Playing(deck) => format!("playing_{}", deck_letter(deck)),
             Self::Paused(deck) => format!("paused_{}", deck_letter(deck)),
             Self::EndWarning(deck) => format!("end_warning_{}", deck_letter(deck)),
+            Self::Monitoring(deck) => format!("monitoring_{}", deck_letter(deck)),
             Self::Master(deck) => format!("master_{}", deck_letter(deck)),
             Self::Synced(deck) => format!("synced_{}", deck_letter(deck)),
             Self::Reversed(deck) => format!("reversed_{}", deck_letter(deck)),
@@ -234,6 +237,7 @@ impl Event {
             "playing" => Some(Self::Playing(deck)),
             "paused" => Some(Self::Paused(deck)),
             "end_warning" => Some(Self::EndWarning(deck)),
+            "monitoring" => Some(Self::Monitoring(deck)),
             "master" => Some(Self::Master(deck)),
             "synced" => Some(Self::Synced(deck)),
             "reversed" => Some(Self::Reversed(deck)),
@@ -254,6 +258,9 @@ impl Event {
             Self::Paused(_) => 70,
             Self::Playing(_) => 60,
             Self::Reversed(_) | Self::Slipped(_) => 50,
+            // Above «the deck leads», below «the track is nearly over»: what the headphones carry is a fact the DJ
+            // set a moment ago and wants to see, but not one that may hide the end of a record.
+            Self::Monitoring(_) => 45,
             Self::Master(_) => 40,
             Self::Synced(_) => 30,
             Self::LoopActive(_) => 20,
@@ -551,6 +558,16 @@ mod tests {
             Setting::parse("f1.lights.night", "on"),
             Some(Ok(Setting::Light(LightSetting::Night(true))))
         );
+    }
+
+    #[test]
+    fn the_headphones_are_an_event_of_their_own() {
+        assert_eq!(Event::Monitoring(0).name(), "monitoring_a");
+        assert_eq!(Event::Monitoring(3).name(), "monitoring_d");
+        assert_eq!(Event::parse("monitoring_b"), Some(Event::Monitoring(1)));
+        assert_eq!(Event::parse("monitoring_e"), None);
+        assert!(Event::Monitoring(0).weight() > Event::Master(0).weight());
+        assert!(Event::Monitoring(0).weight() < Event::EndWarning(0).weight());
     }
 
     #[test]

@@ -681,6 +681,36 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         QMetaObject::invokeMethod(block, "refreshButtons");
         std::fprintf(stderr,
                      "dj-ui: the headphones of A to D are rows of Buttons, named «A · Headphone monitor», and the search finds them\n");
+        // The lamp table grew with the new state (the headphones), and it has to grow as a table, not hang below the
+        // frame: its own height, and the block's, follow the rows (owner's request, 29.11).
+        const int lampRows = block->property("lampEventRows").toInt();
+        const qreal lampHeight = lampView->height();
+        if (lampHeight < 40.0 * lampRows) {
+            std::fprintf(stderr,
+                         "dj-ui: the lamp table is %.0f px tall for %d state(s), so rows are cut off\n",
+                         lampHeight, lampRows);
+            return 1;
+        }
+        const qreal lampBottom = lampView->mapToItem(block, QPointF(0, lampView->height())).y();
+        if (block->height() + 1.0 < lampBottom) {
+            std::fprintf(stderr, "dj-ui: the lamp table ends at %.0f px in a %.0f px block\n",
+                         lampBottom, block->height());
+            return 1;
+        }
+        QStringList states;
+        for (const QVariant &state : block->property("lampEvents").toList()) {
+            states.append(state.toString());
+        }
+        for (const char *wanted : { "monitoring_a", "monitoring_b", "monitoring_c", "monitoring_d" }) {
+            if (!states.contains(QString::fromLatin1(wanted))) {
+                std::fprintf(stderr, "dj-ui: the lamp table has no row for %s\n", wanted);
+                return 1;
+            }
+        }
+        std::fprintf(stderr,
+                     "dj-ui: the lamp table carries %d states (the headphones among them) in %.0f px, inside %.0f px\n",
+                     lampRows, lampHeight, block->height());
+
         // And the table is as tall as its rows: a table cut at the frame cannot be scrolled to the last action
         // (owner's report, 29.11: «не могу прокрутить до нужных пунктов»).
         QQuickItem *buttonsTable = findInWindow(QStringLiteral("editorButtons"));

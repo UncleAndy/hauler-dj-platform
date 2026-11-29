@@ -697,7 +697,8 @@ Rectangle {
     }
     property var lampEvents: {
         const list = ["browser_open", "connected"];
-        for (const what of ["playing", "paused", "end_warning", "master", "synced",
+        // «In the headphones» is the app's own state and a lamp may answer it (owner's request, 29.11).
+        for (const what of ["playing", "paused", "end_warning", "monitoring", "master", "synced",
                             "reversed", "slipped", "loop"]) {
             for (const deck of ["a", "b", "c", "d"]) {
                 list.push(what + "_" + deck);

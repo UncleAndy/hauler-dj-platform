@@ -1499,6 +1499,34 @@ mod f1_worker_tests {
     }
 
     #[test]
+    fn a_lamp_answers_the_headphones() {
+        // `f1.lights.play1.monitoring_a = aqua`: the key lamps the channel A phones state, and goes out when A leaves.
+        let mut bindings = bindings().clone();
+        bindings.insert(
+            "f1.lights.play1.monitoring_a".to_string(),
+            "aqua".to_string(),
+        );
+        let mut state = DeckFactsShared::default();
+        let quiet = f1_packet_with(&bindings, &state, false, true, true);
+        assert_eq!(
+            quiet[79], 0x18,
+            "the lamp lit although A is not in the headphones"
+        );
+        state.monitoring[0] = true;
+        let cued = f1_packet_with(&bindings, &state, false, true, true);
+        assert_eq!(
+            cued[79], 0x40,
+            "the lamp stayed dark although A is in the headphones"
+        );
+        state.monitoring[0] = false;
+        let left = f1_packet_with(&bindings, &state, false, true, true);
+        assert_eq!(
+            left[79], 0x18,
+            "the lamp stayed lit after A left the headphones"
+        );
+    }
+
+    #[test]
     fn a_standing_deck_with_a_track_is_paused() {
         let mut bindings = bindings().clone();
         bindings.insert("f1.lights.grid4.paused_a".to_string(), "blue".to_string());
@@ -7537,6 +7565,8 @@ fn rule_holds(
             !state.playing[deck] && state.cue_text[deck].iter().any(Option::is_some)
         }
         Event::EndWarning(deck) => state.end_warning[index(deck)],
+        // Monitoring is the app's own state: the channel is in the headphones, whether or not the panel is present.
+        Event::Monitoring(deck) => state.monitoring[index(deck)],
         Event::Master(deck) => state.master[index(deck)],
         Event::Synced(deck) => state.synced[index(deck)],
         Event::Reversed(deck) => state.reversed[index(deck)],
