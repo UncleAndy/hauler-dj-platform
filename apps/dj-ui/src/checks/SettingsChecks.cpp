@@ -617,9 +617,9 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
             std::fprintf(stderr, "dj-ui: the page has no lamp rules table\n");
             return 1;
         }
-        if (lampView->property("count").toInt() != stateCount) {
+        if (block->property("lampEventRows").toInt() != stateCount) {
             std::fprintf(stderr, "dj-ui: the lamp table shows %d row(s) for %d state(s)\n",
-                         lampView->property("count").toInt(), stateCount);
+                         block->property("lampEventRows").toInt(), stateCount);
             return 1;
         }
         std::fprintf(stderr, "dj-ui: the lamp table lists all %d states of the program\n", stateCount);
@@ -681,6 +681,56 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         QMetaObject::invokeMethod(block, "refreshButtons");
         std::fprintf(stderr,
                      "dj-ui: the headphones of A to D are rows of Buttons, named «A · Headphone monitor», and the search finds them\n");
+        // And the table is as tall as its rows: a table cut at the frame cannot be scrolled to the last action
+        // (owner's report, 29.11: «не могу прокрутить до нужных пунктов»).
+        QQuickItem *buttonsTable = findInWindow(QStringLiteral("editorButtons"));
+        if (buttonsTable == nullptr) {
+            std::fprintf(stderr, "dj-ui: the page has no Buttons table\n");
+            return 1;
+        }
+        const int buttonRows = block->property("buttonRows").toInt();
+        const qreal buttonHeight = buttonsTable->property("height").toReal();
+        if (buttonRows <= 0) {
+            std::fprintf(stderr, "dj-ui: the Buttons table has no rows\n");
+            return 1;
+        }
+        if (buttonHeight < 40.0 * buttonRows) {
+            std::fprintf(stderr,
+                         "dj-ui: the Buttons table is %.0f px tall for %d row(s), so the last rows are cut off\n",
+                         buttonHeight, buttonRows);
+            return 1;
+        }
+        const qreal blockNeeded = buttonsTable->property("y").toReal() + buttonHeight;
+        if (block->height() + 1.0 < blockNeeded) {
+            std::fprintf(stderr,
+                         "dj-ui: the block ends at %.0f px while its Buttons table reaches %.0f\n",
+                         block->height(), blockNeeded);
+            return 1;
+        }
+        std::fprintf(stderr,
+                     "dj-ui: the Buttons table holds all %d rows in %.0f px, inside a %.0f px block\n",
+                     buttonRows, buttonHeight, block->height());
+        // The page has to scroll as far as the block reaches: a table inside a taller block than the page can scroll is
+        // still out of reach (owner's report, 29.11: «не могу прокрутить до нужных пунктов»).
+        // The page that holds this block, not the first Flickable of that name: every section has one.
+        QQuickItem *page = block->parentItem();
+        while (page != nullptr && page->property("contentHeight").isValid() == false) {
+            page = page->parentItem();
+        }
+        if (page == nullptr) {
+            std::fprintf(stderr, "dj-ui: the controllers block is not on a scrolling page\n");
+            return 1;
+        }
+        const qreal pageContent = page->property("contentHeight").toReal();
+        const qreal blockBottom = block->mapToItem(page, QPointF(0, block->height())).y();
+        if (pageContent + 1.0 < blockBottom) {
+            std::fprintf(stderr,
+                         "dj-ui: the page scrolls to %.0f px while the block ends at %.0f\n",
+                         pageContent, blockBottom);
+            return 1;
+        }
+        std::fprintf(stderr, "dj-ui: the page scrolls to %.0f px, past the block's %.0f px\n",
+                     pageContent, blockBottom);
 
         // Two lamps on one state: the row's plus adds another lamp, not another state.
         QQuickItem *addA = findInWindow(QStringLiteral("lampAdd_playing_a"));
@@ -888,11 +938,7 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         if (list == nullptr) {
             continue;
         }
-        QQuickItem *content = list->property("contentItem").value<QQuickItem *>();
-        if (content == nullptr) {
-            continue;
-        }
-        for (QQuickItem *child : content->childItems()) {
+        for (QQuickItem *child : list->childItems()) {
             if (child != nullptr && child->property("action").toString() == QStringLiteral("deck_a.hotcue_1")) {
                 clearRow = child;
                 break;

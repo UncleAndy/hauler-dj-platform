@@ -588,6 +588,9 @@ Rectangle {
     /// that holds the block reads this instead of a guessed number, so no table can hang below the frame (owner's
     /// report, 29.11: the last table ran out of the block).
     readonly property real contentHeight: buttonsView.y + buttonsView.height + 12
+    /// What the tables hold: a column of rows does not count them the way a list did, and the check reads this.
+    readonly property int lampEventRows: lampEventModel.count
+    readonly property int buttonRows: buttonsModel.count
 
     // The profile's other half: the lines that are not bindings but the controller's own preferences (owner's design,
     // 29.11). They are edited in tables of their own, one row per preference, and they travel in the same file — so a
@@ -939,6 +942,8 @@ Rectangle {
         devicesBlock.editorBindings = {};
         // The table of states is complete before any profile is chosen: what can happen does not depend on the file.
         devicesBlock.refreshLampEvents();
+        // The list of actions too: an empty table is a table the DJ cannot scroll to anything.
+        devicesBlock.refreshButtons();
         const family = devicesBlock.chosenFamily();
         const profile = devicesBlock.chosenProfile();
         if (family === "" || profile === "") {
@@ -949,14 +954,6 @@ Rectangle {
             const eq = String(row).indexOf("=");
             if (eq > 0) {
                 devicesBlock.editorBindings[String(row).slice(0, eq).trim()] = String(row).slice(eq + 1).trim();
-            }
-        }
-        for (const list of [buttonsView, slidersView]) {
-            for (let i = 0; i < list.count; i += 1) {
-                const row = list.itemAtIndex(i);
-                if (row) {
-                    row.syncFromBindings();
-                }
             }
         }
         // The lamp rules come from the same file: a reloaded profile brings its own.
@@ -973,7 +970,7 @@ Rectangle {
             property string action: ""
             property bool isSlide: false
             height: 40
-            width: ListView.view.width
+            width: parent.width
             color: index % 2 === 0 ? "transparent" : UiSettings.themeRaised
             // A cell grid: every table carries its borders and row lines now (owner's 7d.7 report).
             border.color: UiSettings.themeTextDim
@@ -1134,7 +1131,9 @@ Rectangle {
         font.pixelSize: 10
         font.bold: true
     }
-    ListView {
+    // A table is a column of rows, not a list of its own: a list inside the page's own scroll takes the wheel for
+    // itself, and the DJ cannot scroll past it (owner's report, 29.11).
+    Column {
         id: modesView
         objectName: "editorModes"
         anchors.left: parent.left
@@ -1143,12 +1142,11 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        // Every table stands at its full height: a table one has to scroll inside a page one scrolls is two scrolls for
-        // one list (owner's instruction, 29.11).
-        height: 40 * devicesBlock.modeRows().length + 2
-        interactive: false
-        model: devicesBlock.modeRows()
-        delegate: settingRowDelegate
+        spacing: 0
+        Repeater {
+            model: devicesBlock.modeRows()
+            delegate: settingRowDelegate
+        }
     }
 
     Label {
@@ -1165,7 +1163,7 @@ Rectangle {
         font.pixelSize: 10
         font.bold: true
     }
-    ListView {
+    Column {
         id: lightingView
         objectName: "editorLighting"
         anchors.left: parent.left
@@ -1174,10 +1172,11 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * devicesBlock.lightingRows().length + 2
-        interactive: false
-        model: devicesBlock.lightingRows()
-        delegate: settingRowDelegate
+        spacing: 0
+        Repeater {
+            model: devicesBlock.lightingRows()
+            delegate: settingRowDelegate
+        }
     }
 
     Label {
@@ -1196,7 +1195,7 @@ Rectangle {
     }
     // The same shape as Buttons and Sliders: one row per thing that can happen, its content on the right. No Detect —
     // a lamp cannot be seen by pressing a control — and Clear drops every lamp the state answers.
-    ListView {
+    Column {
         id: lampView
         objectName: "editorLampRules"
         anchors.left: parent.left
@@ -1205,10 +1204,11 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: contentHeight + 2
-        interactive: false
-        model: lampEventModel
-        delegate: lampEventDelegate
+        spacing: 0
+        Repeater {
+            model: lampEventModel
+            delegate: lampEventDelegate
+        }
     }
     ListModel { id: lampEventModel }
 
@@ -1226,7 +1226,7 @@ Rectangle {
         font.pixelSize: 10
         font.bold: true
     }
-    ListView {
+    Column {
         id: slidersView
         objectName: "editorSliders"
         anchors.left: parent.left
@@ -1235,8 +1235,8 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * devicesBlock.slideActions.length + 2
-        interactive: false
+        spacing: 0
+        Repeater {
         model: {
             const list = [];
             for (const action of devicesBlock.slideActions) {
@@ -1245,6 +1245,7 @@ Rectangle {
             return list;
         }
         delegate: bindingRowDelegate
+        }
     }
 
     Label {
@@ -1278,7 +1279,7 @@ Rectangle {
             devicesBlock.refreshButtons();
         }
     }
-    ListView {
+    Column {
         id: buttonsView
         objectName: "editorButtons"
         anchors.left: parent.left
@@ -1287,10 +1288,11 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * buttonsModel.count + 2
-        interactive: false
-        model: buttonsModel
-        delegate: bindingRowDelegate
+        spacing: 0
+        Repeater {
+            model: buttonsModel
+            delegate: bindingRowDelegate
+        }
     }
     ListModel { id: buttonsModel }
 
@@ -1340,7 +1342,7 @@ Rectangle {
             required property string eventName
             required property int ruleCount
             required property int index
-            width: ListView.view.width
+            width: parent.width
             height: content.height + 10
             color: index % 2 === 1 ? UiSettings.themeRaised : "transparent"
             border.width: 1
@@ -1446,7 +1448,7 @@ Rectangle {
         required property int index
         property string settingKey: "f1." + modelData.key
         height: 40
-        width: ListView.view.width
+        width: parent.width
         color: index % 2 === 1 ? UiSettings.themeRaised : "transparent"
         border.width: 1
         border.color: UiSettings.themeTextDim

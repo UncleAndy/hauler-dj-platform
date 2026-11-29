@@ -341,6 +341,10 @@ Item {
             // ends at the same 8 px from the frame as it starts (owner's report, 22.11).
             width: parent.width
             height: 184
+            // The layout takes a child's implicit height, not its set height: without this the page believed the row was
+            // one line tall and scrolled no further than that, while the block went on for thousands of pixels below
+            // (owner's report, 29.11: the tables below cannot be scrolled to).
+            Layout.preferredHeight: height
             color: UiSettings.themeRaised
             border.color: UiSettings.themeTextDim
             border.width: 1
@@ -542,6 +546,7 @@ Item {
             // lights than the F1, and a guessed number left the last table hanging below the frame (owner's report,
             // 29.11).
             height: controllersLoader.item !== null ? controllersLoader.item.contentHeight : 1010
+            Layout.preferredHeight: height
             sourceComponent: controllersBlock
         }
 

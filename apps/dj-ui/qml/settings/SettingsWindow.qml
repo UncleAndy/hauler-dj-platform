@@ -122,6 +122,7 @@ Popup {
                             model: window.sections
 
                             Flickable {
+                                objectName: "settingsPage"
                                 required property var modelData
                                 contentWidth: width
                                 contentHeight: sectionColumn.implicitHeight
