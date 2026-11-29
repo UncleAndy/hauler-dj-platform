@@ -37,16 +37,16 @@ pub struct Rgb {
     pub blue: u8,
 }
 
-/// A colour, clamped into the device's 7-bit range.
+/// A colour, in the panel's full range.
+///
+/// The pads take **0…255** per channel over HID and the panel scales them to its own 128 PWM steps. The 0…0x7f ceiling
+/// belongs to Mixxx's script (it clamps every component before writing), not to the device: copying that clamp halves
+/// every colour the service sends and leaves a white cue looking grey (owner's data, 29.11).
 impl Rgb {
     /// A colour with every component in range.
     #[must_use]
     pub fn new(red: u8, green: u8, blue: u8) -> Self {
-        Self {
-            red: red.min(0x7f),
-            green: green.min(0x7f),
-            blue: blue.min(0x7f),
-        }
+        Self { red, green, blue }
     }
 
     /// The three bytes go out in the device's order: **blue, red, green**.
@@ -196,9 +196,12 @@ mod tests {
     }
 
     #[test]
-    fn colours_outside_the_seven_bit_range_are_clamped() {
-        assert_eq!(Rgb::new(0xff, 0x7f, 0x80).bytes_bgr(), [0x7f, 0x7f, 0x7f]);
+    fn a_colour_keeps_the_whole_range_the_panel_takes() {
+        // The pads take 0…255 over HID and scale to their own PWM steps: a colour clamped to 0x7f here would go out at
+        // half brightness, which is a grey-white cue and a black-blue one (owner's data, 29.11).
+        assert_eq!(Rgb::new(0xff, 0x7f, 0x80).bytes_bgr(), [0x80, 0xff, 0x7f]);
         assert_eq!(Rgb::new(0, 0, 0).bytes_bgr(), [0, 0, 0]);
+        assert_eq!(Rgb::new(0xff, 0xff, 0xff).bytes_bgr(), [0xff, 0xff, 0xff]);
     }
 
     #[test]

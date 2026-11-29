@@ -714,7 +714,7 @@ fn f1_packet_for(
     let mut packet = lights_packet();
     // Pads at the floor of the panel's range: the resting light is a sign of life in a dark booth, not illumination
     // (owner's request, 29.11: «снизить яркость падов до минимума»).
-    greeting(&mut packet, Rgb::new(0x06, 0x05, 0x04), 0x18);
+    greeting(&mut packet, Rgb::new(0x0c, 0x0a, 0x08), 0x30);
     for (organ, action) in bindings {
         let Some(pad) = organ
             .strip_prefix("f1.grid")
@@ -758,16 +758,8 @@ fn f1_packet_for(
                     CUE_PALETTE[slot.min(CUE_PALETTE.len() - 1)]
                 };
             }
-            {
-                // The file speaks 0…255, the panel's keys 0…0x7f: a colour that is not scaled would be clamped and a
-                // white cue would come out dark red.
-                let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
-                paint_pad(
-                    &mut packet,
-                    pad,
-                    Rgb::new(shade(red), shade(green), shade(blue)),
-                );
-            }
+            // Both the file and the panel speak 0…255: the colour goes out as it was written.
+            paint_pad(&mut packet, pad, Rgb::new(red, green, blue));
         }
     }
     packet
@@ -1145,7 +1137,7 @@ mod f1_worker_tests {
         let third = 25 + 2 * 3;
         assert_eq!(
             &packet[third..third + 3],
-            &[0x00, 0x00, 0x3f],
+            &[0x00, 0x00, 0x7f],
             "a loop point left its pad at the resting light"
         );
         let shown = f1_shown_pads(&bindings, &state);
@@ -1159,12 +1151,11 @@ mod f1_worker_tests {
         let mut state = DeckFactsShared::default();
         state.cues[0][2] = true;
         let packet = f1_packet_for(&bindings, &state);
-        // Slot 3 (index 2) in the window's palette is #7cf03d; the report spells a colour blue, red, green and in 0…0x7f.
-        let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
+        // Slot 3 (index 2) in the window's palette is #7cf03d; the report spells a colour blue, red, green.
         let third = 25 + 2 * 3;
         assert_eq!(
             &packet[third..third + 3],
-            &[shade(0x3d), shade(0x7c), shade(0xf0)],
+            &[0x3d, 0x7c, 0xf0],
             "a cue without a colour did not take its slot colour"
         );
         // The same slot as a loop is the window's yellow.
@@ -1172,7 +1163,7 @@ mod f1_worker_tests {
         let packet = f1_packet_for(&bindings, &state);
         assert_eq!(
             &packet[third..third + 3],
-            &[shade(0x00), shade(0xff), shade(0xd4)],
+            &[0x00, 0xff, 0xd4],
             "a loop without a colour did not take the loop colour"
         );
     }
@@ -1200,17 +1191,17 @@ mod f1_worker_tests {
         state.cue_rgb[0][0] = [0xcc, 0x11, 0x22];
         let packet = f1_packet_for(&bindings, &state);
         // Pads start at byte 25 of the report (the F1's own layout), and a pad is three bytes in blue-green-red order.
-        // The report spells a colour as blue, red, green; the file's 0xcc becomes 0x65 in the panel's 0…0x7f range.
+        // The report spells a colour as blue, red, green, and the panel takes the file's own 0…255.
         let first = 25;
         assert_eq!(
             &packet[first..first + 3],
-            &[0x10, 0x65, 0x08],
+            &[0x22, 0xcc, 0x11],
             "the cue's colour is not on its pad"
         );
         let second = first + 3;
         assert_eq!(
             &packet[second..second + 3],
-            &[0x04, 0x06, 0x05],
+            &[0x08, 0x0c, 0x0a],
             "an empty cue left its pad painted"
         );
     }
@@ -6549,13 +6540,11 @@ fn pads_colour(
     let mut sink = HidSink::open(node)
         .map_err(|error| format!("{}: the F1 cannot be written: {error}", node.path.display()))?;
 
-    // The file and the window speak 0…255, the panel's keys 0…0x7f. The same scaling the service uses, so a probe
-    // and the real light agree about what "full red" means.
-    let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
+    // The panel takes 0…255 and scales to its own PWM steps; the file speaks the same range, so nothing is scaled.
     let fill = |packet: &mut [u8; LIGHTS_LEN], colour: [u8; 3]| {
         let [red, green, blue] = colour;
         for pad in 1..=16 {
-            paint_pad(packet, pad, Rgb::new(shade(red), shade(green), shade(blue)));
+            paint_pad(packet, pad, Rgb::new(red, green, blue));
         }
     };
     let hold = std::time::Duration::from_secs_f32(seconds.clamp(0.5, 600.0));
@@ -6563,10 +6552,7 @@ fn pads_colour(
         let [red, green, blue] = colour;
         println!(
             "dj-controller: pads — all 16 as {name}: #{red:02x}{green:02x}{blue:02x} \
-             sent as blue {:02x}, red {:02x}, green {:02x}",
-            shade(blue),
-            shade(red),
-            shade(green)
+             sent as blue {blue:02x}, red {red:02x}, green {green:02x}"
         );
     };
 
