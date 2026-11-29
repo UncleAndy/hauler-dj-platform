@@ -503,6 +503,69 @@ Rectangle {
     property var colourNames: ["off", "red", "carrot", "orange", "honey", "yellow", "lime", "green",
                                "aqua", "celeste", "sky", "blue", "purple", "fuscia", "magenta",
                                "azalea", "salmon", "white"]
+    // The S4's own tables: its lights and behaviours are the engine's settings (they were rows under the controllers
+    // block before), so each row names a settings path instead of a profile line. Same tables, same look, one source
+    // per family (owner's instruction, 29.11).
+    property var s4Lighting: [
+        { path: "engine:controller.lights.resting", label: qsTr("Resting colour"), kind: "colour", fallback: "white" },
+        { path: "engine:controller.lights.jog", label: qsTr("Jog ring"), kind: "colour", fallback: "white" },
+        { path: "engine:controller.lights.play", label: qsTr("Play"), kind: "colour", fallback: "green" },
+        { path: "engine:controller.lights.cue", label: qsTr("Cue"), kind: "colour", fallback: "carrot" },
+        { path: "engine:controller.lights.sync", label: qsTr("Sync"), kind: "colour", fallback: "green" },
+        { path: "engine:controller.lights.master", label: qsTr("Master"), kind: "colour", fallback: "white" },
+        { path: "engine:controller.lights.reverse", label: qsTr("Reverse"), kind: "colour", fallback: "red" },
+        { path: "engine:controller.lights.slip", label: qsTr("Slip"), kind: "colour", fallback: "sky" },
+        { path: "engine:controller.lights.hotcue", label: qsTr("Hotcue"), kind: "colour", fallback: "green" },
+        { path: "engine:controller.lights.loop", label: qsTr("Loop"), kind: "colour", fallback: "yellow" },
+        { path: "engine:controller.lights.fx", label: qsTr("FX"), kind: "colour", fallback: "purple" },
+        { path: "engine:controller.lights.pitch_zero_on", label: qsTr("Pitch zero, lit"), kind: "colour", fallback: "white" },
+        { path: "engine:controller.lights.pitch_zero_off", label: qsTr("Pitch zero, dark"), kind: "colour", fallback: "off" },
+        { path: "engine:controller.lights.pitch_zero_target", label: qsTr("Pitch zero, target"), kind: "colour", fallback: "honey" },
+        { path: "engine:controller.fx.key1_effect", label: qsTr("FX key 1 effect"), kind: "effect", fallback: "echo" },
+        { path: "engine:controller.fx.key1_colour", label: qsTr("FX key 1 colour"), kind: "colour", fallback: "blue" },
+        { path: "engine:controller.fx.key2_effect", label: qsTr("FX key 2 effect"), kind: "effect", fallback: "roll" },
+        { path: "engine:controller.fx.key2_colour", label: qsTr("FX key 2 colour"), kind: "colour", fallback: "green" },
+        { path: "engine:controller.fx.key3_effect", label: qsTr("FX key 3 effect"), kind: "effect", fallback: "flanger" },
+        { path: "engine:controller.fx.key3_colour", label: qsTr("FX key 3 colour"), kind: "colour", fallback: "aqua" },
+        { path: "engine:controller.fx.key4_effect", label: qsTr("FX key 4 effect"), kind: "effect", fallback: "phaser" },
+        { path: "engine:controller.fx.key4_colour", label: qsTr("FX key 4 colour"), kind: "colour", fallback: "aqua" }
+    ]
+    property var s4Modes: [
+        { path: "engine:controller.pfl", label: qsTr("Headphone button"), kind: "pfl", fallback: "hold" },
+        { path: "engine:controller.lights.night", label: qsTr("Light the whole panel"), kind: "switch", fallback: "false" },
+        { path: "engine:controller.lights.pitch_zero_inverted", label: qsTr("Invert the pitch-zero lamp"), kind: "switch", fallback: "false" },
+        { path: "layout:hideDeckButtonsWithController", label: qsTr("Hide deck buttons with a controller"), kind: "switch", fallback: "false" }
+    ]
+
+    /// Which table a family shows: the S4's own settings, or the F1's profile lines.
+    function lightingRows() {
+        return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4Lighting : devicesBlock.lightingSettings;
+    }
+
+    function modeRows() {
+        return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4Modes : devicesBlock.modeSettings;
+    }
+
+    /// A row's value: a settings path for the S4, a profile line for the F1.
+    function rowValue(row) {
+        if (row.path !== undefined) {
+            const value = Settings.value(row.path);
+            if (value === undefined || value === null) {
+                return row.fallback;
+            }
+            return String(value);
+        }
+        return devicesBlock.settingValue(row.key, row.fallback);
+    }
+
+    function writeRow(row, value) {
+        if (row.path !== undefined) {
+            return Settings.set(row.path, value);
+        }
+        devicesBlock.setSetting(row.key, String(value));
+        return true;
+    }
+
     property var lightingSettings: [
         { key: "lights.hotcue", label: qsTr("Hotcue colour"), kind: "colour", fallback: "green" },
         { key: "lights.loop", label: qsTr("Loop colour"), kind: "colour", fallback: "yellow" },
@@ -510,6 +573,8 @@ Rectangle {
         { key: "lights.brightness", label: qsTr("Brightness"), kind: "level", fallback: "24" },
         { key: "lights.night", label: qsTr("Glow when idle"), kind: "switch", fallback: "on" }
     ]
+    property var effectNames: ["filter", "echo", "roll", "flanger", "phaser", "bitcrusher", "noise"]
+    property var pflNames: ["hold", "toggle"]
     property var modeSettings: [
         { key: "modes.shift_lock", label: qsTr("Shift lock"), kind: "switch", fallback: "off" }
     ]
@@ -934,11 +999,11 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * devicesBlock.lightingSettings.length + 2
+        height: 40 * devicesBlock.lightingRows().length + 2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
-        model: devicesBlock.lightingSettings
+        model: devicesBlock.lightingRows()
         delegate: settingRowDelegate
     }
 
@@ -965,11 +1030,11 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * devicesBlock.modeSettings.length + 2
+        height: 40 * devicesBlock.modeRows().length + 2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
-        model: devicesBlock.modeSettings
+        model: devicesBlock.modeRows()
         delegate: settingRowDelegate
     }
 
@@ -999,16 +1064,21 @@ Rectangle {
             elide: Text.ElideRight
         }
 
+        // The picker's list depends on what the row chooses between: a colour, an effect, or the headphone button's
+        // two behaviours.
         ComboBox {
+            id: settingPick
             anchors.left: settingLabel.right
             anchors.leftMargin: 6
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width * 0.34
-            visible: modelData.kind === "colour"
-            model: devicesBlock.colourNames
-            currentIndex: Math.max(0, devicesBlock.colourNames.indexOf(
-                devicesBlock.settingValue(modelData.key, modelData.fallback)))
-            onActivated: devicesBlock.setSetting(modelData.key, devicesBlock.colourNames[index])
+            visible: modelData.kind === "colour" || modelData.kind === "effect" || modelData.kind === "pfl"
+            readonly property var names: modelData.kind === "colour" ? devicesBlock.colourNames
+                                       : (modelData.kind === "effect" ? devicesBlock.effectNames : devicesBlock.pflNames)
+            readonly property string current: devicesBlock.rowValue(modelData)
+            model: names
+            currentIndex: Math.max(0, names.indexOf(current))
+            onActivated: devicesBlock.writeRow(modelData, names[index])
         }
 
         SpinBox {
@@ -1020,17 +1090,20 @@ Rectangle {
             from: 0
             to: 127
             editable: true
-            value: Number(devicesBlock.settingValue(modelData.key, modelData.fallback))
-            onValueModified: devicesBlock.setSetting(modelData.key, value)
+            value: Number(devicesBlock.rowValue(modelData))
+            onValueModified: devicesBlock.writeRow(modelData, value)
         }
 
         Switch {
+            id: settingSwitch
             anchors.left: settingLabel.right
             anchors.leftMargin: 6
             anchors.verticalCenter: parent.verticalCenter
             visible: modelData.kind === "switch"
-            checked: devicesBlock.settingValue(modelData.key, modelData.fallback) === "on"
-            onToggled: devicesBlock.setSetting(modelData.key, checked ? "on" : "off")
+            readonly property string current: devicesBlock.rowValue(modelData)
+            // The profile spells a switch `on`/`off`; the engine's settings hold a boolean.
+            checked: current === "on" || current === "true"
+            onToggled: devicesBlock.writeRow(modelData, checked ? "on" : "off")
         }
     }
 }
