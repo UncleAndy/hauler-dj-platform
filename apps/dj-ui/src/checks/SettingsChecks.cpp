@@ -557,6 +557,69 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     }
     std::fprintf(stderr, "dj-ui: the controllers block is the discovered table (Name | Status | Use), the profile manager (New / Copy / Save / Delete), and the editable bindings editor (Buttons / Sliders)\n");
 
+    // A row's Clear takes that row's keys out of the editor (owner's report: the button is pressed and nothing
+    // happens). The editor is filled by hand: the button edits the store its own row reads, so no controller has to
+    // be on the bus to prove it. Everything else on the row — its action, its own keys — must stay untouched.
+    QQuickItem *bindingsRoot = findInWindow(QStringLiteral("devicesBlock"));
+    if (bindingsRoot == nullptr) {
+        std::fprintf(stderr, "dj-ui: the controllers block itself is missing\n");
+        return 1;
+    }
+    QVariantMap seeded;
+    seeded.insert(QStringLiteral("f1.grid1"), QStringLiteral("deck_a.hotcue_1"));
+    seeded.insert(QStringLiteral("f1.play1"), QStringLiteral("deck_a.play"));
+    bindingsRoot->setProperty("editorBindings", seeded);
+    QQuickItem *clearRow = nullptr;
+    for (const char *view : { "editorButtons", "editorSliders" }) {
+        QQuickItem *list = findInWindow(QString::fromLatin1(view));
+        if (list == nullptr) {
+            continue;
+        }
+        QQuickItem *content = list->property("contentItem").value<QQuickItem *>();
+        if (content == nullptr) {
+            continue;
+        }
+        for (QQuickItem *child : content->childItems()) {
+            if (child != nullptr && child->property("action").toString() == QStringLiteral("deck_a.hotcue_1")) {
+                clearRow = child;
+                break;
+            }
+        }
+        if (clearRow != nullptr) {
+            break;
+        }
+    }
+    if (clearRow == nullptr) {
+        std::fprintf(stderr, "dj-ui: no row in the bindings editor stands for deck_a.hotcue_1\n");
+        return 1;
+    }
+    auto *clearButton = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editClear")));
+    if (clearButton == nullptr) {
+        std::fprintf(stderr, "dj-ui: the row for deck_a.hotcue_1 has no Clear button\n");
+        return 1;
+    }
+    if (!press(clearButton)) {
+        std::fprintf(stderr, "dj-ui: the Clear button of a bindings row does not answer a click\n");
+        return 1;
+    }
+    settle(40);
+    const QVariantMap afterClear = bindingsRoot->property("editorBindings").toMap();
+    if (afterClear.contains(QStringLiteral("f1.grid1"))) {
+        std::fprintf(stderr, "dj-ui: Clear left the key f1.grid1 in the editor\n");
+        return 1;
+    }
+    if (!afterClear.contains(QStringLiteral("f1.play1"))) {
+        std::fprintf(stderr, "dj-ui: Clear took a key of another action (f1.play1) along\n");
+        return 1;
+    }
+    auto *shownAssigned = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editorOrganList")));
+    if (shownAssigned == nullptr || !shownAssigned->property("text").toString().isEmpty()) {
+        std::fprintf(stderr, "dj-ui: Clear emptied the key but the row still shows \"%s\"\n",
+                     shownAssigned == nullptr ? "(no column)" : qPrintable(shownAssigned->property("text").toString()));
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: Clear takes only its own action's keys off the row, and the row shows it\n");
+
     // A boolean row is a switch, not a "Check" button: the kind is what the row shows, and a boolean wearing the device
     // probe's kind offers a button that answers `no output device matching "true"` (owner's report, 25.11). The row is
     // also written both ways, so the switch is not a picture of one.

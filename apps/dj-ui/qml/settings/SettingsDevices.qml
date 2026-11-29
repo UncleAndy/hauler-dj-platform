@@ -606,6 +606,7 @@ Rectangle {
                 }
                 Label {
                     id: organsList
+                    objectName: "editorOrganList"
                     width: parent.width - parent.parent.actionWidth - 76 - 42 - 54 - 46 - 15
                     anchors.verticalCenter: parent.verticalCenter
                     text: ""
@@ -650,7 +651,7 @@ Rectangle {
                         // нажать Add далее»).
                         const organ = Settings.detectOrgan();
                         if (organ !== "") {
-                            organAdd.editText = devicesBlock.organLabelForKey(organ);
+                            parent.parent.organAdd.editText = devicesBlock.organLabelForKey(organ);
                         }
                     }
                 }
@@ -663,10 +664,13 @@ Rectangle {
                     font.pixelSize: 8
                     padding: 2
                     onClicked: {
-                        for (const key of devicesBlock.actionOrgans(action)) {
+                        // The row is the delegate, and its own action is what Clear speaks about: read it through the
+                        // chain explicitly — a bare "action" inside a control's handler has not resolved to it.
+                        const row = parent.parent;
+                        for (const key of devicesBlock.actionOrgans(row.action)) {
                             devicesBlock.unbindKey(key);
                         }
-                        syncFromBindings();
+                        row.syncFromBindings();
                     }
                 }
             }
