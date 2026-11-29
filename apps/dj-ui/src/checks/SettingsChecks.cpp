@@ -704,6 +704,27 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         std::fprintf(stderr,
                      "dj-ui: Add a lamp rule puts a row in the table (%d -> %d), each on its own lamp\n",
                      rowsBefore, static_cast<int>(lampRows.toList().size()));
+        // The table on the page, not only the data behind it: the owner presses the button and looks at the screen.
+        QQuickItem *lampView = findInWindow(QStringLiteral("editorLampRules"));
+        if (lampView == nullptr) {
+            std::fprintf(stderr, "dj-ui: the page has no lamp rules table\n");
+            return 1;
+        }
+        const int drawn = lampView->property("count").toInt();
+        if (drawn <= 0) {
+            std::fprintf(stderr,
+                         "dj-ui: the lamp rules table shows %d row(s) after three presses\n",
+                         drawn);
+            return 1;
+        }
+        if (lampView->height() < 40.0 * drawn) {
+            std::fprintf(stderr,
+                         "dj-ui: the lamp rules table is %.0f px tall with %d row(s)\n",
+                         lampView->height(), drawn);
+            return 1;
+        }
+        std::fprintf(stderr, "dj-ui: the lamp rules table shows %d row(s) and is tall enough\n",
+                     drawn);
     }
 
     // Every family with a driver carries profiles, not only the F1: the same list, the same editor, the same files

@@ -660,8 +660,20 @@ Rectangle {
         return list;
     }
     property var lampModes: ["steady", "blink"]
-    /// Bumped on every change of a rule: the table reads the editor's map, and a map changed in place does not notify.
-    property int lampRevision: 0
+    /// The table's own model, filled by `refreshLampRules`: the editor's map is a plain object, and a table bound to a
+    /// function over it showed nothing after the button was pressed (owner's report, 29.11).
+    function refreshLampRules() {
+        lampModel.clear();
+        for (const row of devicesBlock.lampRules()) {
+            lampModel.append({
+                ruleKey: row.key,
+                organName: row.organ,
+                eventName: row.event,
+                colourName: row.colour,
+                modeName: row.mode
+            });
+        }
+    }
 
     /// The lamp rules the profile carries, as rows: `f1.lights.grid1.playing_a = green/blink`.
     function lampRules() {
@@ -708,7 +720,7 @@ Rectangle {
         }
         devicesBlock.editorBindings["f1.lights." + organ + "." + event] =
             mode === "steady" ? colour : colour + "/" + mode;
-        devicesBlock.lampRevision += 1;
+        devicesBlock.refreshLampRules();
         return devicesBlock.saveProfileNow();
     }
 
@@ -735,7 +747,7 @@ Rectangle {
 
     function removeLampRule(key) {
         delete devicesBlock.editorBindings[key];
-        devicesBlock.lampRevision += 1;
+        devicesBlock.refreshLampRules();
         return devicesBlock.saveProfileNow();
     }
 
@@ -893,6 +905,8 @@ Rectangle {
                 }
             }
         }
+        // The lamp rules come from the same file: a reloaded profile brings its own.
+        devicesBlock.refreshLampRules();
     }
 
     Component {
@@ -1134,14 +1148,13 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 2
-        height: 40 * count + 2
+        height: 40 * lampModel.count + 2
         interactive: false
-        model: {
-            devicesBlock.lampRevision;
-            return devicesBlock.lampRules();
-        }
+        model: lampModel
         delegate: lampRowDelegate
     }
+    ListModel { id: lampModel }
+
     Button {
         id: lampAdd
         objectName: "lampAddRule"
@@ -1152,10 +1165,7 @@ Rectangle {
         height: 24
         text: qsTr("Add a lamp rule")
         font.pixelSize: 9
-        onClicked: {
-            devicesBlock.addLampRule();
-            devicesBlock.lampRevision += 1;
-        }
+        onClicked: devicesBlock.addLampRule()
     }
 
     Label {
@@ -1233,13 +1243,12 @@ Rectangle {
         id: lampRowDelegate
 
         Rectangle {
-            required property var modelData
+            required property string ruleKey
+            required property string organName
+            required property string eventName
+            required property string colourName
+            required property string modeName
             required property int index
-            property string ruleKey: modelData.key
-            property string organ: modelData.organ
-            property string event: modelData.event
-            property string colour: modelData.colour
-            property string mode: modelData.mode
             height: 40
             width: ListView.view.width
             color: index % 2 === 1 ? UiSettings.themeRaised : "transparent"
@@ -1255,9 +1264,9 @@ Rectangle {
                 width: parent.width * 0.18
                 font.pixelSize: 9
                 model: devicesBlock.lampOrgans
-                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampOrgans.indexOf(organ))
+                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampOrgans.indexOf(organName))
                 onActivated: devicesBlock.setLampRule(ruleKey, devicesBlock.lampOrgans[index],
-                                                      event, colour, mode)
+                                                      eventName, colourName, modeName)
             }
             ComboBox {
                 id: lampEventPick
@@ -1267,9 +1276,9 @@ Rectangle {
                 width: parent.width * 0.26
                 font.pixelSize: 9
                 model: devicesBlock.lampEvents
-                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampEvents.indexOf(event))
-                onActivated: devicesBlock.setLampRule(ruleKey, organ,
-                                                      devicesBlock.lampEvents[index], colour, mode)
+                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampEvents.indexOf(eventName))
+                onActivated: devicesBlock.setLampRule(ruleKey, organName,
+                                                      devicesBlock.lampEvents[index], colourName, modeName)
             }
             ComboBox {
                 id: lampColourPick
@@ -1279,9 +1288,9 @@ Rectangle {
                 width: parent.width * 0.2
                 font.pixelSize: 9
                 model: devicesBlock.colourNames
-                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.colourNames.indexOf(colour))
-                onActivated: devicesBlock.setLampRule(ruleKey, organ, event,
-                                                      devicesBlock.colourNames[index], mode)
+                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.colourNames.indexOf(colourName))
+                onActivated: devicesBlock.setLampRule(ruleKey, organName, eventName,
+                                                      devicesBlock.colourNames[index], modeName)
             }
             ComboBox {
                 id: lampModePick
@@ -1291,8 +1300,8 @@ Rectangle {
                 width: parent.width * 0.16
                 font.pixelSize: 9
                 model: devicesBlock.lampModes
-                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampModes.indexOf(mode))
-                onActivated: devicesBlock.setLampRule(ruleKey, organ, event, colour,
+                Component.onCompleted: currentIndex = Math.max(0, devicesBlock.lampModes.indexOf(modeName))
+                onActivated: devicesBlock.setLampRule(ruleKey, organName, eventName, colourName,
                                                       devicesBlock.lampModes[index])
             }
             Button {
