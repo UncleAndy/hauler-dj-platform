@@ -621,6 +621,22 @@ fn f1_lights_sink(nodes: &[DeviceInfo]) -> Option<dj_hid::write::HidSink> {
     }
 }
 
+/// The window's own cue palette (`DeckPanel.qml`: `cuePalette`), colour for colour: a point without a written colour
+/// looks like the slot it stands in, and a pad that painted it any other way would be a second opinion.
+const CUE_PALETTE: [[u8; 3]; 8] = [
+    [0xff, 0x4d, 0x4d],
+    [0xff, 0x9f, 0x1a],
+    [0x7c, 0xf0, 0x3d],
+    [0x00, 0xe0, 0xc6],
+    [0x3d, 0x9b, 0xff],
+    [0xb0, 0x7b, 0xff],
+    [0xff, 0x5c, 0xc8],
+    [0xff, 0xff, 0xff],
+];
+
+/// The window's loop colour (`DeckPanel.qml`: `loopColor`): loops are yellow, and points never are.
+const LOOP_COLOUR: [u8; 3] = [0xff, 0xd4, 0x00];
+
 /// Which pads carry a cue or a loop, as `grid3=A5` lines: what the panel is showing, said in one place.
 /// The letter of a deck for a line a person reads.
 fn deck_letter_of(deck: u8) -> char {
@@ -731,15 +747,16 @@ fn f1_packet_for(
             .copied()
             .unwrap_or(false);
         if has_cue || has_loop {
-            // A point the DJ never painted still has a colour of its own: a loop is the palette's yellow, a cue the
-            // palette's hotcue colour. A pad left dark for "no colour written" reads as a point that did not load.
+            // A point the DJ never painted wears the colour its own slot has in the window's palette: the same eight
+            // colours, in the same order, so a pad and the deck's cue button never disagree about what "cue 3" looks
+            // like. A loop wears the window's yellow, and points never do (owner's report, 29.11).
             let [mut red, mut green, mut blue] = state.cue_rgb[index][slot];
             if red | green | blue == 0 {
-                if has_loop {
-                    [red, green, blue] = [0xcc, 0xcc, 0x00];
+                [red, green, blue] = if has_loop {
+                    LOOP_COLOUR
                 } else {
-                    [red, green, blue] = [0x00, 0xcc, 0x00];
-                }
+                    CUE_PALETTE[slot.min(CUE_PALETTE.len() - 1)]
+                };
             }
             {
                 // The file speaks 0…255, the panel's keys 0…0x7f: a colour that is not scaled would be clamped and a
@@ -1108,6 +1125,31 @@ mod f1_worker_tests {
         );
         let shown = f1_shown_pads(&bindings, &state);
         assert_eq!(shown, vec!["grid3=A3 loop #007f00".to_string()]);
+    }
+
+    #[test]
+    fn a_point_without_a_written_colour_wears_its_slot_colour() {
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert("f1.grid3".to_string(), "deck_a.hotcue_3".to_string());
+        let mut state = DeckFactsShared::default();
+        state.cues[0][2] = true;
+        let packet = f1_packet_for(&bindings, &state);
+        // Slot 3 (index 2) in the window's palette is #7cf03d; the report spells a colour blue, red, green and in 0…0x7f.
+        let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
+        let third = 25 + 2 * 3;
+        assert_eq!(
+            &packet[third..third + 3],
+            &[shade(0x3d), shade(0x7c), shade(0xf0)],
+            "a cue without a colour did not take its slot colour"
+        );
+        // The same slot as a loop is the window's yellow.
+        state.loops[0][2] = true;
+        let packet = f1_packet_for(&bindings, &state);
+        assert_eq!(
+            &packet[third..third + 3],
+            &[shade(0x00), shade(0xff), shade(0xd4)],
+            "a loop without a colour did not take the loop colour"
+        );
     }
 
     #[test]
