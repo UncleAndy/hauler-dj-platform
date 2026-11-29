@@ -497,6 +497,11 @@ Rectangle {
     property var modifierNames: ["Shift"]
     property var editorBindings: ({})
 
+    /// How tall the block has to be for its own content: the bottom of the last table plus the frame's margin. The row
+    /// that holds the block reads this instead of a guessed number, so no table can hang below the frame (owner's
+    /// report, 29.11: the last table ran out of the block).
+    readonly property real contentHeight: modesView.y + modesView.height + 12
+
     // The profile's other half: the lines that are not bindings but the controller's own preferences (owner's design,
     // 29.11). They are edited in tables of their own, one row per preference, and they travel in the same file — so a
     // second controller with a second profile carries its own palette and its own Shift behaviour.
@@ -1062,7 +1067,7 @@ Rectangle {
             width: parent.width * 0.4
             text: modelData.label
             color: UiSettings.themeText
-            font.pixelSize: 10
+            font.pixelSize: 9
             elide: Text.ElideRight
         }
 
@@ -1079,6 +1084,7 @@ Rectangle {
                                        : (modelData.kind === "effect" ? devicesBlock.effectNames : devicesBlock.pflNames)
             readonly property string current: devicesBlock.rowValue(modelData)
             model: names
+            font.pixelSize: 9
             currentIndex: Math.max(0, names.indexOf(current))
             onActivated: devicesBlock.writeRow(modelData, names[index])
         }
@@ -1092,6 +1098,7 @@ Rectangle {
             from: 0
             to: 127
             editable: true
+            font.pixelSize: 9
             value: Number(devicesBlock.rowValue(modelData))
             onValueModified: devicesBlock.writeRow(modelData, value)
         }
@@ -1102,6 +1109,7 @@ Rectangle {
             anchors.leftMargin: 6
             anchors.verticalCenter: parent.verticalCenter
             visible: modelData.kind === "switch"
+            font.pixelSize: 9
             readonly property string current: devicesBlock.rowValue(modelData)
             // The profile spells a switch `on`/`off`; the engine's settings hold a boolean.
             checked: current === "on" || current === "true"

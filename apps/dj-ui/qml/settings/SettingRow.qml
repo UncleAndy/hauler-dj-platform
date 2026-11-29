@@ -538,9 +538,10 @@ Item {
             // Narrower than the page and shorter than the window's own scroll bar area: the block's frame must not
             // run under the window's scrollbar or let its lists draw past its bottom border (owner's 7d.7 report).
             width: parent.width - 28
-            // Four tables now: Buttons, Sliders, Lighting, Modes (owner's section, 29.11). The S4 has far more lights
-            // and behaviours than the F1, so its block is taller — the page scrolls either way.
-            height: Settings.chosenDeviceFamily === "s4mk3" ? 1620 : 1010
+            // The block is as tall as its own tables ask (SettingsDevices.contentHeight): the S4 has far more rows of
+            // lights than the F1, and a guessed number left the last table hanging below the frame (owner's report,
+            // 29.11).
+            height: controllersLoader.item !== null ? controllersLoader.item.contentHeight : 1010
             sourceComponent: controllersBlock
         }
 
