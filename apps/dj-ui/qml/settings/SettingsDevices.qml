@@ -878,35 +878,11 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 28
         anchors.topMargin: 8
-        height: 14
-        border.width: 1
-        border.color: UiSettings.themeTextDim
-        color: "transparent"
-        Row {
-            anchors.fill: parent
-            spacing: 4
-        Label {
-            width: parent.width * 0.24
-            text: qsTr("Action")
-            color: UiSettings.themeTextDim
-            font.pixelSize: 9
-            font.bold: true
-        }
-        Label {
-            width: parent.width * 0.34
-            text: qsTr("Assigned keys")
-            color: UiSettings.themeTextDim
-            font.pixelSize: 9
-            font.bold: true
-        }
-        Label {
-            width: parent.width * 0.42
-            text: qsTr("Add / Detect / Clear")
-            color: UiSettings.themeTextDim
-            font.pixelSize: 9
-            font.bold: true
-        }
-        }
+        // The column captions are gone: every row already names its action, and a heading over a line of rows said it
+        // twice. A rule stands where they were, so the tables still start from a line instead of from nothing (owner's
+        // instruction, 29.11).
+        height: 1
+        color: UiSettings.themeTextDim
     }
 
     Label {
