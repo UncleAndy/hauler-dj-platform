@@ -492,6 +492,50 @@ Rectangle {
     }
     property var slideOrgans: ["fader1", "fader2", "fader3", "fader4",
                                "knob1", "knob2", "knob3", "knob4", "encoder"]
+
+    // The S4 MK3's own controls, named as its protocol names them (docs/hardware/s4mk3/inputs.md). A profile is a
+    // person's layout of a device, so every family shows its own keys in the editor (owner's instruction, 29.11).
+    property var s4PushOrgans: {
+        const list = [];
+        for (const deck of ["a", "b"]) {
+            for (const key of ["play_pause", "cue", "sync", "master", "reverse", "slip"]) {
+                list.push("deck_" + deck + "." + key);
+            }
+            for (let slot = 1; slot <= 8; slot += 1) {
+                list.push("deck_" + deck + ".hotcue" + slot);
+            }
+        }
+        for (const letter of ["a", "b", "c", "d"]) {
+            list.push("channel_" + letter + ".pfl");
+        }
+        for (const letter of ["a", "b"]) {
+            for (const band of ["low", "mid", "high"]) {
+                list.push("channel_" + letter + ".eq_" + band);
+            }
+        }
+        list.push("panel.view", "panel.encoder_press");
+        return list;
+    }
+    property var s4SlideOrgans: {
+        const list = ["mixer.crossfader", "panel.encoder"];
+        for (const letter of ["a", "b", "c", "d"]) {
+            list.push("channel_" + letter + ".fader");
+        }
+        for (const deck of ["a", "b"]) {
+            list.push("deck_" + deck + ".tempo");
+        }
+        return list;
+    }
+
+    /// The keys the editor offers for a family: a family without its own list keeps the F1's, which is where the editor
+    /// started.
+    function pushOrgansFor() {
+        return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4PushOrgans : devicesBlock.pushOrgans;
+    }
+
+    function slideOrgansFor() {
+        return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4SlideOrgans : devicesBlock.slideOrgans;
+    }
     // Other modifier names than Shift are the same syntax — "mod1+mod2+organ" — bound the day a controller has them;
     // the picker below offers the plain key and its Shift form.
     property var modifierNames: ["Shift"]
@@ -831,7 +875,9 @@ Rectangle {
                     font.pixelSize: 8
                     editable: true
                     model: {
-                        const organs = parent.parent.isSlide ? devicesBlock.slideOrgans : devicesBlock.pushOrgans;
+                        const organs = parent.parent.isSlide
+                                       ? devicesBlock.slideOrgansFor()
+                                       : devicesBlock.pushOrgansFor();
                         return devicesBlock.organChoices(organs);
                     }
                     currentIndex: -1

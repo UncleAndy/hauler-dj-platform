@@ -607,6 +607,25 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         std::fprintf(stderr, "dj-ui: the Lighting and Modes tables write profile lines like the bindings do\n");
     }
 
+    // Every family with a driver carries profiles, not only the F1: the same list, the same editor, the same files
+    // (owner's instruction, 29.11).
+    if (auto *model = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                          QAnyStringView("Settings"))) {
+        for (const char *family : { "f1", "s4mk3" }) {
+            QStringList profiles;
+            if (!QMetaObject::invokeMethod(model, "profilesOf", Q_RETURN_ARG(QStringList, profiles),
+                                           Q_ARG(QString, QString::fromLatin1(family)))) {
+                std::fprintf(stderr, "dj-ui: %s offers no profile list\n", family);
+                return 1;
+            }
+            if (!profiles.contains(QStringLiteral("default"))) {
+                std::fprintf(stderr, "dj-ui: %s has no default profile\n", family);
+                return 1;
+            }
+        }
+        std::fprintf(stderr, "dj-ui: both the F1 and the S4 MK3 carry profiles, the same way\n");
+    }
+
     // A preference that lives in the profile is written the moment it changes and reads back from the file: the
     // owner's report is that the switches returned to their old positions after a restart (29.11). The check keeps its
     // profiles in a folder of its own (`XDG_DATA_HOME`), so a real controller's file is never touched.

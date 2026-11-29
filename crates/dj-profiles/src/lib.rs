@@ -73,6 +73,9 @@ impl Library {
     pub fn builtin(family: &str) -> Option<Profile> {
         match family {
             "f1" => Some(f1_default()),
+            "s4mk3" => Some(s4mk3_default()),
+            // The Z1 has no driver in this build yet, so it has no layout to compile in: an honest `None` says so,
+            // and the window offers it no profiles rather than an empty one that looks editable.
             _ => None,
         }
     }
@@ -235,6 +238,77 @@ fn validate_bindings(profile: &Profile) -> Result<(), ProfileError> {
     Ok(())
 }
 
+/// The S4 MK3's compiled-in layout: one line per control the panel's protocol names (docs/hardware/s4mk3/inputs.md),
+/// each doing what that control is for.
+///
+/// A profile is a person's own layout of a device, and every device deserves one — the same file format, the same
+/// commands, the same window. The service still reads the S4's keys through its compiled-in mapping: this layout is
+/// what the editor shows and what a saved copy starts from, and turning the service onto it is its own step.
+fn s4mk3_default() -> Profile {
+    let mut profile = Profile {
+        name: "default".to_string(),
+        title: "The first layout: transport and hotcues on A/B, the mixer's channels, the browser"
+            .to_string(),
+        bindings: BTreeMap::new(),
+    };
+    for deck in ["a", "b"] {
+        let organ = |what: &str| format!("s4mk3.deck_{deck}.{what}");
+        let action = |what: &str| format!("deck_{deck}.{what}");
+        for what in ["play_pause", "cue", "sync", "master", "reverse", "slip"] {
+            // The transport keys keep their own meaning: the panel's PLAY toggles, and so does the action it names.
+            let named = if what == "play_pause" { "play" } else { what };
+            profile.bindings.insert(organ(what), action(named));
+        }
+        for slot in 1..=8 {
+            profile.bindings.insert(
+                organ(&format!("hotcue{slot}")),
+                action(&format!("hotcue_{slot}")),
+            );
+        }
+    }
+    // The mixer: four channel faders and their headphone buttons, two channels of equaliser, the crossfader.
+    for letter in ["a", "b", "c", "d"] {
+        profile.bindings.insert(
+            format!("s4mk3.channel_{letter}.fader"),
+            format!("channel_fader_{letter}"),
+        );
+        profile.bindings.insert(
+            format!("s4mk3.channel_{letter}.pfl"),
+            format!("channel_cue_{letter}"),
+        );
+    }
+    for letter in ["a", "b"] {
+        for band in ["low", "mid", "high"] {
+            profile.bindings.insert(
+                format!("s4mk3.channel_{letter}.eq_{band}"),
+                format!("channel_eq_{band}_{letter}"),
+            );
+        }
+        profile.bindings.insert(
+            format!("s4mk3.deck_{letter}.tempo"),
+            format!("deck_{letter}.pitch"),
+        );
+    }
+    profile.bindings.insert(
+        "s4mk3.mixer.crossfader".to_string(),
+        "crossfader".to_string(),
+    );
+    // The browser: the panel's view key shows and hides the list, its knob walks the rows, its press loads the row
+    // under the cursor into a stopped deck.
+    profile
+        .bindings
+        .insert("s4mk3.panel.view".to_string(), "browser_show".to_string());
+    profile.bindings.insert(
+        "s4mk3.panel.encoder".to_string(),
+        "browser_step".to_string(),
+    );
+    profile.bindings.insert(
+        "s4mk3.panel.encoder_press".to_string(),
+        "load_stopped_left".to_string(),
+    );
+    profile
+}
+
 /// The F1's compiled-in layout: the same mapping the first builds wrote in code, now data.
 fn f1_default() -> Profile {
     let mut profile = Profile {
@@ -294,7 +368,12 @@ mod tests {
     use std::fs;
 
     fn scratch() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("dj-profiles-test-{}", std::process::id()));
+        // A folder per test: the tests run side by side, and one clearing the folder while another writes into it made
+        // `save` succeed into a file that was already gone.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("dj-profiles-test-{}-{serial}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap_or_default();
         dir
@@ -348,6 +427,36 @@ mod tests {
             .bindings
             .insert("f1.grid1".to_string(), "deck_x_hotcue_1".to_string());
         assert!(library.save("f1", &profile).is_err());
+    }
+
+    #[test]
+    fn every_family_with_a_driver_has_a_layout_of_its_own() {
+        // The profile system is the same for every controller: a family with a driver has a compiled-in layout the
+        // editor can open and a person can copy under a name of their own (owner's instruction, 29.11).
+        for family in ["f1", "s4mk3"] {
+            let layout = Library::builtin(family)
+                .unwrap_or_else(|| panic!("{family} has no compiled-in layout"));
+            assert_eq!(layout.name, "default");
+            assert!(
+                layout.bindings.len() > 10,
+                "{family}'s layout names too few controls: {}",
+                layout.bindings.len()
+            );
+            for (organ, action) in &layout.bindings {
+                assert!(
+                    organ.starts_with(family),
+                    "{family}: the organ {organ} belongs to another family"
+                );
+                assert!(
+                    Action::parse(action).is_some() || Setting::parse(organ, action).is_some(),
+                    "{family}: {organ} = {action} is not something this build does"
+                );
+            }
+        }
+        assert!(
+            Library::builtin("z1").is_none(),
+            "the Z1 has no driver, so it cannot claim a layout yet"
+        );
     }
 
     #[test]
