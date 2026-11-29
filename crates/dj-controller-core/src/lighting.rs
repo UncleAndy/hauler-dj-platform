@@ -187,7 +187,12 @@ impl Setting {
     #[must_use]
     pub fn parse(key: &str, value: &str) -> Option<Result<Self, String>> {
         let key = key.trim();
-        let body = key.split_once('.').map_or(key, |(_, rest)| rest);
+        // `f1.lights.hotcue` and `lights.hotcue` are the same setting: the family prefix belongs to the organ's spelling,
+        // and a profile written for one family must not need a different word for its own preferences.
+        let body = key
+            .find("lights.")
+            .or_else(|| key.find("modes."))
+            .map_or(key, |at| &key[at..]);
         let value = value.trim();
         if let Some(name) = body.strip_prefix(LIGHTS) {
             return Some(parse_light(name, value).map(Self::Light));
@@ -268,6 +273,83 @@ mod tests {
             );
             seen.push(rgb);
         }
+    }
+
+    #[test]
+    fn a_colour_name_is_read_whatever_its_case_and_spacing() {
+        assert_eq!(Colour::parse("WHITE"), Some(Colour::White));
+        assert_eq!(Colour::parse("  Lime "), Some(Colour::Lime));
+        assert_eq!(Colour::parse(""), None);
+        assert_eq!(Colour::parse("white "), Some(Colour::White));
+    }
+
+    #[test]
+    fn every_colour_reaches_the_wire_and_off_is_black_on_purpose() {
+        // `off` is a colour like the others: a pad told `off` is dark by choice, not by accident.
+        assert_eq!(Colour::Off.rgb(), [0, 0, 0]);
+        for colour in Colour::all() {
+            let [red, green, blue] = colour.rgb();
+            if colour != Colour::Off {
+                assert!(
+                    red | green | blue != 0,
+                    "{} is drawn black, which reads as a pad that failed",
+                    colour.name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_brightness_line_takes_every_value_the_panel_has() {
+        for level in [0u8, 1, 64, 0x7e, 0x7f] {
+            assert_eq!(
+                Setting::parse("f1.lights.brightness", &level.to_string()),
+                Some(Ok(Setting::Light(LightSetting::Brightness(level))))
+            );
+        }
+        // Above the panel's range the line is refused, not clamped: a switch that silently lands somewhere else is a
+        // switch the DJ cannot trust.
+        assert!(matches!(
+            Setting::parse("f1.lights.brightness", "0x80"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            Setting::parse("f1.lights.brightness", "-1"),
+            Some(Err(_))
+        ));
+    }
+
+    #[test]
+    fn a_switch_line_reads_the_words_a_person_writes() {
+        for yes in ["on", "ON", "true", "yes"] {
+            assert_eq!(
+                Setting::parse("f1.lights.night", yes),
+                Some(Ok(Setting::Light(LightSetting::Night(true)))),
+                "{yes:?} did not switch the night light on"
+            );
+        }
+        for no in ["off", "false", "no"] {
+            assert_eq!(
+                Setting::parse("f1.lights.night", no),
+                Some(Ok(Setting::Light(LightSetting::Night(false)))),
+                "{no:?} did not switch the night light off"
+            );
+        }
+        assert!(matches!(
+            Setting::parse("f1.modes.shift_lock", "maybe"),
+            Some(Err(_))
+        ));
+    }
+
+    #[test]
+    fn a_key_that_is_only_a_setting_in_another_build_is_not_a_setting_here() {
+        // The family prefix is not part of the setting's name, and a line without the lights/modes word is a binding.
+        assert_eq!(
+            Setting::parse("s4mk3.modes.hide_deck_buttons", "on"),
+            Some(Ok(Setting::Mode(ModeSetting::HideDeckButtons(true))))
+        );
+        assert_eq!(Setting::parse("f1.grid1", "deck_a.hotcue_1"), None);
+        assert!(Setting::parse("lights.hotcue", "green").is_some());
     }
 
     #[test]

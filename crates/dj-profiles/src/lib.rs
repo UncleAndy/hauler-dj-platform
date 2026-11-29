@@ -495,6 +495,62 @@ mod tests {
     }
 
     #[test]
+    fn the_s4_layout_keeps_only_what_the_service_can_honour() {
+        let Some(layout) = Library::builtin("s4mk3") else {
+            panic!("the S4 has no committed layout");
+        };
+        // The browser's keys and both knobs are the profile's.
+        for organ in [
+            "s4mk3.panel.view",
+            "s4mk3.panel.encoder",
+            "s4mk3.panel.encoder_right",
+            "s4mk3.panel.encoder_press",
+            "s4mk3.panel.encoder_press_right",
+            "s4mk3.shift+panel.encoder",
+        ] {
+            assert!(
+                layout.bindings.contains_key(organ),
+                "the S4's layout does not name {organ}"
+            );
+        }
+        // The tempo faders and the jogs are not: their value is a travel, and a profile line would promise what the
+        // service cannot keep.
+        for organ in layout.bindings.keys() {
+            assert!(
+                !organ.ends_with(".tempo"),
+                "the S4's layout promises the tempo fader, which the service reads as a travel"
+            );
+            assert!(
+                !organ.ends_with(".move") && !organ.ends_with(".loop"),
+                "{organ} is a jog control and cannot be a profile line"
+            );
+        }
+    }
+
+    #[test]
+    fn an_s4_profile_is_copied_like_an_f1_one() {
+        let library = Library::new(scratch());
+        let copy = library
+            .copy("s4mk3", "default", "two-decks")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(copy.is_file());
+        let back = library
+            .load("s4mk3", "two-decks")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let builtin = Library::builtin("s4mk3").unwrap_or_else(|| panic!("no layout"));
+        assert_eq!(
+            back.bindings.len(),
+            builtin.bindings.len(),
+            "a copy lost lines on the way to the file"
+        );
+        let names = library
+            .list("s4mk3")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(names.contains(&"default".to_string()), "{names:?}");
+        assert!(names.contains(&"two-decks".to_string()), "{names:?}");
+    }
+
+    #[test]
     fn a_typo_in_a_lighting_line_fails_the_load() {
         let library = Library::new(scratch());
         let mut profile = library

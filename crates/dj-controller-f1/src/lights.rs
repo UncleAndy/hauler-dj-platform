@@ -208,6 +208,63 @@ mod tests {
     }
 
     #[test]
+    fn every_pad_has_three_bytes_and_a_seventeenth_has_none() {
+        // The panel's grid is sixteen pads; an index outside it must not write into the neighbouring organ's bytes.
+        for pad in 1..=16usize {
+            let mut packet = lights_packet();
+            paint_pad(&mut packet, pad, Rgb::new(0x7f, 0x00, 0x00));
+            let at = PADS_AT + (pad - 1) * 3;
+            assert_eq!(&packet[at..at + 3], &[0x00, 0x7f, 0x00], "pad {pad}");
+        }
+        let mut packet = lights_packet();
+        let before = packet;
+        paint_pad(&mut packet, 0, Rgb::new(0x7f, 0x7f, 0x7f));
+        paint_pad(&mut packet, 17, Rgb::new(0x7f, 0x7f, 0x7f));
+        assert_eq!(packet, before, "a pad outside 1…16 wrote into the report");
+    }
+
+    #[test]
+    fn the_report_is_one_snapshot_of_eighty_one_bytes() {
+        assert_eq!(LIGHTS_LEN, 81);
+        let packet = lights_packet();
+        assert_eq!(packet[0], REPORT_LIGHTS);
+        assert_eq!(
+            packet[1..].iter().filter(|byte| **byte != 0).count(),
+            0,
+            "a fresh report is dark"
+        );
+    }
+
+    #[test]
+    fn the_greeting_lights_every_key_of_the_panel() {
+        // The greeting is the sign that the program took the panel: every pad, every command key and every play key.
+        let mut packet = lights_packet();
+        greeting(&mut packet, Rgb::new(0x7f, 0x7f, 0x7f), 0x40);
+        for pad in 1..=16usize {
+            let at = PADS_AT + (pad - 1) * 3;
+            assert_eq!(
+                &packet[at..at + 3],
+                &[0x7f, 0x7f, 0x7f],
+                "pad {pad} stayed dark"
+            );
+        }
+        for index in 0..8usize {
+            assert_eq!(
+                packet[BUTTONS_AT + index],
+                0x40,
+                "command key {index} stayed dark"
+            );
+        }
+        for index in 0..8usize {
+            assert_eq!(
+                packet[PLAYS_AT + index],
+                0x40,
+                "play byte {index} stayed dark"
+            );
+        }
+    }
+
+    #[test]
     fn a_segment_element_is_forty_or_zero() {
         let mut packet = lights_packet();
         paint_segment(&mut packet, Segment::Right, true, [true; 7]);

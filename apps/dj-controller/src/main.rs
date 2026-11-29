@@ -1623,6 +1623,145 @@ mod f1_worker_tests {
     }
 
     #[test]
+    fn the_deck_keys_ask_for_what_the_panel_asks_of_them() {
+        let mut layout = bindings().clone();
+        // LOAD, the bend keys, PFL and the rail's keys: each is one line of a profile, and each has to turn into the
+        // engine's own command.
+        for (organ, action) in [
+            ("f1.grid1", "deck_a.load"),
+            ("f1.play1", "deck_a.nudge_forward"),
+            ("f1.play2", "deck_a.nudge_back"),
+            ("f1.grid2", "channel_cue_a"),
+            ("f1.grid3", "browser_place_step_up"),
+            ("f1.grid4", "browser_place_step_down"),
+            ("f1.grid5", "browser_place_toggle"),
+        ] {
+            layout.insert(organ.to_string(), action.to_string());
+        }
+        // LOAD takes the row under the cursor: with no cursor there is nothing to load, and the command is silence (the
+        // panel is told so by the deck staying empty).
+        let state = DeckFactsShared {
+            browser_cursor: Some("/music/a.flac".to_string()),
+            ..DeckFactsShared::default()
+        };
+        let load = f1_commands(
+            &events("f1.grid1"),
+            &mut F1Modifiers::new(false),
+            &state,
+            &layout,
+        );
+        assert!(
+            matches!(load.first(), Some(dj_domain::DjCommand::Load { .. })),
+            "LOAD asked for {load:?}"
+        );
+        for (organ, forward) in [("f1.play1", true), ("f1.play2", false)] {
+            let commands = f1_commands(
+                &events(organ),
+                &mut F1Modifiers::new(false),
+                &state,
+                &layout,
+            );
+            assert!(
+                matches!(
+                    commands.first(),
+                    Some(dj_domain::DjCommand::Nudge { amount, .. })
+                        if (*amount > 0.0) == forward
+                ),
+                "{organ} asked for {commands:?}"
+            );
+        }
+        // PFL is a switch against what the channel does now, not against a guess.
+        let mut monitoring = DeckFactsShared::default();
+        let on = f1_commands(
+            &events("f1.grid2"),
+            &mut F1Modifiers::new(false),
+            &monitoring,
+            &layout,
+        );
+        assert!(
+            matches!(
+                on.first(),
+                Some(dj_domain::DjCommand::SetChannelCue { on: true, .. })
+            ),
+            "the empty channel's PFL asked for {on:?}"
+        );
+        monitoring.monitoring[0] = true;
+        let off = f1_commands(
+            &events("f1.grid2"),
+            &mut F1Modifiers::new(false),
+            &monitoring,
+            &layout,
+        );
+        assert!(
+            matches!(
+                off.first(),
+                Some(dj_domain::DjCommand::SetChannelCue { on: false, .. })
+            ),
+            "a channel already in the headphones asked for {off:?}"
+        );
+        // The rail's fixed directions, and its open/close.
+        for (organ, down) in [("f1.grid3", false), ("f1.grid4", true)] {
+            let commands = f1_commands(
+                &events(organ),
+                &mut F1Modifiers::new(false),
+                &state,
+                &layout,
+            );
+            assert!(
+                matches!(
+                    commands.first(),
+                    // Walking up the rail is a step towards the top of the list, which is a negative delta.
+                    Some(dj_domain::DjCommand::BrowserPlaceStep { delta }) if (*delta < 0) != down
+                ),
+                "{organ} asked for {commands:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_s4_mixer_speaks_through_its_profile() {
+        let Some(layout) = dj_profiles::Library::builtin("s4mk3") else {
+            panic!("the S4 has no layout");
+        };
+        let state = DeckFactsShared::default();
+        let fader = dj_controller_core::ControlEvent::level("s4mk3.channel_a.fader", 0.25);
+        let commands = f1_commands(
+            &fader,
+            &mut F1Modifiers::new(false),
+            &state,
+            &layout.bindings,
+        );
+        assert!(
+            matches!(
+                commands.first(),
+                Some(dj_domain::DjCommand::SetChannelFader { position, .. })
+                    if (*position - 0.25).abs() < 0.01
+            ),
+            "the S4's channel fader asked for {commands:?}"
+        );
+        let eq = dj_controller_core::ControlEvent::level("s4mk3.channel_b.eq_low", 0.0);
+        let commands = f1_commands(&eq, &mut F1Modifiers::new(false), &state, &layout.bindings);
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, dj_domain::DjCommand::SetChannelEq { .. })),
+            "the S4's equaliser asked for {commands:?}"
+        );
+        let cross = dj_controller_core::ControlEvent::level("s4mk3.mixer.crossfader", 0.0);
+        let commands = f1_commands(
+            &cross,
+            &mut F1Modifiers::new(false),
+            &state,
+            &layout.bindings,
+        );
+        assert_eq!(
+            commands,
+            vec![dj_domain::DjCommand::SetCrossfader { position: 0.0 }],
+            "the S4's crossfader does not reach the engine"
+        );
+    }
+
+    #[test]
     fn the_s4_browser_walks_from_its_profile() {
         let Some(layout) = dj_profiles::Library::builtin("s4mk3") else {
             panic!("the S4 has no compiled-in layout");

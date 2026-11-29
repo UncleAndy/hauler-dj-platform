@@ -300,6 +300,99 @@ mod tests {
     }
 
     #[test]
+    fn every_action_of_every_deck_and_channel_speaks_and_reads_back() {
+        // The whole dictionary, walked: a name that cannot be read back is a profile line that would work today and be
+        // refused tomorrow, and the file format promises the opposite.
+        let mut actions: Vec<Action> = Vec::new();
+        for deck in 0..4u8 {
+            actions.push(Action::DeckPlay { deck });
+            actions.push(Action::DeckCue { deck });
+            actions.push(Action::DeckSync { deck });
+            actions.push(Action::DeckMaster { deck });
+            actions.push(Action::DeckReverse { deck });
+            actions.push(Action::DeckSlip { deck });
+            actions.push(Action::DeckLoop { deck });
+            actions.push(Action::DeckLoad { deck });
+            actions.push(Action::DeckPitch { deck });
+            actions.push(Action::DeckBeatJump {
+                deck,
+                forward: true,
+            });
+            actions.push(Action::DeckBeatJump {
+                deck,
+                forward: false,
+            });
+            actions.push(Action::DeckNudge {
+                deck,
+                forward: true,
+            });
+            actions.push(Action::DeckNudge {
+                deck,
+                forward: false,
+            });
+            for slot in 1..=8u8 {
+                actions.push(Action::Hotcue { deck, slot });
+                actions.push(Action::DeckPadLoop { deck, slot });
+            }
+            actions.push(Action::ChannelFader { channel: deck });
+            actions.push(Action::ChannelCue { channel: deck });
+            actions.push(Action::ChannelGain { channel: deck });
+            for band in 0..3u8 {
+                actions.push(Action::ChannelEq {
+                    channel: deck,
+                    band,
+                });
+            }
+        }
+        actions.extend([
+            Action::CueGain,
+            Action::CueMix,
+            Action::MasterGain,
+            Action::BrowserStep,
+            Action::BrowserShow,
+            Action::LoadStoppedLeft,
+            Action::LoadStoppedRight,
+            Action::Crossfader,
+            Action::BrowserPlaceStep { down: true },
+            Action::BrowserPlaceStep { down: false },
+            Action::BrowserPlaceStepByTurn,
+            Action::BrowserPlaceToggle,
+        ]);
+        for action in actions {
+            let name = action.name();
+            assert_eq!(
+                Action::parse(&name),
+                Some(action),
+                "the name {name:?} does not read back as the action it came from"
+            );
+        }
+    }
+
+    #[test]
+    fn half_a_name_is_refused_on_every_count() {
+        // The refusals that a mistyped profile would hit: no deck E, no channel E, no ninth slot, no fourth equaliser
+        // band, and no action spelled with a trailing separator.
+        for bad in [
+            "deck_e.play",
+            "deck_a.pad_loop_9",
+            "channel_fader_e",
+            "channel_cue_e",
+            "channel_gain_e",
+            "channel_eq_low_e",
+            "channel_eq_sideways_a",
+            "channel_eq_low_0",
+            "deck_a.",
+            ".play",
+            "deck_a.play.",
+            "browser_step_",
+            "browser_place_step_sideways",
+            "crossfader_x",
+        ] {
+            assert_eq!(Action::parse(bad), None, "{bad:?} was taken for an action");
+        }
+    }
+
+    #[test]
     fn a_typo_is_refused_rather_than_guessed() {
         for bad in [
             "deck_e.play",

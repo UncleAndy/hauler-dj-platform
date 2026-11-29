@@ -409,6 +409,56 @@ mod browser_tests {
     }
 
     #[test]
+    fn both_knobs_and_both_keys_are_in_the_shipped_map() {
+        // The panel carries two browse encoders and a key beside each: a profile is offered both, and both have to come
+        // out of the same report with the same rule (owner's report, 29.11: «их два в S4»).
+        let map = InputMap::built_in();
+        for organ in [
+            "panel.encoder",
+            "panel.encoder_right",
+            "panel.view",
+            "panel.view_right",
+            "panel.encoder_press",
+            "panel.encoder_press_right",
+        ] {
+            assert!(map.field_of(organ).is_some(), "the map has no {organ}");
+        }
+        for organ in ["panel.encoder", "panel.encoder_right"] {
+            let field = map.field_of(organ).unwrap_or_else(|| panic!("no {organ}"));
+            assert!(field.relative, "{organ} is read as a position, not a turn");
+        }
+    }
+
+    #[test]
+    fn the_right_knob_turns_by_the_same_rule() {
+        let map = InputMap::built_in();
+        let mut previous = HashMap::new();
+        let mut payload = [0_u8; 32];
+        // The right encoder sits in the high nibble of byte 21 (bit 4, width 4).
+        let turn = |payload: &mut [u8; 32], previous: &mut HashMap<String, f32>| {
+            map.decode(1, payload, previous)
+                .into_iter()
+                .find(|event| event.control == "panel.encoder_right")
+                .map(|event| event.value)
+        };
+        assert_eq!(
+            turn(&mut payload, &mut previous),
+            None,
+            "the resting value is not a turn"
+        );
+        payload[21] = 0x30;
+        assert_eq!(turn(&mut payload, &mut previous), Some(1.0), "right");
+        payload[21] = 0x10;
+        assert_eq!(turn(&mut payload, &mut previous), Some(0.0), "left");
+        payload[21] = 0xf0;
+        assert_eq!(
+            turn(&mut payload, &mut previous),
+            Some(1.0),
+            "round the top of the range is still right"
+        );
+    }
+
+    #[test]
     fn the_map_that_ships_has_the_browser_controls() {
         let map = InputMap::built_in();
         let encoder = map.field_of("panel.encoder").expect("the browse encoder");
