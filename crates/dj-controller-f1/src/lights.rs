@@ -136,9 +136,14 @@ pub fn greeting(packet: &mut [u8; LIGHTS_LEN], colour: Rgb, level: u8) {
 /// `73/74`, `75/76`, `77/78`, `79/80` (the probes of `74` and `76` alone lit the same keys as `73` and `75` — the pair
 /// is one key, the second byte being a second thing about it, a colour or a level). A key is painted by setting both
 /// bytes of its pair, so a swept key is a fully lit key.
+/// Lights one of the four play keys, counted **left to right as the panel is read**.
+///
+/// The report's bytes run the other way: 73–74 are the rightmost key and 79–80 the leftmost (the protocol names them
+/// `play_4_1 … play_1_1`). Index 0 is the left key, so the pair it writes is the last one (owner's report, 29.11: the
+/// lamps were numbered backwards against the printed keys).
 pub fn paint_play(packet: &mut [u8; LIGHTS_LEN], index: usize, brightness: u8) {
     let key = index.min(3);
-    let at = PLAYS_AT + 2 * key;
+    let at = PLAYS_AT + 2 * (3 - key);
     let level = brightness.min(0x7f);
     packet[at] = level;
     packet[at + 1] = level;
@@ -147,6 +152,31 @@ pub fn paint_play(packet: &mut [u8; LIGHTS_LEN], index: usize, brightness: u8) {
 #[cfg(test)]
 mod greeting_tests {
     use super::*;
+
+    #[test]
+    fn the_first_play_key_is_the_leftmost_one() {
+        // The report's bytes run right to left (`play_4_1` at 73 … `play_1_1` at 79): the first key of the panel is the
+        // last pair of the report, or the lamps are numbered backwards against the printed keys.
+        let mut packet = lights_packet();
+        paint_play(&mut packet, 0, 0x40);
+        assert_eq!(
+            &packet[79..81],
+            &[0x40, 0x40],
+            "the first key is not the leftmost one"
+        );
+        assert_eq!(
+            &packet[73..75],
+            &[0, 0],
+            "the first key lit the rightmost one"
+        );
+        let mut packet = lights_packet();
+        paint_play(&mut packet, 3, 0x20);
+        assert_eq!(
+            &packet[73..75],
+            &[0x20, 0x20],
+            "the fourth key is not the rightmost one"
+        );
+    }
 
     #[test]
     fn the_greeting_lights_every_key_of_the_panel() {
@@ -284,8 +314,8 @@ mod tests {
         assert_eq!(packet[BUTTONS_AT + 7], 0x7f);
         let mut packet = lights_packet();
         paint_play(&mut packet, 3, 200);
-        assert_eq!(packet[PLAYS_AT + 6], 0x7f);
-        assert_eq!(packet[PLAYS_AT + 7], 0x7f);
+        assert_eq!(packet[PLAYS_AT], 0x7f);
+        assert_eq!(packet[PLAYS_AT + 1], 0x7f);
     }
 
     #[test]
