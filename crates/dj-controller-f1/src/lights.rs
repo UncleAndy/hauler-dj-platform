@@ -53,6 +53,16 @@ impl Rgb {
         }
     }
 
+    /// A colour exactly as given, without the ceiling.
+    ///
+    /// Only a probe wants this: the panel answers 0…0x7f and above that a pad goes out, so the ramp has to be able to
+    /// show the DJ where the ceiling really is instead of stopping at it (owner's instruction, 29.11: «попробуй
+    /// сделать максимальным значением именно ff»).
+    #[must_use]
+    pub fn exact(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+
     /// The three bytes go out in the device's order: **blue, red, green**.
     #[must_use]
     pub fn bytes_bgr(self) -> [u8; 3] {

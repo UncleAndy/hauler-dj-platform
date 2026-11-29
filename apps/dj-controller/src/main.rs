@@ -1183,6 +1183,18 @@ mod f1_worker_tests {
     }
 
     #[test]
+    fn the_ramp_reaches_the_colour_that_was_asked_for() {
+        // `--pads-ramp ffffff` must end at ff, not at the service's own ceiling of 7f: the probe is how the panel's
+        // real ceiling is found.
+        assert_eq!(ramp_step(16, 0xff), 0xff);
+        assert_eq!(ramp_step(1, 0xff), 0x00);
+        assert_eq!(
+            dj_controller_f1::lights::Rgb::exact(0xff, 0xff, 0xff).bytes_bgr(),
+            [0xff, 0xff, 0xff]
+        );
+    }
+
+    #[test]
     fn the_ramp_runs_from_dark_to_full() {
         assert_eq!(ramp_step(1, 0xff), 0x00, "pad 1 is the dark end");
         assert_eq!(ramp_step(16, 0xff), 0xff, "pad 16 is the full colour");
@@ -6688,20 +6700,16 @@ fn pads_ramp(
     let mut sink = HidSink::open(node)
         .map_err(|error| format!("{}: the F1 cannot be written: {error}", node.path.display()))?;
 
-    let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
     let hold = std::time::Duration::from_secs_f32(seconds.clamp(0.5, 600.0));
     let step = ramp_step;
+    // The colour goes out as the parameter says, up to `ff`: the point of the ramp is to see where the panel stops
+    // answering, not to stop at the ceiling the service keeps for its own light.
     let ramp = |packet: &mut [u8; LIGHTS_LEN], colour: [u8; 3], level: &mut Vec<String>| {
         let [red, green, blue] = colour;
         for pad in 1..=16 {
             let [r, g, b] = [step(pad, red), step(pad, green), step(pad, blue)];
-            paint_pad(packet, pad, Rgb::new(shade(r), shade(g), shade(b)));
-            level.push(format!(
-                "{pad}:{:02x}{:02x}{:02x}",
-                shade(r),
-                shade(g),
-                shade(b)
-            ));
+            paint_pad(packet, pad, Rgb::exact(r, g, b));
+            level.push(format!("{pad}:{r:02x}{g:02x}{b:02x}"));
         }
     };
 
