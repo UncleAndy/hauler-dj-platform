@@ -765,13 +765,10 @@ fn f1_packet_for(
                     CUE_PALETTE[slot.min(CUE_PALETTE.len() - 1)]
                 };
             }
-            // The file speaks 0…255, this panel answers 0…0x7f: scale, never clamp (a clamp turns a white cue grey and
-            // an over-range component puts the pad out).
-            let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
             paint_pad(
                 &mut packet,
                 pad,
-                Rgb::new(shade(red), shade(green), shade(blue)),
+                Rgb::new(panel_level(red), panel_level(green), panel_level(blue)),
             );
         }
     }
@@ -1183,15 +1180,14 @@ mod f1_worker_tests {
     }
 
     #[test]
-    fn the_ramp_reaches_the_colour_that_was_asked_for() {
-        // `--pads-ramp ffffff` must end at ff, not at the service's own ceiling of 7f: the probe is how the panel's
-        // real ceiling is found.
-        assert_eq!(ramp_step(16, 0xff), 0xff);
-        assert_eq!(ramp_step(1, 0xff), 0x00);
-        assert_eq!(
-            dj_controller_f1::lights::Rgb::exact(0xff, 0xff, 0xff).bytes_bgr(),
-            [0xff, 0xff, 0xff]
-        );
+    fn a_colour_is_scaled_into_the_range_the_panel_answers() {
+        // Above 0x7f this panel puts a key out rather than dimming it (owner's probe, 29.11: half the pads went dark),
+        // so the file's 0…255 is scaled into 0…0x7f and the brightest white is 0x7f, not 0xff.
+        assert_eq!(panel_level(0xff), 0x7f);
+        assert_eq!(panel_level(0xcc), 0x65);
+        assert_eq!(panel_level(0x00), 0x00);
+        assert_eq!(ramp_step(16, 0xff), 0xff, "the ramp itself runs to full");
+        assert_eq!(panel_level(ramp_step(16, 0xff)), 0x7f);
     }
 
     #[test]
@@ -6615,13 +6611,15 @@ fn pads_colour(
     let mut sink = HidSink::open(node)
         .map_err(|error| format!("{}: the F1 cannot be written: {error}", node.path.display()))?;
 
-    // The file speaks 0…255, the panel answers 0…0x7f: the same scaling the service uses, so a probe and the real
-    // light agree about what "full red" means.
-    let shade = |value: u8| (u16::from(value) * 0x7f / 0xff) as u8;
+    // The same scaling the service uses, so a probe and the real light agree about what "full red" means.
     let fill = |packet: &mut [u8; LIGHTS_LEN], colour: [u8; 3]| {
         let [red, green, blue] = colour;
         for pad in 1..=16 {
-            paint_pad(packet, pad, Rgb::new(shade(red), shade(green), shade(blue)));
+            paint_pad(
+                packet,
+                pad,
+                Rgb::new(panel_level(red), panel_level(green), panel_level(blue)),
+            );
         }
     };
     let hold = std::time::Duration::from_secs_f32(seconds.clamp(0.5, 600.0));
@@ -6630,9 +6628,9 @@ fn pads_colour(
         println!(
             "dj-controller: pads — all 16 as {name}: #{red:02x}{green:02x}{blue:02x} \
              sent as blue {:02x}, red {:02x}, green {:02x}",
-            shade(blue),
-            shade(red),
-            shade(green)
+            panel_level(blue),
+            panel_level(red),
+            panel_level(green)
         );
     };
 
@@ -6671,6 +6669,14 @@ fn pads_colour(
     Ok(())
 }
 
+/// A component from the file's 0…255 into the 0…0x7f this panel answers.
+///
+/// Above 0x7f the panel does not dim a key, it puts the key out — the owner's own probe: words about 0…255 belong to
+/// some other firmware. Colours are scaled, never clamped, so a white cue stays as bright as the panel goes.
+fn panel_level(value: u8) -> u8 {
+    (u16::from(value) * 0x7f / 0xff) as u8
+}
+
 /// One step of the ramp: pad 1 is dark, pad 16 is `full`, fifteen steps between them.
 fn ramp_step(pad: usize, full: u8) -> u8 {
     let share = (pad.saturating_sub(1)) as u32 * 0x7f / 15;
@@ -6702,13 +6708,14 @@ fn pads_ramp(
 
     let hold = std::time::Duration::from_secs_f32(seconds.clamp(0.5, 600.0));
     let step = ramp_step;
-    // The colour goes out as the parameter says, up to `ff`: the point of the ramp is to see where the panel stops
-    // answering, not to stop at the ceiling the service keeps for its own light.
+    // Pad 16 is the colour asked for, at the brightest the panel answers: the ramp shows the panel's whole gradation,
+    // not a stretch of it that is dark anyway (owner's probe, 29.11: above 0x7f half the pads simply go out).
     let ramp = |packet: &mut [u8; LIGHTS_LEN], colour: [u8; 3], level: &mut Vec<String>| {
         let [red, green, blue] = colour;
         for pad in 1..=16 {
             let [r, g, b] = [step(pad, red), step(pad, green), step(pad, blue)];
-            paint_pad(packet, pad, Rgb::exact(r, g, b));
+            let [r, g, b] = [panel_level(r), panel_level(g), panel_level(b)];
+            paint_pad(packet, pad, Rgb::new(r, g, b));
             level.push(format!("{pad}:{r:02x}{g:02x}{b:02x}"));
         }
     };
