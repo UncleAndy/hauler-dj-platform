@@ -644,6 +644,66 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         }
         std::fprintf(stderr,
                      "dj-ui: a lamp rule carries its lamp, event, colour and mode into the profile\n");
+        // The button itself: pressing it has to add a row, not just exist. A button that answers nothing is exactly the
+        // report the owner made (29.11).
+        QVariant before;
+        QMetaObject::invokeMethod(block, "lampRules", Q_RETURN_ARG(QVariant, before));
+        const int rowsBefore = before.toList().size();
+        QQuickItem *add = findInWindow(QStringLiteral("lampAddRule"));
+        if (add == nullptr) {
+            std::fprintf(stderr, "dj-ui: the Lighting table has no Add a lamp rule button\n");
+            return 1;
+        }
+        if (!press(add)) {
+            std::fprintf(stderr, "dj-ui: the Add a lamp rule button does not answer a click\n");
+            return 1;
+        }
+        // A button that answers a click from a script but sits outside the block is a button the DJ cannot reach: the
+        // last table used to hang below the frame and this is the same class of fault (owner's report, 29.11).
+        if (!add->isVisible() || add->width() <= 0 || add->height() <= 0) {
+            std::fprintf(stderr, "dj-ui: the Add a lamp rule button has no room on the page\n");
+            return 1;
+        }
+        const qreal bottom = add->mapToItem(block, QPointF(0, add->height())).y();
+        if (bottom > block->height()) {
+            std::fprintf(stderr,
+                         "dj-ui: the Add a lamp rule button ends at %.0f px in a %.0f px block\n",
+                         bottom, block->height());
+            return 1;
+        }
+        settle(120);
+        QVariant after;
+        QMetaObject::invokeMethod(block, "lampRules", Q_RETURN_ARG(QVariant, after));
+        if (after.toList().size() <= rowsBefore) {
+            std::fprintf(stderr,
+                         "dj-ui: Add a lamp rule left the table at %d row(s)\n", rowsBefore);
+            return 1;
+        }
+        // Twice more: each press has to give a row of its own, not the same row again.
+        press(add);
+        settle(80);
+        press(add);
+        settle(80);
+        QVariant lampRows;
+        QMetaObject::invokeMethod(block, "lampRules", Q_RETURN_ARG(QVariant, lampRows));
+        QStringList organs;
+        for (const QVariant &row : lampRows.toList()) {
+            organs.append(row.toMap().value(QStringLiteral("organ")).toString());
+        }
+        if (lampRows.toList().size() != rowsBefore + 3) {
+            std::fprintf(stderr,
+                         "dj-ui: three presses gave %d row(s) where %d were expected\n",
+                         static_cast<int>(lampRows.toList().size()), rowsBefore + 3);
+            return 1;
+        }
+        if (QSet<QString>(organs.begin(), organs.end()).size() != organs.size()) {
+            std::fprintf(stderr, "dj-ui: two lamp rules name the same lamp: %s\n",
+                         qPrintable(organs.join(QStringLiteral(", "))));
+            return 1;
+        }
+        std::fprintf(stderr,
+                     "dj-ui: Add a lamp rule puts a row in the table (%d -> %d), each on its own lamp\n",
+                     rowsBefore, static_cast<int>(lampRows.toList().size()));
     }
 
     // Every family with a driver carries profiles, not only the F1: the same list, the same editor, the same files

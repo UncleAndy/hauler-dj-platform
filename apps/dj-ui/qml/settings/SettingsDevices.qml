@@ -712,8 +712,25 @@ Rectangle {
         return devicesBlock.saveProfileNow();
     }
 
+    /// A new rule takes the first lamp that has none: pressing the button twice must give two rows, not the same row
+    /// twice (the owner pressed it and the table did not change, 29.11).
     function addLampRule() {
-        return devicesBlock.setLampRule("", "grid1", "playing_a", "green", "steady");
+        const taken = {};
+        for (const row of devicesBlock.lampRules()) {
+            taken[row.organ] = true;
+        }
+        for (const organ of devicesBlock.lampOrgans) {
+            if (taken[organ] !== true) {
+                return devicesBlock.setLampRule("", organ, "playing_a", "green", "steady");
+            }
+        }
+        // Every lamp already answers something: the rule goes to the first lamp with a second event.
+        for (const row of devicesBlock.lampRules()) {
+            if (row.event !== "paused_a") {
+                return devicesBlock.setLampRule("", row.organ, "paused_a", "blue", "steady");
+            }
+        }
+        return false;
     }
 
     function removeLampRule(key) {
