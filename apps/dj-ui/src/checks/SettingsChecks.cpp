@@ -559,7 +559,8 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     }
     for (const char *name : {"devicesBlock", "deviceRows", "deviceRowsHint", "deviceProfilePick", "profileNewName",
                              "profileNewButton", "profileCopyButton", "profileSaveButton", "profileDeleteButton",
-                             "editorButtons", "editorSliders", "editOrgan", "editAdd", "editDetect", "editClear"})
+                             "editorButtons", "editorSliders", "editorLighting", "editorModes",
+                             "editOrgan", "editAdd", "editDetect", "editClear"})
     {
         if (findInWindow(QString(name)) == nullptr) {
             std::fprintf(stderr, "dj-ui: the controllers block has no %s\n", name);
@@ -567,6 +568,44 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         }
     }
     std::fprintf(stderr, "dj-ui: the controllers block is the discovered table (Name | Status | Use), the profile manager (New / Copy / Save / Delete), and the editable bindings editor (Buttons / Sliders)\n");
+
+    // The profile's own preferences are edited in tables of their own (Lighting, Modes), and they travel in the same
+    // file: what a table writes has to be among the lines Save sends, or the setting would live only until the window
+    // closes (owner's design, 29.11).
+    if (QQuickItem *block = findInWindow(QStringLiteral("devicesBlock"))) {
+        for (const auto &pair : { std::make_pair("lights.hotcue", "red"),
+                                  std::make_pair("lights.brightness", "40"),
+                                  std::make_pair("modes.shift_lock", "on") }) {
+            if (!QMetaObject::invokeMethod(block, "setSetting", Q_ARG(QVariant, QVariant(QString::fromLatin1(pair.first))),
+                                           Q_ARG(QVariant, QVariant(QString::fromLatin1(pair.second))))) {
+                std::fprintf(stderr, "dj-ui: the editor does not take the preference %s\n", pair.first);
+                return 1;
+            }
+            const QVariantMap written = block->property("editorBindings").toMap();
+            const QString key = QStringLiteral("f1.") + QString::fromLatin1(pair.first);
+            if (written.value(key).toString() != QString::fromLatin1(pair.second)) {
+                std::fprintf(stderr, "dj-ui: the preference %s did not reach the editor\n", pair.first);
+                return 1;
+            }
+        }
+        QVariant rows;
+        if (!QMetaObject::invokeMethod(block, "bindingsFromEditor", Q_RETURN_ARG(QVariant, rows))) {
+            std::fprintf(stderr, "dj-ui: the editor does not say what it would save\n");
+            return 1;
+        }
+        QStringList lines;
+        for (const QVariant &row : rows.toList()) {
+            lines.append(row.toString());
+        }
+        for (const char *wanted : { "f1.lights.hotcue = red", "f1.lights.brightness = 40",
+                                    "f1.modes.shift_lock = on" }) {
+            if (!lines.contains(QString::fromLatin1(wanted))) {
+                std::fprintf(stderr, "dj-ui: Save would not write \"%s\"\n", wanted);
+                return 1;
+            }
+        }
+        std::fprintf(stderr, "dj-ui: the Lighting and Modes tables write profile lines like the bindings do\n");
+    }
 
     // A row's Clear takes that row's keys out of the editor (owner's report: the button is pressed and nothing
     // happens). The editor is filled by hand: the button edits the store its own row reads, so no controller has to

@@ -497,6 +497,33 @@ Rectangle {
     property var modifierNames: ["Shift"]
     property var editorBindings: ({})
 
+    // The profile's other half: the lines that are not bindings but the controller's own preferences (owner's design,
+    // 29.11). They are edited in tables of their own, one row per preference, and they travel in the same file — so a
+    // second controller with a second profile carries its own palette and its own Shift behaviour.
+    property var colourNames: ["off", "red", "carrot", "orange", "honey", "yellow", "lime", "green",
+                               "aqua", "celeste", "sky", "blue", "purple", "fuscia", "magenta",
+                               "azalea", "salmon", "white"]
+    property var lightingSettings: [
+        { key: "lights.hotcue", label: qsTr("Hotcue colour"), kind: "colour", fallback: "green" },
+        { key: "lights.loop", label: qsTr("Loop colour"), kind: "colour", fallback: "yellow" },
+        { key: "lights.resting", label: qsTr("Resting colour"), kind: "colour", fallback: "white" },
+        { key: "lights.brightness", label: qsTr("Brightness"), kind: "level", fallback: "24" },
+        { key: "lights.night", label: qsTr("Glow when idle"), kind: "switch", fallback: "on" }
+    ]
+    property var modeSettings: [
+        { key: "modes.shift_lock", label: qsTr("Shift lock"), kind: "switch", fallback: "off" }
+    ]
+
+    // A preference's value: the profile's own line, or the panel's first layout where the profile is silent.
+    function settingValue(key, fallback) {
+        const value = devicesBlock.editorBindings["f1." + key];
+        return (value === undefined || value === null || value === "") ? fallback : String(value);
+    }
+
+    function setSetting(key, value) {
+        devicesBlock.editorBindings["f1." + key] = String(value);
+    }
+
     function organChoices(organs) {
         const list = [];
         for (const organ of organs) {
@@ -883,4 +910,128 @@ Rectangle {
         }
         delegate: bindingRowDelegate
     }
+
+    Label {
+        id: lightingTitle
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: slidersView.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 6
+        height: 14
+        text: qsTr("Lighting")
+        color: UiSettings.themeText
+        font.pixelSize: 10
+        font.bold: true
+    }
+    ListView {
+        id: lightingView
+        objectName: "editorLighting"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: lightingTitle.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 28
+        anchors.topMargin: 2
+        height: 40 * devicesBlock.lightingSettings.length + 2
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        model: devicesBlock.lightingSettings
+        delegate: settingRowDelegate
+    }
+
+    Label {
+        id: modesTitle
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: lightingView.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 6
+        height: 14
+        text: qsTr("Modes")
+        color: UiSettings.themeText
+        font.pixelSize: 10
+        font.bold: true
+    }
+    ListView {
+        id: modesView
+        objectName: "editorModes"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: modesTitle.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 28
+        anchors.topMargin: 2
+        height: 40 * devicesBlock.modeSettings.length + 2
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        model: devicesBlock.modeSettings
+        delegate: settingRowDelegate
+    }
+
+    /// One line of the Lighting or Modes table: the preference's name, and the value the profile keeps for it.
+    Component {
+        id: settingRowDelegate
+
+        Rectangle {
+        required property var modelData
+        required property int index
+        property string settingKey: "f1." + modelData.key
+        height: 40
+        width: ListView.view.width
+        color: index % 2 === 1 ? UiSettings.themeRaised : "transparent"
+        border.width: 1
+        border.color: UiSettings.themeTextDim
+
+        Label {
+            id: settingLabel
+            anchors.left: parent.left
+            anchors.leftMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width * 0.4
+            text: modelData.label
+            color: UiSettings.themeText
+            font.pixelSize: 10
+            elide: Text.ElideRight
+        }
+
+        ComboBox {
+            anchors.left: settingLabel.right
+            anchors.leftMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width * 0.34
+            visible: modelData.kind === "colour"
+            model: devicesBlock.colourNames
+            currentIndex: Math.max(0, devicesBlock.colourNames.indexOf(
+                devicesBlock.settingValue(modelData.key, modelData.fallback)))
+            onActivated: devicesBlock.setSetting(modelData.key, devicesBlock.colourNames[index])
+        }
+
+        SpinBox {
+            anchors.left: settingLabel.right
+            anchors.leftMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width * 0.22
+            visible: modelData.kind === "level"
+            from: 0
+            to: 127
+            editable: true
+            value: Number(devicesBlock.settingValue(modelData.key, modelData.fallback))
+            onValueModified: devicesBlock.setSetting(modelData.key, value)
+        }
+
+        Switch {
+            anchors.left: settingLabel.right
+            anchors.leftMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            visible: modelData.kind === "switch"
+            checked: devicesBlock.settingValue(modelData.key, modelData.fallback) === "on"
+            onToggled: devicesBlock.setSetting(modelData.key, checked ? "on" : "off")
+        }
+    }
+}
 }

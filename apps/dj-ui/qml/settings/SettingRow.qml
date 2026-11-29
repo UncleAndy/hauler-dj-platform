@@ -538,7 +538,8 @@ Item {
             // Narrower than the page and shorter than the window's own scroll bar area: the block's frame must not
             // run under the window's scrollbar or let its lists draw past its bottom border (owner's 7d.7 report).
             width: parent.width - 28
-            height: 700
+            // Four tables now: Buttons, Sliders, Lighting, Modes (owner's section, 29.11).
+            height: 1010
             sourceComponent: controllersBlock
         }
 

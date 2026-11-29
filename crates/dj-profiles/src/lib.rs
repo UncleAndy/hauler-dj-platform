@@ -365,9 +365,7 @@ mod tests {
             ("f1.lights.night", "on"),
             ("f1.modes.shift_lock", "on"),
         ] {
-            profile
-                .bindings
-                .insert(key.to_string(), value.to_string());
+            profile.bindings.insert(key.to_string(), value.to_string());
         }
         library
             .save("f1", &profile)

@@ -104,7 +104,9 @@ impl Colour {
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let wanted = text.trim().to_ascii_lowercase();
-        Self::all().into_iter().find(|colour| colour.name() == wanted)
+        Self::all()
+            .into_iter()
+            .find(|colour| colour.name() == wanted)
     }
 
     /// What the colour looks like on an RGB pad: three components, 0…255.
@@ -194,9 +196,8 @@ impl Setting {
 /// `lights.hotcue = green`, `lights.brightness = 100`, `lights.night = on`.
 fn parse_light(name: &str, value: &str) -> Result<LightSetting, String> {
     let colour = |what: &str| {
-        Colour::parse(value).ok_or_else(|| {
-            format!("{what} wants a colour name (off, red, … white), not {value:?}")
-        })
+        Colour::parse(value)
+            .ok_or_else(|| format!("{what} wants a colour name (off, red, … white), not {value:?}"))
     };
     match name {
         "hotcue" => Ok(LightSetting::Hotcue(colour("lights.hotcue")?)),
