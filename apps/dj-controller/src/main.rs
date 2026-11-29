@@ -2251,6 +2251,14 @@ fn serve(
             }
         }
     }
+    // The F1's keys ask the engine's state questions — "load into a stopped deck of my side", "which profile does the
+    // browser show" — and on a rig without a deck panel nothing was collecting that state: the lights loop, the only
+    // place that did, runs for the S4 alone (owner's report, 29.11: the loading keys did nothing).
+    if options.plans.contains(&Family::F1) {
+        let endpoint = endpoint.to_string();
+        let state = std::sync::Arc::clone(&playing);
+        workers.push(std::thread::spawn(move || facts_show(&endpoint, state)));
+    }
     // The screens are a thread of their own: a frame is a hundred and fifty kilobytes and a HID read is a few bytes,
     // and a slow write must never hold a press back (owner's request, 25.11).
     {
@@ -5057,6 +5065,41 @@ fn facts_from(
         };
     }
     facts
+}
+
+/// Keeps the shared facts current while the engine publishes: which decks play, where the browser's cursor stands,
+/// which deck each side of a panel drives.
+///
+/// The lights loop fills the same facts for the S4; on a rig whose settings claim only the F1 there is no such loop, and
+/// every press then judged an empty state (a load with no row, a deck that looked stopped because nothing said it played).
+fn facts_show(endpoint: &str, playing: Playing) {
+    loop {
+        let (mut client, _welcome) = match dj_bridge::connect_with_timeout(
+            std::path::Path::new(endpoint),
+            Some(std::time::Duration::from_secs(2)),
+        ) {
+            Ok(pair) => pair,
+            // The engine may not be listening yet: the service starts beside it.
+            Err(_) => {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                continue;
+            }
+        };
+        while let Ok(message) = client.recv_server() {
+            let dj_bridge::ServerMessage::Snapshot(snapshot) = message else {
+                continue;
+            };
+            if let Ok(mut state) = playing.lock() {
+                for (index, deck) in snapshot.decks.iter().enumerate().take(4) {
+                    state.playing[index] = deck.playing;
+                }
+                state.browser_open = snapshot.browser.open;
+                state.browser_cursor = snapshot.browser.cursor.clone();
+                state.panel_left = snapshot.panel.left;
+                state.panel_right = snapshot.panel.right;
+            }
+        }
+    }
 }
 
 /// Light the panel from what the engine publishes, as long as the engine is there.
