@@ -1939,6 +1939,14 @@ fn serve(
     let Some(endpoint) = engine else {
         return Err(format!("--serve wants --engine <endpoint>. {USAGE}"));
     };
+    // Which file is doing the serving: the log a person reads must not leave them guessing which build answered
+    // ("I rebuilt and nothing changed" is a question about a path).
+    println!(
+        "dj-controller: serving from {}",
+        std::env::current_exe()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| "(my own path is unknown)".to_string())
+    );
     // The panel streams the wheels at ~500 Hz only after the jog-light init: without it report 3 comes at 4 Hz and every
     // scratch is four samples a second (owner's measurement, 25.11). Sent once, before anything is read.
     send_wheel_init(devices);

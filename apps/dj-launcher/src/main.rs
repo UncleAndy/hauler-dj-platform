@@ -298,6 +298,18 @@ fn start_controller(folder: &Path, options: &Options) -> Option<Child> {
         return None;
     }
     let binary = folder.join(program("dj-controller"));
+    // Which file is started, and how old it is: "I rebuilt but the panel is dark" is answered by this one line, the way
+    // the shell's own line answers it.
+    let age = std::fs::metadata(&binary)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .map(|age| format!(", built {} min ago", age.as_secs() / 60))
+        .unwrap_or_default();
+    append_log(
+        "dj-launcher",
+        &format!("controller: starting {}{age}", binary.display()),
+    );
     if !binary.is_file() {
         say(
             options,
