@@ -434,6 +434,47 @@ fn f1_flush(
 /// Reads the F1 and sends what a hand asked for, until the device goes away.
 ///
 /// Errors are said once and then swallowed: a device that stops answering must not take the service with it.
+/// The F1's light port, opened once for the greeting: reading and writing are separate handles, and a panel that
+/// cannot be written is reported and then left alone (its presses still work).
+fn f1_lights_sink(nodes: &[DeviceInfo]) -> Option<dj_hid::write::HidSink> {
+    use dj_hid::write::HidSink;
+    let node = nodes.first()?;
+    match HidSink::open(node) {
+        Ok(sink) => Some(sink),
+        Err(error) => {
+            println!(
+                "dj-controller: {} cannot be lit: {error}; its presses still work",
+                node.path.display()
+            );
+            None
+        }
+    }
+}
+
+/// Every key of the F1 softly lit, two dimmer steps, then dark: the greeting that says the program has this
+/// controller. Soft on purpose — this is a sign of life, not a hot cue.
+fn f1_greet(sink: &mut Option<dj_hid::write::HidSink>) {
+    use dj_hid::write::ReportSink;
+    let Some(sink) = sink else {
+        return;
+    };
+    for level in [0x50_u8, 0x2c, 0x12] {
+        let mut packet = dj_controller_f1::lights::lights_packet();
+        let shade = level / 2;
+        dj_controller_f1::lights::greeting(
+            &mut packet,
+            dj_controller_f1::lights::Rgb::new(shade, shade, shade),
+            level,
+        );
+        if sink.send(&packet).is_err() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(450));
+    }
+    let dark = dj_controller_f1::lights::lights_packet();
+    let _ = sink.send(&dark);
+}
+
 fn f1_loop(
     reports: std::sync::mpsc::Receiver<Vec<u8>>,
     endpoint: &str,
@@ -1996,6 +2037,11 @@ fn serve(
                             .collect::<Vec<_>>()
                             .join(", ")
                     );
+                    // The panel says hello the moment the program attaches to it (owner's request, 29.11): every key
+                    // softly lit, two dimmer steps, then the panel goes dark. A controller that is wired but silent
+                    // looks exactly like one that is not there.
+                    let mut sink = f1_lights_sink(&nodes);
+                    f1_greet(&mut sink);
                     f1_loop(reports, &endpoint, state, &bindings);
                 });
             }

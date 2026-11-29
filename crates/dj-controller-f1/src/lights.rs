@@ -110,6 +110,22 @@ pub fn paint_button(packet: &mut [u8; LIGHTS_LEN], index: usize, brightness: u8)
     packet[BUTTONS_AT.saturating_add(index.min(7))] = brightness.min(0x7f);
 }
 
+/// Every key of the panel at once: the pads in `colour`, the eight command keys and the four play keys at `level`.
+///
+/// This is how the panel greets the DJ when the program attaches to it: a controller that is wired but dark looks the
+/// same as one that is not wired at all, and the greeting is the difference the eye can see without touching anything.
+pub fn greeting(packet: &mut [u8; LIGHTS_LEN], colour: Rgb, level: u8) {
+    for pad in 1..=16 {
+        paint_pad(packet, pad, colour);
+    }
+    for index in 0..8 {
+        paint_button(packet, index, level);
+    }
+    for key in 0..4 {
+        paint_play(packet, key, level);
+    }
+}
+
 /// The brightness of one play key, 0…0x7f.
 ///
 /// The live light sweep (28.11) showed that a key answers to **two** bytes, not one: keys 1..=4 sit on the byte pairs
@@ -122,6 +138,33 @@ pub fn paint_play(packet: &mut [u8; LIGHTS_LEN], index: usize, brightness: u8) {
     let level = brightness.min(0x7f);
     packet[at] = level;
     packet[at + 1] = level;
+}
+
+#[cfg(test)]
+mod greeting_tests {
+    use super::*;
+
+    #[test]
+    fn the_greeting_lights_every_key_of_the_panel() {
+        let mut packet = lights_packet();
+        greeting(&mut packet, Rgb::new(0x30, 0x30, 0x30), 0x40);
+        assert_eq!(packet[0], REPORT_LIGHTS);
+        for pad in 1..=16 {
+            let at = PADS_AT + 3 * (pad - 1);
+            assert!(
+                packet[at..at + 3].iter().all(|byte| *byte != 0),
+                "pad {pad} is dark"
+            );
+        }
+        for index in 0..8 {
+            assert_eq!(packet[BUTTONS_AT + index], 0x40, "button {index}");
+        }
+        for key in 0..4 {
+            let at = PLAYS_AT + 2 * key;
+            assert_eq!(packet[at], 0x40, "play key {key}, first byte");
+            assert_eq!(packet[at + 1], 0x40, "play key {key}, second byte");
+        }
+    }
 }
 
 #[cfg(test)]
