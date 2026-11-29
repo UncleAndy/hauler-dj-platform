@@ -37,16 +37,20 @@ pub struct Rgb {
     pub blue: u8,
 }
 
-/// A colour, in the panel's full range.
+/// A colour, clamped into the 7-bit range this panel answers.
 ///
-/// The pads take **0…255** per channel over HID and the panel scales them to its own 128 PWM steps. The 0…0x7f ceiling
-/// belongs to Mixxx's script (it clamps every component before writing), not to the device: copying that clamp halves
-/// every colour the service sends and leaves a white cue looking grey (owner's data, 29.11).
+/// Some documentation says HID takes 0…255 and the panel scales down, but on this unit a component above 0x7f does not
+/// dim the key — it puts the pad out (owner's probe, 29.11: the two pads at full white went dark while the rest lit).
+/// Mixxx's own script clamps to 0x7f for the same reason, so the ceiling stays here.
 impl Rgb {
     /// A colour with every component in range.
     #[must_use]
     pub fn new(red: u8, green: u8, blue: u8) -> Self {
-        Self { red, green, blue }
+        Self {
+            red: red.min(0x7f),
+            green: green.min(0x7f),
+            blue: blue.min(0x7f),
+        }
     }
 
     /// The three bytes go out in the device's order: **blue, red, green**.
@@ -196,12 +200,11 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_keeps_the_whole_range_the_panel_takes() {
-        // The pads take 0…255 over HID and scale to their own PWM steps: a colour clamped to 0x7f here would go out at
-        // half brightness, which is a grey-white cue and a black-blue one (owner's data, 29.11).
-        assert_eq!(Rgb::new(0xff, 0x7f, 0x80).bytes_bgr(), [0x80, 0xff, 0x7f]);
+    fn a_colour_stays_inside_the_seven_bit_range_the_panel_answers() {
+        // Above 0x7f this unit does not dim a pad, it puts the pad out (owner's probe, 29.11), so the ceiling holds.
+        assert_eq!(Rgb::new(0xff, 0x7f, 0x80).bytes_bgr(), [0x7f, 0x7f, 0x7f]);
         assert_eq!(Rgb::new(0, 0, 0).bytes_bgr(), [0, 0, 0]);
-        assert_eq!(Rgb::new(0xff, 0xff, 0xff).bytes_bgr(), [0xff, 0xff, 0xff]);
+        assert_eq!(Rgb::new(0xcc, 0x11, 0x22).bytes_bgr(), [0x22, 0x7f, 0x11]);
     }
 
     #[test]
