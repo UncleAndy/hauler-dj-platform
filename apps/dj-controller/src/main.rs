@@ -1199,8 +1199,8 @@ mod f1_worker_tests {
         assert_eq!(hex_rgb("  #00ff7f "), Some([0x00, 0xff, 0x7f]));
         assert_eq!(
             hex_rgb("cc1122"),
-            None,
-            "without the hash it is not a colour"
+            Some([0xcc, 0x11, 0x22]),
+            "a probe is typed without the hash"
         );
         assert_eq!(hex_rgb("#cc112"), None, "a short colour is not one");
         assert_eq!(hex_rgb("#gg1122"), None, "not hexadecimal");
@@ -5720,7 +5720,9 @@ fn facts_from(
 
 /// A colour as a file spells it (`#rrggbb`), in the order the panel wants: red, green, blue.
 fn hex_rgb(text: &str) -> Option<[u8; 3]> {
-    let digits = text.trim().strip_prefix('#')?;
+    // Both spellings: the file writes `#rrggbb`, a person typing a probe writes `rrggbb`.
+    let trimmed = text.trim();
+    let digits = trimmed.strip_prefix('#').unwrap_or(trimmed);
     if digits.len() != 6 {
         return None;
     }
