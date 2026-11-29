@@ -16,6 +16,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use dj_controller_core::Action;
+use dj_controller_core::lighting::Setting;
 use serde::{Deserialize, Serialize};
 
 /// One profile: a family, a name, a title for the eye, and the table of bindings.
@@ -205,7 +206,11 @@ fn safe_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-/// Every binding's destination must be an action this build knows; a typo must fail the load.
+/// Every line's right-hand side must be something this build knows; a typo must fail the load.
+///
+/// A profile carries two kinds of line: bindings (a key of the panel to what the engine does) and the controller's own
+/// preferences (`f1.lights.hotcue = green`). Both are read here with the same strictness — a misspelled colour is a
+/// typo like a misspelled action, not a line to skip quietly.
 fn validate_bindings(profile: &Profile) -> Result<(), ProfileError> {
     for (organ, action) in &profile.bindings {
         if organ.trim().is_empty() {
@@ -213,6 +218,12 @@ fn validate_bindings(profile: &Profile) -> Result<(), ProfileError> {
                 "{}: an organ is empty",
                 profile.name
             )));
+        }
+        if let Some(setting) = Setting::parse(organ, action) {
+            if let Err(why) = setting {
+                return Err(ProfileError::Invalid(format!("{}: {why}", profile.name)));
+            }
+            continue;
         }
         if Action::parse(action).is_none() {
             return Err(ProfileError::Invalid(format!(
@@ -337,6 +348,58 @@ mod tests {
             .bindings
             .insert("f1.grid1".to_string(), "deck_x_hotcue_1".to_string());
         assert!(library.save("f1", &profile).is_err());
+    }
+
+    #[test]
+    fn a_profile_keeps_its_lighting_and_mode_lines() {
+        let library = Library::new(scratch());
+        let mut profile = library
+            .load("f1", "default")
+            .unwrap_or_else(|error| panic!("{error}"));
+        profile.name = "lamped".to_string();
+        for (key, value) in [
+            ("f1.lights.hotcue", "green"),
+            ("f1.lights.loop", "yellow"),
+            ("f1.lights.resting", "off"),
+            ("f1.lights.brightness", "18"),
+            ("f1.lights.night", "on"),
+            ("f1.modes.shift_lock", "on"),
+        ] {
+            profile
+                .bindings
+                .insert(key.to_string(), value.to_string());
+        }
+        library
+            .save("f1", &profile)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let back = library
+            .load("f1", "lamped")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            back.bindings.get("f1.lights.hotcue").map(String::as_str),
+            Some("green"),
+            "a preference is a line like a binding"
+        );
+        assert_eq!(
+            back.bindings.get("f1.modes.shift_lock").map(String::as_str),
+            Some("on")
+        );
+    }
+
+    #[test]
+    fn a_typo_in_a_lighting_line_fails_the_load() {
+        let library = Library::new(scratch());
+        let mut profile = library
+            .load("f1", "default")
+            .unwrap_or_else(|error| panic!("{error}"));
+        profile.name = "broken-lamp".to_string();
+        profile
+            .bindings
+            .insert("f1.lights.hotcue".to_string(), "chartreuse".to_string());
+        assert!(
+            library.save("f1", &profile).is_err(),
+            "a colour this build does not know is a typo, not a colour"
+        );
     }
 
     #[test]
