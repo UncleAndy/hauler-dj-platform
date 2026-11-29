@@ -383,6 +383,108 @@ fn f1_commands(
                 commands.push(dj_domain::DjCommand::BrowserStep { delta: step });
             }
         }
+        // The deck's own keys: each one asks the engine for what the S4's panel asks for with the same key, so a profile
+        // can put any of them on any controller (owner's request, 29.11).
+        dj_controller_core::Action::DeckCue { deck } if event.value > 0.5 => {
+            let index = usize::from(deck);
+            let action = if state.cues[index][0] || state.loops[index][0] {
+                dj_domain::CueAction::Jump(0)
+            } else {
+                dj_domain::CueAction::Set(0)
+            };
+            commands.push(dj_domain::DjCommand::Cue {
+                deck: deck_id(deck),
+                action,
+            });
+        }
+        dj_controller_core::Action::DeckSync { deck } if event.value > 0.5 => {
+            let index = usize::from(deck);
+            let mode = if state.synced.get(index).copied().unwrap_or(false) {
+                dj_domain::SyncMode::Off
+            } else {
+                dj_domain::SyncMode::Beat
+            };
+            commands.push(dj_domain::DjCommand::Sync {
+                deck: deck_id(deck),
+                mode,
+            });
+        }
+        dj_controller_core::Action::DeckMaster { deck } if event.value > 0.5 => {
+            commands.push(dj_domain::DjCommand::Master {
+                deck: deck_id(deck),
+            });
+        }
+        dj_controller_core::Action::DeckReverse { deck } if event.value > 0.5 => {
+            let index = usize::from(deck);
+            commands.push(dj_domain::DjCommand::SetReverse {
+                deck: deck_id(deck),
+                enabled: !state.reversed.get(index).copied().unwrap_or(false),
+            });
+        }
+        dj_controller_core::Action::DeckSlip { deck } if event.value > 0.5 => {
+            let index = usize::from(deck);
+            commands.push(dj_domain::DjCommand::SetSlip {
+                deck: deck_id(deck),
+                enabled: !state.slipped.get(index).copied().unwrap_or(false),
+            });
+        }
+        dj_controller_core::Action::DeckLoop { deck } if event.value > 0.5 => {
+            commands.push(dj_domain::DjCommand::LoopPress {
+                deck: deck_id(deck),
+            });
+        }
+        dj_controller_core::Action::DeckBeatJump { deck, forward } if event.value > 0.5 => {
+            // Four beats is the jump the panel's own keys take when nothing says otherwise.
+            let beats = if forward { 4.0 } else { -4.0 };
+            commands.push(dj_domain::DjCommand::BeatJump {
+                deck: deck_id(deck),
+                beats,
+                quantize: true,
+            });
+        }
+        dj_controller_core::Action::DeckPadLoop { deck, slot } if event.value > 0.5 => {
+            commands.push(dj_domain::DjCommand::SetPadLoop {
+                deck: deck_id(deck),
+                slot,
+            });
+        }
+        dj_controller_core::Action::DeckLoad { deck } if event.value > 0.5 => {
+            if let Some(path) = state.browser_cursor.clone() {
+                commands.push(dj_domain::DjCommand::Load {
+                    deck: deck_id(deck),
+                    path,
+                });
+            }
+        }
+        dj_controller_core::Action::DeckNudge { deck, forward } if event.value > 0.5 => {
+            commands.push(dj_domain::DjCommand::Nudge {
+                deck: deck_id(deck),
+                amount: if forward { 0.5 } else { -0.5 },
+            });
+        }
+        dj_controller_core::Action::ChannelCue { channel } if event.value > 0.5 => {
+            let index = usize::from(channel);
+            commands.push(dj_domain::DjCommand::SetChannelCue {
+                deck: deck_id(channel),
+                on: !state.monitoring.get(index).copied().unwrap_or(false),
+            });
+        }
+        dj_controller_core::Action::BrowserPlaceStep { down } if event.value > 0.5 => {
+            commands.push(dj_domain::DjCommand::BrowserPlaceStep {
+                delta: if down { 1 } else { -1 },
+            });
+        }
+        dj_controller_core::Action::BrowserPlaceToggle if event.value > 0.5 => {
+            commands.push(dj_domain::DjCommand::BrowserPlaceToggle);
+        }
+        // A pitch fader is a level: the fader's own travel, mapped onto the deck's tempo range of ±8 %.
+        dj_controller_core::Action::DeckPitch { deck } => {
+            let ratio = 1.0 + (f64::from(event.value.clamp(0.0, 1.0)) - 0.5) * 0.16;
+            commands.push(dj_domain::DjCommand::SetTempoRatio {
+                deck: deck_id(deck),
+                ratio,
+            });
+        }
         // Loading into a stopped deck of one side: the cursor's row goes to the first deck of that pair that is standing
         // still, A then C on the left and B then D on the right.
         dj_controller_core::Action::LoadStoppedLeft if event.value > 0.5 => {
@@ -708,6 +810,105 @@ mod f1_worker_tests {
             f1_commands(&knob, &mut false, &state, bindings()),
             vec![dj_domain::DjCommand::SetMasterGain { linear_gain: 0.8 }]
         );
+    }
+
+    #[test]
+    fn the_full_action_list_speaks_the_engine_register() {
+        fn one(action: &str) -> std::collections::BTreeMap<String, String> {
+            let mut map = std::collections::BTreeMap::new();
+            map.insert("f1.browse".to_string(), action.to_string());
+            map
+        }
+        let mut state = DeckFactsShared::default();
+        let press = dj_controller_core::ControlEvent::button("f1.browse", true);
+        let one_command = |action: &str, state: &DeckFactsShared| {
+            let map = one(action);
+            let commands = f1_commands(&press, &mut false, state, &map);
+            assert_eq!(commands.len(), 1, "{action} asked for {commands:?}");
+            commands[0].clone()
+        };
+        // SYNC is a switch: on when it was off, off when it was on.
+        assert_eq!(
+            one_command("deck_a.sync", &state),
+            dj_domain::DjCommand::Sync {
+                deck: dj_domain::DeckId::A,
+                mode: dj_domain::SyncMode::Beat
+            }
+        );
+        state.synced[0] = true;
+        assert_eq!(
+            one_command("deck_a.sync", &state),
+            dj_domain::DjCommand::Sync {
+                deck: dj_domain::DeckId::A,
+                mode: dj_domain::SyncMode::Off
+            }
+        );
+        // The same for REV and SLIP, which the panel also keeps as switches.
+        assert_eq!(
+            one_command("deck_b.reverse", &state),
+            dj_domain::DjCommand::SetReverse {
+                deck: dj_domain::DeckId::B,
+                enabled: true
+            }
+        );
+        assert_eq!(
+            one_command("deck_b.slip", &state),
+            dj_domain::DjCommand::SetSlip {
+                deck: dj_domain::DeckId::B,
+                enabled: true
+            }
+        );
+        // The monitor is a switch of the channel, judged by what the engine says it is.
+        assert_eq!(
+            one_command("channel_cue_c", &state),
+            dj_domain::DjCommand::SetChannelCue {
+                deck: dj_domain::DeckId::C,
+                on: true
+            }
+        );
+        state.monitoring[2] = true;
+        assert_eq!(
+            one_command("channel_cue_c", &state),
+            dj_domain::DjCommand::SetChannelCue {
+                deck: dj_domain::DeckId::C,
+                on: false
+            }
+        );
+        // A loop key asks for a loop, a pad loop names its slot, a beat jump is four beats its way.
+        assert_eq!(
+            one_command("deck_a.loop", &state),
+            dj_domain::DjCommand::LoopPress {
+                deck: dj_domain::DeckId::A
+            }
+        );
+        assert_eq!(
+            one_command("deck_a.pad_loop_3", &state),
+            dj_domain::DjCommand::SetPadLoop {
+                deck: dj_domain::DeckId::A,
+                slot: 3
+            }
+        );
+        assert_eq!(
+            one_command("deck_a.beatjump_back", &state),
+            dj_domain::DjCommand::BeatJump {
+                deck: dj_domain::DeckId::A,
+                beats: -4.0,
+                quantize: true
+            }
+        );
+        // The pitch fader is a level: the ends of its travel are the deck's ±8 %.
+        let bottom = dj_controller_core::ControlEvent::level("f1.fader1", 0.0);
+        let mut map = std::collections::BTreeMap::new();
+        map.insert("f1.fader1".to_string(), "deck_a.pitch".to_string());
+        match f1_commands(&bottom, &mut false, &state, &map).as_slice() {
+            [dj_domain::DjCommand::SetTempoRatio { ratio, .. }] => {
+                assert!(
+                    (ratio - 0.92).abs() < 1e-9,
+                    "the bottom of the fader is {ratio}"
+                )
+            }
+            other => panic!("the pitch fader asked for {other:?}"),
+        }
     }
 
     #[test]

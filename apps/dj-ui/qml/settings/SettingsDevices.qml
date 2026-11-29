@@ -440,19 +440,30 @@ Rectangle {
     // The first column enumerates EVERY action (the closed vocabulary of the profile files), the second the organs
     // assigned to it — any number, any modifier combination. The time a key is pressed, the worker looks up the most
     // specific bound form (with the modifiers that are down); the format is the same "f1.shift+grid3" the files use.
-    property var pushActions: [
-        "deck_a.play", "deck_b.play", "deck_c.play", "deck_d.play",
-        "deck_a.hotcue_1", "deck_a.hotcue_2", "deck_a.hotcue_3", "deck_a.hotcue_4",
-        "deck_a.hotcue_5", "deck_a.hotcue_6", "deck_a.hotcue_7", "deck_a.hotcue_8",
-        "deck_b.hotcue_1", "deck_b.hotcue_2", "deck_b.hotcue_3", "deck_b.hotcue_4",
-        "deck_b.hotcue_5", "deck_b.hotcue_6", "deck_b.hotcue_7", "deck_b.hotcue_8",
-        "deck_c.hotcue_1", "deck_c.hotcue_2", "deck_c.hotcue_3", "deck_c.hotcue_4",
-        "deck_c.hotcue_5", "deck_c.hotcue_6", "deck_c.hotcue_7", "deck_c.hotcue_8",
-        "deck_d.hotcue_1", "deck_d.hotcue_2", "deck_d.hotcue_3", "deck_d.hotcue_4",
-        "deck_d.hotcue_5", "deck_d.hotcue_6", "deck_d.hotcue_7", "deck_d.hotcue_8",
-        "browser_show", "load_stopped_left", "load_stopped_right"]
+    // Every action the program has, for every controller: the same list the deck panel's own keys speak. A profile puts
+    // any of them on any organ, so the editor must offer them all (owner's request, 29.11 — the lists named only a part).
+    function deckActionNames() {
+        const list = [];
+        const verbs = ["play", "cue", "sync", "master", "reverse", "slip", "loop", "load",
+                       "beatjump_back", "beatjump_forward", "nudge_back", "nudge_forward"];
+        for (const letter of ["a", "b", "c", "d"]) {
+            for (const verb of verbs) {
+                list.push("deck_" + letter + "." + verb);
+            }
+            for (let slot = 1; slot <= 8; slot += 1) {
+                list.push("deck_" + letter + ".hotcue_" + slot);
+                list.push("deck_" + letter + ".pad_loop_" + slot);
+            }
+        }
+        return list;
+    }
+    property var pushActions: devicesBlock.deckActionNames().concat([
+        "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d",
+        "browser_show", "browser_place_step_up", "browser_place_step_down", "browser_place_toggle",
+        "load_stopped_left", "load_stopped_right"])
     property var slideActions: [
         "channel_fader_a", "channel_fader_b", "channel_fader_c", "channel_fader_d",
+        "deck_a.pitch", "deck_b.pitch", "deck_c.pitch", "deck_d.pitch",
         "cue_gain", "cue_mix", "master_gain", "browser_step"]
 
     // The organs of the F1 — every button the panel carries (pads, the four play keys, the encoder's push and the
@@ -518,14 +529,35 @@ Rectangle {
         return keys;
     }
 
-    // What a row of the action list reads as: the two loading keys carry a sentence instead of a profile spelling, because
-    // "load_stopped_left" says nothing to a DJ reading the list (owner's request, 29.11).
+    // What a row of the action list reads as: a profile spelling is not a sentence, and a list of ninety spellings is a
+    // list nobody reads. The rows keep their frozen names for the file; the eye gets "A · Hotcue 3".
     function actionLabel(action) {
-        if (action === "load_stopped_left") {
-            return qsTr("Load to stopped left");
+        const named = {
+            "browser_show": qsTr("Browser show/hide"),
+            "browser_step": qsTr("Browser row (encoder)"),
+            "browser_place_step_up": qsTr("Rail up"),
+            "browser_place_step_down": qsTr("Rail down"),
+            "browser_place_toggle": qsTr("Rail open/close"),
+            "load_stopped_left": qsTr("Load to stopped left"),
+            "load_stopped_right": qsTr("Load to stopped right"),
+            "cue_gain": qsTr("Cue gain"),
+            "cue_mix": qsTr("Cue mix"),
+            "master_gain": qsTr("Master gain")
+        };
+        if (named[action] !== undefined) {
+            return named[action];
         }
-        if (action === "load_stopped_right") {
-            return qsTr("Load to stopped right");
+        const deck = /^deck_([a-d])\.(.+)$/.exec(action);
+        if (deck !== null) {
+            const rest = deck[2].replace("hotcue_", "Hotcue ").replace("pad_loop_", "Pad loop ")
+                .replace("beatjump_forward", "Beat jump +").replace("beatjump_back", "Beat jump −")
+                .replace("nudge_forward", "Nudge +").replace("nudge_back", "Nudge −");
+            return deck[1].toUpperCase() + " · " + rest.charAt(0).toUpperCase() + rest.slice(1);
+        }
+        const channel = /^channel_(fader|cue)_([a-d])$/.exec(action);
+        if (channel !== null) {
+            return (channel[1] === "fader" ? qsTr("Channel fader ") : qsTr("PFL "))
+                + channel[2].toUpperCase();
         }
         return action;
     }

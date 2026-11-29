@@ -47,6 +47,34 @@ pub enum Action {
     LoadStoppedLeft,
     /// Load the browser's cursor into the first stopped deck of the right pair, B then D.
     LoadStoppedRight,
+    /// Put the browser's cursor into this deck, whether it plays or not — the DJ named the deck.
+    DeckLoad { deck: u8 },
+    /// The deck's cue: jump to the main cue when it stands, store one when it does not.
+    DeckCue { deck: u8 },
+    /// SYNC as a switch: follow the master's beat when it is off, let go when it is on.
+    DeckSync { deck: u8 },
+    /// Take the lead (MASTER) on this deck.
+    DeckMaster { deck: u8 },
+    /// Play the deck backwards as a switch.
+    DeckReverse { deck: u8 },
+    /// Slip as a switch: the playhead keeps running under a loop or a scratch.
+    DeckSlip { deck: u8 },
+    /// The loop key: arm a loop and let go of it again.
+    DeckLoop { deck: u8 },
+    /// Jump a fixed number of beats forward or back.
+    DeckBeatJump { deck: u8, forward: bool },
+    /// Make the pad's loop the deck's loop, or take it away again.
+    DeckPadLoop { deck: u8, slot: u8 },
+    /// Bend the playing deck a little, the way the wheel does.
+    DeckNudge { deck: u8, forward: bool },
+    /// The pitch fader as a level: the fader's travel, not a tempo in beats.
+    DeckPitch { deck: u8 },
+    /// The channel's monitor (PFL) as a switch.
+    ChannelCue { channel: u8 },
+    /// Walk the browser's left block — the collection, the playlists and the files — a row down or up.
+    BrowserPlaceStep { down: bool },
+    /// Open or close the level the left block's cursor stands on.
+    BrowserPlaceToggle,
 }
 
 impl Action {
@@ -60,14 +88,49 @@ impl Action {
             let deck = deck_index(text.get(..1)?)?;
             return match text.get(1..) {
                 Some(".play") => Some(Action::DeckPlay { deck }),
+                Some(".cue") => Some(Action::DeckCue { deck }),
+                Some(".sync") => Some(Action::DeckSync { deck }),
+                Some(".master") => Some(Action::DeckMaster { deck }),
+                Some(".reverse") => Some(Action::DeckReverse { deck }),
+                Some(".slip") => Some(Action::DeckSlip { deck }),
+                Some(".loop") => Some(Action::DeckLoop { deck }),
+                Some(".load") => Some(Action::DeckLoad { deck }),
+                Some(".beatjump_forward") => Some(Action::DeckBeatJump {
+                    deck,
+                    forward: true,
+                }),
+                Some(".beatjump_back") => Some(Action::DeckBeatJump {
+                    deck,
+                    forward: false,
+                }),
+                Some(".nudge_forward") => Some(Action::DeckNudge {
+                    deck,
+                    forward: true,
+                }),
+                Some(".nudge_back") => Some(Action::DeckNudge {
+                    deck,
+                    forward: false,
+                }),
+                Some(".pitch") => Some(Action::DeckPitch { deck }),
                 Some(rest) => {
-                    let slot = rest.strip_prefix(".hotcue_")?.parse::<u8>().ok()?;
+                    if let Some(slot) = rest.strip_prefix(".hotcue_") {
+                        let slot = slot.parse::<u8>().ok()?;
+                        return (1..=8)
+                            .contains(&slot)
+                            .then_some(Action::Hotcue { deck, slot });
+                    }
+                    let slot = rest.strip_prefix(".pad_loop_")?.parse::<u8>().ok()?;
                     (1..=8)
                         .contains(&slot)
-                        .then_some(Action::Hotcue { deck, slot })
+                        .then_some(Action::DeckPadLoop { deck, slot })
                 }
                 None => None,
             };
+        }
+        if let Some(text) = name.strip_prefix("channel_cue_") {
+            return Some(Action::ChannelCue {
+                channel: deck_index(text)?,
+            });
         }
         if let Some(letter) = name.strip_prefix("channel_fader_") {
             return Some(Action::ChannelFader {
@@ -82,6 +145,9 @@ impl Action {
             "browser_show" => Some(Action::BrowserShow),
             "load_stopped_left" => Some(Action::LoadStoppedLeft),
             "load_stopped_right" => Some(Action::LoadStoppedRight),
+            "browser_place_step_down" => Some(Action::BrowserPlaceStep { down: true }),
+            "browser_place_step_up" => Some(Action::BrowserPlaceStep { down: false }),
+            "browser_place_toggle" => Some(Action::BrowserPlaceToggle),
             _ => None,
         }
     }
@@ -102,6 +168,37 @@ impl Action {
             Action::BrowserShow => "browser_show".to_string(),
             Action::LoadStoppedLeft => "load_stopped_left".to_string(),
             Action::LoadStoppedRight => "load_stopped_right".to_string(),
+            Action::DeckLoad { deck } => format!("deck_{}.load", deck_letter(deck)),
+            Action::DeckCue { deck } => format!("deck_{}.cue", deck_letter(deck)),
+            Action::DeckSync { deck } => format!("deck_{}.sync", deck_letter(deck)),
+            Action::DeckMaster { deck } => format!("deck_{}.master", deck_letter(deck)),
+            Action::DeckReverse { deck } => format!("deck_{}.reverse", deck_letter(deck)),
+            Action::DeckSlip { deck } => format!("deck_{}.slip", deck_letter(deck)),
+            Action::DeckLoop { deck } => format!("deck_{}.loop", deck_letter(deck)),
+            Action::DeckBeatJump { deck, forward } => format!(
+                "deck_{}.beatjump_{}",
+                deck_letter(deck),
+                if forward { "forward" } else { "back" }
+            ),
+            Action::DeckPadLoop { deck, slot } => {
+                format!("deck_{}.pad_loop_{slot}", deck_letter(deck))
+            }
+            Action::DeckNudge { deck, forward } => format!(
+                "deck_{}.nudge_{}",
+                deck_letter(deck),
+                if forward { "forward" } else { "back" }
+            ),
+            Action::DeckPitch { deck } => format!("deck_{}.pitch", deck_letter(deck)),
+            Action::ChannelCue { channel } => {
+                format!("channel_cue_{}", deck_letter(channel))
+            }
+            Action::BrowserPlaceStep { down } => if down {
+                "browser_place_step_down"
+            } else {
+                "browser_place_step_up"
+            }
+            .to_string(),
+            Action::BrowserPlaceToggle => "browser_place_toggle".to_string(),
         }
     }
 }
@@ -153,6 +250,9 @@ mod tests {
             Action::BrowserShow,
             Action::LoadStoppedLeft,
             Action::LoadStoppedRight,
+            Action::BrowserPlaceStep { down: true },
+            Action::BrowserPlaceStep { down: false },
+            Action::BrowserPlaceToggle,
         ] {
             assert_eq!(Action::parse(&action.name()), Some(action));
         }
@@ -170,7 +270,10 @@ mod tests {
             "channel_fader_e",
             "channel_fadyer_a",
             "browserjump",
-            "deck_a.cue",
+            "deck_a.cue_",
+            "deck_a.synk",
+            "deck_a.pad_loop_0",
+            "channel_cue_e",
             "deck_a.hotcue_",
             "",
             " ",
