@@ -13,6 +13,7 @@
 
 pub mod actions;
 pub mod layers;
+pub mod lighting;
 pub mod mapping;
 pub mod report;
 pub mod wheel;
