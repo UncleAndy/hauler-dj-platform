@@ -28,6 +28,9 @@ Rectangle {
 
     property var rows: []
     property int chosen: -1
+    // The profile the chosen controller runs, as the window shows it (a blank column is the default). The check reads
+    // this property: a QML function is not reachable through invokeMethod.
+    readonly property string profileInUse: devicesBlock.chosenProfile()
 
     Component.onCompleted: {
         devicesBlock.refresh();
@@ -47,6 +50,22 @@ Rectangle {
     function refresh() {
         rows = Settings.controllerStatus();
         devicesBlock.reloadEditor();
+        devicesBlock.syncProfilePick();
+    }
+
+    // Which profile the controller runs is a fact of its row, so the picker must show that answer — not its first
+    // entry. It is also why a chosen profile looked lost after a restart (owner's 7d.11).
+    function syncProfilePick() {
+        if (devicesBlock.chosen < 0) {
+            return;
+        }
+        const wanted = devicesBlock.chosenProfile();
+        const list = Settings.profilesOf(devicesBlock.chosenFamily());
+        if (list.indexOf("default") < 0) {
+            list.unshift("default");
+        }
+        const index = list.indexOf(wanted);
+        profilePick.currentIndex = index >= 0 ? index : 0;
     }
 
     function chosenParts() {
@@ -63,7 +82,10 @@ Rectangle {
     }
     function chosenProfile() {
         const parts = devicesBlock.chosenParts();
-        return parts.length > 6 ? parts[6] : "";
+        const profile = parts.length > 6 ? parts[6] : "";
+        // The command line leaves the column blank for the compiled-in profile instead of writing "default": a blank
+        // must read as the default, or the editor has nothing to load (owner's 7d.11: назначения default не видны).
+        return profile === "" ? "default" : profile;
     }
     function chosenName() {
         const parts = devicesBlock.chosenParts();
@@ -320,6 +342,7 @@ Rectangle {
                 }
                 devicesBlock.reloadEditor();
                 devicesBlock.refresh();
+                devicesBlock.syncProfilePick();
             }
         }
         TextField {

@@ -694,6 +694,26 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     }
     std::fprintf(stderr, "dj-ui: Detect then Add binds the picked organ to the row's action\n");
 
+    // A blank profile column is the compiled-in default, not "no profile": the command line leaves it blank for the
+    // default. Read as empty, the editor loaded nothing and the owner saw a default with no keys (7d.11).
+    bindingsRoot->setProperty("rows", QVariantList{ QStringLiteral("f1|Traktor Kontrol F1|f1|-|Absent|on|") });
+    bindingsRoot->setProperty("chosen", 0);
+    QCoreApplication::processEvents();
+    const QString blankProfile = bindingsRoot->property("profileInUse").toString();
+    if (blankProfile != QStringLiteral("default")) {
+        std::fprintf(stderr, "dj-ui: a blank profile column reads as \"%s\" instead of default\n",
+                     qPrintable(blankProfile));
+        return 1;
+    }
+    bindingsRoot->setProperty("rows", QVariantList{ QStringLiteral("f1|Traktor Kontrol F1|f1|-|Absent|on|def2") });
+    QCoreApplication::processEvents();
+    const QString namedProfile = bindingsRoot->property("profileInUse").toString();
+    if (namedProfile != QStringLiteral("def2")) {
+        std::fprintf(stderr, "dj-ui: a named profile column reads as \"%s\"\n", qPrintable(namedProfile));
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: a blank profile column is the default, a named one is itself\n");
+
     // A boolean row is a switch, not a "Check" button: the kind is what the row shows, and a boolean wearing the device
     // probe's kind offers a button that answers `no output device matching "true"` (owner's report, 25.11). The row is
     // also written both ways, so the switch is not a picture of one.
