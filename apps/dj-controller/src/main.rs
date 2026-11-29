@@ -383,6 +383,22 @@ fn f1_commands(
                 commands.push(dj_domain::DjCommand::BrowserStep { delta: step });
             }
         }
+        // Loading into a stopped deck of one side: the cursor's row goes to the first deck of that pair that is standing
+        // still, A then C on the left and B then D on the right.
+        dj_controller_core::Action::LoadStoppedLeft if event.value > 0.5 => {
+            if let Some(command) =
+                load_into_stopped(state, &[dj_domain::DeckId::A, dj_domain::DeckId::C])
+            {
+                commands.push(command);
+            }
+        }
+        dj_controller_core::Action::LoadStoppedRight if event.value > 0.5 => {
+            if let Some(command) =
+                load_into_stopped(state, &[dj_domain::DeckId::B, dj_domain::DeckId::D])
+            {
+                commands.push(command);
+            }
+        }
         dj_controller_core::Action::BrowserShow if event.value > 0.5 => {
             // The press toggles the browser, and the engine decides which way: this worker has no snapshots on a rig
             // without a deck panel, so a local "current state" was always the initial one and every press asked for
@@ -392,6 +408,22 @@ fn f1_commands(
         _ => {}
     }
     commands
+}
+
+/// The row under the browser's cursor, going into the first deck of `order` that stands still.
+///
+/// Nothing is loaded while every deck of that side plays: a load that cuts the track the room is dancing to is the one
+/// mistake a key must not be able to make, and the engine refuses it anyway — this just does not ask.
+fn load_into_stopped(
+    state: &DeckFactsShared,
+    order: &[dj_domain::DeckId],
+) -> Option<dj_domain::DjCommand> {
+    let path = state.browser_cursor.clone()?;
+    let deck = order
+        .iter()
+        .copied()
+        .find(|deck| !state.playing[deck.index()])?;
+    Some(dj_domain::DjCommand::Load { deck, path })
 }
 
 /// Sends what must go out at once; a command that cannot reach the engine is said aloud, and the link is dropped so
@@ -556,6 +588,22 @@ mod f1_worker_tests {
         dj_controller_core::ControlEvent::button(control, true)
     }
 
+    fn load_bindings(action: &str) -> &'static std::collections::BTreeMap<String, String> {
+        use std::sync::OnceLock;
+        static LEFT: OnceLock<std::collections::BTreeMap<String, String>> = OnceLock::new();
+        static RIGHT: OnceLock<std::collections::BTreeMap<String, String>> = OnceLock::new();
+        let cell = if action == "load_stopped_left" {
+            &LEFT
+        } else {
+            &RIGHT
+        };
+        cell.get_or_init(|| {
+            let mut map = std::collections::BTreeMap::new();
+            map.insert("f1.browse".to_string(), action.to_string());
+            map
+        })
+    }
+
     fn bindings() -> &'static std::collections::BTreeMap<String, String> {
         use std::sync::OnceLock;
         static MAP: OnceLock<std::collections::BTreeMap<String, String>> = OnceLock::new();
@@ -659,6 +707,99 @@ mod f1_worker_tests {
         assert_eq!(
             f1_commands(&knob, &mut false, &state, bindings()),
             vec![dj_domain::DjCommand::SetMasterGain { linear_gain: 0.8 }]
+        );
+    }
+
+    #[test]
+    fn a_load_goes_to_the_first_stopped_deck_of_its_side() {
+        let mut state = DeckFactsShared {
+            browser_cursor: Some("/music/a.flac".to_string()),
+            ..DeckFactsShared::default()
+        };
+        let left = dj_controller_core::ControlEvent::button("f1.browse", true);
+        match f1_commands(
+            &left,
+            &mut false,
+            &state,
+            load_bindings("load_stopped_left"),
+        ) {
+            commands if commands.len() == 1 => match &commands[0] {
+                dj_domain::DjCommand::Load { deck, path } => {
+                    assert_eq!(*deck, dj_domain::DeckId::A);
+                    assert_eq!(path, "/music/a.flac");
+                }
+                other => panic!("the left key asked for {other:?}"),
+            },
+            other => panic!("the left key asked for {other:?}"),
+        }
+        match f1_commands(
+            &left,
+            &mut false,
+            &state,
+            load_bindings("load_stopped_right"),
+        ) {
+            commands if commands.len() == 1 => match &commands[0] {
+                dj_domain::DjCommand::Load { deck, .. } => assert_eq!(*deck, dj_domain::DeckId::B),
+                other => panic!("the right key asked for {other:?}"),
+            },
+            other => panic!("the right key asked for {other:?}"),
+        }
+        // A playing deck is skipped: the same key takes the next deck of its side.
+        state.playing[0] = true;
+        match f1_commands(
+            &left,
+            &mut false,
+            &state,
+            load_bindings("load_stopped_left"),
+        ) {
+            commands if commands.len() == 1 => match &commands[0] {
+                dj_domain::DjCommand::Load { deck, .. } => assert_eq!(*deck, dj_domain::DeckId::C),
+                other => panic!("with A playing the left key asked for {other:?}"),
+            },
+            other => panic!("with A playing the left key asked for {other:?}"),
+        }
+        state.playing[1] = true;
+        match f1_commands(
+            &left,
+            &mut false,
+            &state,
+            load_bindings("load_stopped_right"),
+        ) {
+            commands if commands.len() == 1 => match &commands[0] {
+                dj_domain::DjCommand::Load { deck, .. } => assert_eq!(*deck, dj_domain::DeckId::D),
+                other => panic!("with B playing the right key asked for {other:?}"),
+            },
+            other => panic!("with B playing the right key asked for {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_load_with_every_deck_of_the_side_playing_asks_for_nothing() {
+        let mut state = DeckFactsShared {
+            browser_cursor: Some("/music/a.flac".to_string()),
+            ..DeckFactsShared::default()
+        };
+        state.playing[1] = true;
+        state.playing[3] = true;
+        let right = dj_controller_core::ControlEvent::button("f1.browse", true);
+        assert!(
+            f1_commands(
+                &right,
+                &mut false,
+                &state,
+                load_bindings("load_stopped_right")
+            )
+            .is_empty()
+        );
+        state.browser_cursor = None;
+        assert!(
+            f1_commands(
+                &right,
+                &mut false,
+                &state,
+                load_bindings("load_stopped_right")
+            )
+            .is_empty()
         );
     }
 

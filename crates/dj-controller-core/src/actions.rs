@@ -40,6 +40,13 @@ pub enum Action {
     BrowserStep,
     /// Show the browser or fold it away.
     BrowserShow,
+    /// Load the browser's cursor into the first stopped deck of the left pair, A then C.
+    ///
+    /// A hand that presses one key twice in a club wants the same thing twice: the next free deck of that side, not the
+    /// deck of the other hand (owner's request, 29.11).
+    LoadStoppedLeft,
+    /// Load the browser's cursor into the first stopped deck of the right pair, B then D.
+    LoadStoppedRight,
 }
 
 impl Action {
@@ -73,6 +80,8 @@ impl Action {
             "master_gain" => Some(Action::MasterGain),
             "browser_step" => Some(Action::BrowserStep),
             "browser_show" => Some(Action::BrowserShow),
+            "load_stopped_left" => Some(Action::LoadStoppedLeft),
+            "load_stopped_right" => Some(Action::LoadStoppedRight),
             _ => None,
         }
     }
@@ -91,6 +100,8 @@ impl Action {
             Action::MasterGain => "master_gain".to_string(),
             Action::BrowserStep => "browser_step".to_string(),
             Action::BrowserShow => "browser_show".to_string(),
+            Action::LoadStoppedLeft => "load_stopped_left".to_string(),
+            Action::LoadStoppedRight => "load_stopped_right".to_string(),
         }
     }
 }
@@ -140,6 +151,8 @@ mod tests {
             Action::MasterGain,
             Action::BrowserStep,
             Action::BrowserShow,
+            Action::LoadStoppedLeft,
+            Action::LoadStoppedRight,
         ] {
             assert_eq!(Action::parse(&action.name()), Some(action));
         }

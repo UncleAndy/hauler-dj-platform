@@ -450,7 +450,7 @@ Rectangle {
         "deck_c.hotcue_5", "deck_c.hotcue_6", "deck_c.hotcue_7", "deck_c.hotcue_8",
         "deck_d.hotcue_1", "deck_d.hotcue_2", "deck_d.hotcue_3", "deck_d.hotcue_4",
         "deck_d.hotcue_5", "deck_d.hotcue_6", "deck_d.hotcue_7", "deck_d.hotcue_8",
-        "browser_show"]
+        "browser_show", "load_stopped_left", "load_stopped_right"]
     property var slideActions: [
         "channel_fader_a", "channel_fader_b", "channel_fader_c", "channel_fader_d",
         "cue_gain", "cue_mix", "master_gain", "browser_step"]
@@ -516,6 +516,18 @@ Rectangle {
         }
         keys.sort();
         return keys;
+    }
+
+    // What a row of the action list reads as: the two loading keys carry a sentence instead of a profile spelling, because
+    // "load_stopped_left" says nothing to a DJ reading the list (owner's request, 29.11).
+    function actionLabel(action) {
+        if (action === "load_stopped_left") {
+            return qsTr("Load to stopped left");
+        }
+        if (action === "load_stopped_right") {
+            return qsTr("Load to stopped right");
+        }
+        return action;
     }
 
     // The rows the Save button writes: "organ = action" for every bound key of the editor.
@@ -627,7 +639,7 @@ Rectangle {
                 Label {
                     width: parent.parent.actionWidth
                     anchors.verticalCenter: parent.verticalCenter
-                    text: parent.parent.action
+                    text: devicesBlock.actionLabel(parent.parent.action)
                     color: UiSettings.themeText
                     font.pixelSize: 9
                     elide: Text.ElideMiddle
