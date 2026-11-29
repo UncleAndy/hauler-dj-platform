@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QVariant>
 #include <QVariantMap>
@@ -99,6 +101,12 @@ public:
     /// (owner's instruction, 28.11): the statuses are all in English and the window never reads HID itself — the
     /// controller's command line is its eyes.
     Q_INVOKABLE QStringList controllerStatus() const;
+    /// Whether a controller that is switched on and actually here asks for the deck's buttons to be folded away.
+    ///
+    /// The wish belongs to the controller, not to the window: two controllers on one desk can disagree, and the one
+    /// that wants the screen's buttons gone says so in its own profile; a controller that is off or unplugged asks for
+    /// nothing and the buttons come back (owner's instruction, 29.11).
+    Q_INVOKABLE bool anyUsedControllerHidesDeckButtons();
     /// The Use switch of one registered controller, off until its hand turns it on. The device stays in the list
     /// either way (a controller configured before is visible even while it is unplugged or off).
     Q_INVOKABLE bool setDeviceEnabled(const QString &name, bool enabled);
@@ -156,7 +164,12 @@ signals:
 
 private:
     QString m_chosenDeviceFamily;
+    /// The rows of a profile, kept for a moment: the deck panel asks on every redraw, and each answer costs a process.
+    QHash<QString, QStringList> m_profileRows;
+    QElapsedTimer m_profileRowsAt;
     QObject *ownerOf(const QString &path, QString *name) const;
+    /// The lines of one profile, read once and kept for a moment (the deck panel asks on every redraw).
+    QStringList profileRows(const QString &family, const QString &profile);
 
     LayoutSettings &m_layout;
     UiSettings &m_ui;

@@ -158,6 +158,12 @@ pub enum LightSetting {
 pub enum ModeSetting {
     /// Shift stays down after one press until the next, so a modifier chord takes one hand.
     ShiftLock(bool),
+    /// The window folds its deck buttons away while this controller is in use: the panel's own keys do the same job,
+    /// and a deck whose buttons are half on the screen and half under a hand is a deck nobody can read at a glance.
+    ///
+    /// It is the controller's own wish, not the window's: with two controllers on the desk, the one that wants the
+    /// screen's buttons gone says so, and unplugging it puts them back (owner's instruction, 29.11).
+    HideDeckButtons(bool),
 }
 
 /// A preference found in a profile's bindings, which is not a binding.
@@ -223,14 +229,16 @@ fn parse_light(name: &str, value: &str) -> Result<LightSetting, String> {
     }
 }
 
-/// `modes.shift_lock = on`.
+/// `modes.shift_lock = on`, `modes.hide_deck_buttons = on`.
 fn parse_mode(name: &str, value: &str) -> Result<ModeSetting, String> {
+    let switch = |what: &str| match value.to_ascii_lowercase().as_str() {
+        "on" | "true" | "yes" => Ok(true),
+        "off" | "false" | "no" => Ok(false),
+        _ => Err(format!("{what} wants on or off, not {value:?}")),
+    };
     match name {
-        "shift_lock" => match value.to_ascii_lowercase().as_str() {
-            "on" | "true" | "yes" => Ok(ModeSetting::ShiftLock(true)),
-            "off" | "false" | "no" => Ok(ModeSetting::ShiftLock(false)),
-            _ => Err(format!("modes.shift_lock wants on or off, not {value:?}")),
-        },
+        "shift_lock" => switch("modes.shift_lock").map(ModeSetting::ShiftLock),
+        "hide_deck_buttons" => switch("modes.hide_deck_buttons").map(ModeSetting::HideDeckButtons),
         other => Err(format!("no such mode setting: modes.{other}")),
     }
 }
@@ -303,6 +311,10 @@ mod tests {
         assert_eq!(
             Setting::parse("f1.modes.shift_lock", "on"),
             Some(Ok(Setting::Mode(ModeSetting::ShiftLock(true))))
+        );
+        assert_eq!(
+            Setting::parse("f1.modes.hide_deck_buttons", "off"),
+            Some(Ok(Setting::Mode(ModeSetting::HideDeckButtons(false))))
         );
         assert_eq!(Setting::parse("f1.grid1", "deck_a.hotcue_1"), None);
         assert!(matches!(

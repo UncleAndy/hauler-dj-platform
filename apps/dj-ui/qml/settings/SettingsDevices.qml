@@ -599,7 +599,7 @@ Rectangle {
     property var modeSettings: [
         { path: "engine:controller.pfl", label: qsTr("Headphone button"), kind: "pfl", fallback: "hold" },
         { key: "lights.night", label: qsTr("Light the whole panel"), kind: "switch", fallback: "on" },
-        { path: "layout:hideDeckButtonsWithController", label: qsTr("Hide deck buttons with a controller"), kind: "switch", fallback: "false" },
+        { key: "modes.hide_deck_buttons", label: qsTr("Hide deck buttons with a controller"), kind: "switch", fallback: "off" },
         { key: "modes.shift_lock", label: qsTr("Shift lock"), kind: "switch", fallback: "off" }
     ]
 

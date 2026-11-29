@@ -510,6 +510,49 @@ QStringList SettingsModel::controllerStatus() const
     return rows;
 }
 
+bool SettingsModel::anyUsedControllerHidesDeckButtons()
+{
+    for (const QString &row : controllerStatus()) {
+        const QStringList parts = row.split(QLatin1Char('|'));
+        if (parts.size() < 7) {
+            continue;
+        }
+        const QString status = parts.at(4);
+        const QString enabled = parts.at(5);
+        // Off or not here: this controller asks for nothing, whatever its profile says.
+        if (enabled != QStringLiteral("on") || status == QStringLiteral("Absent")) {
+            continue;
+        }
+        const QString family = parts.at(2);
+        const QString profile = parts.at(6).isEmpty() ? QStringLiteral("default") : parts.at(6);
+        if (family == QStringLiteral("s4mk3")) {
+            // The S4 has no profile of its own: its wish is the layout's setting, which the table writes.
+            if (m_layout.hideDeckButtonsWithController()) {
+                return true;
+            }
+            continue;
+        }
+        const QStringList rows = profileRows(family, profile);
+        if (rows.contains(QStringLiteral("f1.modes.hide_deck_buttons = on"))
+            || rows.contains(QStringLiteral("f1.modes.hide_deck_buttons=on"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QStringList SettingsModel::profileRows(const QString &family, const QString &profile)
+{
+    const QString key = family + QLatin1Char('/') + profile;
+    if (m_profileRowsAt.isValid() && m_profileRowsAt.elapsed() < 2000 && m_profileRows.contains(key)) {
+        return m_profileRows.value(key);
+    }
+    const QStringList rows = bindingRows(family, profile);
+    m_profileRows.insert(key, rows);
+    m_profileRowsAt.restart();
+    return rows;
+}
+
 bool SettingsModel::setDeviceEnabled(const QString &name, bool enabled)
 {
     const bool ok = runController({QStringLiteral("--device"), QStringLiteral("set-enabled"), QStringLiteral("--name"),
@@ -638,6 +681,7 @@ bool SettingsModel::removeProfile(const QString &family, const QString &name)
     const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("remove"), QStringLiteral("--family"),
                                    family, QStringLiteral("--name"), name});
     if (ok) {
+        m_profileRows.clear();
         emit changed();
     }
     return ok;

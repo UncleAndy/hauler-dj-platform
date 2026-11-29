@@ -662,7 +662,10 @@ Pane {
     readonly property bool buttonsFolded: {
         const controllerHere = Bridge.snapshot.panel !== undefined
                                && Bridge.snapshot.panel.present === true
-        return controllerHere && LayoutState.hideDeckButtonsWithController
+        // The wish is the controller's own, not the window's: a controller that is switched on and here says whether
+        // the screen's copy of its keys is redundant. Switch it off or unplug it and the buttons come back, even while
+        // another controller's profile asks for them to go (owner's instruction, 29.11).
+        return controllerHere && Settings.anyUsedControllerHidesDeckButtons()
     }
 
     /// The deck is inside the last seconds of its track: the frame flashes red until the track ends or a loop takes over.

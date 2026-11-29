@@ -654,7 +654,7 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     if (QQuickItem *block = findInWindow(QStringLiteral("devicesBlock"))) {
         QStringList wanted { QStringLiteral("engine:controller.pfl"),
                              QStringLiteral("lights.night"),
-                             QStringLiteral("layout:hideDeckButtonsWithController"),
+                             QStringLiteral("modes.hide_deck_buttons"),
                              QStringLiteral("modes.shift_lock") };
         QStringList have;
         for (const QVariant &row : block->property("modeSettings").toList()) {
@@ -679,6 +679,24 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         }
         std::fprintf(stderr,
                      "dj-ui: the F1's Modes is the headphone button, the panel light, the deck buttons and Shift lock, with no second night switch in Lighting\n");
+    }
+
+    // The deck's buttons follow a controller that is switched on and here: with no controller in use, nothing is hidden,
+    // whatever a profile on disk may ask for (owner's instruction, 29.11).
+    if (auto *model = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                          QAnyStringView("Settings"))) {
+        bool hides = true;
+        if (!QMetaObject::invokeMethod(model, "anyUsedControllerHidesDeckButtons", Q_RETURN_ARG(bool, hides))) {
+            std::fprintf(stderr, "dj-ui: the window cannot ask whether a controller wants its buttons hidden\n");
+            return 1;
+        }
+        if (hides) {
+            std::fprintf(stderr,
+                         "dj-ui: the deck buttons are folded away with no controller in use\n");
+            return 1;
+        }
+        std::fprintf(stderr,
+                     "dj-ui: with no controller in use the deck buttons stay on screen\n");
     }
 
     // A row's Clear takes that row's keys out of the editor (owner's report: the button is pressed and nothing
