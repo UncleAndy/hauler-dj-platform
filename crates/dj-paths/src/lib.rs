@@ -10,6 +10,25 @@
 
 use std::path::{Path, PathBuf};
 
+/// The user's own folder: `$HOME` on Unix, `%USERPROFILE%` on Windows.
+///
+/// Recordings go here until the DJ names another folder, so the answer has to be the folder a person
+/// opens in their file manager, not the one the application keeps its files in.
+#[cfg(unix)]
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// The user's own folder: `%USERPROFILE%` first, `$HOME` for a shell that sets it.
+#[cfg(windows)]
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
 /// Root of the user's data: `$XDG_DATA_HOME` when it is absolute, else `$HOME/.local/share`.
 ///
 /// `None` when neither is known: the caller decides what to do, and the two callers disagree about the
@@ -169,6 +188,17 @@ pub fn pipe_name(endpoint: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The folder a person opens is the one the account calls home, not the one the program keeps its
+    /// files in: a recording lands where the DJ looks for it.
+    #[test]
+    fn the_home_folder_is_the_accounts_own() {
+        #[cfg(unix)]
+        {
+            let expected = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            assert_eq!(super::home_dir(), expected);
+        }
+    }
+
     use super::*;
 
     #[test]

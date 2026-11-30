@@ -37,6 +37,12 @@ public:
     /// Which file the value lands in, for the window's hint under a control.
     Q_INVOKABLE QString fileOf(const QString &path) const;
 
+    /// The user's own folder: what an empty recording folder means, and where the picker starts.
+    Q_INVOKABLE QString homeFolder() const;
+
+    /// A folder the dialog handed over as a URL, as the path the engine will write into.
+    Q_INVOKABLE QString localPath(const QUrl &url) const;
+
     /// The deck's effect, as `session:deckFx.A` names it.
     Q_INVOKABLE QString deckFx(const QString &deck) const;
 

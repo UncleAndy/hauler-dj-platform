@@ -128,7 +128,12 @@ Item {
                                    : row.kind === "choice"
     // A row that shows neither a list nor a field is a row the DJ cannot see: this is what "the setting is not there"
     // looks like when the engine had no answer (owner's report, 21.11).
-    readonly property bool asField: row.kind === "text"
+    /// A folder the DJ picks: what the engine will use, shown as a path, never as an empty box.
+    readonly property bool asDirectory: row.kind === "directory"
+    /// The folder in force: the stored one, or the home folder the engine falls back to.
+    readonly property string shownFolder: row.currentText !== "" ? row.currentText : Settings.homeFolder()
+
+    readonly property bool asField: row.kind === "text" || row.kind === "directory"
                                     || ((row.kind === "device" || row.kind === "pair") && !row.asList)
                                     // A channel row with no device to ask still takes a number by hand: an organ that
                                     // shows neither a list nor a field is a row that is not there at all.
@@ -579,14 +584,45 @@ Item {
         }
 
         TextField {
+            id: fieldBox
+            objectName: "settingField_" + row.path.replace(/[:.]/g, "_")
             visible: row.asField
             enabled: row.open && !row.locked
             Layout.fillWidth: true
             Layout.maximumWidth: 300
             font.pixelSize: 11
-            text: row.currentText
+            // An empty folder setting is the home folder, and saying so beats a box with nothing in it
+            // (owner's report, 30.11).
+            text: row.asDirectory ? row.shownFolder : row.currentText
             placeholderText: qsTr("by default")
+            // Room for the picker inside the field: a path is easier to pick than to type, and the folder
+            // the DJ already has open is the one he means (owner's request, 30.11).
+            rightPadding: row.asDirectory ? 92 : 8
             onEditingFinished: row.write(text)
+
+            Button {
+                objectName: "recordFolderPick"
+                visible: row.asDirectory
+                enabled: row.open && !row.locked
+                anchors.right: parent.right
+                anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                width: 82
+                height: Math.max(18, parent.height - 8)
+                font.pixelSize: 10
+                padding: 2
+                text: qsTr("Choose…")
+                onClicked: folderPicker.open()
+            }
+        }
+
+        // The same dialog the collection folders use, so picking a folder looks and works the same way
+        // wherever the window asks for one.
+        FolderDialog {
+            id: folderPicker
+            title: qsTr("Where the recordings go")
+            currentFolder: row.shownFolder !== "" ? "file://" + row.shownFolder : "file:///"
+            onAccepted: row.write(Settings.localPath(selectedFolder))
         }
 
         Label {

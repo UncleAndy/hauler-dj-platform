@@ -682,8 +682,38 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
             std::fprintf(stderr, "dj-ui: the locked record rate does not say why it is locked\n");
             return 1;
         }
+        // The folder is never an empty box: an empty setting means the home folder, and the row says which
+        // one that is (owner's report, 30.11). The picker is looked for inside this row, not anywhere in the
+        // window: a page that has been turned away keeps its delegate, and a recycled one wears the same name.
+        QQuickItem *folder = findInWindow(QStringLiteral("settingRow_engine_record_directory"));
+        if (folder == nullptr) {
+            std::fprintf(stderr, "dj-ui: the record page has no folder row\n");
+            return 1;
+        }
+        QQuickItem *field = named(folder, QStringLiteral("settingField_engine_record_directory"));
+        QQuickItem *picker = named(folder, QStringLiteral("recordFolderPick"));
+        if (field == nullptr || picker == nullptr) {
+            std::fprintf(stderr, "dj-ui: the record folder has no field or no picker\n");
+            return 1;
+        }
+        const QString shown = field->property("text").toString();
+        if (shown.trimmed().isEmpty()) {
+            std::fprintf(stderr, "dj-ui: the record folder shows an empty path\n");
+            return 1;
+        }
+        if (!shown.contains(QLatin1Char('/')) && !shown.contains(QLatin1Char('\\'))) {
+            std::fprintf(stderr, "dj-ui: the record folder shows \"%s\", which is not a path\n",
+                         qPrintable(shown));
+            return 1;
+        }
+        if (!picker->property("visible").toBool()) {
+            std::fprintf(stderr, "dj-ui: there is no picker beside the record folder\n");
+            return 1;
+        }
         std::fprintf(stdout,
-                     "dj-ui: the record page offers a depth and keeps the rate locked, saying why\n");
+                     "dj-ui: the record page shows its folder (%s) with a picker, offers a depth and "
+                     "keeps the rate locked, saying why\n",
+                     qPrintable(shown));
     }
     if (!withoutHint.isEmpty()) {
         std::fprintf(stderr, "dj-ui: %lld lines of the window have no description: %s\n",

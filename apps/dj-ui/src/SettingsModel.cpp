@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <QPixmap>
 #include <QStandardPaths>
+#include <QUrl>
 #include <QStringList>
 
 SettingsModel::SettingsModel(LayoutSettings &layout, UiSettings &ui, SessionState &session,
@@ -244,6 +245,23 @@ QStringList SettingsModel::devicePairs(const QString &device) const
         }
     }
     return pairs;
+}
+
+QString SettingsModel::homeFolder() const
+{
+    // The same answer the engine gives for an empty setting: the folder a person opens, on every platform
+    // (`$HOME` there, `%USERPROFILE%` here — QStandardPaths knows both).
+    return QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+}
+
+QString SettingsModel::localPath(const QUrl &url) const
+{
+    // The dialog speaks URLs, the settings file and the engine speak paths: `file:///home/x` in a TOML value
+    // is a folder the engine would create under that literal name.
+    if (url.isLocalFile()) {
+        return url.toLocalFile();
+    }
+    return url.toString();
 }
 
 QStringList SettingsModel::collectionRoots() const

@@ -341,12 +341,12 @@ Popup {
         },
         {
             key: "record",
-            title: qsTr("Record"),
+            title: qsTr("Recording"),
             about: qsTr("What the Rec button writes, and where: the master after its processing, on a thread of its own."),
             rows: [
                 { label: qsTr("Folder"),
-                  hint: qsTr("Where a recording goes. Empty means the music folder of this account; a leading ~ is the home folder. The file is named for the moment the recording began."),
-                  path: "engine:record.directory", kind: "text" },
+                  hint: qsTr("Where a recording goes. An empty setting is the home folder of this account, and the field shows which one that is; Choose picks another. The file is named for the moment the recording began."),
+                  path: "engine:record.directory", kind: "directory" },
                 { label: qsTr("Depth"),
                   hint: qsTr("Bits per sample of the written file: 16 for mixes meant to be sent on, 24 for a master, 32 only when the next tool insists."),
                   path: "engine:record.bit_depth", kind: "choice", values: ["16", "24", "32"] },

@@ -1979,19 +1979,18 @@ struct ChosenRoutes {
     cue_device: Option<String>,
 }
 
-/// The folder a recording goes into: the settings' if it is set, the account's music folder if not.
+/// The folder a recording goes into: the settings' if it is set, the account's home folder if not.
 ///
 /// `~` is honoured because the settings file is written by hand as often as by the window, and a path
-/// that means nothing to a shell means nothing to a DJ either.
+/// that means nothing to a shell means nothing to a DJ either. The window shows the same answer for an
+/// empty setting, so what the DJ reads is what the engine writes into.
 fn recording_folder(configured: &str) -> std::path::PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = dj_paths::home_dir().unwrap_or_default();
     if configured.trim().is_empty() {
-        return std::path::PathBuf::from(home)
-            .join("Music")
-            .join("Hauler DJ");
+        return home;
     }
     match configured.trim().strip_prefix("~/") {
-        Some(rest) => std::path::PathBuf::from(home).join(rest),
+        Some(rest) => home.join(rest),
         None => std::path::PathBuf::from(configured.trim()),
     }
 }
