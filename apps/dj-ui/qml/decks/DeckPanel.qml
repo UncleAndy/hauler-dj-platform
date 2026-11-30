@@ -1067,7 +1067,7 @@ Pane {
                 objectName: "play_" + panel.deckId
                 // One caption, whatever the transport is doing: the lit face says "this deck is running",
                 // and a word that swaps under the hand reads as a different button (owner's decision).
-                text: qsTr("Play")
+                text: qsTr("▶ / ⏸")
                 font.pixelSize: 11
                 Layout.preferredWidth: transportRow.pairWidth
                 enabled: panel.live
