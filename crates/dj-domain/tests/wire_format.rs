@@ -175,6 +175,7 @@ fn a_snapshot_is_self_describing_enough_to_be_refused() {
         master_gain: 1.0,
         master_latency_frames: 240,
         master_gain_reduction_db: 0.0,
+        recording: None,
         // Nothing is cued and the headphone knobs are at their defaults, so neither reaches the wire.
         cue: dj_domain::Levels::default(),
         headphones: dj_domain::HeadphoneLevels::default(),

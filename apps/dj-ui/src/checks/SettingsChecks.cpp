@@ -354,10 +354,12 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
 
     // The order here is the order of the buttons in the window: the page a section turns to is its
     // index in this list, so a section added to the window is added here too.
+    // The pages in the order the window shows them: a page added between two others must not move this
+    // list's meaning, so it is the window's own order that is read, and the names only name the buttons.
     const QStringList sections = {
-        QStringLiteral("sound"),       QStringLiteral("analysis"), QStringLiteral("master"),
-        QStringLiteral("library"),     QStringLiteral("mixer"),    QStringLiteral("effects"),
-        QStringLiteral("interface"),   QStringLiteral("controller"),
+        QStringLiteral("sound"),   QStringLiteral("analysis"),    QStringLiteral("master"),
+        QStringLiteral("record"),  QStringLiteral("library"),     QStringLiteral("mixer"),
+        QStringLiteral("effects"), QStringLiteral("interface"),   QStringLiteral("controller"),
         QStringLiteral("diagnostics"), QStringLiteral("about"),
     };
     for (const QString &key : sections) {
@@ -656,6 +658,32 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         settle(40);
         collectHints();
 
+    }
+    // The record page: a depth to choose, and a rate that stays locked with the reason written on it
+    // (owner's decision, 30.11: no resampler yet, and a field that pretends to work is worse than one
+    // that says it does not).
+    if (!press(findInWindow(QStringLiteral("settingsSection_record")))) {
+        std::fprintf(stderr, "dj-ui: there is no record section\n");
+        return 1;
+    }
+    settle(60);
+    {
+        QQuickItem *depth = findInWindow(QStringLiteral("settingRow_engine_record_bit_depth"));
+        QQuickItem *rate = findInWindow(QStringLiteral("settingRow_engine_record_sample_rate"));
+        if (depth == nullptr || rate == nullptr) {
+            std::fprintf(stderr, "dj-ui: the record page has no depth or rate row\n");
+            return 1;
+        }
+        if (!rate->property("locked").toBool()) {
+            std::fprintf(stderr, "dj-ui: the record rate is free to choose while nothing resamples it\n");
+            return 1;
+        }
+        if (!rate->property("hint").toString().contains(QStringLiteral("resampl"))) {
+            std::fprintf(stderr, "dj-ui: the locked record rate does not say why it is locked\n");
+            return 1;
+        }
+        std::fprintf(stdout,
+                     "dj-ui: the record page offers a depth and keeps the rate locked, saying why\n");
     }
     if (!withoutHint.isEmpty()) {
         std::fprintf(stderr, "dj-ui: %lld lines of the window have no description: %s\n",

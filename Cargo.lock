@@ -522,6 +522,7 @@ dependencies = [
  "dj-mixer",
  "dj-models",
  "dj-paths",
+ "dj-recording",
  "dj-sync",
  "dj-testkit",
  "serde_json",
@@ -557,6 +558,7 @@ dependencies = [
  "dj-domain",
  "dj-dsp",
  "dj-mixer",
+ "dj-recording",
  "serde",
  "serde_json",
 ]
@@ -647,6 +649,10 @@ dependencies = [
  "serde",
  "toml 0.9.12+spec-1.1.0",
 ]
+
+[[package]]
+name = "dj-recording"
+version = "0.2.1"
 
 [[package]]
 name = "dj-session"

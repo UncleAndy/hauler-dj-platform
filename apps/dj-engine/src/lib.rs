@@ -506,6 +506,7 @@ pub fn snapshot(
         master_gain: mixer.master_gain(),
         master_latency_frames: mixer.latency_frames(),
         master_gain_reduction_db: 20.0 * mixer.meters().limiter_gain.clamp(1e-6, 1.0).log10(),
+        recording: None,
         cue: dj_domain::Levels {
             peak_left: mixer.meters().cue.peak,
             peak_right: mixer.meters().cue.peak,
@@ -1931,6 +1932,7 @@ impl StateCells {
             master_gain: f32::from_bits(self.master_gain.load(Ordering::Relaxed)),
             master_latency_frames: self.master_latency.load(Ordering::Relaxed),
             master_gain_reduction_db: f32::from_bits(self.master_reduction.load(Ordering::Relaxed)),
+            recording: None,
             decks,
         }
     }
@@ -2256,6 +2258,8 @@ pub enum Routed {
     },
     /// Applied here, on the command thread: the browser is a place in a list, not a sound.
     Browser(BrowserChange),
+    /// Applied here, on the command thread: the recorder is switched, its writer keeps the file.
+    Record,
     /// Handed to the loader, which asks the graph to clear the deck.
     Eject {
         /// Target deck.
@@ -2448,6 +2452,7 @@ pub fn route(command: &ScheduledCommand) -> Routed {
         },
         DjCommand::BrowserShow { open } => Routed::Browser(BrowserChange::Open(*open)),
         DjCommand::BrowserToggle => Routed::Browser(BrowserChange::Toggle),
+        DjCommand::RecordToggle => Routed::Record,
         DjCommand::BrowserCursor { path } => {
             Routed::Browser(BrowserChange::Cursor(Some(path.clone())))
         }
@@ -2782,6 +2787,25 @@ pub fn prepare_track_with_key(
 /// One implementation for both: the null sink paces itself and the device paces the callback, but
 /// what happens inside a block — drain commands, render decks, mix, publish counters — is the same
 /// code, so a bug cannot live in only one of the two paths.
+/// The one recorder of this process.
+///
+/// It is a singleton for the same reason the state cells are: the audio callback, the command thread
+/// and the publisher are different threads, and threading an `Arc` through every one of them would
+/// make a file writer part of the engine's shape. Installed once at start; absent in a renderer that
+/// records nothing (the A01 tone engine, most tests).
+static RECORDER: std::sync::OnceLock<Arc<dj_recording::Recorder>> = std::sync::OnceLock::new();
+
+/// Install the recorder the callback and the command thread will use.
+pub fn install_recorder(recorder: Arc<dj_recording::Recorder>) {
+    let _ = RECORDER.set(recorder);
+}
+
+/// The installed recorder, if this process records at all.
+#[must_use]
+pub fn recorder() -> Option<&'static Arc<dj_recording::Recorder>> {
+    RECORDER.get()
+}
+
 pub struct EngineGraph {
     decks: Vec<Deck>,
     mixer: Mixer,
@@ -2817,6 +2841,8 @@ pub struct EngineGraph {
     sync_blocks: u32,
     /// What the sync loop remembers between steps: which decks were just moved.
     sync_memory: SyncMemory,
+    /// Where the master goes when the DJ records it. The callback only hands it blocks (DJP-MIX-005).
+    recorder: Option<Arc<dj_recording::Recorder>>,
 }
 
 impl EngineGraph {
@@ -2852,7 +2878,15 @@ impl EngineGraph {
             click: vec![0.0f32; block * 2],
             sync_blocks: 0,
             sync_memory: SyncMemory::default(),
+            recorder: None,
         }
+    }
+
+    /// Hand the master to the recorder, whose writer keeps its own thread.
+    #[must_use]
+    pub fn with_recorder(mut self, recorder: Option<Arc<dj_recording::Recorder>>) -> Self {
+        self.recorder = recorder;
+        self
     }
 
     /// Fire a click on the beat every deck with a metronome crossed in this block, and mix the clicks
@@ -3030,6 +3064,11 @@ impl EngineGraph {
             }
             self.render_chunk(&mut master[from..to], &mut cue[from..to]);
             done += chunk;
+        }
+        // The recorded master is the one the room hears: after the master gain, the slow level and the
+        // processing, and after the last frame has been rendered.
+        if let Some(recorder) = &self.recorder {
+            recorder.push(&master[..frames * 2], frames);
         }
     }
 

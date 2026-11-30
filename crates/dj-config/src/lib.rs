@@ -43,6 +43,8 @@ pub struct Config {
     pub library: LibrarySettings,
     /// Whether a DJ controller is used at all (ADR-0006).
     pub controller: ControllerSettings,
+    /// Where a recording of the master goes and what shape it takes (DJP-MIX-005).
+    pub record: RecordSettings,
 }
 
 impl Default for Config {
@@ -59,6 +61,7 @@ impl Default for Config {
             master: MasterSettings::default(),
             library: LibrarySettings::default(),
             controller: ControllerSettings::default(),
+            record: RecordSettings::default(),
         }
     }
 }
@@ -688,6 +691,48 @@ impl Default for MasterSettings {
             bands: 1,
             auto_gain: MasterAutoGain::Off,
             preset: String::new(),
+        }
+    }
+}
+
+/// Where a recording of the master goes, and in what shape (DJP-MIX-005).
+///
+/// The rate is stored but not yet obeyed: this build writes at the rate the engine runs at, and the
+/// settings window shows the field locked with that reason. A file written at one rate while the
+/// settings say another would be a lie a DJ only discovers in his editor, so the field says what is
+/// true rather than what one day will be.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RecordSettings {
+    /// Folder the files are written into. Empty means the music folder of this account.
+    pub directory: String,
+    /// Bits per sample: 16, 24 or 32.
+    pub bit_depth: u8,
+    /// Rate the file asks for. Locked to the playback rate until a resampler is written.
+    pub sample_rate: u32,
+}
+
+impl RecordSettings {
+    /// The settings a writer may run: a depth it knows and a rate inside what devices offer.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        Self {
+            directory: self.directory.trim().to_string(),
+            bit_depth: match self.bit_depth {
+                16 | 24 | 32 => self.bit_depth,
+                _ => 24,
+            },
+            sample_rate: self.sample_rate.clamp(44_100, 192_000),
+        }
+    }
+}
+
+impl Default for RecordSettings {
+    fn default() -> Self {
+        Self {
+            directory: String::new(),
+            bit_depth: 24,
+            sample_rate: 48_000,
         }
     }
 }

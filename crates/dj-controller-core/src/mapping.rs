@@ -48,6 +48,8 @@ pub enum Intent {
     MasterGain,
     /// Put the channel into the headphones, or take it out.
     ChannelCue,
+    /// Start or stop writing the master to a file (DJP-MIX-005). One button, one toggle.
+    Record,
     /// One band of the channel's equaliser.
     Eq(EqBand),
     /// A hotcue pad: jump to its slot, or store the cue there when the slot is empty.
@@ -254,6 +256,8 @@ impl Intent {
             }),
             // Knobs, faders and pads carry a value or a slot, not a press: `Mapping::resolve_control` turns those into
             // commands, and this door stays about buttons.
+            Self::Record if pressed => Some(DjCommand::RecordToggle),
+            Self::Record => None,
             Self::Tempo
             | Self::ChannelFader
             | Self::Crossfader
@@ -390,6 +394,7 @@ pub fn mixer_intent_for(control: &str) -> Option<Intent> {
     match control {
         "mixer.crossfader" => Some(Intent::Crossfader),
         "mixer.master" => Some(Intent::MasterGain),
+        "mixer.record" => Some(Intent::Record),
         _ => None,
     }
 }

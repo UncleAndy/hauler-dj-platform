@@ -23,6 +23,7 @@ dj-library = { path = "../../crates/dj-library" }
 dj-models = { path = "../../crates/dj-models" }
 dj-beatmodel = { path = "../../crates/dj-beatmodel" }
 dj-mixer = { path = "../../crates/dj-mixer" }
+dj-recording = { path = "../../crates/dj-recording" }
 serde_json.workspace = true
 signal-hook.workspace = true
 

@@ -475,6 +475,11 @@ pub enum DjCommand {
         /// True to put the browser on screen, false to fold it away.
         open: bool,
     },
+    /// Start writing the master to a file, or stop writing it (DJP-MIX-005).
+    ///
+    /// A toggle, not a value: the engine holds whether a recording is running, so the window's button
+    /// and a controller's button ask the same thing and cannot disagree about it.
+    RecordToggle,
     /// Fold the browser away if it is on screen, show it if it is not.
     ///
     /// The engine holds that state, so the engine decides: a controller that cannot see the snapshots (an F1 on a rig
@@ -939,6 +944,8 @@ impl DjCommand {
             | DjCommand::PanelPresent { .. }
             | DjCommand::BrowserShow { .. }
             | DjCommand::BrowserToggle
+            // A press of Rec is one of a handful in a set: losing it loses the recording.
+            | DjCommand::RecordToggle
             | DjCommand::BrowserCursor { .. }
             | DjCommand::AnalyzeTempo { .. }
             | DjCommand::EditGrid { .. }
@@ -1150,6 +1157,19 @@ pub enum RejectReason {
     Busy,
     /// The command was addressed to an older engine epoch.
     StaleEpoch,
+}
+
+/// A recording in progress, as the client needs to see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingState {
+    /// Frames written into the file so far.
+    pub frames: u64,
+    /// Frames the writer had to drop because it fell behind.
+    pub overruns: u64,
+    /// Rate the file is written at.
+    pub sample_rate: u32,
+    /// Bits per sample the file is written with.
+    pub bit_depth: u8,
 }
 
 /// Acknowledgement of a single command.
@@ -2249,6 +2269,11 @@ pub struct Snapshot {
     /// snapshot without processing stays the document an older client already reads.
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub master_gain_reduction_db: f32,
+    /// What the recorder is doing, when it is doing anything (DJP-MIX-005).
+    ///
+    /// Absent while nothing is written, so a client shows the button as it found it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<RecordingState>,
     /// Bytes the whole-track cache may hold (its budget), zero when the cache is off.
     ///
     /// The deck reports what it costs; this says what it is allowed to cost, which is what makes the

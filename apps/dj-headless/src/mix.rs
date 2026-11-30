@@ -69,6 +69,12 @@ pub struct MixScenario {
     /// The slow automatic level: `off` (default) or `slow_rms`.
     #[serde(default)]
     pub master_auto_gain: Option<String>,
+    /// Folder to write a recording of the master into, as the engine's Rec button would (DJP-MIX-005).
+    #[serde(default)]
+    pub record: Option<String>,
+    /// Bits per sample of that recording: 16, 24 (default) or 32.
+    #[serde(default)]
+    pub record_bits: Option<u8>,
 }
 
 /// A deck and its channel strip settings.
@@ -187,6 +193,19 @@ pub struct MixReport {
     pub applied: usize,
     /// Mixer metering of the whole run.
     pub meters: RunMeters,
+    /// The file the master was written to, when the scenario asked for one.
+    pub recording: Option<RecordingReport>,
+}
+
+/// What a rendered run wrote to disk.
+#[derive(Debug, Clone)]
+pub struct RecordingReport {
+    /// Absolute path of the file.
+    pub path: String,
+    /// Frames written.
+    pub frames: u64,
+    /// Frames the writer had to drop.
+    pub overruns: u64,
 }
 
 /// Mixer figures accumulated over the run.
@@ -347,6 +366,22 @@ pub fn render(scenario: &MixScenario, cache: Option<&mut PcmCache>) -> Result<Mi
     let mut next_command = 0usize;
     let mut applied = 0usize;
     let mut written = 0usize;
+    // A recording of a rendered scenario is the same file the engine's Rec button would leave, written by
+    // the same recorder: the measure and the program share one writer (DJP-MIX-005).
+    let recorder = match scenario.record.as_deref() {
+        Some(folder) => Some(
+            dj_recording::Recorder::start(
+                std::path::Path::new(folder),
+                scenario.record_bits.unwrap_or(24),
+                scenario.sample_rate,
+            )
+            .map_err(|error| format!("the recorder did not start: {error}"))?,
+        ),
+        None => None,
+    };
+    if let Some(recorder) = recorder.as_ref() {
+        recorder.set_recording(true);
+    }
     let mut run = RunMeters {
         limiter_gain: 1.0,
         ..RunMeters::default()
@@ -378,6 +413,10 @@ pub fn render(scenario: &MixScenario, cache: Option<&mut PcmCache>) -> Result<Mi
         }
         mixer.finish_block();
 
+        if let Some(recorder) = recorder.as_ref() {
+            // The same master the room would hear: after the gain, the slow level and the processing.
+            recorder.push(mixer.master(), count);
+        }
         master[written * 2..(written + count) * 2].copy_from_slice(mixer.master());
         cue[written * 2..(written + count) * 2].copy_from_slice(mixer.cue());
 
@@ -407,12 +446,39 @@ pub fn render(scenario: &MixScenario, cache: Option<&mut PcmCache>) -> Result<Mi
         }
     }
 
+    // The file is closed before the report is handed back: a measure that says how much was written must
+    // not race the writer for the last block.
+    let recording = match recorder {
+        Some(recorder) => {
+            recorder.set_recording(false);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while recorder.frames() < written as u64 && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let path = recorder.path().map(|path| path.display().to_string());
+            let frames = recorder.frames();
+            let overruns = recorder.overruns();
+            let failure = recorder.error();
+            recorder.shutdown();
+            if let Some(failure) = failure {
+                return Err(format!("the recording was not written: {failure}"));
+            }
+            path.map(|path| RecordingReport {
+                path,
+                frames,
+                overruns,
+            })
+        }
+        None => None,
+    };
+
     Ok(MixReport {
         samples: master,
         cue_samples: Some(cue),
         decks: reports,
         applied,
         meters: run,
+        recording,
     })
 }
 

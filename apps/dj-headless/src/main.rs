@@ -465,6 +465,11 @@ fn run_mix(run: MixRun) -> Result<String, String> {
             "clipped_samples": report.meters.clipped_samples,
             "limiter_gain": report.meters.limiter_gain,
             "auto_gain_db": report.meters.auto_gain_db,
+            "recording": report.recording.as_ref().map(|recording| serde_json::json!({
+                "path": recording.path,
+                "frames": recording.frames,
+                "overruns": recording.overruns,
+            })),
             "reduction_p50_db": report.meters.reduction_p50_db(),
             "reduction_p95_db": report.meters.reduction_p95_db(),
             "non_finite_samples": report.meters.non_finite_samples,

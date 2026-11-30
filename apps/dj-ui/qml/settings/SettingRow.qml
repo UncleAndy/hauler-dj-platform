@@ -37,8 +37,16 @@ Item {
     property bool restart: Settings ? Settings.needsRestart(path) : false
     // Some values are the hardware's while a controller is in use: the S4 MK3 has its own headphone volume and its own
     // cue/master knob, and a second control for the same job would fight the hand that is already turning it.
-    property bool hardwareOwned: (path === "audio.headphones.gain" || path === "audio.headphones.mix")
+    // Settings this build stores but does not yet obey: the row stays visible and locked, and the hint says
+    // why, because a control that looks free and does nothing is worse than one that says so.
+    property string barePath: path.indexOf(":") >= 0 ? path.slice(path.indexOf(":") + 1) : path
+    property bool lockedAlso: barePath === "record.sample_rate"
+    // The hardware's own knobs, matched on the bare path: the row's path carries its file prefix.
+    property bool hardwareOwned: (barePath === "audio.headphones.gain"
+                                  || barePath === "audio.headphones.mix")
                                  && (Settings ? Settings.hardwareOwnsCue() : false)
+    // Every control asks this one question, so a locked row cannot be half locked.
+    property bool locked: hardwareOwned || lockedAlso
     // A line that only makes sense under one setting of another line: the headphone device is chosen by name only in
     // the "device" mode, and in the other modes the engine picks it. The control stays visible and locked — hiding it
     // would leave the DJ wondering where the device went (owner's report, 21.11).
@@ -264,7 +272,7 @@ Item {
         // A switch, for what is on or off.
         Switch {
             visible: row.kind === "switch"
-            enabled: row.open && !row.hardwareOwned
+            enabled: row.open && !row.locked
             Layout.preferredWidth: 60
             checked: row.current === true
             onToggled: row.write(checked)
@@ -276,7 +284,7 @@ Item {
             // A check has to find the very control the hand would use, one per row.
             objectName: "settingChoice_" + row.path.replace(/[:.]/g, "_")
             visible: row.asList
-            enabled: row.open && !row.hardwareOwned
+            enabled: row.open && !row.locked
             Layout.fillWidth: true
             Layout.maximumWidth: 320
             model: row.offered
@@ -288,7 +296,7 @@ Item {
         // A slider for a share between two ends, with the number beside it.
         Slider {
             visible: row.kind === "slider"
-            enabled: row.open && !row.hardwareOwned
+            enabled: row.open && !row.locked
             Layout.fillWidth: true
             Layout.maximumWidth: 220
             from: row.from
@@ -309,7 +317,7 @@ Item {
 
         SpinBox {
             visible: row.kind === "number"
-            enabled: row.open && !row.hardwareOwned
+            enabled: row.open && !row.locked
             Layout.preferredWidth: 120
             from: Math.round(row.from)
             to: Math.round(row.to)
@@ -321,7 +329,7 @@ Item {
         // A device the engine is asked about before the DJ commits a name to a file read at start.
         Button {
             visible: row.kind === "check"
-            enabled: row.open && !row.hardwareOwned
+            enabled: row.open && !row.locked
             text: qsTr("Check")
             font.pixelSize: 10
             padding: 3
@@ -572,7 +580,7 @@ Item {
 
         TextField {
             visible: row.asField
-            enabled: row.open && !row.hardwareOwned
+            enabled: row.open && !row.locked
             Layout.fillWidth: true
             Layout.maximumWidth: 300
             font.pixelSize: 11

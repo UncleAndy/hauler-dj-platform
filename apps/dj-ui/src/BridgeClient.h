@@ -503,6 +503,9 @@ public:
     /// makes the engine reject the whole message without a word — which is how "Cancel does nothing"
     /// looks from the DJ's chair.
     int sendUnit(const QString &name);
+    /// Start or stop writing the master to a file (DJP-MIX-005). The engine holds the flag, so one
+    /// word covers both the button and a bound controller button.
+    Q_INVOKABLE int recordToggle();
     /// Answer the duplicate question: `skip`, `replace`, `add` or `add_marked`.
     Q_INVOKABLE int answerImport(const QString &answer);
     /// Measure tempo and key of files already in the collection (DJP-MEDIA-004). One command each:

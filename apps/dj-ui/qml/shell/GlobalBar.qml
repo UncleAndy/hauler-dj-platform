@@ -98,6 +98,29 @@ Pane {
         // кнопка, стоящая слева от него, ездила бы под рукой.
         // One door to everything the three files hold. The gear stands next to the model button, where the
         // other window-wide actions live.
+        // Recording is one button, in the strip where the window-wide actions live: a red dot while it
+        // runs and the time already written, because the one thing a DJ checks mid-set is that it is
+        // still going (DJP-MIX-005).
+        Button {
+            objectName: "recordButton"
+            Layout.preferredWidth: 84
+            readonly property bool recording: Bridge.snapshot.recording !== undefined
+            readonly property int seconds: recording
+                ? Math.floor(Bridge.snapshot.recording.frames
+                             / Math.max(1, Bridge.snapshot.recording.sample_rate))
+                : 0
+            text: recording
+                  ? qsTr("Rec %1:%2").arg(Math.floor(seconds / 60)).arg(("0" + (seconds % 60)).slice(-2))
+                  : qsTr("Rec")
+            font.pixelSize: 10
+            padding: 4
+            palette.buttonText: recording ? UiSettings.themeDanger : UiSettings.themeText
+            ToolTip.text: recording
+                          ? qsTr("Writing the master to a file: press to stop")
+                          : qsTr("Write the master to a file")
+            ToolTip.visible: hovered
+            onClicked: Bridge.recordToggle()
+        }
         Button {
             objectName: "settingsButton"
             Layout.preferredWidth: 92

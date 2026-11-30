@@ -896,6 +896,32 @@ fn run(argv: &[String]) -> Result<(), String> {
     mixer.set_master_processing(master_processing);
     mixer.set_master_auto_gain(master_auto_gain == dj_config::MasterAutoGain::SlowRms);
     mixer.prepare(rate, block);
+    // The recorder writes the master to disk on a thread of its own (DJP-MIX-005): the callback only
+    // hands it blocks, and nothing in the audio path opens a file.
+    let record_settings = defaults.record.clamped();
+    let record_folder = recording_folder(&record_settings.directory);
+    let recorder =
+        match dj_recording::Recorder::start(&record_folder, record_settings.bit_depth, rate) {
+            Ok(recorder) => {
+                dj_engine::log::info(format!(
+                    "recordings go to {} at {rate} Hz, {} bits",
+                    record_folder.display(),
+                    record_settings.bit_depth
+                ));
+                Some(recorder)
+            }
+            Err(failure) => {
+                dj_engine::log::warn(format!(
+                    "the recorder is off: {} could not be used ({failure})",
+                    record_folder.display()
+                ));
+                None
+            }
+        };
+    let record_bits = record_settings.bit_depth;
+    if let Some(recorder) = recorder.as_ref() {
+        dj_engine::install_recorder(Arc::clone(recorder));
+    }
     // The S4 MK3 is an audio interface as well as a controller: its headphone volume and its cue/master knob are
     // physical, and the hardware never reports where they stand. Two stages for one job means the knob on screen
     // lies about what the DJ hears, so the software bus is held at unity and full monitoring and the hands do the
@@ -1190,6 +1216,15 @@ fn run(argv: &[String]) -> Result<(), String> {
                 revision += 1;
                 published.fetch_add(1, Ordering::Relaxed);
                 let mut snapshot = cells.read(&statics, rate, epoch, revision);
+                snapshot.recording =
+                    dj_engine::recorder()
+                        .filter(|it| it.is_recording())
+                        .map(|it| dj_domain::RecordingState {
+                            frames: it.frames(),
+                            overruns: it.overruns(),
+                            sample_rate: rate,
+                            bit_depth: record_bits,
+                        });
                 for deck in &snapshot.decks {
                     if let Some(flag) = playing.get(deck.deck.index()) {
                         flag.store(deck.playing, Ordering::Relaxed);
@@ -1848,7 +1883,8 @@ fn run(argv: &[String]) -> Result<(), String> {
     )
     .with_meta_sink(meta_edits)
     .with_reverse_worker(reverse_requests)
-    .with_cache_budget(cache_mb.saturating_mul(1024 * 1024));
+    .with_cache_budget(cache_mb.saturating_mul(1024 * 1024))
+    .with_recorder(recorder.clone());
 
     // One bag of run parameters for both paths.
     let options = RunOptions {
@@ -1858,6 +1894,10 @@ fn run(argv: &[String]) -> Result<(), String> {
         state_hz,
         published: Arc::clone(&published),
     };
+
+    if let Some(recorder) = dj_engine::recorder() {
+        recorder.shutdown();
+    }
 
     let outcome = match (device, device_channels) {
         (Some(requested), Some(channels)) => {
@@ -1937,6 +1977,23 @@ struct ChosenRoutes {
     cue_enabled: bool,
     /// The interface the headphones are on, when the mode puts them on another one.
     cue_device: Option<String>,
+}
+
+/// The folder a recording goes into: the settings' if it is set, the account's music folder if not.
+///
+/// `~` is honoured because the settings file is written by hand as often as by the window, and a path
+/// that means nothing to a shell means nothing to a DJ either.
+fn recording_folder(configured: &str) -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    if configured.trim().is_empty() {
+        return std::path::PathBuf::from(home)
+            .join("Music")
+            .join("Hauler DJ");
+    }
+    match configured.trim().strip_prefix("~/") {
+        Some(rest) => std::path::PathBuf::from(home).join(rest),
+        None => std::path::PathBuf::from(configured.trim()),
+    }
 }
 
 /// The device path: the graph lives inside the callback, which is the only place it may run.
@@ -2428,6 +2485,33 @@ fn serve_client(
                         let ack = dj_domain::Ack::applied(command.id, 0);
                         if alerts.send(ServerMessage::Ack(ack)).is_err() {
                             return;
+                        }
+                        continue;
+                    }
+                    dj_engine::Routed::Record => {
+                        // On this thread, never in the callback: the writer opens and closes files.
+                        match dj_engine::recorder() {
+                            Some(recorder) => {
+                                let on = !recorder.is_recording();
+                                recorder.set_recording(on);
+                                dj_engine::log::info(format!(
+                                    "recording {}",
+                                    if on { "started" } else { "stopped" }
+                                ));
+                                let ack = dj_domain::Ack::applied(command.id, 0);
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                            }
+                            None => {
+                                let ack = dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::NotSupported,
+                                );
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                            }
                         }
                         continue;
                     }

@@ -2442,6 +2442,13 @@ int BridgeClient::sendCommand(const QString &deck, const QJsonObject &command)
     return id;
 }
 
+int BridgeClient::recordToggle()
+{
+    const int id = sendUnit(QStringLiteral("RecordToggle"));
+    setStatus(QStringLiteral("the recorder is being switched"));
+    return id;
+}
+
 int BridgeClient::sendUnit(const QString &name)
 {
     const int id = m_nextCommandId++;

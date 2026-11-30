@@ -340,6 +340,22 @@ Popup {
             ]
         },
         {
+            key: "record",
+            title: qsTr("Record"),
+            about: qsTr("What the Rec button writes, and where: the master after its processing, on a thread of its own."),
+            rows: [
+                { label: qsTr("Folder"),
+                  hint: qsTr("Where a recording goes. Empty means the music folder of this account; a leading ~ is the home folder. The file is named for the moment the recording began."),
+                  path: "engine:record.directory", kind: "text" },
+                { label: qsTr("Depth"),
+                  hint: qsTr("Bits per sample of the written file: 16 for mixes meant to be sent on, 24 for a master, 32 only when the next tool insists."),
+                  path: "engine:record.bit_depth", kind: "choice", values: ["16", "24", "32"] },
+                { label: qsTr("Rate"),
+                  hint: qsTr("Locked to the rate the engine plays at: this build writes the file at the playback rate, and a different value needs a resampler that is not written yet."),
+                  path: "engine:record.sample_rate", kind: "choice", values: ["44100", "48000", "88200", "96000"] },
+            ],
+        },
+        {
             key: "library",
             title: qsTr("Library"),
             about: qsTr("Where the music is, and how much of it the engine remembers."),

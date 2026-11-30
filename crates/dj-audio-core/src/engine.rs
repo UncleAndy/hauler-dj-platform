@@ -185,6 +185,8 @@ impl Engine {
             DjCommand::PanelDeck { .. } | DjCommand::PanelPresent { .. } => {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
+            // The recorder is a file and a thread of its own: not this renderer's business either.
+            DjCommand::RecordToggle => Some(Ack::rejected(command_id, RejectReason::NotSupported)),
             DjCommand::BrowserShow { .. }
             | DjCommand::BrowserToggle
             | DjCommand::BrowserCursor { .. }
@@ -334,6 +336,7 @@ impl Engine {
             master_gain: 1.0,
             // The A01 renderer has no mixer, so there is no limiter and no lookahead — and no headphones.
             master_latency_frames: 0,
+            recording: None,
             master_gain_reduction_db: 0.0,
             cue: dj_domain::Levels::default(),
             headphones: dj_domain::HeadphoneLevels::default(),
