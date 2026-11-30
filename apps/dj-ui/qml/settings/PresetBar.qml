@@ -105,32 +105,31 @@ ColumnLayout {
         }
         model.push("custom");
         chooser.model = model;
-        // The label the engine holds wins over guessing from the numbers: the DJ chose it, and a
-        // combination that matches a preset but was set by hand is still his.
-        const label = Settings.value(bar.labelKey);
-        const wanted = label === undefined || label === null || String(label) === "" ? "custom" : String(label);
-        chooser.currentIndex = model.indexOf(wanted) >= 0 ? model.indexOf(wanted) : model.indexOf("custom");
+        // The numbers decide, not the label: a hand on "Master processing" changes the combination,
+        // and a label left over from the last preset would keep naming a preset the values no longer
+        // are (owner's report, 30.11: off after streaming still read "streaming"). The label is only
+        // the DJ's own name for the numbers that do match — two presets can hold the same values.
         const values = bar.currentValues();
-        let matched = "custom";
+        const candidates = [];
         for (let index = 0; index < bar.builtinPresets.length; ++index) {
             if (bar.sameAs(values, bar.builtinPresets[index])) {
-                matched = bar.builtinPresets[index].name;
-                break;
+                candidates.push(bar.builtinPresets[index].name);
             }
         }
-        if (matched === "custom") {
-            for (let index = 0; index < saved.length; ++index) {
-                if (bar.sameAs(values, Presets.values(saved[index]))) {
-                    matched = saved[index];
-                    break;
-                }
+        for (let index = 0; index < saved.length; ++index) {
+            if (bar.sameAs(values, Presets.values(saved[index]))) {
+                candidates.push(saved[index]);
             }
         }
-        if (values.boost_db !== values.boost_db) { // the file did not answer: say so, not "custom"
-            matched = "custom";
+        const label = Settings.value(bar.labelKey);
+        const labelText = label === undefined || label === null ? "" : String(label);
+        let matched = candidates.length > 0 ? candidates[0] : "custom";
+        if (candidates.indexOf(labelText) >= 0) {
+            matched = labelText;
         }
+        chooser.currentIndex = model.indexOf(matched);
         if (chooser.currentIndex < 0) {
-            chooser.currentIndex = model.indexOf(matched);
+            chooser.currentIndex = model.indexOf("custom");
         }
         status.text = matched === "custom" ? qsTr("these values match no preset")
                                            : qsTr("the values match %1").arg(matched);

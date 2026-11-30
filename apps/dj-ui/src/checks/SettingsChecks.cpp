@@ -266,6 +266,21 @@ int runMasterPageCheck(QQmlApplicationEngine &engine, const QString &presetsFile
         std::fprintf(stderr, "dj-ui: the maximizer's rows are hidden while the maximizer is in force\n");
         return 1;
     }
+    // A hand on the processing row makes the combination nobody's preset: the list has to say custom
+    // even though a preset's label is still in the file (owner's report, 30.11).
+    QQuickItem *limiterRow = named(content, QStringLiteral("settingRow_engine_master_limiter"));
+    if (limiterRow == nullptr
+        || !QMetaObject::invokeMethod(limiterRow, "write", Q_ARG(QVariant, QStringLiteral("off")))) {
+        std::fprintf(stderr, "dj-ui: the processing row did not take a hand-written value\n");
+        return 1;
+    }
+    settle(80);
+    const QString presetAfterHand = chooser->property("currentText").toString();
+    if (presetAfterHand != QStringLiteral("custom")) {
+        std::fprintf(stderr, "dj-ui: after changing the processing by hand the preset list says \"%s\"\n",
+                     qPrintable(presetAfterHand));
+        return 1;
+    }
     // And back to the limiter that needs none of them: the row follows, the five rows go away.
     QVariant peak;
     if (!QMetaObject::invokeMethod(bar, "presetByName", Q_RETURN_ARG(QVariant, peak),
@@ -294,8 +309,8 @@ int runMasterPageCheck(QQmlApplicationEngine &engine, const QString &presetsFile
     std::fprintf(stdout, "dj-ui: choosing \"club\" wrote boost 3 dB and three bands into %s\n",
                  qPrintable(settingsFile));
     std::fprintf(stdout,
-                 "dj-ui: the processing row follows a preset (club → adaptive, peak → peak), and the "
-                 "maximizer's rows appear with it and hide again\n");
+                 "dj-ui: the processing row follows a preset (club → adaptive, peak → peak), the "
+                 "maximizer's rows appear with it and hide again, and a hand on the row says custom\n");
     return 0;
 }
 
