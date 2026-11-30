@@ -334,6 +334,7 @@ impl Engine {
             master_gain: 1.0,
             // The A01 renderer has no mixer, so there is no limiter and no lookahead — and no headphones.
             master_latency_frames: 0,
+            master_gain_reduction_db: 0.0,
             cue: dj_domain::Levels::default(),
             headphones: dj_domain::HeadphoneLevels::default(),
             decks: vec![DeckSnapshot {

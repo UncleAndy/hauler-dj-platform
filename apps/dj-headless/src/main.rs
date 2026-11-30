@@ -464,6 +464,7 @@ fn run_mix(run: MixRun) -> Result<String, String> {
             "master_peak": report.meters.master_peak,
             "clipped_samples": report.meters.clipped_samples,
             "limiter_gain": report.meters.limiter_gain,
+            "auto_gain_db": report.meters.auto_gain_db,
             "reduction_p50_db": report.meters.reduction_p50_db(),
             "reduction_p95_db": report.meters.reduction_p95_db(),
             "non_finite_samples": report.meters.non_finite_samples,

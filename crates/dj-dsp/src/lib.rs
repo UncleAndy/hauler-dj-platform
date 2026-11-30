@@ -9,11 +9,13 @@
 //! - Requirements: DJP-MIX-002 (the three-band part), DJP-ARCH-006, DJP-NFR-008
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+pub mod auto_level;
 pub mod biquad;
 pub mod eq;
 pub mod isolator;
 pub mod maximizer;
 
+pub use auto_level::SlowLevel;
 pub use biquad::Biquad;
 pub use dj_domain::{EQ_BOOST_DB, EQ_CUT_DB, EQ_FLOOR_DB, EqBand, EqGains};
 pub use eq::{ChannelEq, Crossover, SILENT_DB, STEP_DB, gain_of_db};

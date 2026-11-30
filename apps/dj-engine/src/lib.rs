@@ -505,6 +505,7 @@ pub fn snapshot(
         },
         master_gain: mixer.master_gain(),
         master_latency_frames: mixer.latency_frames(),
+        master_gain_reduction_db: 20.0 * mixer.meters().limiter_gain.clamp(1e-6, 1.0).log10(),
         cue: dj_domain::Levels {
             peak_left: mixer.meters().cue.peak,
             peak_right: mixer.meters().cue.peak,
@@ -1103,6 +1104,8 @@ pub struct StateCells {
     /// Whether the crossfader is reversed: published so the shell can show the switch as the engine has it.
     hamster: AtomicBool,
     master_peak: AtomicU32,
+    /// Gain reduction of the master processing in force, in decibels, as bits.
+    master_reduction: AtomicU32,
     /// Beats in the bar of the music that leads; four until a deck says otherwise.
     beats_per_bar: AtomicU8,
     master_held: AtomicU32,
@@ -1448,6 +1451,7 @@ impl StateCells {
             curve: AtomicU8::new(curve_index(CrossfaderCurve::default())),
             hamster: AtomicBool::new(false),
             master_peak: AtomicU32::new(0),
+            master_reduction: AtomicU32::new(0),
             beats_per_bar: AtomicU8::new(4),
             master_held: AtomicU32::new(0),
             master_latency: AtomicU32::new(0),
@@ -1534,6 +1538,10 @@ impl StateCells {
             .store(mixer.latency_frames(), Ordering::Relaxed);
         self.master_peak
             .store(mixer.meters().master.peak.to_bits(), Ordering::Relaxed);
+        self.master_reduction.store(
+            (20.0 * mixer.meters().limiter_gain.clamp(1e-6, 1.0).log10()).to_bits(),
+            Ordering::Relaxed,
+        );
         self.master_gain
             .store(mixer.master_gain().to_bits(), Ordering::Relaxed);
         let count = decks.len().min(MAX_DECKS);
@@ -1922,6 +1930,7 @@ impl StateCells {
             },
             master_gain: f32::from_bits(self.master_gain.load(Ordering::Relaxed)),
             master_latency_frames: self.master_latency.load(Ordering::Relaxed),
+            master_gain_reduction_db: f32::from_bits(self.master_reduction.load(Ordering::Relaxed)),
             decks,
         }
     }

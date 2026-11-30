@@ -21,6 +21,11 @@ Pane {
     readonly property var rightStrips: order.slice(half)
     // What the engine published for the master bus: the bar's held value when the engine sends one
     // (the peak falls back over half a second), the raw block peak from an older engine.
+    // The master processing's gain reduction, in decibels as the engine publishes it (0 = none).
+    readonly property real masterReductionDb:
+        Bridge.snapshot.master_gain_reduction_db !== undefined
+            ? Bridge.snapshot.master_gain_reduction_db : 0.0
+
     readonly property real masterPeak: {
         const master = Bridge.snapshot.master;
         if (master === undefined) return 0.0;
@@ -356,6 +361,7 @@ Pane {
                     width: 28
                     height: mixer.meterHeight
                     peak: mixer.masterPeak
+                    reductionDb: mixer.masterReductionDb
                 }
                 // The master keeps its number, but in a row as tall as the strips' button row: that is
                 // what puts the master's meter on the same line as the deck meters.

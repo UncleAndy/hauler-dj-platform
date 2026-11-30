@@ -603,6 +603,19 @@ impl Default for AnalysisSettings {
     }
 }
 
+/// The slow automatic level of the master (DJP-MIX-006).
+///
+/// Off by default: an automatic level is a choice, and the mix is the DJ's until he asks otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MasterAutoGain {
+    /// No automatic level: the faders are the only hands on the level.
+    #[default]
+    Off,
+    /// One gain moved over seconds towards a target RMS, bounded to three decibels either way.
+    SlowRms,
+}
+
 /// Which processing the master bus runs through (DJP-MIX-006, DJP-MIX-010).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -636,6 +649,8 @@ pub struct MasterSettings {
     pub true_peak: bool,
     /// 1 or 3: how many bands the adaptive limiter splits the master into.
     pub bands: u8,
+    /// The slow automatic level of the master.
+    pub auto_gain: MasterAutoGain,
     /// The name of the preset the values came from, if any: a label the shell shows, never a behaviour.
     ///
     /// The engine reads it only so that a file written by the window is not an unknown key to it; the
@@ -656,6 +671,7 @@ impl MasterSettings {
             character: finite(self.character, 5.0).clamp(0.0, 10.0),
             true_peak: self.true_peak,
             bands: if self.bands == 3 { 3 } else { 1 },
+            auto_gain: self.auto_gain,
             preset: self.preset.clone(),
         }
     }
@@ -670,6 +686,7 @@ impl Default for MasterSettings {
             character: 5.0,
             true_peak: false,
             bands: 1,
+            auto_gain: MasterAutoGain::Off,
             preset: String::new(),
         }
     }

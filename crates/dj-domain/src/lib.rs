@@ -1292,6 +1292,10 @@ fn is_zero_frame_hz(value: &u32) -> bool {
     *value == 0
 }
 
+fn is_zero_f32(value: &f32) -> bool {
+    value.abs() < 1e-6
+}
+
 fn is_zero_count(value: &u64) -> bool {
     *value == 0
 }
@@ -2238,6 +2242,13 @@ pub struct Snapshot {
     /// Defaulted, so a snapshot from a build without a lookahead still reads as zero.
     #[serde(default)]
     pub master_latency_frames: u32,
+    /// How far the master processing is pulling the level down, in decibels (0 = none).
+    ///
+    /// The meter draws it as a bar growing downwards: a DJ has to see that the limiter is working, not
+    /// guess it from a peak that stayed under zero. Defaulted and left off the wire at zero, so a
+    /// snapshot without processing stays the document an older client already reads.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub master_gain_reduction_db: f32,
     /// Bytes the whole-track cache may hold (its budget), zero when the cache is off.
     ///
     /// The deck reports what it costs; this says what it is allowed to cost, which is what makes the

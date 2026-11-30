@@ -16,6 +16,13 @@ Item {
     // Peak on the master bus, linear 0..1, as the engine publishes it.
     required property real peak
 
+    // How far the master processing is pulling the level down, in decibels (0 = none).
+    //
+    // A bar that grows downwards from the top edge, on the meter's right: the number a DJ actually
+    // needs is not "how loud" but "how much is the limiter doing", and a peak that stayed under zero
+    // says nothing about it.
+    property real reductionDb: 0.0
+
     objectName: "masterMeter"
 
     // It is a strip, not a line: below this it stops reading as a scale.
@@ -36,6 +43,11 @@ Item {
 
     // What the meter says right now, so a check can ask rather than guess.
     readonly property string zone: zoneFor(peak)
+
+    /// The share of the gain-reduction scale the bar covers: twelve decibels is its whole length.
+    readonly property real reductionShare: Math.max(0.0, Math.min(1.0, -reductionDb / 12.0))
+    /// Whether anything is being pulled down enough to show: a hundredth of a decibel is not a bar.
+    readonly property bool reducing: reductionDb < -0.05
 
     function fractionForDb(db) {
         return Math.max(0.0, Math.min(1.0, (db - meter.floorDb) / (meter.ceilingDb - meter.floorDb)));
@@ -91,6 +103,20 @@ Item {
                 GradientStop { position: 1.00; color: UiSettings.themeMeterGreen }
             }
         }
+    }
+
+    // The gain reduction, growing downwards from the top edge where the limiter's ceiling sits.
+    Rectangle {
+        objectName: "masterReductionBar"
+        anchors.right: parent.right
+        anchors.rightMargin: 2
+        anchors.top: parent.top
+        anchors.topMargin: 2
+        width: 4
+        height: meter.reducing ? meter.reductionShare * (meter.height - 4) : 0
+        radius: 1
+        visible: meter.reducing
+        color: UiSettings.themeMeterYellow
     }
 
     // The thresholds themselves, so the scale is readable in silence too.

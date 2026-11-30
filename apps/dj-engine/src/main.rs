@@ -557,6 +557,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     let mut master_character = defaults.master.character;
     let mut master_true_peak = defaults.master.true_peak;
     let mut master_bands = defaults.master.bands;
+    let mut master_auto_gain = defaults.master.auto_gain;
     // The whole-track cache. The budget is the owner's setting (`pcm_cache.whole_track_gb`), because a
     // gigabyte is a number about tracks, not about the machine: four ten-minute tracks at 48 kHz are
     // 922 MB, and anything larger only waits to be evicted.
@@ -664,6 +665,18 @@ fn run(argv: &[String]) -> Result<(), String> {
                     other => {
                         return Err(format!(
                             "--master-limiter wants peak, adaptive or off, got {other:?}"
+                        ));
+                    }
+                };
+                index += 2;
+            }
+            "--master-auto-gain" => {
+                master_auto_gain = match value(1)?.as_str() {
+                    "off" => dj_config::MasterAutoGain::Off,
+                    "slow_rms" | "slow-rms" => dj_config::MasterAutoGain::SlowRms,
+                    other => {
+                        return Err(format!(
+                            "--master-auto-gain wants off or slow_rms, got {other:?}"
                         ));
                     }
                 };
@@ -881,6 +894,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     };
     let mut mixer = Mixer::new(decks.len());
     mixer.set_master_processing(master_processing);
+    mixer.set_master_auto_gain(master_auto_gain == dj_config::MasterAutoGain::SlowRms);
     mixer.prepare(rate, block);
     // The S4 MK3 is an audio interface as well as a controller: its headphone volume and its cue/master knob are
     // physical, and the hardware never reports where they stand. Two stages for one job means the knob on screen

@@ -66,6 +66,9 @@ pub struct MixScenario {
     /// Bands of the adaptive maximizer: 1 or 3.
     #[serde(default)]
     pub master_bands: Option<u8>,
+    /// The slow automatic level: `off` (default) or `slow_rms`.
+    #[serde(default)]
+    pub master_auto_gain: Option<String>,
 }
 
 /// A deck and its channel strip settings.
@@ -195,6 +198,8 @@ pub struct RunMeters {
     pub clipped_samples: u64,
     /// Smallest limiter gain applied.
     pub limiter_gain: f32,
+    /// Correction of the slow level at its last block, in decibels.
+    pub auto_gain_db: f32,
     /// How many blocks asked for each whole decibel of reduction: bucket 0 is none, 1 is 1 dB, …
     ///
     /// The p95 of the reduction is the number the acceptance criterion talks about; a minimum alone
@@ -230,8 +235,14 @@ pub fn render(scenario: &MixScenario, cache: Option<&mut PcmCache>) -> Result<Mi
         }),
         other => return Err(format!("unknown master limiter {other:?}")),
     };
+    let auto_gain = match scenario.master_auto_gain.as_deref().unwrap_or("off") {
+        "off" => false,
+        "slow_rms" | "slow-rms" => true,
+        other => return Err(format!("unknown master auto gain {other:?}")),
+    };
     let mut mixer = Mixer::new(scenario.decks.len());
     mixer.set_master_processing(processing);
+    mixer.set_master_auto_gain(auto_gain);
     mixer.prepare(scenario.sample_rate, block);
     if let Some(position) = scenario.crossfader {
         mixer.set_crossfader(position);
@@ -412,6 +423,7 @@ fn accumulate(run: &mut RunMeters, meters: &Meters) {
     if meters.limiter_gain < run.limiter_gain {
         run.limiter_gain = meters.limiter_gain;
     }
+    run.auto_gain_db = meters.auto_gain_db;
     let reduction_db = -20.0 * meters.limiter_gain.max(1e-6).log10();
     let bucket = (reduction_db.round().max(0.0) as usize).min(15);
     run.reduction_histogram[bucket] += 1;

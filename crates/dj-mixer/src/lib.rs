@@ -30,7 +30,7 @@ pub enum CrossAssign {
 /// Crossfader law, defined by the protocol so a client can name the one in force.
 pub use dj_domain::CrossfaderCurve;
 
-use dj_dsp::{Maximizer, MaximizerSettings};
+use dj_dsp::{Maximizer, MaximizerSettings, SlowLevel};
 use dj_signalsmith_sys::{DEFAULT_FALL_SECONDS, LookaheadLimiter, PeakDecay};
 
 /// The maximizer's settings, re-exported: a caller configuring the master should not have to
@@ -112,6 +112,8 @@ pub struct Meters {
     pub clipped_samples: u64,
     /// Smallest gain the master processing applied in the block (1.0 = none).
     pub limiter_gain: f32,
+    /// Correction of the slow level control in force, in decibels (0 = none).
+    pub auto_gain_db: f32,
 }
 
 impl Meters {
@@ -151,6 +153,10 @@ pub struct Mixer {
     maximizer: Option<Maximizer>,
     /// Whether `prepare` has run: a type set before it is applied by it, not on top of it.
     prepared: bool,
+    /// The slow automatic level (DJP-MIX-006's sibling): one gain, moved over seconds.
+    slow_level: SlowLevel,
+    /// Whether the slow level is switched on.
+    auto_gain: bool,
     /// The cue bus runs through this to stay level with the master, which the limiter delays: a DJ
     /// mixing by ear must not hear the two buses a few milliseconds apart.
     cue_delay: Vec<f32>,
@@ -198,6 +204,8 @@ impl Mixer {
             master_processing: MasterProcessing::default(),
             maximizer: None,
             prepared: false,
+            slow_level: SlowLevel::new(48_000),
+            auto_gain: false,
             cue_delay: Vec::new(),
             cue_delay_pos: 0,
             channel_decay: (0..channels.max(1))
@@ -213,6 +221,7 @@ impl Mixer {
                 non_finite_samples: 0,
                 clipped_samples: 0,
                 limiter_gain: 1.0,
+                auto_gain_db: 0.0,
             },
         }
     }
@@ -242,6 +251,8 @@ impl Mixer {
         self.master_decay = PeakDecay::new(self.sample_rate, DEFAULT_FALL_SECONDS);
         self.cue_decay = PeakDecay::new(self.sample_rate, DEFAULT_FALL_SECONDS);
         self.prepared = true;
+        self.slow_level = SlowLevel::new(self.sample_rate);
+        self.slow_level.set_active(self.auto_gain);
         // The cue bus gets the same delay the master processing gives, so the two stay aligned.
         self.rebuild_master();
         self.meters.channels = vec![Meter::default(); self.channels.len()];
@@ -263,6 +274,18 @@ impl Mixer {
             }
             MasterProcessing::Off => 0,
         }
+    }
+
+    /// Switch the slow automatic level on or off. It sits after the master gain and before the
+    /// processing, so it corrects the mix the DJ made rather than the limiter's work.
+    pub fn set_master_auto_gain(&mut self, on: bool) {
+        self.auto_gain = on;
+        self.slow_level.set_active(on);
+    }
+
+    /// Whether the slow automatic level is on.
+    pub fn master_auto_gain(&self) -> bool {
+        self.auto_gain
     }
 
     /// What the master bus runs through.
@@ -544,6 +567,11 @@ impl Mixer {
         for sample in &mut self.master[..frames * 2] {
             *sample *= gain;
         }
+        // The slow level corrects the mix before the processing: what the limiter then holds is the
+        // corrected mix, not the other way round.
+        self.meters.auto_gain_db = self
+            .slow_level
+            .process(&mut self.master[..frames * 2], frames);
         let reduction = match self.master_processing {
             MasterProcessing::Peak => {
                 self.limiter.process(&mut self.master[..frames * 2]);
