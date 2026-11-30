@@ -9,6 +9,8 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QVariantMap>
@@ -131,6 +133,130 @@ bool press(QObject *button)
 } // namespace
 
 namespace checks {
+
+/// The master page: the preset bar is there, its list is the built-ins plus custom, and a preset saved
+/// through the real button reaches the presets file and the list.
+int runMasterPageCheck(QQmlApplicationEngine &engine, const QString &presetsFile,
+                       const QString &settingsFile)
+{
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no window to put settings in\n");
+        return 1;
+    }
+    auto *root = window->contentItem();
+    QObject *settingsWindow = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindow == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings window in the shell\n");
+        return 1;
+    }
+    auto *content = qobject_cast<QQuickItem *>(settingsWindow->property("contentItem").value<QObject *>());
+    if (content == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings window has no content\n");
+        return 1;
+    }
+    QQuickItem *gear = named(root, QStringLiteral("settingsButton"));
+    if (gear == nullptr || !press(gear) || !settingsWindow->property("visible").toBool()) {
+        std::fprintf(stderr, "dj-ui: the settings button did not open the window\n");
+        return 1;
+    }
+    settle(80);
+    QQuickItem *button = named(content, QStringLiteral("settingsSection_master"));
+    if (button == nullptr || !press(button)) {
+        std::fprintf(stderr, "dj-ui: there is no master section to open\n");
+        return 1;
+    }
+    settle(60);
+
+    QQuickItem *bar = named(content, QStringLiteral("masterPresetBar"));
+    QQuickItem *chooser = named(content, QStringLiteral("masterPresetChooser"));
+    QQuickItem *nameField = named(content, QStringLiteral("masterPresetName"));
+    QQuickItem *save = named(content, QStringLiteral("masterPresetSave"));
+    QQuickItem *status = named(content, QStringLiteral("masterPresetStatus"));
+    if (bar == nullptr || chooser == nullptr || nameField == nullptr || save == nullptr || status == nullptr) {
+        std::fprintf(stderr, "dj-ui: the master page has no preset bar\n");
+        return 1;
+    }
+    const QVariant model = chooser->property("model");
+    const int listed = model.canConvert<QVariantList>() ? model.toList().size() : 0;
+    if (listed < 6) {
+        std::fprintf(stderr, "dj-ui: the preset list holds %d entries, wanted the five built-ins and custom\n",
+                     listed);
+        return 1;
+    }
+    const QString chosen = QStringLiteral("check-preset");
+    nameField->setProperty("text", chosen);
+    if (!press(save)) {
+        std::fprintf(stderr, "dj-ui: the Save button does not answer a click\n");
+        return 1;
+    }
+    settle(60);
+    QFile file(presetsFile);
+    if (!file.open(QIODevice::ReadOnly)) {
+        std::fprintf(stderr, "dj-ui: the presets file was not written at %s\n", qPrintable(presetsFile));
+        return 1;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    const QJsonObject saved = document.object().value(QStringLiteral("presets")).toObject();
+    if (!saved.contains(chosen)) {
+        std::fprintf(stderr, "dj-ui: the preset %s did not reach the file\n", qPrintable(chosen));
+        return 1;
+    }
+    const QJsonObject values = saved.value(chosen).toObject();
+    const double boost = values.value(QStringLiteral("boost_db")).toDouble(-1.0);
+    const int bands = values.value(QStringLiteral("bands")).toInt(0);
+    const QString limiter = values.value(QStringLiteral("limiter")).toString();
+    if (limiter.isEmpty() || bands <= 0) {
+        std::fprintf(stderr, "dj-ui: the saved preset has no values (limiter \"%s\", bands %d)\n",
+                     qPrintable(limiter), bands);
+        return 1;
+    }
+    const QVariant after = chooser->property("model");
+    bool listed_after = false;
+    for (const QVariant &entry : after.toList()) {
+        if (entry.toString() == chosen) {
+            listed_after = true;
+        }
+    }
+    if (!listed_after) {
+        std::fprintf(stderr, "dj-ui: the saved preset is not in the list\n");
+        return 1;
+    }
+    // Choosing a built-in has to write its numbers into the engine's file — that is the whole promise of
+    // the list. The combo box's own `activated` handler is what the hand triggers; here the same two
+    // functions it calls are invoked, so the values go through the same path.
+    QVariant club;
+    if (!QMetaObject::invokeMethod(bar, "presetByName", Q_RETURN_ARG(QVariant, club),
+                                   Q_ARG(QVariant, QStringLiteral("club")))
+        || !club.isValid()) {
+        std::fprintf(stderr, "dj-ui: the preset list does not know \"club\"\n");
+        return 1;
+    }
+    QMetaObject::invokeMethod(bar, "apply", Q_ARG(QVariant, club));
+    settle(80);
+    // And the engine's file is where the choice lands: the preset is a label, the numbers are the truth.
+    QFile settingsDocument(settingsFile);
+    if (!settingsDocument.open(QIODevice::ReadOnly)) {
+        std::fprintf(stderr, "dj-ui: the engine settings file was not written at %s\n",
+                     qPrintable(settingsFile));
+        return 1;
+    }
+    const QString written = QString::fromUtf8(settingsDocument.readAll());
+    if (!written.contains(QStringLiteral("boost_db = 3"))
+        || !written.contains(QStringLiteral("bands = 3"))) {
+        std::fprintf(stderr, "dj-ui: choosing \"club\" did not write its numbers into %s\n",
+                     qPrintable(settingsFile));
+        return 1;
+    }
+    std::fprintf(stdout,
+                 "dj-ui: the master page lists %d presets, and Save wrote \"%s\" (limiter %s, boost %.1f, "
+                 "bands %d) into %s\n",
+                 listed, qPrintable(chosen), qPrintable(limiter), boost, bands,
+                 qPrintable(presetsFile));
+    std::fprintf(stdout, "dj-ui: choosing \"club\" wrote boost 3 dB and three bands into %s\n",
+                 qPrintable(settingsFile));
+    return 0;
+}
 
 int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<BridgeClient> &bridge)
 {

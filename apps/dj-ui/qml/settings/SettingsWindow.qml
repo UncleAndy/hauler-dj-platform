@@ -143,6 +143,11 @@ Popup {
                                         font.pixelSize: 10
                                     }
 
+                                    PresetBar {
+                                        Layout.fillWidth: true
+                                        visible: modelData.key === "master"
+                                    }
+
                                     Repeater {
                                         model: modelData.rows
 

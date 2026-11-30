@@ -36,6 +36,8 @@ qt_add_executable(dj-ui
     src/checks/SettingsChecks.cpp
     src/EngineSettings.cpp
     src/EngineSettings.h
+    src/Presets.cpp
+    src/Presets.h
     src/SettingsModel.cpp
     src/SettingsModel.h
     src/checks/BrowserChecks.cpp
@@ -68,6 +70,7 @@ qt_add_qml_module(dj-ui
         qml/mixer/MixerPanel.qml
         qml/settings/SettingsWindow.qml
         qml/settings/SettingRow.qml
+        qml/settings/PresetBar.qml
         qml/settings/SettingsDevices.qml
         qml/mixer/TrimKnob.qml
         qml/mixer/FaderKnob.qml

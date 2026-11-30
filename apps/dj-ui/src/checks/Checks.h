@@ -246,6 +246,10 @@ int runFxCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bri
 /// `--settings-window-check`: the window, its sections and its geometry.
 int runSettingsWindowCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge);
 
+/// The master page's preset bar: the list, and a preset saved through the real button.
+int runMasterPageCheck(QQmlApplicationEngine& engine, const QString& presetsFile,
+                       const QString& settingsFile);
+
 /// The shell meets an engine that starts after it: one attempt at startup used to be the whole story.
 int runReconnectCheck(BridgeClient& bridge, const QString& endpoint);
 int runPathsCheck();

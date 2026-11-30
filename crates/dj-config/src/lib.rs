@@ -636,6 +636,11 @@ pub struct MasterSettings {
     pub true_peak: bool,
     /// 1 or 3: how many bands the adaptive limiter splits the master into.
     pub bands: u8,
+    /// The name of the preset the values came from, if any: a label the shell shows, never a behaviour.
+    ///
+    /// The engine reads it only so that a file written by the window is not an unknown key to it; the
+    /// numbers above are the truth, and the name is what the DJ called that combination.
+    pub preset: String,
 }
 
 impl MasterSettings {
@@ -651,6 +656,7 @@ impl MasterSettings {
             character: finite(self.character, 5.0).clamp(0.0, 10.0),
             true_peak: self.true_peak,
             bands: if self.bands == 3 { 3 } else { 1 },
+            preset: self.preset.clone(),
         }
     }
 }
@@ -664,6 +670,7 @@ impl Default for MasterSettings {
             character: 5.0,
             true_peak: false,
             bands: 1,
+            preset: String::new(),
         }
     }
 }

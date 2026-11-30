@@ -391,6 +391,12 @@ case "${1:-}" in
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --settings-window-check \
         --engine "$engine_bin" \
         --settings-file "$run_dir/settings/config.toml" --layout-file "$run_dir/settings-layout.json"
+    # The master page's presets: the list, a preset saved through its button into the shell's own file,
+    # and a built-in chosen through the same two functions the list calls writing its numbers into the
+    # engine's file (owner's request, 30.11).
+    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --master-page-check \
+        --engine "$engine_bin" --presets-file "$run_dir/master-presets.json" \
+        --settings-file "$run_dir/preset-settings/config.toml" --layout-file "$run_dir/preset-layout.json"
     # And the round trip through the model alone, on both files, for a run that cannot open a window.
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --settings-check --engine "$engine_bin" \
         --settings-file "$run_dir/settings-round/config.toml" --layout-file "$run_dir/settings-round-layout.json"

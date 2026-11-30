@@ -3,6 +3,7 @@
 #include "UiSettings.h"
 #include "LayoutSettings.h"
 #include "EngineSettings.h"
+#include "Presets.h"
 #include "SessionState.h"
 #include "SettingsModel.h"
 #include "Waveform.h"
@@ -494,6 +495,19 @@ int main(int argc, char *argv[])
     const QCommandLineOption settingsWindowCheckOption(
         QStringLiteral("settings-window-check"),
         QStringLiteral("Open the settings window from its button, walk its sections, close it and exit."));
+    const QCommandLineOption presetsFileOption(
+        QStringLiteral("presets-file"),
+        QStringLiteral("Where the master presets are remembered (default $XDG_CONFIG_HOME/hauler-dj/"
+                       "master-presets.json)."),
+        QStringLiteral("path"));
+    const QCommandLineOption masterPageCheckOption(
+        QStringLiteral("master-page-check"),
+        QStringLiteral("Open Settings on the master page and save a preset through its button: the page "
+                       "renders, the list is there, and the file receives what was typed."));
+    const QCommandLineOption presetCheckOption(
+        QStringLiteral("preset-check"),
+        QStringLiteral("Save a master preset, read it back, refuse a name with a path separator and "
+                       "exit: the round trip the preset list depends on."));
     const QCommandLineOption settingsCheckOption(
         QStringLiteral("settings-check"),
         QStringLiteral("Write one engine value and one layout value through the settings model, read them back and "
@@ -675,6 +689,9 @@ int main(int argc, char *argv[])
     parser.addOption(settingsFileOption);
     parser.addOption(enginePathOption);
     parser.addOption(settingsWindowCheckOption);
+    parser.addOption(presetsFileOption);
+    parser.addOption(masterPageCheckOption);
+    parser.addOption(presetCheckOption);
     parser.addOption(settingsCheckOption);
     parser.addOption(fxPickOption);
     parser.addOption(fxPersistCheckOption);
@@ -931,8 +948,10 @@ int main(int argc, char *argv[])
 
     EngineSettings engineSettings(parser.value(settingsFileOption), parser.value(enginePathOption));
     SettingsModel settingsModel(layout, settings, session, engineSettings);
+    Presets presets(parser.value(presetsFileOption));
 
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "Settings", &settingsModel);
+    qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "Presets", &presets);
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "UiSettings", &settings);
     // Not "Layout": that name belongs to QtQuick.Layouts' attached property.
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "LayoutState", &layout);
@@ -1721,6 +1740,50 @@ int main(int argc, char *argv[])
         return checks::runSettingsWindowCheck(engine, bridge);
     }
 
+    if (parser.isSet(masterPageCheckOption)) {
+        return checks::runMasterPageCheck(engine, presets.file(), engineSettings.file());
+    }
+
+    if (parser.isSet(presetCheckOption)) {
+        // A preset is a name and six values in a file of the shell's own: it has to go in, come back, and
+        // refuse a name that would confuse the file with a path.
+        const QString name = QStringLiteral("club-check");
+        const QVariantMap values{
+            {QStringLiteral("limiter"), QStringLiteral("adaptive")},
+            {QStringLiteral("boost_db"), 3.0},
+            {QStringLiteral("ceiling_db"), -0.3},
+            {QStringLiteral("character"), 5.0},
+            {QStringLiteral("true_peak"), true},
+            {QStringLiteral("bands"), 3},
+        };
+        if (!presets.save(name, values)) {
+            std::fprintf(stderr, "dj-ui: the preset was not saved: %s\n", qPrintable(presets.problem()));
+            return 1;
+        }
+        const QVariantMap back = presets.values(name);
+        if (back.value(QStringLiteral("limiter")).toString() != QStringLiteral("adaptive")
+            || back.value(QStringLiteral("bands")).toInt() != 3) {
+            std::fprintf(stderr, "dj-ui: the preset did not come back whole: %s\n",
+                         qPrintable(back.value(QStringLiteral("limiter")).toString()));
+            return 1;
+        }
+        if (!presets.names().contains(name)) {
+            std::fprintf(stderr, "dj-ui: the preset list does not name %s\n", qPrintable(name));
+            return 1;
+        }
+        if (presets.save(QStringLiteral("bad/name"), values)) {
+            std::fprintf(stderr, "dj-ui: a preset name with a slash was accepted\n");
+            return 1;
+        }
+        if (!presets.remove(name)) {
+            std::fprintf(stderr, "dj-ui: the preset was not removed: %s\n", qPrintable(presets.problem()));
+            return 1;
+        }
+        std::fprintf(stdout, "dj-ui: a preset round-trips through %s: saved, read back, refused a "
+                             "path in the name, removed\n",
+                     qPrintable(presets.file()));
+        return 0;
+    }
     if (parser.isSet(settingsCheckOption)) {
         // Two owners, two files: the engine's TOML and the shell's layout. The point of the check is that a value goes
         // in and comes back through the same door the window will use.
