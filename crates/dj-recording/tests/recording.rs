@@ -155,3 +155,20 @@ fn a_second_switch_on_writes_a_second_file() {
     assert_eq!(files, 2, "two runs did not leave two files");
     std::fs::remove_dir_all(&folder).ok();
 }
+
+#[test]
+fn a_shut_down_recorder_stays_shut() {
+    // The writer is a thread, and a shutdown that happens before the run leaves it dead: the engine logged
+    // "recording started" and no file ever appeared (owner's report, 30.11). A recorders that has been shut
+    // down must not pretend to record afterwards, so the failure is a missing file and not a silent lie.
+    let folder = scratch("shut");
+    let recorder = Recorder::start(&folder, 24, 48_000).expect("a recorder");
+    recorder.shutdown();
+    recorder.set_recording(true);
+    recorder.push(&vec![0.5f32; 1_024], 512);
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(recorder.frames(), 0);
+    let files = std::fs::read_dir(&folder).expect("the folder").count();
+    assert_eq!(files, 0, "a shut-down recorder opened a file");
+    std::fs::remove_dir_all(&folder).ok();
+}

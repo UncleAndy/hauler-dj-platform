@@ -922,6 +922,11 @@ fn run(argv: &[String]) -> Result<(), String> {
     if let Some(recorder) = recorder.as_ref() {
         dj_engine::install_recorder(Arc::clone(recorder));
     }
+    // The file is closed on the way out of this function, whatever the way out is. A guard at the function's
+    // own scope, not a line at the end and not a binding inside the block above: the first version called the
+    // shutdown before the audio run, and the writer was dead before the DJ pressed Rec (owner's report, 30.11:
+    // started, stopped, no file).
+    let _recording_is_closed = RecorderGuard;
     // The S4 MK3 is an audio interface as well as a controller: its headphone volume and its cue/master knob are
     // physical, and the hardware never reports where they stand. Two stages for one job means the knob on screen
     // lies about what the DJ hears, so the software bus is held at unity and full monitoring and the hands do the
@@ -1895,10 +1900,6 @@ fn run(argv: &[String]) -> Result<(), String> {
         published: Arc::clone(&published),
     };
 
-    if let Some(recorder) = dj_engine::recorder() {
-        recorder.shutdown();
-    }
-
     let outcome = match (device, device_channels) {
         (Some(requested), Some(channels)) => {
             let outcome = run_device(graph, &requested, channels, &options, chosen_routes, &stop);
@@ -1977,6 +1978,17 @@ struct ChosenRoutes {
     cue_enabled: bool,
     /// The interface the headphones are on, when the mode puts them on another one.
     cue_device: Option<String>,
+}
+
+/// Closes the recording when the engine leaves its run, however it leaves it.
+struct RecorderGuard;
+
+impl Drop for RecorderGuard {
+    fn drop(&mut self) {
+        if let Some(recorder) = dj_engine::recorder() {
+            recorder.shutdown();
+        }
+    }
 }
 
 /// The folder a recording goes into: the settings' if it is set, the account's home folder if not.
