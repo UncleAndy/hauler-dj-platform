@@ -248,6 +248,44 @@ int runMasterPageCheck(QQmlApplicationEngine &engine, const QString &presetsFile
                      qPrintable(settingsFile));
         return 1;
     }
+    // The row above has to show what the preset chose, not what it showed before: the list and the
+    // rows are two views of one file.
+    QQuickItem *limiterChoice = named(content, QStringLiteral("settingChoice_engine_master_limiter"));
+    QQuickItem *boostRow = named(content, QStringLiteral("settingRow_engine_master_boost_db"));
+    if (limiterChoice == nullptr || boostRow == nullptr) {
+        std::fprintf(stderr, "dj-ui: the master page has no processing row to watch\n");
+        return 1;
+    }
+    const QString shown = limiterChoice->property("currentText").toString();
+    if (shown != QStringLiteral("adaptive")) {
+        std::fprintf(stderr, "dj-ui: the processing row still shows \"%s\" after choosing club\n",
+                     qPrintable(shown));
+        return 1;
+    }
+    if (!boostRow->isVisible()) {
+        std::fprintf(stderr, "dj-ui: the maximizer's rows are hidden while the maximizer is in force\n");
+        return 1;
+    }
+    // And back to the limiter that needs none of them: the row follows, the five rows go away.
+    QVariant peak;
+    if (!QMetaObject::invokeMethod(bar, "presetByName", Q_RETURN_ARG(QVariant, peak),
+                                   Q_ARG(QVariant, QStringLiteral("peak (current)")))
+        || !peak.isValid()) {
+        std::fprintf(stderr, "dj-ui: the preset list does not know \"peak (current)\"\n");
+        return 1;
+    }
+    QMetaObject::invokeMethod(bar, "apply", Q_ARG(QVariant, peak));
+    settle(80);
+    const QString back = limiterChoice->property("currentText").toString();
+    if (back != QStringLiteral("peak")) {
+        std::fprintf(stderr, "dj-ui: the processing row did not follow \"peak (current)\" (shows \"%s\")\n",
+                     qPrintable(back));
+        return 1;
+    }
+    if (boostRow->isVisible()) {
+        std::fprintf(stderr, "dj-ui: the maximizer's rows stayed on screen with the peak limiter\n");
+        return 1;
+    }
     std::fprintf(stdout,
                  "dj-ui: the master page lists %d presets, and Save wrote \"%s\" (limiter %s, boost %.1f, "
                  "bands %d) into %s\n",
@@ -255,6 +293,9 @@ int runMasterPageCheck(QQmlApplicationEngine &engine, const QString &presetsFile
                  qPrintable(presetsFile));
     std::fprintf(stdout, "dj-ui: choosing \"club\" wrote boost 3 dB and three bands into %s\n",
                  qPrintable(settingsFile));
+    std::fprintf(stdout,
+                 "dj-ui: the processing row follows a preset (club → adaptive, peak → peak), and the "
+                 "maximizer's rows appear with it and hide again\n");
     return 0;
 }
 

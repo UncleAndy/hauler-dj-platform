@@ -65,6 +65,10 @@ Item {
     property bool onlyWhenDistinct: false
     property bool distinct: true
     property var gateValues: []
+    // A row whose parameters mean nothing without the mode above it is hidden, not dimmed: a grey line
+    // a DJ cannot use is a line he still reads (owner's report, 30.11 — a preset that chose `peak` left
+    // the maximizer's five rows on screen).
+    property bool hideWhenClosed: false
     // The gate's value is read in reload(), not inside the binding: a binding cannot see the inside of an invokable, so
     // `Settings.value()` in a binding would answer once and never again — and the line stayed locked in every mode.
     property string gateValue: ""
@@ -84,6 +88,7 @@ Item {
     visible: (!row.onlyWhenDistinct || row.distinct)
               && (row.family === ""
                   || row.family === Settings.chosenDeviceFamily)
+              && (!row.hideWhenClosed || row.open)
 
     // `engine:audio.block_frames` reads as `settingRow_engine_audio_block_frames`: a check has to find the very line
     // the hand would use, not a copy of it.
@@ -171,6 +176,10 @@ Item {
             const device = row.pairDevicePath === "" ? "" : row.text(row.pairDevicePath);
             row.enginePairs = Settings.devicePairs(device);
         }
+        // Last, so the list it picks from is the one just read: a list that follows the file, not only
+        // the hand — a preset written by another control is still a change of this row's value, and a
+        // stale list keeps showing the old one.
+        row.syncChoice();
     }
 
     function loadFolders() {
@@ -264,6 +273,8 @@ Item {
         // A list of named choices. It carries text; the owner writes back the type the file already had.
         ComboBox {
             id: choice
+            // A check has to find the very control the hand would use, one per row.
+            objectName: "settingChoice_" + row.path.replace(/[:.]/g, "_")
             visible: row.asList
             enabled: row.open && !row.hardwareOwned
             Layout.fillWidth: true
