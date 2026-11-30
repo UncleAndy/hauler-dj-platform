@@ -170,10 +170,13 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     // A popup lays its content out on the next turn of the loop, and a panel measured before that is a panel of no size.
     settle(80);
 
+    // The order here is the order of the buttons in the window: the page a section turns to is its
+    // index in this list, so a section added to the window is added here too.
     const QStringList sections = {
-        QStringLiteral("sound"),       QStringLiteral("analysis"), QStringLiteral("library"),
-        QStringLiteral("mixer"),       QStringLiteral("effects"),  QStringLiteral("interface"),
-        QStringLiteral("controller"),  QStringLiteral("diagnostics"), QStringLiteral("about"),
+        QStringLiteral("sound"),       QStringLiteral("analysis"), QStringLiteral("master"),
+        QStringLiteral("library"),     QStringLiteral("mixer"),    QStringLiteral("effects"),
+        QStringLiteral("interface"),   QStringLiteral("controller"),
+        QStringLiteral("diagnostics"), QStringLiteral("about"),
     };
     for (const QString &key : sections) {
         if (findInWindow(QStringLiteral("settingsSection_") + key) == nullptr) {

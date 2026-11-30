@@ -300,6 +300,37 @@ Popup {
             ]
         },
         {
+            key: "master",
+            title: qsTr("Master"),
+            about: qsTr("What the master bus runs through before it leaves for the room. The engine reads these when it starts: the marks say \"after restart\"."),
+            rows: [
+                { label: qsTr("Master processing"),
+                  hint: qsTr("peak is the look-ahead limiter this platform has always used and the default. adaptive is the platform's own maximizer: a boost into a limiter whose release follows the material, optionally in three bands. off passes the sum through untouched — a bypass for measurements, not a recommendation."),
+                  path: "engine:master.limiter", kind: "choice",
+                  values: ["peak", "adaptive", "off"] },
+                { label: qsTr("Boost, dB"),
+                  hint: qsTr("Gain added before the adaptive limiter: what the maximizer buys in loudness. The ceiling still holds, so the boost becomes gain reduction, not clipping."),
+                  path: "engine:master.boost_db", kind: "slider", from: 0, to: 12, decimals: 1,
+                  gatePath: "engine:master.limiter", gateValues: ["adaptive"] },
+                { label: qsTr("Ceiling, dB"),
+                  hint: qsTr("Highest level the adaptive limiter lets out. -0.3 dB leaves room for the peaks between samples; a deeper ceiling is for material that will be re-encoded."),
+                  path: "engine:master.ceiling_db", kind: "slider", from: -3, to: -0.1, decimals: 1,
+                  gatePath: "engine:master.limiter", gateValues: ["adaptive"] },
+                { label: qsTr("Character"),
+                  hint: qsTr("Ballistics of the release: 0 is the quickest, 10 the slowest. Quicker keeps transients sharp; slower pumps less on sustained bass."),
+                  path: "engine:master.character", kind: "slider", from: 0, to: 10, decimals: 1,
+                  gatePath: "engine:master.limiter", gateValues: ["adaptive"] },
+                { label: qsTr("True peak"),
+                  hint: qsTr("The detector watches the curve between samples, not only the samples: an analogue peak can sit more than 3 dB above the digital one. Costs a little CPU; does not add latency."),
+                  path: "engine:master.true_peak", kind: "switch",
+                  gatePath: "engine:master.limiter", gateValues: ["adaptive"] },
+                { label: qsTr("Bands"),
+                  hint: qsTr("1 is one gain envelope for the whole master. 3 splits at 120 Hz and 2.5 kHz, each band with its own release, so a kick does not duck a vocal."),
+                  path: "engine:master.bands", kind: "choice", values: ["1", "3"], numeric: true,
+                  gatePath: "engine:master.limiter", gateValues: ["adaptive"] }
+            ]
+        },
+        {
             key: "library",
             title: qsTr("Library"),
             about: qsTr("Where the music is, and how much of it the engine remembers."),

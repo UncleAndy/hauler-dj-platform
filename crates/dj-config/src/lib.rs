@@ -37,6 +37,8 @@ pub struct Config {
     pub display: DisplaySettings,
     /// Level matching of the files a deck opens.
     pub analysis: AnalysisSettings,
+    /// What the master bus runs through.
+    pub master: MasterSettings,
     /// Collection and the history of plays.
     pub library: LibrarySettings,
     /// Whether a DJ controller is used at all (ADR-0006).
@@ -54,6 +56,7 @@ impl Default for Config {
             realtime: RealtimeSettings::default(),
             display: DisplaySettings::default(),
             analysis: AnalysisSettings::default(),
+            master: MasterSettings::default(),
             library: LibrarySettings::default(),
             controller: ControllerSettings::default(),
         }
@@ -596,6 +599,71 @@ impl Default for AnalysisSettings {
     fn default() -> Self {
         Self {
             auto_gain_share: DEFAULT_AUTO_GAIN_SHARE,
+        }
+    }
+}
+
+/// Which processing the master bus runs through (DJP-MIX-006, DJP-MIX-010).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MasterLimiter {
+    /// The look-ahead peak limiter the mixer has always used: the default, and the behaviour every
+    /// earlier build shipped.
+    #[default]
+    Peak,
+    /// The adaptive maximizer: boost, a programme-dependent release, optional three bands.
+    Adaptive,
+    /// No processing beyond the master gain.
+    Off,
+}
+
+/// What the master bus runs through, and how the adaptive maximizer behaves.
+///
+/// The defaults are the current mechanism and its numbers: a settings file that says nothing about the
+/// master gets exactly the sound the platform had before the maximizer existed (ADR-0014).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MasterSettings {
+    /// Which processing is in force.
+    pub limiter: MasterLimiter,
+    /// Gain added before the adaptive limiter, in decibels.
+    pub boost_db: f32,
+    /// Highest level the adaptive limiter lets out, in decibels below full scale.
+    pub ceiling_db: f32,
+    /// 0…10: the ballistics of the release, quickest to slowest.
+    pub character: f32,
+    /// Whether the adaptive limiter's detector accounts for inter-sample peaks.
+    pub true_peak: bool,
+    /// 1 or 3: how many bands the adaptive limiter splits the master into.
+    pub bands: u8,
+}
+
+impl MasterSettings {
+    /// The settings a processor may run: numbers outside the design are clamped, a band count the
+    /// crossover does not have falls back to one, and a non-finite number takes the default.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        let finite = |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
+        Self {
+            limiter: self.limiter,
+            boost_db: finite(self.boost_db, 0.0).clamp(0.0, 12.0),
+            ceiling_db: finite(self.ceiling_db, -0.3).clamp(-3.0, -0.1),
+            character: finite(self.character, 5.0).clamp(0.0, 10.0),
+            true_peak: self.true_peak,
+            bands: if self.bands == 3 { 3 } else { 1 },
+        }
+    }
+}
+
+impl Default for MasterSettings {
+    fn default() -> Self {
+        Self {
+            limiter: MasterLimiter::Peak,
+            boost_db: 0.0,
+            ceiling_db: -0.3,
+            character: 5.0,
+            true_peak: false,
+            bands: 1,
         }
     }
 }

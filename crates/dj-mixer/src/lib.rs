@@ -1,4 +1,4 @@
-//! Mixer: channel strips, crossfader, master limiter, metering, cue bus (A04).
+//! Mixer: channel strips, crossfader, master processing, metering, cue bus (A04).
 //!
 //! Signal order follows the graph contract (DJP-ARCH-006): a deck arrives already gain-staged and
 //! EQ'd, the mixer applies channel trim and fader, the crossfader, then master gain and the
@@ -30,7 +30,24 @@ pub enum CrossAssign {
 /// Crossfader law, defined by the protocol so a client can name the one in force.
 pub use dj_domain::CrossfaderCurve;
 
+use dj_dsp::{Maximizer, MaximizerSettings};
 use dj_signalsmith_sys::{DEFAULT_FALL_SECONDS, LookaheadLimiter, PeakDecay};
+
+/// The maximizer's settings, re-exported: a caller configuring the master should not have to
+/// depend on the DSP crate for one struct.
+pub use dj_dsp::MaximizerSettings as MasterMaximizerSettings;
+
+/// What the master bus runs through after its gain.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum MasterProcessing {
+    /// The look-ahead peak limiter the mixer has always used (DJP-MIX-006).
+    #[default]
+    Peak,
+    /// The adaptive maximizer: boost, one programme-dependent envelope, optional three bands.
+    Adaptive(MaximizerSettings),
+    /// No processing beyond the master gain: the bypass DJP-MIX-006 asks for.
+    Off,
+}
 
 /// Level the limiter holds, slightly below full scale to leave room for inter-sample peaks.
 const LIMITER_THRESHOLD: f32 = 0.999;
@@ -93,7 +110,7 @@ pub struct Meters {
     pub non_finite_samples: u64,
     /// Samples that reached full scale on the master bus before the limiter.
     pub clipped_samples: u64,
-    /// Peak gain reduction applied by the limiter (1.0 = none).
+    /// Smallest gain the master processing applied in the block (1.0 = none).
     pub limiter_gain: f32,
 }
 
@@ -129,6 +146,11 @@ pub struct Mixer {
     cue_mix: f32,
     /// The master limiter: lookahead, so the gain is down before the peak arrives.
     limiter: LookaheadLimiter,
+    /// What the master bus runs through, and the maximizer when that is the answer.
+    master_processing: MasterProcessing,
+    maximizer: Option<Maximizer>,
+    /// Whether `prepare` has run: a type set before it is applied by it, not on top of it.
+    prepared: bool,
     /// The cue bus runs through this to stay level with the master, which the limiter delays: a DJ
     /// mixing by ear must not hear the two buses a few milliseconds apart.
     cue_delay: Vec<f32>,
@@ -173,6 +195,9 @@ impl Mixer {
             cue_gain: 1.0,
             cue_mix: 1.0,
             limiter: LookaheadLimiter::new(2, 256, 48_000, LIMITER_THRESHOLD),
+            master_processing: MasterProcessing::default(),
+            maximizer: None,
+            prepared: false,
             cue_delay: Vec::new(),
             cue_delay_pos: 0,
             channel_decay: (0..channels.max(1))
@@ -216,9 +241,9 @@ impl Mixer {
             .collect();
         self.master_decay = PeakDecay::new(self.sample_rate, DEFAULT_FALL_SECONDS);
         self.cue_decay = PeakDecay::new(self.sample_rate, DEFAULT_FALL_SECONDS);
-        // The cue bus gets the same delay the limiter gives the master, so the two stay aligned.
-        self.cue_delay = vec![0.0; self.latency_frames() as usize * 2];
-        self.cue_delay_pos = 0;
+        self.prepared = true;
+        // The cue bus gets the same delay the master processing gives, so the two stay aligned.
+        self.rebuild_master();
         self.meters.channels = vec![Meter::default(); self.channels.len()];
         self.meters.non_finite_samples = 0;
         self.meters.clipped_samples = 0;
@@ -227,10 +252,54 @@ impl Mixer {
 
     /// Latency the mixer adds to the graph, in frames.
     ///
-    /// The limiter's lookahead: the master comes out that much later than the material that made it,
-    /// which is the price of the gain being down before a peak arrives.
+    /// The master processing's look-ahead: the master comes out that much later than the material
+    /// that made it, which is the price of the gain being down before a peak arrives. A bypass adds
+    /// nothing, and the cue bus follows whatever is in force.
     pub fn latency_frames(&self) -> u32 {
-        self.limiter.latency_frames()
+        match self.master_processing {
+            MasterProcessing::Peak => self.limiter.latency_frames(),
+            MasterProcessing::Adaptive(_) => {
+                self.maximizer.as_ref().map_or(0, Maximizer::latency_frames)
+            }
+            MasterProcessing::Off => 0,
+        }
+    }
+
+    /// What the master bus runs through.
+    pub fn master_processing(&self) -> MasterProcessing {
+        self.master_processing
+    }
+
+    /// Choose the master processing. Set it before `prepare`; a call afterwards re-allocates the
+    /// path, which is a settings-time operation, not a callback one.
+    pub fn set_master_processing(&mut self, processing: MasterProcessing) {
+        self.master_processing = processing;
+        if self.prepared {
+            self.rebuild_master();
+        }
+    }
+
+    /// Build the processing that is in force and the cue delay that matches its look-ahead.
+    fn rebuild_master(&mut self) {
+        self.maximizer = match self.master_processing {
+            MasterProcessing::Adaptive(settings) => Some(Maximizer::new(
+                self.sample_rate,
+                self.block_capacity(),
+                settings,
+            )),
+            _ => None,
+        };
+        self.cue_delay = vec![0.0; self.latency_frames() as usize * 2];
+        self.cue_delay_pos = 0;
+        self.limiter.reset();
+        if let Some(maximizer) = self.maximizer.as_mut() {
+            maximizer.reset();
+        }
+    }
+
+    /// Frames one block may carry: what the buffers were allocated for.
+    fn block_capacity(&self) -> usize {
+        (self.master.len() / 2).max(1)
     }
 
     /// Tail length after the input stops.
@@ -475,13 +544,21 @@ impl Mixer {
         for sample in &mut self.master[..frames * 2] {
             *sample *= gain;
         }
-        self.limiter.process(&mut self.master[..frames * 2]);
-        // The library does not report its gain; the peak of the block says the same thing at the
-        // resolution the meter is read at.
-        let reduction = if pre_peak > LIMITER_THRESHOLD {
-            (LIMITER_THRESHOLD / pre_peak).clamp(0.0, 1.0)
-        } else {
-            1.0
+        let reduction = match self.master_processing {
+            MasterProcessing::Peak => {
+                self.limiter.process(&mut self.master[..frames * 2]);
+                // The library does not report its gain; the peak of the block says the same thing at
+                // the resolution the meter is read at.
+                if pre_peak > LIMITER_THRESHOLD {
+                    (LIMITER_THRESHOLD / pre_peak).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                }
+            }
+            MasterProcessing::Adaptive(_) => self.maximizer.as_mut().map_or(1.0, |maximizer| {
+                maximizer.process(&mut self.master[..frames * 2], frames)
+            }),
+            MasterProcessing::Off => 1.0,
         };
 
         let (peak, rms) = analyse(&self.master[..frames * 2]);

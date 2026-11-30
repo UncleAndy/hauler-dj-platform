@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 use dj_codec::{CacheStorage, PcmCache, PrefetchConfig, Prefetcher, StreamDecoder};
 use dj_deck::Deck;
 use dj_domain::{DeckId, FrameRange, TrackMeta};
-use dj_mixer::{ChannelSettings, CrossAssign, CrossfaderCurve, Meter, Meters, Mixer};
+use dj_mixer::{
+    ChannelSettings, CrossAssign, CrossfaderCurve, MasterMaximizerSettings, MasterProcessing,
+    Meter, Meters, Mixer,
+};
 use serde::Deserialize;
 
 /// Default block size driven through the mixer.
@@ -45,6 +48,24 @@ pub struct MixScenario {
     /// Commands, each bound to an audio-clock sample.
     #[serde(default)]
     pub commands: Vec<MixCommand>,
+    /// Master processing: `peak` (default), `adaptive` or `off`.
+    #[serde(default)]
+    pub master_limiter: Option<String>,
+    /// Boost of the adaptive maximizer, in decibels.
+    #[serde(default)]
+    pub master_boost_db: Option<f32>,
+    /// Ceiling of the adaptive maximizer, in decibels below full scale.
+    #[serde(default)]
+    pub master_ceiling_db: Option<f32>,
+    /// Ballistics of the adaptive maximizer, 0…10.
+    #[serde(default)]
+    pub master_character: Option<f32>,
+    /// Whether the adaptive maximizer's detector accounts for inter-sample peaks.
+    #[serde(default)]
+    pub master_true_peak: Option<bool>,
+    /// Bands of the adaptive maximizer: 1 or 3.
+    #[serde(default)]
+    pub master_bands: Option<u8>,
 }
 
 /// A deck and its channel strip settings.
@@ -174,6 +195,13 @@ pub struct RunMeters {
     pub clipped_samples: u64,
     /// Smallest limiter gain applied.
     pub limiter_gain: f32,
+    /// How many blocks asked for each whole decibel of reduction: bucket 0 is none, 1 is 1 dB, …
+    ///
+    /// The p95 of the reduction is the number the acceptance criterion talks about; a minimum alone
+    /// says only what the loudest instant needed.
+    pub reduction_histogram: [u32; 16],
+    /// Blocks counted into the histogram.
+    pub reduction_blocks: u32,
     /// Adapted non-finite input samples.
     pub non_finite_samples: u64,
 }
@@ -190,7 +218,20 @@ pub fn render(scenario: &MixScenario, cache: Option<&mut PcmCache>) -> Result<Mi
     let block = scenario.block_frames.max(1);
     let mut decks: Vec<(DeckId, Deck)> = Vec::with_capacity(scenario.decks.len());
     let mut reports = Vec::with_capacity(scenario.decks.len());
+    let processing = match scenario.master_limiter.as_deref().unwrap_or("peak") {
+        "peak" => MasterProcessing::Peak,
+        "off" => MasterProcessing::Off,
+        "adaptive" => MasterProcessing::Adaptive(MasterMaximizerSettings {
+            boost_db: scenario.master_boost_db.unwrap_or(0.0),
+            ceiling_db: scenario.master_ceiling_db.unwrap_or(-0.3),
+            character: scenario.master_character.unwrap_or(5.0),
+            true_peak: scenario.master_true_peak.unwrap_or(false),
+            bands: scenario.master_bands.unwrap_or(1),
+        }),
+        other => return Err(format!("unknown master limiter {other:?}")),
+    };
     let mut mixer = Mixer::new(scenario.decks.len());
+    mixer.set_master_processing(processing);
     mixer.prepare(scenario.sample_rate, block);
     if let Some(position) = scenario.crossfader {
         mixer.set_crossfader(position);
@@ -370,6 +411,49 @@ fn accumulate(run: &mut RunMeters, meters: &Meters) {
     run.non_finite_samples += meters.non_finite_samples;
     if meters.limiter_gain < run.limiter_gain {
         run.limiter_gain = meters.limiter_gain;
+    }
+    let reduction_db = -20.0 * meters.limiter_gain.max(1e-6).log10();
+    let bucket = (reduction_db.round().max(0.0) as usize).min(15);
+    run.reduction_histogram[bucket] += 1;
+    run.reduction_blocks += 1;
+}
+
+impl RunMeters {
+    /// The reduction 95 % of the blocks stayed under, in decibels.
+    ///
+    /// Read from the histogram: the bucket where the cumulative count first reaches 95 % of the
+    /// blocks. Zero when nothing was counted.
+    #[must_use]
+    pub fn reduction_p95_db(&self) -> f32 {
+        if self.reduction_blocks == 0 {
+            return 0.0;
+        }
+        let wanted = (f64::from(self.reduction_blocks) * 0.95).ceil() as u32;
+        let mut seen = 0u32;
+        for (db, count) in self.reduction_histogram.iter().enumerate() {
+            seen += count;
+            if seen >= wanted {
+                return db as f32;
+            }
+        }
+        15.0
+    }
+
+    /// The median reduction, in decibels: what the maximizer does on an ordinary block.
+    #[must_use]
+    pub fn reduction_p50_db(&self) -> f32 {
+        if self.reduction_blocks == 0 {
+            return 0.0;
+        }
+        let wanted = (f64::from(self.reduction_blocks) * 0.5).ceil() as u32;
+        let mut seen = 0u32;
+        for (db, count) in self.reduction_histogram.iter().enumerate() {
+            seen += count;
+            if seen >= wanted {
+                return db as f32;
+            }
+        }
+        15.0
     }
 }
 

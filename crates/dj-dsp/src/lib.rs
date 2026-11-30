@@ -12,11 +12,13 @@
 pub mod biquad;
 pub mod eq;
 pub mod isolator;
+pub mod maximizer;
 
 pub use biquad::Biquad;
 pub use dj_domain::{EQ_BOOST_DB, EQ_CUT_DB, EQ_FLOOR_DB, EqBand, EqGains};
 pub use eq::{ChannelEq, Crossover, SILENT_DB, STEP_DB, gain_of_db};
 pub use isolator::{Isolator, IsolatorBand};
+pub use maximizer::{Maximizer, MaximizerSettings};
 
 /// The knob's ends, re-exported here because this is where a caller looks for them.
 ///

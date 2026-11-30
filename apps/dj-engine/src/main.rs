@@ -549,6 +549,14 @@ fn run(argv: &[String]) -> Result<(), String> {
     // How much of the measured level correction a deck applies. Nine tenths is the default because a
     // full one puts peaks in the limiter; the flag is here so that is a choice, not a constant.
     let mut auto_gain_share = defaults.analysis.share();
+    // What the master runs through. The default is the limiter every earlier build shipped, so a
+    // file that says nothing about the master still sounds exactly as it did.
+    let mut master_limiter = defaults.master.limiter;
+    let mut master_boost_db = defaults.master.boost_db;
+    let mut master_ceiling_db = defaults.master.ceiling_db;
+    let mut master_character = defaults.master.character;
+    let mut master_true_peak = defaults.master.true_peak;
+    let mut master_bands = defaults.master.bands;
     // The whole-track cache. The budget is the owner's setting (`pcm_cache.whole_track_gb`), because a
     // gigabyte is a number about tracks, not about the machine: four ten-minute tracks at 48 kHz are
     // 922 MB, and anything larger only waits to be evicted.
@@ -646,6 +654,67 @@ fn run(argv: &[String]) -> Result<(), String> {
                     return Err("--auto-gain-share must be 0..=1".to_string());
                 }
                 auto_gain_share = parsed;
+                index += 2;
+            }
+            "--master-limiter" => {
+                master_limiter = match value(1)?.as_str() {
+                    "peak" => dj_config::MasterLimiter::Peak,
+                    "adaptive" => dj_config::MasterLimiter::Adaptive,
+                    "off" => dj_config::MasterLimiter::Off,
+                    other => {
+                        return Err(format!(
+                            "--master-limiter wants peak, adaptive or off, got {other:?}"
+                        ));
+                    }
+                };
+                index += 2;
+            }
+            "--master-boost" => {
+                let parsed: f32 = value(1)?
+                    .parse()
+                    .map_err(|_| "--master-boost expects a number")?;
+                if !(0.0..=12.0).contains(&parsed) {
+                    return Err("--master-boost must be 0..=12 dB".to_string());
+                }
+                master_boost_db = parsed;
+                index += 2;
+            }
+            "--master-ceiling" => {
+                let parsed: f32 = value(1)?
+                    .parse()
+                    .map_err(|_| "--master-ceiling expects a number")?;
+                if !(-3.0..=-0.1).contains(&parsed) {
+                    return Err("--master-ceiling must be -3..=-0.1 dB".to_string());
+                }
+                master_ceiling_db = parsed;
+                index += 2;
+            }
+            "--master-character" => {
+                let parsed: f32 = value(1)?
+                    .parse()
+                    .map_err(|_| "--master-character expects a number")?;
+                if !(0.0..=10.0).contains(&parsed) {
+                    return Err("--master-character must be 0..=10".to_string());
+                }
+                master_character = parsed;
+                index += 2;
+            }
+            "--master-true-peak" => {
+                master_true_peak = match value(1)?.as_str() {
+                    "on" | "true" | "yes" => true,
+                    "off" | "false" | "no" => false,
+                    _ => return Err("--master-true-peak expects on or off".to_string()),
+                };
+                index += 2;
+            }
+            "--master-bands" => {
+                let parsed: u8 = value(1)?
+                    .parse()
+                    .map_err(|_| "--master-bands expects 1 or 3")?;
+                if parsed != 1 && parsed != 3 {
+                    return Err("--master-bands must be 1 or 3".to_string());
+                }
+                master_bands = parsed;
                 index += 2;
             }
             "--cache-mb" => {
@@ -797,7 +866,21 @@ fn run(argv: &[String]) -> Result<(), String> {
         }
         decks.push(deck);
     }
+    let master_processing = match master_limiter {
+        dj_config::MasterLimiter::Peak => dj_mixer::MasterProcessing::Peak,
+        dj_config::MasterLimiter::Off => dj_mixer::MasterProcessing::Off,
+        dj_config::MasterLimiter::Adaptive => {
+            dj_mixer::MasterProcessing::Adaptive(dj_mixer::MasterMaximizerSettings {
+                boost_db: master_boost_db,
+                ceiling_db: master_ceiling_db,
+                character: master_character,
+                true_peak: master_true_peak,
+                bands: master_bands,
+            })
+        }
+    };
     let mut mixer = Mixer::new(decks.len());
+    mixer.set_master_processing(master_processing);
     mixer.prepare(rate, block);
     // The S4 MK3 is an audio interface as well as a controller: its headphone volume and its cue/master knob are
     // physical, and the hardware never reports where they stand. Two stages for one job means the knob on screen
