@@ -219,6 +219,14 @@ Item {
         if (row.path === "" || !Settings) {
             return;
         }
+        // A list of numbers is a number, whoever asked for the write: the engine's file reads `bit_depth = 16`,
+        // and `"16"` stopped it from starting at all (owner's report, 01.12).
+        if (row.numeric) {
+            const number = Number(value);
+            if (!Number.isNaN(number)) {
+                value = number;
+            }
+        }
         if (row.pairSide >= 0) {
             const channel = String(value) === "None" ? -1 : Number(value);
             if (Settings.setChannelAt(row.path, row.pairSide, channel)) {

@@ -68,6 +68,20 @@ double Settings_value(QQmlApplicationEngine &engine, const QString &path)
     return answer.toDouble();
 }
 
+/// The value as the file holds it, type and all: a number written as text is a different setting.
+QVariant Settings_raw(QQmlApplicationEngine &engine, const QString &path)
+{
+    auto *model = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"), QAnyStringView("Settings"));
+    if (model == nullptr) {
+        return {};
+    }
+    QVariant answer;
+    if (!QMetaObject::invokeMethod(model, "value", Q_RETURN_ARG(QVariant, answer), Q_ARG(QString, path))) {
+        return {};
+    }
+    return answer;
+}
+
 /// One device's shape, asked the way the window asks.
 QVariantMap Settings_shape(QQmlApplicationEngine &engine, const QString &device)
 {
@@ -749,9 +763,29 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
             std::fprintf(stderr, "dj-ui: there is no picker beside the record folder\n");
             return 1;
         }
+        // A list of numbers writes a number. `bit_depth = "16"` is what stopped the engine from starting
+        // on 01.12, so the check reads the file, not the control.
+        if (!QMetaObject::invokeMethod(depth, "write",
+                                       Q_ARG(QVariant, QVariant(QStringLiteral("16"))))) {
+            std::fprintf(stderr, "dj-ui: the record depth refused 16\n");
+            return 1;
+        }
+        settle(80);
+        {
+            const QVariant stored = Settings_raw(engine, QStringLiteral("engine:record.bit_depth"));
+            if (stored.typeId() == QMetaType::QString) {
+                std::fprintf(stderr, "dj-ui: a chosen depth was written as text (\"%s\")\n",
+                             qPrintable(stored.toString()));
+                return 1;
+            }
+            if (stored.toInt() != 16) {
+                std::fprintf(stderr, "dj-ui: a chosen depth was stored as %d, not 16\n", stored.toInt());
+                return 1;
+            }
+        }
         std::fprintf(stdout,
-                     "dj-ui: the record page shows its folder (%s) with a picker, offers a depth and "
-                     "keeps the rate locked, saying why\n",
+                     "dj-ui: the record page shows its folder (%s) with a picker, offers a depth "
+                     "(written as a number: 16) and keeps the rate locked, saying why\n",
                      qPrintable(shown));
     }
     if (!withoutHint.isEmpty()) {

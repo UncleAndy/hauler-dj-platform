@@ -695,6 +695,30 @@ impl Default for MasterSettings {
     }
 }
 
+/// A number written as a number, or as the text of one.
+///
+/// The settings window shows choices as a list of strings, so a row that means a number can reach the
+/// file as `"16"`; reading both is what keeps a quoting mistake from stopping the program. A value that
+/// is neither a number nor the text of one is still an error — a typo must be said aloud, not guessed.
+fn number_or_text<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: std::str::FromStr + TryFrom<i64>,
+    <T as std::str::FromStr>::Err: std::fmt::Display,
+    <T as TryFrom<i64>>::Error: std::fmt::Display,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Numberish {
+        Number(i64),
+        Text(String),
+    }
+    match Numberish::deserialize(deserializer)? {
+        Numberish::Number(value) => T::try_from(value).map_err(serde::de::Error::custom),
+        Numberish::Text(text) => text.trim().parse::<T>().map_err(serde::de::Error::custom),
+    }
+}
+
 /// Where a recording of the master goes, and in what shape (DJP-MIX-005).
 ///
 /// The rate is stored but not yet obeyed: this build writes at the rate the engine runs at, and the
@@ -707,8 +731,14 @@ pub struct RecordSettings {
     /// Folder the files are written into. Empty means the music folder of this account.
     pub directory: String,
     /// Bits per sample: 16, 24 or 32.
+    ///
+    /// Read as a number or as the text of one: a window that offers the depths as a list wrote
+    /// `bit_depth = "16"`, and an engine that refuses to read its own settings does not start at all
+    /// (owner's report, 01.12 — the launcher stopped with exit 2).
+    #[serde(default, deserialize_with = "number_or_text")]
     pub bit_depth: u8,
     /// Rate the file asks for. Locked to the playback rate until a resampler is written.
+    #[serde(default, deserialize_with = "number_or_text")]
     pub sample_rate: u32,
 }
 
