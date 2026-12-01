@@ -406,6 +406,17 @@ case "${1:-}" in
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --device-use-check \
         --engine "$engine_bin" \
         --settings-file "$run_dir/device-use/config.toml" --layout-file "$run_dir/device-use-layout.json"
+    # The profile manager of the chosen controller: a new profile and a copy become that controller's own at once,
+    # the cursor stays on it, and coming back to the row shows the profile it runs (owner's report, 01.12: the cursor
+    # jumped to the top of the list, and a profile set for the S4 read "default" after switching away and back).
+    # Two controllers in the file, and a data folder of the run's own: the check makes real profile files.
+    mkdir -p "$run_dir/profile-use" "$run_dir/profile-use-data"
+    printf '[controller]\nenabled = true\n\n[[controller.devices]]\nname = "s4mk3"\nfamily = "s4mk3"\nphysical = ""\nenabled = true\n\n[[controller.devices]]\nname = "f1"\nfamily = "f1"\nphysical = ""\nenabled = true\n' \
+        > "$run_dir/profile-use/config.toml"
+    XDG_DATA_HOME="$run_dir/profile-use-data" QT_QPA_PLATFORM=offscreen \
+        "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --profile-use-check \
+        --engine "$engine_bin" \
+        --settings-file "$run_dir/profile-use/config.toml" --layout-file "$run_dir/profile-use-layout.json"
     # And the round trip through the model alone, on both files, for a run that cannot open a window.
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --settings-check --engine "$engine_bin" \
         --settings-file "$run_dir/settings-round/config.toml" --layout-file "$run_dir/settings-round-layout.json"

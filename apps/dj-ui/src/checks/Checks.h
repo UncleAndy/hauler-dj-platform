@@ -250,6 +250,9 @@ int runSettingsWindowCheck(QQmlApplicationEngine& engine, std::unique_ptr<Bridge
 /// The Use switch of a controller: the window toggles it, the controller writes the file, and the row
 /// reads back what was written — the whole loop the DJ sees across a restart.
 int runDeviceUseCheck(QQmlApplicationEngine& engine, const QString& settingsFile);
+/// The profile manager of a chosen controller: a new profile and a copy become that controller's own at once, the
+/// cursor stays on it, and coming back to the row shows the profile it runs (owner's report, 01.12).
+int runProfileUseCheck(QQmlApplicationEngine& engine, const QString& settingsFile);
 
 int runMasterPageCheck(QQmlApplicationEngine& engine, const QString& presetsFile,
                        const QString& settingsFile);

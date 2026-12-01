@@ -28,24 +28,15 @@ Rectangle {
 
     property var rows: []
     property int chosen: -1
+    onChosenChanged: deviceList.currentIndex = devicesBlock.chosen
     // The profile the chosen controller runs, as the window shows it (a blank column is the default). The check reads
     // this property: a QML function is not reachable through invokeMethod.
     readonly property string profileInUse: devicesBlock.chosenProfile()
 
     Component.onCompleted: {
+        // The first row is chosen by the refresh itself: the page must not show every table empty until the DJ clicks
+        // a row (owner's report: назначения default не видны сразу).
         devicesBlock.refresh();
-        if (rows.length > 0) {
-            devicesBlock.chosen = 0;
-            const parts = devicesBlock.splitRow(rows[0]);
-            if (parts.length > 2) {
-                Settings.chooseDevice(parts[2]);
-            }
-            // The refresh above ran while nothing was chosen yet, so it loaded no keys: the first controller is picked
-            // after it, and the editor has to be read again — otherwise a fresh page shows every table empty until the
-            // DJ clicks a row (owner's report: назначения default не видны сразу).
-            devicesBlock.reloadEditor();
-            devicesBlock.syncProfilePick();
-        }
     }
 
     function splitRow(row) {
@@ -53,10 +44,57 @@ Rectangle {
     }
 
     function refresh() {
+        // A list handed a new model forgets where the cursor was, and the table is re-read after every write. The
+        // cursor goes back to the controller the DJ was working with — by name, not to the top of the list (owner's
+        // report, 01.12: «курсор перепрыгивает на начало»).
+        const keep = devicesBlock.chosenName();
         rows = Settings.controllerStatus();
+        devicesBlock.selectByName(keep);
+        if (devicesBlock.chosen < 0) {
+            // No row to stand on — no controller registered, or the service did not answer. The tables of states and
+            // actions are still filled: what can happen does not depend on a file (the lamp table showed 0 rows and
+            // the settings check said so).
+            devicesBlock.reloadEditor();
+        }
+    }
+
+    /// Puts the cursor on a row and reads what that row is: its family's keys, its bindings and the profile it runs.
+    /// A click, a check and a refresh all come through here, so the three cannot drift apart.
+    function selectIndex(index) {
+        if (index < 0 || index >= rows.length) {
+            devicesBlock.chosen = -1;
+            deviceList.currentIndex = -1;
+            return;
+        }
+        devicesBlock.chosen = index;
+        deviceList.currentIndex = index;
+        const parts = devicesBlock.splitRow(rows[index]);
+        if (parts.length > 2) {
+            Settings.chooseDevice(parts[2]);
+        }
         devicesBlock.reloadEditor();
         devicesBlock.syncProfilePick();
     }
+
+    /// The same, by the device's name: what a refresh keeps and a click on the row means.
+    function selectByName(name) {
+        let at = -1;
+        if (name !== "") {
+            for (let index = 0; index < rows.length; index += 1) {
+                if (devicesBlock.splitRow(rows[index])[0] === name) {
+                    at = index;
+                    break;
+                }
+            }
+        }
+        if (at < 0 && rows.length > 0) {
+            at = 0;
+        }
+        devicesBlock.selectIndex(at);
+    }
+
+    /// The profiles of the chosen family, kept here so the picker's model can be set and indexed in one go.
+    property var profileNames: ["default"]
 
     // Which profile the controller runs is a fact of its row, so the picker must show that answer — not its first
     // entry. It is also why a chosen profile looked lost after a restart (owner's 7d.11).
@@ -64,13 +102,69 @@ Rectangle {
         if (devicesBlock.chosen < 0) {
             return;
         }
-        const wanted = devicesBlock.chosenProfile();
         const list = Settings.profilesOf(devicesBlock.chosenFamily());
         if (list.indexOf("default") < 0) {
             list.unshift("default");
         }
+        devicesBlock.profileNames = list;
+        const wanted = devicesBlock.chosenProfile();
         const index = list.indexOf(wanted);
         profilePick.currentIndex = index >= 0 ? index : 0;
+    }
+
+    /// Shows this profile in the picker: it may have been made a moment ago.
+    function chooseProfile(name) {
+        const index = devicesBlock.profileNames.indexOf(name);
+        if (index >= 0) {
+            profilePick.currentIndex = index;
+        }
+    }
+
+    /// Makes this profile the chosen controller's working one, and shows it. Both the picker and the buttons come
+    /// through here, so a press in the window and a press from a check do the same thing.
+    function pickProfile(name) {
+        const device = devicesBlock.chosenName();
+        if (device === "" || name === "") {
+            return false;
+        }
+        Settings.setDeviceProfile(device, name === "default" ? "" : name);
+        devicesBlock.refresh();
+        devicesBlock.chooseProfile(name);
+        return true;
+    }
+
+    /// New: a profile for this family, made the controller's own at once — the cursor stays on the controller and the
+    /// picker shows what was just made (owner's request, 01.12).
+    function newProfile(name) {
+        const family = devicesBlock.chosenFamily();
+        const device = devicesBlock.chosenName();
+        if (family === "" || device === "" || name === "") {
+            return false;
+        }
+        if (!Settings.createProfile(family, name)) {
+            return false;
+        }
+        Settings.setDeviceProfile(device, name === "default" ? "" : name);
+        devicesBlock.refresh();
+        devicesBlock.chooseProfile(name);
+        return true;
+    }
+
+    /// Copy: the same, from the profile the picker shows.
+    function copyProfile(to) {
+        const family = devicesBlock.chosenFamily();
+        const device = devicesBlock.chosenName();
+        const from = profilePick.currentText;
+        if (family === "" || device === "" || from === "" || to === "") {
+            return false;
+        }
+        if (!Settings.copyProfile(family, from, to)) {
+            return false;
+        }
+        Settings.setDeviceProfile(device, to);
+        devicesBlock.refresh();
+        devicesBlock.chooseProfile(to);
+        return true;
     }
 
     function chosenParts() {
@@ -116,14 +210,20 @@ Rectangle {
     }
 
     function useToggled(checked, parts) {
-        if (parts[0] !== "") {
-            Settings.setDeviceEnabled(parts[0], checked);
+        let name = parts[0];
+        if (name !== "") {
+            Settings.setDeviceEnabled(name, checked);
         } else if (checked) {
             // parts: ["", model, family, phys, status, enabled, profile]
-            const name = devicesBlock.autoName(parts[2]);
+            name = devicesBlock.autoName(parts[2]);
             Settings.addDevice(name, parts[2], "default", parts[3] === "-" ? "" : parts[3]);
         }
         devicesBlock.refresh();
+        // A node that was just claimed is the device the DJ is working with now: the cursor goes there.
+        if (checked && name !== "") {
+            devicesBlock.selectByName(name);
+            devicesBlock.syncProfilePick();
+        }
     }
 
     // ------------------------------------------------------------------ downhill
@@ -218,7 +318,14 @@ Rectangle {
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
         model: rows
-        currentIndex: devicesBlock.chosen
+        // Two ways, one truth: the property is what everything else reads, and the list follows it. A binding would
+        // be broken by the view's own writes the first time the model is replaced — and then a click would move the
+        // choice but not the highlight (owner's report, 01.12).
+        onCurrentIndexChanged: {
+            if (devicesBlock.chosen !== currentIndex) {
+                devicesBlock.chosen = currentIndex;
+            }
+        }
 
         delegate: Rectangle {
             property string modelName: ""
@@ -290,11 +397,9 @@ Rectangle {
             MouseArea {
                 anchors.fill: parent
                 anchors.rightMargin: parent.width * 0.22
-                onClicked: {
-                    devicesBlock.chosen = index;
-                    Settings.chooseDevice(devicesBlock.splitRow(modelData)[2]);
-                    devicesBlock.reloadEditor();
-                }
+                // One path for a click: the choice, the editor and the profile picker — coming back to a controller
+                // must show the profile it runs, not the one the previous row had (owner's report, 01.12).
+                onClicked: devicesBlock.selectIndex(index)
             }
         }
     }
@@ -328,27 +433,10 @@ Rectangle {
             height: parent.height
             font.pixelSize: 11
             enabled: devicesBlock.chosen >= 0
-            model: {
-                if (devicesBlock.chosen < 0) {
-                    return [];
-                }
-                // The command line prints "default" first itself; a doubled "default" appeared when the window added
-                // it again (owner's 7d.8 report: «куча профилей default и palette»).
-                const list = Settings.profilesOf(devicesBlock.chosenFamily());
-                if (list.indexOf("default") < 0) {
-                    list.unshift("default");
-                }
-                return list;
-            }
-            onActivated: {
-                const name = devicesBlock.chosenName();
-                if (name !== "") {
-                    Settings.setDeviceProfile(name, currentText === "default" ? "" : currentText);
-                }
-                devicesBlock.reloadEditor();
-                devicesBlock.refresh();
-                devicesBlock.syncProfilePick();
-            }
+            // The block keeps the list (default first — the command line prints it itself, and a doubled entry
+            // appeared once when the window added it again, owner's 7d.8 report).
+            model: devicesBlock.profileNames
+            onActivated: devicesBlock.pickProfile(currentText)
         }
         TextField {
             id: newName
@@ -367,13 +455,8 @@ Rectangle {
             padding: 2
             enabled: devicesBlock.chosen >= 0 && newName.text.trim() !== ""
             onClicked: {
-                const family = devicesBlock.chosenFamily();
-                const name = newName.text.trim();
-                const deviceName = devicesBlock.chosenName();
-                if (family !== "" && deviceName !== "" && Settings.createProfile(family, name)) {
+                if (devicesBlock.newProfile(newName.text.trim())) {
                     newName.text = "";
-                    Settings.setDeviceProfile(deviceName, name === "default" ? "" : name);
-                    devicesBlock.refresh();
                 }
             }
         }
@@ -386,12 +469,8 @@ Rectangle {
             padding: 2
             enabled: devicesBlock.chosen >= 0 && newName.text.trim() !== ""
             onClicked: {
-                const family = devicesBlock.chosenFamily();
-                const from = profilePick.currentText;
-                const to = newName.text.trim();
-                if (family !== "" && from !== "" && Settings.copyProfile(family, from, to)) {
+                if (devicesBlock.copyProfile(newName.text.trim())) {
                     newName.text = "";
-                    devicesBlock.refresh();
                 }
             }
         }

@@ -504,6 +504,11 @@ int main(int argc, char *argv[])
         QStringLiteral("device-use-check"),
         QStringLiteral("Press the Use switch of a registered controller and read the setting back: the "
                        "switch must survive a restart, which is what the file and the table say."));
+    const QCommandLineOption profileUseCheckOption(
+        QStringLiteral("profile-use-check"),
+        QStringLiteral("Work the profile manager of a chosen controller: make a profile, copy it, switch away "
+                       "and back and read what the picker says — the cursor must stay on the controller and the "
+                       "controller must keep the profile that was set."));
     const QCommandLineOption masterPageCheckOption(
         QStringLiteral("master-page-check"),
         QStringLiteral("Open Settings on the master page and save a preset through its button: the page "
@@ -695,6 +700,7 @@ int main(int argc, char *argv[])
     parser.addOption(settingsWindowCheckOption);
     parser.addOption(presetsFileOption);
     parser.addOption(deviceUseCheckOption);
+    parser.addOption(profileUseCheckOption);
     parser.addOption(masterPageCheckOption);
     parser.addOption(presetCheckOption);
     parser.addOption(settingsCheckOption);
@@ -1747,6 +1753,10 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(deviceUseCheckOption)) {
         return checks::runDeviceUseCheck(engine, engineSettings.file());
+    }
+
+    if (parser.isSet(profileUseCheckOption)) {
+        return checks::runProfileUseCheck(engine, engineSettings.file());
     }
 
     if (parser.isSet(masterPageCheckOption)) {

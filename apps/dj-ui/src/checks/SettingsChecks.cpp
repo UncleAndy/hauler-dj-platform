@@ -485,6 +485,193 @@ int runDeviceUseCheck(QQmlApplicationEngine &engine, const QString &settingsFile
     return 0;
 }
 
+/// The profile manager of the controller the DJ is working on.
+///
+/// Two reports, one cause: the table is re-read after every write, and a list handed a new model forgets where the
+/// cursor was — so a New or a Copy threw the cursor to the top. And a click on a row did not ask the picker what that
+/// row runs, so coming back to a controller showed the profile of the row visited before it, usually "default".
+int runProfileUseCheck(QQmlApplicationEngine &engine, const QString &settingsFile)
+{
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no window to put settings in\n");
+        return 1;
+    }
+    auto *content = window->contentItem();
+    // The caller seeds the file with two registered controllers before the window starts, and a data folder of its
+    // own: the check makes real profile files, and they must not land in the DJ's collection of them.
+
+    QQuickItem *gear = named(content, QStringLiteral("settingsButton"));
+    if (gear == nullptr || !press(gear)) {
+        std::fprintf(stderr, "dj-ui: the settings button does not answer a click\n");
+        return 1;
+    }
+    settle(80);
+    QObject *settingsWindow = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindow == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings window in the shell\n");
+        return 1;
+    }
+    auto *inside = qobject_cast<QQuickItem *>(settingsWindow->property("contentItem").value<QObject *>());
+    if (inside == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings window has no content\n");
+        return 1;
+    }
+    if (!press(named(inside, QStringLiteral("settingsSection_controller")))) {
+        std::fprintf(stderr, "dj-ui: the controller section does not answer a click\n");
+        return 1;
+    }
+    auto *model = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                     QAnyStringView("Settings"));
+    if (model == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings model to ask\n");
+        return 1;
+    }
+    // The rows are a process's answer: they appear once the controller service has spoken.
+    QQuickItem *block = nullptr;
+    QQuickItem *pick = nullptr;
+    for (int attempt = 0; attempt < 40 && (block == nullptr || pick == nullptr); ++attempt) {
+        settle(100);
+        block = named(inside, QStringLiteral("devicesBlock"));
+        pick = named(inside, QStringLiteral("deviceProfilePick"));
+    }
+    if (block == nullptr || pick == nullptr) {
+        std::fprintf(stderr, "dj-ui: the controllers table has no profile picker\n");
+        return 1;
+    }
+
+    const auto picker = [pick]() { return pick->property("currentText").toString(); };
+    const auto chosenName = [](const QStringList &rows, int index) {
+        return index >= 0 && index < rows.size() ? rows.at(index).section(QLatin1Char('|'), 0, 0) : QString();
+    };
+    QStringList rows;
+    const auto readRows = [&]() {
+        rows.clear();
+        return QMetaObject::invokeMethod(model, "controllerStatus", Q_RETURN_ARG(QStringList, rows));
+    };
+    const auto chooseRow = [block](const QString &name) {
+        // The click on a row, through the function behind it.
+        // A QML function takes and returns QVariant: `selectByName(QString)` is not a method the engine has.
+        return QMetaObject::invokeMethod(block, "selectByName", Qt::DirectConnection, Q_ARG(QVariant, name))
+            && QMetaObject::invokeMethod(block, "syncProfilePick", Qt::DirectConnection);
+    };
+    if (!readRows()) {
+        std::fprintf(stderr, "dj-ui: the model does not answer controllerStatus\n");
+        return 1;
+    }
+    if (!chooseRow(QStringLiteral("s4mk3"))) {
+        std::fprintf(stderr, "dj-ui: the table will not choose the S4's row\n");
+        return 1;
+    }
+    settle(120);
+    if (chosenName(rows, block->property("chosen").toInt()) != QStringLiteral("s4mk3")) {
+        std::fprintf(stderr, "dj-ui: the table chose %s instead of the S4\n",
+                     qPrintable(chosenName(rows, block->property("chosen").toInt())));
+        return 1;
+    }
+    if (picker() != QStringLiteral("default")) {
+        std::fprintf(stderr, "dj-ui: a controller with no profile of its own shows %s\n", qPrintable(picker()));
+        return 1;
+    }
+
+    // New: the profile is made the controller's own at once, and the picker shows it (owner's request, 01.12).
+    QVariant created;
+    if (!QMetaObject::invokeMethod(block, "newProfile", Qt::DirectConnection, Q_RETURN_ARG(QVariant, created),
+                                   Q_ARG(QVariant, QStringLiteral("club")))) {
+        std::fprintf(stderr, "dj-ui: the block refused to make a profile\n");
+        return 1;
+    }
+    if (!created.toBool()) {
+        std::fprintf(stderr, "dj-ui: the controller service made no profile\n");
+        return 1;
+    }
+    settle(200);
+    if (picker() != QStringLiteral("club")) {
+        std::fprintf(stderr, "dj-ui: after New the picker shows %s\n", qPrintable(picker()));
+        return 1;
+    }
+    if (!readRows()) {
+        std::fprintf(stderr, "dj-ui: the model does not answer controllerStatus\n");
+        return 1;
+    }
+    int s4 = -1;
+    int f1 = -1;
+    for (int index = 0; index < rows.size(); ++index) {
+        if (chosenName(rows, index) == QStringLiteral("s4mk3")) {
+            s4 = index;
+        } else if (chosenName(rows, index) == QStringLiteral("f1")) {
+            f1 = index;
+        }
+    }
+    if (s4 < 0 || f1 < 0) {
+        std::fprintf(stderr, "dj-ui: the seeded controllers are not in the table: %s\n",
+                     qPrintable(rows.join(QStringLiteral(" ; "))));
+        return 1;
+    }
+    // The cursor stayed on the controller the profile was made for, not at the top of the list.
+    if (block->property("chosen").toInt() != s4) {
+        std::fprintf(stderr, "dj-ui: after New the cursor stands on %s, not on the S4\n",
+                     qPrintable(chosenName(rows, block->property("chosen").toInt())));
+        return 1;
+    }
+
+    // Away to the other controller and back: the picker must show what the S4 runs, not what f1 runs.
+    if (!chooseRow(QStringLiteral("f1"))) {
+        std::fprintf(stderr, "dj-ui: the table will not choose the f1's row\n");
+        return 1;
+    }
+    settle(120);
+    if (!chooseRow(QStringLiteral("s4mk3"))) {
+        std::fprintf(stderr, "dj-ui: the table will not choose the S4's row again\n");
+        return 1;
+    }
+    settle(120);
+    if (picker() != QStringLiteral("club")) {
+        std::fprintf(stderr,
+                     "dj-ui: coming back to the controller shows %s instead of the profile it runs\n",
+                     qPrintable(picker()));
+        return 1;
+    }
+
+    // Copy: the copy becomes the controller's own, and the picker switches to it.
+    QVariant copied;
+    if (!QMetaObject::invokeMethod(block, "copyProfile", Qt::DirectConnection, Q_RETURN_ARG(QVariant, copied),
+                                   Q_ARG(QVariant, QStringLiteral("club2")))) {
+        std::fprintf(stderr, "dj-ui: the block refused to copy a profile\n");
+        return 1;
+    }
+    if (!copied.toBool()) {
+        std::fprintf(stderr, "dj-ui: the controller service copied nothing\n");
+        return 1;
+    }
+    settle(200);
+    if (picker() != QStringLiteral("club2")) {
+        std::fprintf(stderr, "dj-ui: after Copy the picker shows %s\n", qPrintable(picker()));
+        return 1;
+    }
+    if (block->property("chosen").toInt() != s4) {
+        std::fprintf(stderr, "dj-ui: after Copy the cursor left the controller\n");
+        return 1;
+    }
+
+    // And what the next start reads: the file holds the profile the DJ set.
+    QFile file(settingsFile);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        std::fprintf(stderr, "dj-ui: the settings file vanished at %s\n", qPrintable(settingsFile));
+        return 1;
+    }
+    const QString text = QString::fromUtf8(file.readAll());
+    if (!text.contains(QStringLiteral("profile = \"club2\""))) {
+        std::fprintf(stderr, "dj-ui: the file does not keep the controller's profile: %s\n",
+                     qPrintable(text));
+        return 1;
+    }
+    std::fprintf(stderr,
+                 "dj-ui: a new and a copied profile become the controller's own, the cursor stays on it, and coming "
+                 "back to the row shows the profile it runs\n");
+    return 0;
+}
+
 int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<BridgeClient> &bridge)
 {
     Q_UNUSED(bridge);
