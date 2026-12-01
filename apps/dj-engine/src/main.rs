@@ -2930,25 +2930,28 @@ fn serve_client(
                             running: Arc::clone(&walking),
                         });
                         std::thread::spawn(move || {
-                            // The tags are read again from the file — names and genres — because that is what
-                            // "rescan" means: a record whose tags are stale makes the genre boxes and the columns
-                            // lie. Then the file is measured when it has no grid and no key (`force = false`).
-                            let step = |file: &std::path::Path, mut index: Option<&mut dj_library::Index>| {
-                                let _ = dj_engine::meta::write_names(
-                                    &worker_store,
-                                    volume(),
-                                    self::root(),
-                                    file,
-                                    true,
-                                    index.as_deref_mut(),
-                                );
-                                dj_engine::meta::analyze_file(&worker_store, volume(), self::root(), file, false)
-                            };
+                            // A rescan names a track and identifies it, and measures nothing else: tempo, key,
+                            // waveform and loudness are decisions about a track, they cost a decode each, and a
+                            // collection being re-listed is not the moment to make them (owner's instruction,
+                            // 02.12: «НЕ ДЕЛАЕТСЯ ДЕТАЛЬНЫЙ АНАЛИЗ… только тот анализ, который создаёт
+                            // chromakey для идентификации»). A record that is already beside the file is used as it
+                            // stands — its grid and key come from `.djmeta`, not from a second measurement.
+                            let step =
+                                |file: &std::path::Path, index: Option<&mut dj_library::Index>| {
+                                    dj_engine::meta::rescan_file(
+                                        &worker_store,
+                                        volume(),
+                                        self::root(),
+                                        file,
+                                        index,
+                                    )
+                                };
                             dj_engine::run_rescan(
                                 &roots,
                                 &worker_cells,
                                 &stop,
                                 &walking,
+                                dj_engine::rescan_workers(),
                                 &step,
                                 dj_library::Index::open_default().ok(),
                             );

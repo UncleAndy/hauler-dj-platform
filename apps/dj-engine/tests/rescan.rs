@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use dj_engine::{StateCells, run_rescan};
+use dj_engine::{StateCells, rescan_workers, run_rescan};
 
 /// A file the walk will find: the contents do not matter here — the step is the test's, not the engine's.
 fn place(dir: &Path, name: &str) {
@@ -44,6 +44,7 @@ fn a_rescan_that_is_stopped_before_it_starts_walks_nothing() {
         &cells,
         &cancel,
         &running,
+        1,
         &step,
         None,
     );
@@ -86,6 +87,7 @@ fn a_rescan_that_is_stopped_in_the_middle_keeps_what_it_wrote() {
         &cells,
         &cancel,
         &running,
+        1,
         &step,
         None,
     );
@@ -123,6 +125,7 @@ fn a_rescan_that_is_not_stopped_walks_every_file() {
         &cells,
         &cancel,
         &running,
+        1,
         &step,
         None,
     );
@@ -138,4 +141,136 @@ fn a_rescan_that_is_not_stopped_walks_every_file() {
     assert!(!state.running);
     assert!(!running.load(Ordering::Relaxed));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A step that takes its time, so several workers are actually in flight at once: without it the whole walk can finish
+/// on the first thread before the second one is scheduled, and "it is parallel" would be an untested claim.
+fn slow_step<'a>(
+    seen: &'a AtomicUsize,
+    threads: &'a std::sync::Mutex<Vec<std::thread::ThreadId>>,
+) -> impl Fn(&Path, Option<&mut dj_library::Index>) -> bool + Sync + 'a {
+    move |_file, _index| {
+        seen.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut kept = match threads.lock() {
+                Ok(kept) => kept,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            kept.push(std::thread::current().id());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        true
+    }
+}
+
+#[test]
+fn a_walk_with_several_workers_reaches_every_file_once() {
+    let dir = std::env::temp_dir().join(format!("dj-rescan-many-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    for at in 0..24 {
+        place(&dir, &format!("track-{at:02}.wav"));
+    }
+    let cells = Arc::new(StateCells::new());
+    let cancel = AtomicBool::new(false);
+    let running = AtomicBool::new(true);
+    let seen = AtomicUsize::new(0);
+    let threads = std::sync::Mutex::new(Vec::new());
+    let step = slow_step(&seen, &threads);
+
+    run_rescan(
+        &[dir.display().to_string()],
+        &cells,
+        &cancel,
+        &running,
+        4,
+        &step,
+        None,
+    );
+
+    assert_eq!(
+        seen.load(Ordering::Relaxed),
+        24,
+        "every file was walked exactly once"
+    );
+    let state = cells_state(&cells);
+    assert_eq!(state.total, 24);
+    assert_eq!(state.done, 24);
+    assert_eq!(state.placed, 24, "each file counted once");
+    assert!(!state.running);
+
+    let ids = {
+        let kept = match threads.lock() {
+            Ok(kept) => kept,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        kept.clone()
+    };
+    let mut distinct: Vec<std::thread::ThreadId> = Vec::new();
+    for id in ids {
+        if !distinct.contains(&id) {
+            distinct.push(id);
+        }
+    }
+    assert!(
+        distinct.len() > 1,
+        "one file per worker means more than one thread did the work, and {distinct:?} is one"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_parallel_walk_stops_between_files_and_says_how_far_it_got() {
+    let dir = std::env::temp_dir().join(format!("dj-rescan-many-stop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    for at in 0..40 {
+        place(&dir, &format!("track-{at:02}.wav"));
+    }
+    let cells = Arc::new(StateCells::new());
+    let cancel = AtomicBool::new(false);
+    let running = AtomicBool::new(true);
+    let seen = AtomicUsize::new(0);
+    let step = |_file: &Path, _index: Option<&mut dj_library::Index>| {
+        let at = seen.fetch_add(1, Ordering::Relaxed) + 1;
+        // The DJ's press arrives while the first few files are in hand: what is in hand finishes, the rest never starts.
+        if at >= 4 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        true
+    };
+    run_rescan(
+        &[dir.display().to_string()],
+        &cells,
+        &cancel,
+        &running,
+        3,
+        &step,
+        None,
+    );
+
+    let state = cells_state(&cells);
+    assert!(
+        state.done < 40,
+        "a stopped walk did not walk everything: {} of 40",
+        state.done
+    );
+    assert!(!state.running, "the walk says it is over");
+    assert!(!running.load(Ordering::Relaxed));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_walk_leaves_two_cores_for_the_mix() {
+    let machine = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let workers = rescan_workers();
+    assert!(workers >= 1, "a walk always has a worker");
+    if machine > 2 {
+        assert_eq!(
+            workers,
+            machine - 2,
+            "one file per worker, and two cores stay with the audio callback and the window"
+        );
+    }
 }

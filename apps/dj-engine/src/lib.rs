@@ -3410,11 +3410,25 @@ pub struct ImportJob {
     pub running: Arc<AtomicBool>,
 }
 
-/// What one file of a rescan is asked to do: read its names again, and measure it when it has no record.
+/// How many files a rescan walks at once: the machine's own count less two.
 ///
-/// Returns whether the file was measured. The walk itself owns no knowledge of tags or grids — that belongs to the
-/// engine's own paths — so the rule "walk the folders, stop when the DJ says so, rebuild the index at the end" can be
-/// exercised without a disk full of music.
+/// The two left alone are the ones the mix needs — the audio callback and the window's own thread. A rescan that takes
+/// every core makes the music stutter, which is a worse answer than a rescan that is a little slower (owner's
+/// instruction, 02.12: «количество потоков = количество процессоров минус два»).
+#[must_use]
+pub fn rescan_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .saturating_sub(2)
+        .max(1)
+}
+
+/// What one file of a rescan is asked to do: name it and identify it, and nothing more.
+///
+/// Returns whether the file's record was written. The walk itself owns no knowledge of tags, prints or grids — that
+/// belongs to the engine's own paths — so the rule "walk the folders, stop when the DJ says so, rebuild the index at the
+/// end" can be exercised without a disk full of music.
 pub type RescanStep<'a> =
     &'a (dyn Fn(&std::path::Path, Option<&mut dj_library::Index>) -> bool + Sync);
 
@@ -3432,14 +3446,16 @@ pub fn run_rescan(
     cells: &StateCells,
     cancel: &AtomicBool,
     running: &AtomicBool,
+    workers: usize,
     step: RescanStep<'_>,
     index: Option<dj_library::Index>,
 ) {
     let folders: Vec<std::path::PathBuf> = roots.iter().map(std::path::PathBuf::from).collect();
     let files = dj_library::index::audio_files_under(&folders);
     let mut index = index;
-    let mut state = dj_domain::ImportState {
-        total: files.len(),
+    let total = files.len();
+    cells.set_import(Some(dj_domain::ImportState {
+        total,
         done: 0,
         placed: 0,
         skipped: 0,
@@ -3447,24 +3463,105 @@ pub fn run_rescan(
         running: true,
         current: None,
         question: None,
+    }));
+    // One file per worker, and no worker waits for another: each takes the next file from a shared counter and gets on
+    // with it. The step is the expensive half — a whole file is decoded for its identity — so the walk's speed is set by
+    // how many of them run at once (owner's instruction, 02.12: «одна композиция на поток, потоков = процессоры минус
+    // два»).
+    let workers = workers.max(1).min(total.max(1));
+    let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let placed = AtomicUsize::new(0);
+    let skipped = AtomicUsize::new(0);
+    let stopped = AtomicBool::new(false);
+    let publish = |current: &std::path::Path, done: usize, placed: usize, skipped: usize| {
+        cells.set_import(Some(dj_domain::ImportState {
+            total,
+            done: done + 1,
+            placed,
+            skipped,
+            failed: 0,
+            running: true,
+            current: Some(current.display().to_string()),
+            question: None,
+        }));
     };
-    cells.set_import(Some(state.clone()));
-    let mut stopped = false;
-    for file in &files {
-        if cancel.load(Ordering::Relaxed) {
-            stopped = true;
-            break;
+    if workers == 1 {
+        // One worker writes the index as it goes: the rows of the files it reached are in the database even when the DJ
+        // stops the walk, which is what a stopped rescan has always left behind.
+        for file in &files {
+            if cancel.load(Ordering::Relaxed) {
+                stopped.store(true, Ordering::Relaxed);
+                break;
+            }
+            let at = done.load(Ordering::Relaxed);
+            publish(
+                file,
+                at,
+                placed.load(Ordering::Relaxed),
+                skipped.load(Ordering::Relaxed),
+            );
+            if step(file, index.as_mut()) {
+                placed.fetch_add(1, Ordering::Relaxed);
+            } else {
+                skipped.fetch_add(1, Ordering::Relaxed);
+            }
+            let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
+            publish(
+                file,
+                finished,
+                placed.load(Ordering::Relaxed),
+                skipped.load(Ordering::Relaxed),
+            );
         }
-        state.current = Some(file.display().to_string());
-        cells.set_import(Some(state.clone()));
-        if step(file, index.as_mut()) {
-            state.placed += 1;
-        } else {
-            state.skipped += 1;
-        }
-        state.done += 1;
-        cells.set_import(Some(state.clone()));
+    } else {
+        // Several workers, one database writer: the index is rebuilt below from the records the workers wrote. A
+        // connection per worker would take turns failing on the same file — the records are the source anyway.
+        let step_ref = step;
+        let files_ref = &files;
+        let next = &next;
+        let done_ref = &done;
+        let placed_ref = &placed;
+        let skipped_ref = &skipped;
+        let stopped_ref = &stopped;
+        let publish_ref = &publish;
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(move || {
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            stopped_ref.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(file) = files_ref.get(at) else {
+                            break;
+                        };
+                        let started = done_ref.load(Ordering::Relaxed);
+                        publish_ref(
+                            file,
+                            started,
+                            placed_ref.load(Ordering::Relaxed),
+                            skipped_ref.load(Ordering::Relaxed),
+                        );
+                        if step_ref(file, None) {
+                            placed_ref.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            skipped_ref.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let finished = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                        publish_ref(
+                            file,
+                            finished,
+                            placed_ref.load(Ordering::Relaxed),
+                            skipped_ref.load(Ordering::Relaxed),
+                        );
+                    }
+                });
+            }
+        });
     }
+    let stopped = stopped.load(Ordering::Relaxed);
     // The records are the source: the index is rebuilt from them, so the genre counts and the list both follow what the
     // files say now. A walk that was stopped does not rebuild.
     if let Some(mut index) = index
@@ -3472,15 +3569,22 @@ pub fn run_rescan(
     {
         let _ = index.rebuild_from(&folders);
     }
+    let state = dj_domain::ImportState {
+        total,
+        done: done.load(Ordering::Relaxed),
+        placed: placed.load(Ordering::Relaxed),
+        skipped: skipped.load(Ordering::Relaxed),
+        failed: 0,
+        running: false,
+        current: None,
+        question: None,
+    };
     if stopped {
         crate::log::info(format!(
             "the rescan was stopped after {} of {} files",
-            state.done,
-            files.len()
+            state.done, total
         ));
     }
-    state.running = false;
-    state.current = None;
     running.store(false, Ordering::Relaxed);
     cells.set_import(Some(state));
 }

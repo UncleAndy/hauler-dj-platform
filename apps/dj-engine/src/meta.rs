@@ -410,6 +410,102 @@ pub fn analyze_file(store: &Store, volume: &str, root: &Path, path: &Path, force
     measured
 }
 
+/// What a rescan does to one file: name it, identify it, and measure nothing else.
+///
+/// The rescan's job is the list — which tracks the collection holds, what they are called and which of them are the same
+/// recording. The one measurement it makes is the identity: the chromaprint that says whether two files are one track
+/// (DJP-MEDIA-005). Tempo, key, waveform and loudness are **not** measured here: each of them costs a full decode and
+/// each of them is a decision about a track, and a rescan that quietly re-measured a whole collection is the owner's
+/// complaint of 02.12 («при рескане НЕ ДЕЛАЕТСЯ ДЕТАЛЬНЫЙ АНАЛИЗ»).
+///
+/// A record that is already beside the file is used as it stands: its grid, key, gain and cues return from `.djmeta`
+/// instead of being measured again. Only the names are read again — that is a tag read, not a decode — because a track
+/// whose tag was fixed in another program has to appear under its new name.
+///
+/// Returns whether the record was written.
+pub fn rescan_file(
+    store: &Store,
+    volume: &str,
+    root: &Path,
+    path: &Path,
+    index: Option<&mut dj_library::Index>,
+) -> bool {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or_default();
+    let (mut meta, existed) = match store.load(volume, root, path) {
+        Ok(loaded) => (loaded.meta, true),
+        Err(_) => match fingerprint::of_path(path) {
+            Ok(print) => (TrackMeta::new(print, now_ms), false),
+            // A file that cannot even be fingerprinted is not this walk's business: the caller counts it as skipped and
+            // the log line below says which file it was.
+            Err(error) => {
+                crate::log::error(format!("{}: cannot identify: {error}", path.display()));
+                return false;
+            }
+        },
+    };
+    let mut changed = !existed;
+    if let Ok(tags) = dj_library::tags::read(path) {
+        let genres = dj_library::genres::split(&tags.genre);
+        let names = dj_library::meta::FileTags {
+            artist: tags.artist,
+            album: tags.album,
+            title: tags.title,
+            genres: genres.iter().map(|genre| genre.name.clone()).collect(),
+        };
+        if meta.tags.as_ref() != Some(&names) {
+            meta.tags = Some(names);
+            changed = true;
+        }
+    }
+    // The identity is the only thing measured here, and only when the record does not already carry one: a collection
+    // imported once has its print, and decoding every track again to learn what is already written down would make the
+    // rescan as long as the import.
+    if meta.chromaprint.is_none() {
+        let title = meta
+            .tags
+            .as_ref()
+            .map(|tags| tags.title.as_str())
+            .unwrap_or("");
+        match dj_library::identity::of_file(path, title) {
+            Ok(identity) => {
+                if !identity.chromaprint.is_empty() {
+                    meta.chromaprint = Some(dj_library::meta::encode_print(&identity.chromaprint));
+                    changed = true;
+                }
+                if identity.sample_rate > 0 {
+                    let frames = identity
+                        .duration_ms
+                        .saturating_mul(u64::from(identity.sample_rate))
+                        / 1_000;
+                    meta.fingerprint.duration_frames = Some(frames);
+                    meta.fingerprint.sample_rate = Some(identity.sample_rate);
+                    changed = true;
+                }
+            }
+            Err(error) => crate::log::error(format!(
+                "{}: cannot identify the recording: {error}",
+                path.display()
+            )),
+        }
+    }
+    if !changed {
+        return false;
+    }
+    if existed {
+        meta.bump(now_ms);
+    }
+    if store.save(volume, root, path, &meta).is_err() {
+        return false;
+    }
+    if let Some(index) = index {
+        let _ = index.upsert(&row_of(&meta, path));
+    }
+    true
+}
+
 /// Fill the names a collection list reads, once per file.
 ///
 /// An import from before the names travelled in the record has none, and a list that shows an empty
