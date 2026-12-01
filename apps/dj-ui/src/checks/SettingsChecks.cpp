@@ -866,6 +866,32 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
             return 1;
         }
         std::fprintf(stderr, "dj-ui: the lamp table lists all %d states of the program\n", stateCount);
+        // Recording is a button a DJ binds to a free key: the action must be in the list, and it must read as
+        // something other than its spelling (owner's report, 30.11: no such action in the list).
+        {
+            const QVariantList actions = block->property("pushActions").toList();
+            bool offered = false;
+            for (const QVariant &action : actions) {
+                if (action.toString() == QStringLiteral("record")) {
+                    offered = true;
+                    break;
+                }
+            }
+            if (!offered) {
+                std::fprintf(stderr, "dj-ui: the button list offers no recording action\n");
+                return 1;
+            }
+            QVariant label;
+            if (!QMetaObject::invokeMethod(block, "actionLabel", Q_RETURN_ARG(QVariant, label),
+                                           Q_ARG(QVariant, QVariant(QStringLiteral("record"))))
+                || label.toString().isEmpty()
+                || label.toString() == QStringLiteral("record")) {
+                std::fprintf(stderr, "dj-ui: the recording action has no name\n");
+                return 1;
+            }
+            std::fprintf(stdout, "dj-ui: the button list offers \"%s\" for a key\n",
+                         qPrintable(label.toString()));
+        }
         // The headphones of every channel are rows of their own, named the way the mixer names them — a DJ looking for
         // «Headphone Monitor A» must find it, not «PFL A» (owner's report, 29.11).
         for (const char *action : { "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d" }) {

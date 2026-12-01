@@ -575,6 +575,10 @@ fn f1_commands(
                 commands.push(dj_domain::DjCommand::BrowserPlaceStep { delta: step });
             }
         }
+        dj_controller_core::Action::Record if event.value > 0.5 => {
+            // The engine owns the flag: a key bound to Rec starts the recording, the next press stops it.
+            commands.push(dj_domain::DjCommand::RecordToggle);
+        }
         dj_controller_core::Action::BrowserShow if event.value > 0.5 => {
             // The press toggles the browser, and the engine decides which way: this worker has no snapshots on a rig
             // without a deck panel, so a local "current state" was always the initial one and every press asked for
@@ -1119,6 +1123,30 @@ mod f1_worker_tests {
                 .unwrap_or_else(|| panic!("the f1 default profile is compiled in"))
                 .bindings
         })
+    }
+
+    #[test]
+    fn a_key_bound_to_record_toggles_the_recording() {
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert("f1.browse".to_string(), "record".to_string());
+        let pressed = f1_commands(
+            &events("f1.browse"),
+            &mut F1Modifiers::new(false),
+            &DeckFactsShared::default(),
+            &bindings,
+        );
+        assert_eq!(pressed, vec![dj_domain::DjCommand::RecordToggle]);
+        // The release says nothing: a button that acts on both edges records twice per press.
+        let released = dj_controller_core::ControlEvent::button("f1.browse", false);
+        assert!(
+            f1_commands(
+                &released,
+                &mut F1Modifiers::new(false),
+                &DeckFactsShared::default(),
+                &bindings
+            )
+            .is_empty()
+        );
     }
 
     #[test]

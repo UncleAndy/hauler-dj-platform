@@ -40,6 +40,11 @@ pub enum Action {
     BrowserStep,
     /// Show the browser or fold it away.
     BrowserShow,
+    /// Start or stop writing the master to a file (DJP-MIX-005).
+    ///
+    /// A toggle, like the browser's: the engine holds the flag, so the window's Rec button and a bound key
+    /// cannot disagree about whether a recording is running.
+    Record,
     /// Load the browser's cursor into the first stopped deck of the left pair, A then C.
     ///
     /// A hand that presses one key twice in a club wants the same thing twice: the next free deck of that side, not the
@@ -170,6 +175,7 @@ impl Action {
             "master_gain" => Some(Action::MasterGain),
             "browser_step" => Some(Action::BrowserStep),
             "browser_show" => Some(Action::BrowserShow),
+            "record" => Some(Action::Record),
             "load_stopped_left" => Some(Action::LoadStoppedLeft),
             "load_stopped_right" => Some(Action::LoadStoppedRight),
             "browser_place_step" => Some(Action::BrowserPlaceStepByTurn),
@@ -194,6 +200,7 @@ impl Action {
             Action::MasterGain => "master_gain".to_string(),
             Action::BrowserStep => "browser_step".to_string(),
             Action::BrowserShow => "browser_show".to_string(),
+            Action::Record => "record".to_string(),
             Action::LoadStoppedLeft => "load_stopped_left".to_string(),
             Action::LoadStoppedRight => "load_stopped_right".to_string(),
             Action::DeckLoad { deck } => format!("deck_{}.load", deck_letter(deck)),
@@ -288,6 +295,7 @@ mod tests {
             Action::MasterGain,
             Action::BrowserStep,
             Action::BrowserShow,
+            Action::Record,
             Action::LoadStoppedLeft,
             Action::LoadStoppedRight,
             Action::BrowserPlaceStep { down: true },
@@ -350,6 +358,7 @@ mod tests {
             Action::MasterGain,
             Action::BrowserStep,
             Action::BrowserShow,
+            Action::Record,
             Action::LoadStoppedLeft,
             Action::LoadStoppedRight,
             Action::Crossfader,

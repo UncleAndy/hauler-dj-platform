@@ -503,7 +503,7 @@ Rectangle {
     property var pushActions: devicesBlock.deckActionNames().concat([
         "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d",
         "browser_show", "browser_place_step_up", "browser_place_step_down", "browser_place_toggle",
-        "load_stopped_left", "load_stopped_right"])
+        "load_stopped_left", "load_stopped_right", "record"])
     // The mixer's levels: the channel faders and trims, the three bands of each channel's equaliser, the crossfader,
     // the deck pitches and the monitoring controls (owner's request, 29.11).
     function mixerActionNames() {
@@ -880,7 +880,8 @@ Rectangle {
             "load_stopped_right": qsTr("Load to stopped right"),
             "cue_gain": qsTr("Headphones gain"),
             "cue_mix": qsTr("Headphones mix"),
-            "master_gain": qsTr("Master gain")
+            "master_gain": qsTr("Master gain"),
+            "record": qsTr("Start/stop recording")
         };
         if (named[action] !== undefined) {
             return named[action];
