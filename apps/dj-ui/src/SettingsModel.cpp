@@ -467,7 +467,7 @@ bool runController(const QStringList &arguments, QString *output = nullptr)
 QStringList SettingsModel::deviceNames() const
 {
     QString out;
-    if (!runController({QStringLiteral("--device"), QStringLiteral("list")}, &out)) {
+    if (!runController(withSettings({QStringLiteral("--device"), QStringLiteral("list")}), &out)) {
         return {};
     }
     QStringList names;
@@ -507,7 +507,7 @@ QStringList SettingsModel::profilesOf(const QString &family) const
 QStringList SettingsModel::controllerStatus() const
 {
     QString out;
-    if (!runController({QStringLiteral("--devices")}, &out)) {
+    if (!runController(withSettings({QStringLiteral("--devices")}), &out)) {
         return {};
     }
     QStringList rows;
@@ -571,11 +571,20 @@ QStringList SettingsModel::profileRows(const QString &family, const QString &pro
     return rows;
 }
 
+QStringList SettingsModel::withSettings(QStringList arguments) const
+{
+    const QString file = m_engine.file();
+    if (!file.isEmpty()) {
+        arguments << QStringLiteral("--settings") << file;
+    }
+    return arguments;
+}
+
 bool SettingsModel::setDeviceEnabled(const QString &name, bool enabled)
 {
-    const bool ok = runController({QStringLiteral("--device"), QStringLiteral("set-enabled"), QStringLiteral("--name"),
+    const bool ok = runController(withSettings({QStringLiteral("--device"), QStringLiteral("set-enabled"), QStringLiteral("--name"),
                                    name, QStringLiteral("--enabled"), enabled ? QStringLiteral("true")
-                                                                              : QStringLiteral("false")});
+                                                                              : QStringLiteral("false")}));
     if (ok) {
         emit changed();
     }
@@ -585,7 +594,7 @@ bool SettingsModel::setDeviceEnabled(const QString &name, bool enabled)
 QStringList SettingsModel::deviceDetails() const
 {
     QString out;
-    if (!runController({QStringLiteral("--device"), QStringLiteral("list")}, &out)) {
+    if (!runController(withSettings({QStringLiteral("--device"), QStringLiteral("list")}), &out)) {
         return {};
     }
     QStringList rows;
@@ -621,7 +630,7 @@ bool SettingsModel::addDevice(const QString &name, const QString &family, const 
     if (!profile.isEmpty()) {
         arguments << QStringLiteral("--with-profile") << profile;
     }
-    const bool ok = runController(arguments);
+    const bool ok = runController(withSettings(arguments));
     if (ok) {
         emit changed();
     }
@@ -630,8 +639,8 @@ bool SettingsModel::addDevice(const QString &name, const QString &family, const 
 
 bool SettingsModel::removeDevice(const QString &name)
 {
-    const bool ok = runController({QStringLiteral("--device"), QStringLiteral("remove"), QStringLiteral("--name"),
-                                   name});
+    const bool ok = runController(withSettings({QStringLiteral("--device"), QStringLiteral("remove"), QStringLiteral("--name"),
+                                   name}));
     if (ok) {
         emit changed();
     }
@@ -645,7 +654,7 @@ bool SettingsModel::setDeviceProfile(const QString &name, const QString &profile
     if (!profile.isEmpty()) {
         arguments << QStringLiteral("--with-profile") << profile;
     }
-    const bool ok = runController(arguments);
+    const bool ok = runController(withSettings(arguments));
     if (ok) {
         emit changed();
     }

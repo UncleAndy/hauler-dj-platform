@@ -252,7 +252,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --pad-set <pad>:<rrggbb> … | --devices | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --pad-set <pad>:<rrggbb> … | --devices | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|set-enabled|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>] [--enabled true|false] [--settings <file>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -2123,6 +2123,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let mut family: Option<Family> = None;
     let mut watch_seconds = 30.0_f32;
     let mut device_name: Option<String> = None;
+    let mut settings: Option<String> = None;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -2234,6 +2235,15 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 index += 1;
             }
             "--devices" => mode = Mode::DeviceScan,
+            // The file the caller is looking at. The window passes its own, so a session started with
+            // `--settings` edits that file and not the default one (owner's report, 01.12).
+            "--settings" => {
+                let Some(path) = arguments.get(index + 1) else {
+                    return Err(format!("--settings wants a file name. {USAGE}"));
+                };
+                settings = Some(path.clone());
+                index += 1;
+            }
             "--device" => {
                 let Some(sub) = arguments.get(index + 1) else {
                     return Err(format!(
@@ -2702,7 +2712,8 @@ fn run(arguments: &[String]) -> Result<(), String> {
         );
     }
 
-    let (config, file) = dj_config::Config::load_or_default(None)
+    let settings_path = settings.as_deref().map(std::path::PathBuf::from);
+    let (config, file) = dj_config::Config::load_or_default(settings_path.as_deref())
         .map_err(|error| format!("the settings file cannot be read: {error}"))?;
     // The profile files and the device list are files, not the panel: they answer whether controller support is on or
     // off. With the switch off the window could not read a profile back nor list the controllers it is offering the
@@ -2908,15 +2919,19 @@ fn run(arguments: &[String]) -> Result<(), String> {
             physical,
             with_profile,
             enabled,
-        } => run_device(
-            &action,
-            name.as_deref(),
-            new_name.as_deref(),
-            family.as_deref(),
-            physical.as_deref(),
-            with_profile.as_deref(),
+        } => run_device(DeviceEdit {
+            action: &action,
+            name: name.as_deref(),
+            new_name: new_name.as_deref(),
+            family: family.as_deref(),
+            physical: physical.as_deref(),
+            with_profile: with_profile.as_deref(),
             enabled,
-        ),
+            path: settings_path
+                .clone()
+                .or_else(dj_config::Config::default_path)
+                .ok_or("no config directory; the devices list cannot be edited")?,
+        }),
         Mode::InputsWatch => inputs_watch(&devices, watch_seconds),
         Mode::NodeRates => node_rates(&devices, watch_seconds),
         Mode::WheelInit => wheel_init(&devices, watch_seconds),
@@ -3017,7 +3032,7 @@ enum Mode {
         new_name: Option<String>,
         bindings: Option<String>,
     },
-    /// Add, rename, remove or re-profile a registered device: `--device <add|rename|remove|set-profile|list>`.
+    /// Add, rename, remove, re-profile or switch a registered device: `--device <add|rename|remove|set-profile|set-enabled|list>`.
     DeviceScan,
     Device {
         action: String,
@@ -7166,18 +7181,30 @@ fn screens_driver_windows(
 /// The devices list is config, and this is the window's one writer for it (the same role `--profile` plays for
 /// profile files): the window sends these words, the service reads the resulting file, and no second writer touches
 /// the same list.
-fn run_device(
-    action: &str,
-    name: Option<&str>,
-    new_name: Option<&str>,
-    family: Option<&str>,
-    physical: Option<&str>,
-    with_profile: Option<&str>,
+/// One `--device` edit: what to do, to whom, and in which file.
+struct DeviceEdit<'a> {
+    action: &'a str,
+    name: Option<&'a str>,
+    new_name: Option<&'a str>,
+    family: Option<&'a str>,
+    physical: Option<&'a str>,
+    with_profile: Option<&'a str>,
     enabled: Option<bool>,
-) -> Result<(), String> {
+    path: std::path::PathBuf,
+}
+
+fn run_device(edit: DeviceEdit<'_>) -> Result<(), String> {
+    let DeviceEdit {
+        action,
+        name,
+        new_name,
+        family,
+        physical,
+        with_profile,
+        enabled,
+        path,
+    } = edit;
     use dj_config::{Device, DeviceFamily};
-    let path = dj_config::Config::default_path()
-        .ok_or("no config directory; the devices list cannot be edited")?;
     match action {
         "list" => {
             let (config, _) = dj_config::Config::load_or_default(Some(&path))
@@ -8269,6 +8296,36 @@ fn send_commands(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_device_switch_edits_the_file_it_is_given() {
+        // The window passes its own settings file: writing the default one meant a session started with
+        // `--settings` kept a switch that read "off" after the restart (owner's report, 01.12).
+        let folder = std::env::temp_dir().join(format!("dj-ctl-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap_or_else(|error| panic!("{error}"));
+        let file = folder.join("config.toml");
+        let seed = "[controller]\nenabled = true\n\n[[controller.devices]]\nname = \"s4mk3\"\n"
+            .to_string()
+            + "family = \"s4_mk3\"\nphysical = \"\"\nprofile = \"default\"\nenabled = false\n";
+        std::fs::write(&file, seed).unwrap_or_else(|error| panic!("{error}"));
+        run_device(DeviceEdit {
+            action: "set-enabled",
+            name: Some("s4mk3"),
+            new_name: None,
+            family: None,
+            physical: None,
+            with_profile: None,
+            enabled: Some(true),
+            path: file.clone(),
+        })
+        .unwrap_or_else(|error| panic!("{error}"));
+        let text = std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            text.contains("enabled = true"),
+            "the switch was not written: {text}"
+        );
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
     #[test]
     fn the_device_switch_has_an_action_of_its_own() {
         assert!(is_device_action("set-enabled"));

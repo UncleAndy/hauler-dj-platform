@@ -37,6 +37,12 @@ public:
     /// Which file the value lands in, for the window's hint under a control.
     Q_INVOKABLE QString fileOf(const QString &path) const;
 
+    /// The controller's words with the settings file this window is looking at.
+    ///
+    /// The service edits the file it is told about: a session started with another `--settings` used to write
+    /// the Use switch into the default file, where nobody read it (owner's report, 01.12).
+    QStringList withSettings(QStringList arguments) const;
+
     /// The user's own folder: what an empty recording folder means, and where the picker starts.
     Q_INVOKABLE QString homeFolder() const;
 
