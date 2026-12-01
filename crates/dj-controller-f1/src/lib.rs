@@ -34,7 +34,7 @@ const INPUT_LEN: usize = 22;
 ///
 /// The bit numbers and the names are the protocol notes' (`grid_1`… `grid_16` are the pads in the order the panel
 /// prints them; the rest are the button group). All of them are confirmed on the living unit (28.11).
-const BUTTONS: &[(u8, u8, &str)] = &[
+pub const BUTTONS: &[(u8, u8, &str)] = &[
     (1, 0x01, "f1.grid8"),
     (1, 0x02, "f1.grid7"),
     (1, 0x04, "f1.grid6"),
@@ -67,7 +67,7 @@ const BUTTONS: &[(u8, u8, &str)] = &[
 ];
 
 /// Where each pair of analog bytes starts, in the report: knobs at 6/8/10/12, faders at 14/16/18/20.
-const ANALOG: &[(usize, &str)] = &[
+pub const ANALOG: &[(usize, &str)] = &[
     (6, "f1.knob1"),
     (8, "f1.knob2"),
     (10, "f1.knob3"),
@@ -79,7 +79,7 @@ const ANALOG: &[(usize, &str)] = &[
 ];
 
 /// The relative encoder's place in the report.
-const ENCODER_AT: usize = 5;
+pub const ENCODER_AT: usize = 5;
 
 /// The device, as a driver sees it.
 ///

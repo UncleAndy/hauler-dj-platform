@@ -1633,6 +1633,114 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
         }
         std::fprintf(stderr,
                      "dj-ui: the S4's rows read their own section, and an empty hotcue slot has a colour of its own, off\n");
+
+        // The editor's controls are the driver's own, per family. The S4 was offered the F1's pads and command keys, and
+        // a profile written on them asked for controls no driver has (owner's report, 02.12).
+        const auto organsFor = [block](const QString &row, const char *what) {
+            block->setProperty("rows", QVariantList { row });
+            block->setProperty("chosen", 0);
+            QCoreApplication::processEvents();
+            QVariant answer;
+            if (!QMetaObject::invokeMethod(block, what, Qt::DirectConnection, Q_RETURN_ARG(QVariant, answer))) {
+                return QStringList {};
+            }
+            QStringList names;
+            for (const QVariant &name : answer.toList()) {
+                names << name.toString();
+            }
+            return names;
+        };
+        const QString s4Row = QStringLiteral("s4mk3|Traktor Kontrol S4 MK3|s4mk3|-|In use|on|");
+        const QString f1Row = QStringLiteral("f1|Traktor Kontrol F1|f1|-|Absent|on|");
+        const QStringList s4Keys = organsFor(s4Row, "pushOrgansFor");
+        const QStringList s4Sliders = organsFor(s4Row, "slideOrgansFor");
+        if (!s4Keys.contains(QStringLiteral("deck_a.play_pause"))) {
+            std::fprintf(stderr,
+                         "dj-ui: the S4's keys are not the S4's: %s\n",
+                         qPrintable(s4Keys.join(QStringLiteral(", ")).left(300)));
+            return 1;
+        }
+        if (s4Keys.contains(QStringLiteral("grid1")) || s4Sliders.contains(QStringLiteral("fader1"))) {
+            std::fprintf(stderr, "dj-ui: the S4 is offered the F1's pads\n");
+            return 1;
+        }
+        if (!s4Sliders.contains(QStringLiteral("mixer.crossfader"))
+            || !s4Sliders.contains(QStringLiteral("deck_a.tempo"))) {
+            std::fprintf(stderr,
+                         "dj-ui: the S4's sliders are not its own: %s\n",
+                         qPrintable(s4Sliders.join(QStringLiteral(", ")).left(300)));
+            return 1;
+        }
+        const QStringList f1Keys = organsFor(f1Row, "pushOrgansFor");
+        if (!f1Keys.contains(QStringLiteral("grid1")) || f1Keys.contains(QStringLiteral("deck_a.play_pause"))) {
+            std::fprintf(stderr,
+                         "dj-ui: the F1's keys are not its own: %s\n",
+                         qPrintable(f1Keys.join(QStringLiteral(", ")).left(300)));
+            return 1;
+        }
+
+        // The compiled list is generated from the driver's map; the gate compares it with what the service says today,
+        // so a control added to the driver cannot leave the window's editor behind without a red run.
+        if (auto *settings = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                                QAnyStringView("Settings"))) {
+            QStringList servedPush;
+            QStringList servedSlide;
+            QMetaObject::invokeMethod(settings, "organs", Q_RETURN_ARG(QStringList, servedPush),
+                                      Q_ARG(QString, QStringLiteral("s4mk3")), Q_ARG(QString, QStringLiteral("push")));
+            QMetaObject::invokeMethod(settings, "organs", Q_RETURN_ARG(QStringList, servedSlide),
+                                      Q_ARG(QString, QStringLiteral("s4mk3")), Q_ARG(QString, QStringLiteral("slide")));
+            if (!servedPush.isEmpty()) {
+                QStringList want = servedPush;
+                QStringList have = s4Keys;
+                want.sort();
+                have.sort();
+                if (want != have) {
+                    std::fprintf(stderr,
+                                 "dj-ui: the S4's key list has drifted from the driver: the service names %lld, the "
+                                 "editor offers %lld\n",
+                                 static_cast<long long>(want.size()), static_cast<long long>(have.size()));
+                    return 1;
+                }
+                QStringList wantSlide = servedSlide;
+                QStringList haveSlide = s4Sliders;
+                wantSlide.sort();
+                haveSlide.sort();
+                if (wantSlide != haveSlide) {
+                    std::fprintf(stderr,
+                                 "dj-ui: the S4's slider list has drifted from the driver: the service names %lld, the "
+                                 "editor offers %lld\n",
+                                 static_cast<long long>(wantSlide.size()),
+                                 static_cast<long long>(haveSlide.size()));
+                    return 1;
+                }
+            }
+        }
+        // The S4 has no per-lamp rules: its panel is lit from the palette, and the F1's lamp table stayed in front of
+        // the DJ writing lines nothing reads. The S4's row has to be the chosen one while this is asked — the F1 above
+        // legitimately has the table.
+        organsFor(s4Row, "pushOrgansFor");
+        if (QQuickItem *lamps = findInWindow(QStringLiteral("editorLampRules"))) {
+            if (lamps->isVisible()) {
+                std::fprintf(stderr, "dj-ui: the S4 is offered the F1's lamp rules\n");
+                return 1;
+            }
+        } else {
+            std::fprintf(stderr, "dj-ui: the lamp rules table is missing\n");
+            return 1;
+        }
+        if (QQuickItem *hint = findInWindow(QStringLiteral("lampRulesHint"))) {
+            if (!hint->isVisible()) {
+                std::fprintf(stderr, "dj-ui: the S4 says nothing about where its lamp colours are\n");
+                return 1;
+            }
+        }
+        std::fprintf(stderr,
+                     "dj-ui: each family's editor offers its own controls — %lld keys and %lld sliders for the S4, "
+                     "and the S4 has no lamp-rule table, but a word about Lighting\n",
+                     static_cast<long long>(s4Keys.size()), static_cast<long long>(s4Sliders.size()));
+        block->setProperty("rows", QVariantList {});
+        block->setProperty("chosen", -1);
+        QCoreApplication::processEvents();
         for (const QVariant &row : block->property("lightingSettings").toList()) {
             const QVariantMap map = row.toMap();
             if (map.value(QStringLiteral("key")).toString() == QStringLiteral("lights.night")) {
@@ -1751,21 +1859,40 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
                                            | QFileDevice::ReadGroup | QFileDevice::ExeGroup
                                            | QFileDevice::ReadOther | QFileDevice::ExeOther);
     }
+    // The window prefers `DJ_CONTROLLER` (the launcher names the copy of this build), so the stand-in has to be
+    // named there too: PATH alone is not enough once the gate pins the real program (owner's reports of 01.12).
     const QByteArray pathBefore = qgetenv("PATH");
+    const QByteArray controllerBefore = qgetenv("DJ_CONTROLLER");
     qputenv("PATH", (fakeDir + QLatin1Char(':') + QString::fromLocal8Bit(pathBefore)).toLocal8Bit());
+    qputenv("DJ_CONTROLLER", fakeCli.toLocal8Bit());
     auto *detectButton = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editDetect")));
     if (detectButton == nullptr) {
         qputenv("PATH", pathBefore);
+        if (controllerBefore.isEmpty()) {
+            qunsetenv("DJ_CONTROLLER");
+        } else {
+            qputenv("DJ_CONTROLLER", controllerBefore);
+        }
         std::fprintf(stderr, "dj-ui: the row for deck_a.hotcue_1 has no Detect button\n");
         return 1;
     }
     if (!press(detectButton)) {
         qputenv("PATH", pathBefore);
+        if (controllerBefore.isEmpty()) {
+            qunsetenv("DJ_CONTROLLER");
+        } else {
+            qputenv("DJ_CONTROLLER", controllerBefore);
+        }
         std::fprintf(stderr, "dj-ui: the Detect button of a bindings row does not answer a click\n");
         return 1;
     }
     settle(60);
     qputenv("PATH", pathBefore);
+    if (controllerBefore.isEmpty()) {
+        qunsetenv("DJ_CONTROLLER");
+    } else {
+        qputenv("DJ_CONTROLLER", controllerBefore);
+    }
     auto *organPicker = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editOrgan")));
     if (organPicker == nullptr) {
         std::fprintf(stderr, "dj-ui: the row for deck_a.hotcue_1 has no organ picker\n");

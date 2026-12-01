@@ -617,40 +617,49 @@ Rectangle {
 
     // The S4 MK3's own controls, named as its protocol names them (docs/hardware/s4mk3/inputs.md). A profile is a
     // person's layout of a device, so every family shows its own keys in the editor (owner's instruction, 29.11).
-    property var s4PushOrgans: {
-        const list = [];
-        for (const deck of ["a", "b"]) {
-            for (const key of ["play_pause", "cue", "sync", "master", "reverse", "slip"]) {
-                list.push("deck_" + deck + "." + key);
-            }
-            for (let slot = 1; slot <= 8; slot += 1) {
-                list.push("deck_" + deck + ".hotcue" + slot);
-            }
-        }
-        for (const letter of ["a", "b", "c", "d"]) {
-            list.push("channel_" + letter + ".pfl");
-        }
-        for (const letter of ["a", "b"]) {
-            for (const band of ["low", "mid", "high"]) {
-                list.push("channel_" + letter + ".eq_" + band);
-            }
-        }
-        // The browser's keys: the panel's VIEW toggles the list, either knob's press loads the row under the cursor.
-        list.push("panel.view", "panel.encoder_press", "panel.encoder_press_right");
-        // No tempo faders and no jogs: those move by differences the driver reads itself, so a profile line for them
-        // would not be kept. The list offers only what the service can honour.
-        return list;
-    }
-    property var s4SlideOrgans: {
-        const list = ["mixer.crossfader", "panel.encoder", "panel.encoder_right"];
-        for (const letter of ["a", "b", "c", "d"]) {
-            list.push("channel_" + letter + ".fader");
-        }
-        return list;
-    }
+    // The fallback set, generated from the driver's map (`crates/dj-controller-s4mk3/data/inputs-map.txt`): the
+    // editor normally asks the service (`--organs`), and this list is what a build that cannot answer shows. A
+    // control is a key when its field is one bit wide, a fader or a knob when it carries a value.
+    property var s4PushOrgans: [
+        "panel.view", "panel.encoder_press", "panel.view_right",
+        "panel.encoder_press_right", "panel.deck_a", "panel.deck_c",
+        "panel.deck_b", "panel.deck_d", "deck_a.shift",
+        "deck_b.shift", "deck_a.loop_press", "deck_b.loop_press",
+        "deck_a.play_pause", "deck_a.cue", "deck_a.sync",
+        "deck_b.play_pause", "deck_b.cue", "deck_b.sync",
+        "deck_a.master", "deck_b.master", "deck_a.reverse",
+        "deck_a.slip", "deck_b.reverse", "deck_b.slip",
+        "deck_a.wheel_touch", "deck_b.wheel_touch", "deck_a.hotcue1",
+        "deck_a.hotcue2", "deck_a.hotcue3", "deck_a.hotcue4",
+        "deck_a.hotcue5", "deck_a.hotcue6", "deck_a.hotcue7",
+        "deck_a.hotcue8", "deck_b.hotcue1", "deck_b.hotcue2",
+        "deck_b.hotcue3", "deck_b.hotcue4", "deck_b.hotcue5",
+        "deck_b.hotcue6", "deck_b.hotcue7", "deck_b.hotcue8",
+        "deck_a.pfl", "deck_b.pfl", "deck_c.pfl",
+        "deck_d.pfl", "deck_a.fx", "deck_b.fx",
+        "deck_c.fx", "deck_d.fx", "panel.fx_filter",
+        "panel.fx_1", "panel.fx_2", "panel.fx_3",
+        "panel.fx_4"
+    ]
+    property var s4SlideOrgans: [
+        "panel.encoder", "panel.encoder_right", "deck_a.move",
+        "deck_a.loop", "deck_b.move", "deck_b.loop",
+        "mixer.crossfader", "deck_a.fader", "deck_b.fader",
+        "deck_c.fader", "deck_d.fader", "deck_a.eq_high",
+        "deck_a.eq_mid", "deck_a.eq_low", "deck_b.eq_high",
+        "deck_b.eq_mid", "deck_b.eq_low", "deck_a.gain",
+        "deck_b.gain", "deck_c.gain", "deck_d.gain",
+        "mixer.master", "deck_a.fx_amount", "deck_b.fx_amount",
+        "deck_c.fx_amount", "deck_d.fx_amount", "deck_a.tempo",
+        "deck_b.tempo"
+    ]
 
-    /// The keys the editor offers for a family: a family without its own list keeps the F1's, which is where the editor
-    /// started.
+    /// The controls the editor offers, per family: the S4's list is generated from the driver's own map
+    /// (`crates/dj-controller-s4mk3/data/inputs-map.txt`, through `dj-controller --organs`) and checked against it by
+    /// the gate, so the two cannot drift apart unnoticed; the F1's is its report layout.
+    ///
+    /// The lists are static on purpose. A picker whose model is rebuilt from a process drops the key the DJ just
+    /// detected — the Detect button met exactly that when the list was asked for on every row.
     function pushOrgansFor() {
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4PushOrgans : devicesBlock.pushOrgans;
     }
@@ -658,6 +667,7 @@ Rectangle {
     function slideOrgansFor() {
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4SlideOrgans : devicesBlock.slideOrgans;
     }
+
     // Other modifier names than Shift are the same syntax — "mod1+mod2+organ" — bound the day a controller has them;
     // the picker below offers the plain key and its Shift form.
     property var modifierNames: ["Shift"]
@@ -1278,6 +1288,9 @@ Rectangle {
         color: UiSettings.themeText
         font.pixelSize: 10
         font.bold: true
+        // The S4 has no per-lamp rules: its colours are the Lighting table above, and the service lights its keys from
+        // that palette. Offering the F1's pads here wrote profiles nothing reads (owner's report, 02.12).
+        visible: devicesBlock.chosenFamily() !== "s4mk3"
     }
     // The same shape as Buttons and Sliders: one row per thing that can happen, its content on the right. No Detect —
     // a lamp cannot be seen by pressing a control — and Clear drops every lamp the state answers.
@@ -1291,10 +1304,29 @@ Rectangle {
         anchors.rightMargin: 28
         anchors.topMargin: 2
         spacing: 0
+        visible: devicesBlock.chosenFamily() !== "s4mk3"
         Repeater {
             model: lampEventModel
             delegate: lampEventDelegate
         }
+    }
+
+    // What stands in their place for the S4: where its colours are, and why there is no per-lamp table.
+    Label {
+        objectName: "lampRulesHint"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: lampTitle.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 28
+        anchors.topMargin: 2
+        height: 30
+        visible: devicesBlock.chosenFamily() === "s4mk3"
+        text: qsTr("The S4's lamp colours are the Lighting table above: the panel is lit from that palette, not from " +
+                   "rules of its own.")
+        color: UiSettings.themeTextDim
+        font.pixelSize: 9
+        wrapMode: Text.WordWrap
     }
     ListModel { id: lampEventModel }
 

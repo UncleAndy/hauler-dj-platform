@@ -486,6 +486,34 @@ QStringList SettingsModel::deviceNames() const
     return names;
 }
 
+QStringList SettingsModel::organs(const QString &family, const QString &kind) const
+{
+    // The same short memory as the profile rows: switching families in the list asks this a few times in a row, and
+    // every answer is a process.
+    const QString key = family + QLatin1Char('/') + kind;
+    if (m_organsAt.isValid() && m_organsAt.elapsed() < 2000 && m_organs.contains(key)) {
+        return m_organs.value(key);
+    }
+    QString out;
+    QStringList list;
+    if (!family.isEmpty() && runController({QStringLiteral("--organs"), QStringLiteral("--family"), family}, &out)) {
+        for (const QString &line : out.split(QLatin1Char('\n'))) {
+            const QString trimmed = line.trimmed();
+            if (!trimmed.startsWith(QStringLiteral("dj-controller: "))) {
+                continue;
+            }
+            // A control is "organ<TAB>kind"; anything else is the service talking (a family with no map says so).
+            const QStringList parts = trimmed.mid(15).split(QLatin1Char('\t'));
+            if (parts.size() == 2 && parts.at(1) == kind) {
+                list << parts.at(0);
+            }
+        }
+    }
+    m_organs.insert(key, list);
+    m_organsAt.restart();
+    return list;
+}
+
 QStringList SettingsModel::profilesOf(const QString &family) const
 {
     QString out;

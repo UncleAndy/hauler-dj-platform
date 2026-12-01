@@ -141,6 +141,11 @@ public:
     /// The profiles a family has, `default` first: what a registered controller can use.
     Q_INVOKABLE QStringList profilesOf(const QString &family) const;
 
+    /// The controls of a family as its driver names them, split by how a profile reaches them: `push` for a key,
+    /// `slide` for anything with a range. The editor offers these and nothing else, so a profile cannot be written for
+    /// a control the device does not have (owner's report, 02.12: the S4 was offered the F1's pads).
+    Q_INVOKABLE QStringList organs(const QString &family, const QString &kind) const;
+
     /// Register a controller. False when the controller's command line refused — a duplicate or a bad family.
     Q_INVOKABLE bool addDevice(const QString &name, const QString &family, const QString &profile,
                                const QString &physical = QString());
@@ -179,6 +184,9 @@ private:
     /// The rows of a profile, kept for a moment: the deck panel asks on every redraw, and each answer costs a process.
     QHash<QString, QStringList> m_profileRows;
     QElapsedTimer m_profileRowsAt;
+    /// The controls of each family, kept for a moment: the editor asks on every switch, and each answer costs a process.
+    mutable QHash<QString, QStringList> m_organs;
+    mutable QElapsedTimer m_organsAt;
     QObject *ownerOf(const QString &path, QString *name) const;
     /// The lines of one profile, read once and kept for a moment (the deck panel asks on every redraw).
     QStringList profileRows(const QString &family, const QString &profile);

@@ -252,7 +252,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --pad-set <pad>:<rrggbb> … | --devices | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|set-enabled|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>] [--enabled true|false] [--settings <file>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --pad-set <pad>:<rrggbb> … | --devices | --organs [--family <s4mk3|f1>] | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|set-enabled|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>] [--enabled true|false] [--settings <file>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -2242,6 +2242,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 }
                 index += 1;
             }
+            "--organs" => mode = Mode::Organs,
             "--devices" => mode = Mode::DeviceScan,
             // The file the caller is looking at. The window passes its own, so a session started with
             // `--settings` edits that file and not the default one (owner's report, 01.12).
@@ -2726,9 +2727,11 @@ fn run(arguments: &[String]) -> Result<(), String> {
     // The profile files and the device list are files, not the panel: they answer whether controller support is on or
     // off. With the switch off the window could not read a profile back nor list the controllers it is offering the
     // switch for — and a setting written to a profile would look lost on the next start (owner's report, 29.11).
+    // What a device is made of is a fact about the hardware, not about the switch: the window offers a profile's
+    // controls while controller support may be off, and an editor that answers nothing would look broken.
     let files_only = matches!(
         mode,
-        Mode::Profile { .. } | Mode::Device { .. } | Mode::DeviceScan
+        Mode::Profile { .. } | Mode::Device { .. } | Mode::DeviceScan | Mode::Organs
     );
     if !config.controller.enabled && !files_only {
         // The important line: with the setting off, nothing is opened and nothing is started.
@@ -2826,6 +2829,10 @@ fn run(arguments: &[String]) -> Result<(), String> {
         ),
         Mode::List => {
             list(&devices);
+            Ok(())
+        }
+        Mode::Organs => {
+            organs(family.unwrap_or(Family::S4Mk3));
             Ok(())
         }
         Mode::DeviceScan => {
@@ -3041,6 +3048,10 @@ enum Mode {
         bindings: Option<String>,
     },
     /// Add, rename, remove, re-profile or switch a registered device: `--device <add|rename|remove|set-profile|set-enabled|list>`.
+    /// The controls of one family, named as the driver names them: `--organs --family s4mk3`. The window's editor
+    /// offers exactly these, so a profile cannot be written for a control the device does not have — the hand-typed
+    /// list drifted into `channel_a.fader`, which no driver has ever read (owner's report, 02.12).
+    Organs,
     DeviceScan,
     Device {
         action: String,
@@ -8002,6 +8013,60 @@ fn status(
 /// node that no configured device claims: `|model|family|phys|Present|off|`. The model is the name the system
 /// reports ("Traktor Kontrol F1"), so the list says what the hardware is beside what the DJ called the row.
 /// The window never peeks at HID itself — this command is its eyes (owner's instruction, 28.11).
+/// The controls of a family, one per line as `organ<TAB>kind`, where `kind` is `push` for a key and `slide` for
+/// anything with a range (a fader, a knob, a jog).
+///
+/// The names come from the driver's own tables — the input map of the S4 and the report layout of the F1 — so the
+/// window's editor and the service can never disagree about what a device has. A family without a map says so once
+/// and prints nothing: an editor that invents controls writes profiles nobody can honour.
+fn organs(family: Family) {
+    match family {
+        Family::S4Mk3 => {
+            // The map's own order is the panel's order: decks, then the mixer, then the browser's keys.
+            for field in dj_controller_s4mk3::inputs::InputMap::built_in().fields() {
+                let kind = if field.relative || field.width > 1 {
+                    "slide"
+                } else {
+                    "push"
+                };
+                println!("dj-controller: {}\t{kind}", field.control);
+            }
+        }
+        Family::F1 => {
+            // The panel's own order, not the report's: the pads in their rows, then the play keys, then the command
+            // keys — a list in bit order put grid8 before grid1 and read as a bug in the editor.
+            for pad in 1..=16 {
+                println!("dj-controller: grid{pad}\tpush");
+            }
+            for key in 1..=4 {
+                println!("dj-controller: play{key}\tpush");
+            }
+            for key in [
+                "select_push",
+                "browse",
+                "size",
+                "type",
+                "reverse",
+                "shift",
+                "capture",
+                "quant",
+                "sync",
+            ] {
+                println!("dj-controller: {key}\tpush");
+            }
+            for fader in 1..=4 {
+                println!("dj-controller: fader{fader}\tslide");
+            }
+            for knob in 1..=4 {
+                println!("dj-controller: knob{knob}\tslide");
+            }
+            // The encoder turns like a knob and presses like a key: the press is `select_push` above, the turn here.
+            println!("dj-controller: encoder\tslide");
+        }
+        Family::Z1 => println!("dj-controller: z1 has no input map in this build yet"),
+    }
+}
+
 fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
     let mut busy: Vec<&DeviceInfo> = Vec::new();
     for device in configured {

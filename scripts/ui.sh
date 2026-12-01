@@ -56,6 +56,13 @@ case "${1:-}" in
     smoke_dir="$(mktemp -d)"
     export XDG_CONFIG_HOME="$smoke_dir/config"
     trap 'rm -rf "$smoke_dir"' EXIT
+    # The controller program the checks talk to must be the copy this tree just built, not whatever an older install
+    # left on the path: a stale copy answers "--device: no such action" and the window looks broken while the sources
+    # are fine (owner's reports of 01.12 twice, both on a store copy from before the fix).
+    controller_bin="${DJ_CONTROLLER:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-controller}"
+    if [ -x "$controller_bin" ]; then
+        export DJ_CONTROLLER="$controller_bin"
+    fi
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --smoke
     # The rules that spell and read a path, held to both separators: the class of bug that only ever showed up on
     # Windows is checked here, on Linux, because the rule itself must not depend on the machine that runs it.
@@ -218,6 +225,13 @@ case "${1:-}" in
 
 
   --engine-check)
+    # The controller program the checks talk to must be the copy this tree just built, not whatever an older install
+    # left on the path: a stale copy answers "--device: no such action" and the window looks broken while the sources
+    # are fine (owner's reports of 01.12 twice, both on a store copy from before the fix).
+    controller_bin="${DJ_CONTROLLER:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-controller}"
+    if [ -x "$controller_bin" ]; then
+        export DJ_CONTROLLER="$controller_bin"
+    fi
     # The A06 acceptance, without a display or a sound card: run the real engine on a null sink,
     # let the real UI press Play, and require the ack and the published state to agree.
     #
