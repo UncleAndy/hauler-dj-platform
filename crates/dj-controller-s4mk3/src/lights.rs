@@ -282,6 +282,147 @@ fn control(name: &str) -> Option<u8> {
     byte_of(name)
 }
 
+/// Where a profile's lamp rule lands: the panel light an organ wears, by the names the map was probed with.
+///
+/// Only lamps the owner's own sweep found (`lights-map.txt`) and the driver reads (`inputs-map.txt`) are here: a rule
+/// for a control with no light behind it would be a line nobody ever sees. `deck_a.loop` is absent on purpose — no byte
+/// in the map answers to the LOOP key, and inventing one is how a table starts lying.
+#[must_use]
+pub fn lamp_byte(organ: &str) -> Option<u8> {
+    let (deck, rest) = organ.split_once('.')?;
+    let (side, letter) = match deck {
+        "deck_a" => ("Left", "A"),
+        "deck_b" => ("Right", "B"),
+        "deck_c" => ("Deck", "C"),
+        "deck_d" => ("Deck", "D"),
+        "panel" => ("", ""),
+        _ => return None,
+    };
+    let platter = deck == "deck_a" || deck == "deck_b";
+    // The pads carry their side in the map's own words: "Left CUE3" and "Right CUE5".
+    if let Some(slot) = rest.strip_prefix("hotcue")
+        && platter
+        && let Ok(slot) = slot.parse::<usize>()
+        && (1..=8).contains(&slot)
+    {
+        return hotcue_byte(usize::from(deck == "deck_b"), slot - 1);
+    }
+    let name = match (deck, rest) {
+        ("deck_a", "play_pause") => "Left PLAY button".to_string(),
+        ("deck_b", "play_pause") => "Right PLAY button".to_string(),
+        // The map spells the right pair differently (a typo the owner corrected, and a capitalisation): the lookup is
+        // by name, so both spellings are written down rather than guessed.
+        ("deck_a", "sync") => "Left Sync/Lock".to_string(),
+        ("deck_b", "sync") => "Right SYNC/LOCK".to_string(),
+        ("deck_a", "master") => "Left Master/Reset".to_string(),
+        ("deck_b", "master") => "Right MASTER/RESET".to_string(),
+        ("deck_a" | "deck_b", "reverse") => format!("{side} REV button"),
+        ("deck_a" | "deck_b", "slip") => format!("{side} FLX button"),
+        ("deck_a" | "deck_b", "shift") => format!("{side} SHIFT button"),
+        ("deck_a", "pfl") => "Deck A CUE (headphones)".to_string(),
+        ("deck_b", "pfl") => "Deck B CUE".to_string(),
+        ("deck_c" | "deck_d", "pfl") => format!("Deck {letter} CUE"),
+        ("deck_a", "fx") => "Deck A FX on".to_string(),
+        ("deck_b" | "deck_c" | "deck_d", "fx") => format!("Deck {letter} FX on button"),
+        ("panel", "deck_a") => "Deck select A".to_string(),
+        ("panel", "deck_b") => "Deck select B".to_string(),
+        ("panel", "deck_c") => "Deck select C".to_string(),
+        ("panel", "deck_d") => "Deck select D".to_string(),
+        ("panel", "view") => "Left View".to_string(),
+        ("panel", "view_right") => "Right View".to_string(),
+        ("panel", "fx_1") => "FX select 1 button".to_string(),
+        ("panel", "fx_2") => "FX select 2 button".to_string(),
+        ("panel", "fx_3") => "FX select 3 button".to_string(),
+        ("panel", "fx_4") => "FX select 4 button".to_string(),
+        ("panel", "fx_filter") => "FX select filter button".to_string(),
+        _ => return None,
+    };
+    byte_of(&name)
+}
+
+/// Every organ a profile may light, in the panel's order: what the settings window offers for this family.
+pub const LAMP_ORGANS: &[&str] = &[
+    "deck_a.hotcue1",
+    "deck_a.hotcue2",
+    "deck_a.hotcue3",
+    "deck_a.hotcue4",
+    "deck_a.hotcue5",
+    "deck_a.hotcue6",
+    "deck_a.hotcue7",
+    "deck_a.hotcue8",
+    "deck_a.play_pause",
+    "deck_a.sync",
+    "deck_a.master",
+    "deck_a.reverse",
+    "deck_a.slip",
+    "deck_a.shift",
+    "deck_a.fx",
+    "deck_a.pfl",
+    "deck_b.hotcue1",
+    "deck_b.hotcue2",
+    "deck_b.hotcue3",
+    "deck_b.hotcue4",
+    "deck_b.hotcue5",
+    "deck_b.hotcue6",
+    "deck_b.hotcue7",
+    "deck_b.hotcue8",
+    "deck_b.play_pause",
+    "deck_b.sync",
+    "deck_b.master",
+    "deck_b.reverse",
+    "deck_b.slip",
+    "deck_b.shift",
+    "deck_b.fx",
+    "deck_b.pfl",
+    "deck_c.pfl",
+    "deck_c.fx",
+    "deck_d.pfl",
+    "deck_d.fx",
+    "panel.deck_a",
+    "panel.deck_b",
+    "panel.deck_c",
+    "panel.deck_d",
+    "panel.view",
+    "panel.view_right",
+    "panel.fx_1",
+    "panel.fx_2",
+    "panel.fx_3",
+    "panel.fx_4",
+    "panel.fx_filter",
+];
+
+/// The same list with the duds removed: an organ the map cannot place has no light to write a rule into.
+#[must_use]
+pub fn lamp_organs() -> Vec<&'static str> {
+    LAMP_ORGANS
+        .iter()
+        .copied()
+        .filter(|organ| lamp_byte(organ).is_some())
+        .collect()
+}
+
+/// Paints one lamp rule into a report: the colour at full brightness, or dark while a blinking rule is off.
+///
+/// Returns whether the organ has a lamp at all, so a caller can say so once instead of lighting nothing in silence.
+pub fn paint_rule(
+    report: &mut LightsReport,
+    organ: &str,
+    colour: Colour,
+    mode: dj_controller_core::lighting::Blink,
+    blink_on: bool,
+) -> bool {
+    use dj_controller_core::lighting::Blink;
+    let Some(byte) = lamp_byte(organ) else {
+        return false;
+    };
+    let lit = (mode == Blink::Steady || blink_on) && colour != Colour::Off;
+    let value = if lit { bright(colour.code()) } else { 0 };
+    if let Some(slot) = report.body.get_mut(usize::from(byte)) {
+        *slot = value;
+    }
+    true
+}
+
 /// Which colour each state of the panel uses.
 ///
 /// The colours are settings, not constants: the panel is in the owner's hands, and whether white is too much in a dark

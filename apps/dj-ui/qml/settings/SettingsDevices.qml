@@ -654,6 +654,27 @@ Rectangle {
         "deck_b.tempo"
     ]
 
+    /// The S4's lamps: the controls the owner's sweep found a light behind (`dj-controller --organs --family s4mk3`,
+    /// kind `lamp`). Generated from that answer and checked against it by the gate, exactly like the key list.
+    property var s4LampOrgans: [
+        "deck_a.hotcue1", "deck_a.hotcue2", "deck_a.hotcue3",
+        "deck_a.hotcue4", "deck_a.hotcue5", "deck_a.hotcue6",
+        "deck_a.hotcue7", "deck_a.hotcue8", "deck_a.play_pause",
+        "deck_a.sync", "deck_a.master", "deck_a.reverse",
+        "deck_a.slip", "deck_a.shift", "deck_a.fx",
+        "deck_a.pfl", "deck_b.hotcue1", "deck_b.hotcue2",
+        "deck_b.hotcue3", "deck_b.hotcue4", "deck_b.hotcue5",
+        "deck_b.hotcue6", "deck_b.hotcue7", "deck_b.hotcue8",
+        "deck_b.play_pause", "deck_b.sync", "deck_b.master",
+        "deck_b.reverse", "deck_b.slip", "deck_b.shift",
+        "deck_b.fx", "deck_b.pfl", "deck_c.pfl",
+        "deck_c.fx", "deck_d.pfl", "deck_d.fx",
+        "panel.deck_a", "panel.deck_b", "panel.deck_c",
+        "panel.deck_d", "panel.view", "panel.view_right",
+        "panel.fx_1", "panel.fx_2", "panel.fx_3",
+        "panel.fx_4", "panel.fx_filter"
+    ]
+
     /// The controls the editor offers, per family: the S4's list is generated from the driver's own map
     /// (`crates/dj-controller-s4mk3/data/inputs-map.txt`, through `dj-controller --organs`) and checked against it by
     /// the gate, so the two cannot drift apart unnoticed; the F1's is its report layout.
@@ -666,6 +687,18 @@ Rectangle {
 
     function slideOrgansFor() {
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4SlideOrgans : devicesBlock.slideOrgans;
+    }
+
+    /// The lamps the editor offers for the chosen family: the S4's own table, or the F1's keys. A control with no light
+    /// behind it is not offered — a rule for it would be a line nobody ever sees.
+    function lampOrgansFor() {
+        return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4LampOrgans : devicesBlock.lampOrgans;
+    }
+
+    /// The prefix every line of a profile carries: the chosen family's name. Hard-coding `f1.` here is why the S4's profile
+    /// could not hold a lamp rule at all — the editor wrote F1 lines into the S4's file (owner's report, 02.12).
+    function familyPrefix() {
+        return devicesBlock.chosenFamily() === "" ? "f1" : devicesBlock.chosenFamily();
     }
 
     // Other modifier names than Shift are the same syntax — "mod1+mod2+organ" — bound the day a controller has them;
@@ -824,22 +857,24 @@ Rectangle {
         for (const row of devicesBlock.rulesOf(event)) {
             used[row.organ] = true;
         }
-        for (const organ of devicesBlock.lampOrgans) {
+        const organs = devicesBlock.lampOrgansFor();
+        for (const organ of organs) {
             if (used[organ] !== true) {
                 return organ;
             }
         }
-        return devicesBlock.lampOrgans[0];
+        return organs.length > 0 ? organs[0] : "";
     }
 
     /// The lamp rules the profile carries, as rows: `f1.lights.grid1.playing_a = green/blink`.
     function lampRules() {
         const rows = [];
         for (const key of Object.keys(devicesBlock.editorBindings)) {
-            if (!key.startsWith("f1.lights.")) {
+            const prefix = devicesBlock.familyPrefix() + ".lights.";
+            if (!key.startsWith(prefix)) {
                 continue;
             }
-            const rest = key.slice("f1.lights.".length);
+            const rest = key.slice(prefix.length);
             const dot = rest.lastIndexOf(".");
             if (dot <= 0) {
                 continue;
@@ -874,7 +909,7 @@ Rectangle {
         if (event === "" || organ === "" || colour === "") {
             return false;
         }
-        devicesBlock.editorBindings["f1.lights." + organ + "." + event] =
+        devicesBlock.editorBindings[devicesBlock.familyPrefix() + ".lights." + organ + "." + event] =
             mode === "steady" ? colour : colour + "/" + mode;
         devicesBlock.refreshLampEvents();
         return devicesBlock.saveProfileNow();
@@ -904,12 +939,12 @@ Rectangle {
 
     // A preference's value: the profile's own line, or the panel's first layout where the profile is silent.
     function settingValue(key, fallback) {
-        const value = devicesBlock.editorBindings["f1." + key];
+        const value = devicesBlock.editorBindings[devicesBlock.familyPrefix() + "." + key];
         return (value === undefined || value === null || value === "") ? fallback : String(value);
     }
 
     function setSetting(key, value) {
-        devicesBlock.editorBindings["f1." + key] = String(value);
+        devicesBlock.editorBindings[devicesBlock.familyPrefix() + "." + key] = String(value);
     }
 
     function organChoices(organs) {
@@ -1288,9 +1323,6 @@ Rectangle {
         color: UiSettings.themeText
         font.pixelSize: 10
         font.bold: true
-        // The S4 has no per-lamp rules: its colours are the Lighting table above, and the service lights its keys from
-        // that palette. Offering the F1's pads here wrote profiles nothing reads (owner's report, 02.12).
-        visible: devicesBlock.chosenFamily() !== "s4mk3"
     }
     // The same shape as Buttons and Sliders: one row per thing that can happen, its content on the right. No Detect —
     // a lamp cannot be seen by pressing a control — and Clear drops every lamp the state answers.
@@ -1304,30 +1336,13 @@ Rectangle {
         anchors.rightMargin: 28
         anchors.topMargin: 2
         spacing: 0
-        visible: devicesBlock.chosenFamily() !== "s4mk3"
         Repeater {
             model: lampEventModel
             delegate: lampEventDelegate
         }
     }
 
-    // What stands in their place for the S4: where its colours are, and why there is no per-lamp table.
-    Label {
-        objectName: "lampRulesHint"
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: lampTitle.bottom
-        anchors.leftMargin: 8
-        anchors.rightMargin: 28
-        anchors.topMargin: 2
-        height: 30
-        visible: devicesBlock.chosenFamily() === "s4mk3"
-        text: qsTr("The S4's lamp colours are the Lighting table above: the panel is lit from that palette, not from " +
-                   "rules of its own.")
-        color: UiSettings.themeTextDim
-        font.pixelSize: 9
-        wrapMode: Text.WordWrap
-    }
+
     ListModel { id: lampEventModel }
 
     Label {
@@ -1514,10 +1529,10 @@ Rectangle {
                         width: content.width * 0.2
                         height: 24
                         font.pixelSize: 9
-                        model: devicesBlock.lampOrgans
+                        model: devicesBlock.lampOrgansFor()
                         Component.onCompleted: {
                             const free = devicesBlock.freeOrganFor(eventName);
-                            currentIndex = Math.max(0, devicesBlock.lampOrgans.indexOf(free));
+                            currentIndex = Math.max(0, devicesBlock.lampOrgansFor().indexOf(free));
                         }
                     }
                     ComboBox {
@@ -1564,7 +1579,7 @@ Rectangle {
         Rectangle {
         required property var modelData
         required property int index
-        property string settingKey: "f1." + modelData.key
+        property string settingKey: devicesBlock.familyPrefix() + "." + modelData.key
         height: 40
         width: parent.width
         color: index % 2 === 1 ? UiSettings.themeRaised : "transparent"

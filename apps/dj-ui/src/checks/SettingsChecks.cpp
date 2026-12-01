@@ -672,7 +672,11 @@ int runProfileUseCheck(QQmlApplicationEngine &engine, const QString &settingsFil
     return 0;
 }
 
-int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<BridgeClient> &bridge)
+int runSettingsWindowCheck(
+    QQmlApplicationEngine &engine,
+    std::unique_ptr<BridgeClient> &bridge,
+    const QString &settingsFile
+)
 {
     Q_UNUSED(bridge);
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
@@ -1715,29 +1719,141 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
                 }
             }
         }
-        // The S4 has no per-lamp rules: its panel is lit from the palette, and the F1's lamp table stayed in front of
-        // the DJ writing lines nothing reads. The S4's row has to be the chosen one while this is asked — the F1 above
-        // legitimately has the table.
+        // The lamp table follows the family as well: the S4 has lamps of its own now (owner's instruction, 02.12), and a
+        // rule written in the window lands in the S4's profile and reads back through the service.
         organsFor(s4Row, "pushOrgansFor");
         if (QQuickItem *lamps = findInWindow(QStringLiteral("editorLampRules"))) {
-            if (lamps->isVisible()) {
-                std::fprintf(stderr, "dj-ui: the S4 is offered the F1's lamp rules\n");
+            if (!lamps->isVisible()) {
+                std::fprintf(stderr, "dj-ui: the S4 has no lamp rules table at all\n");
                 return 1;
             }
         } else {
             std::fprintf(stderr, "dj-ui: the lamp rules table is missing\n");
             return 1;
         }
-        if (QQuickItem *hint = findInWindow(QStringLiteral("lampRulesHint"))) {
-            if (!hint->isVisible()) {
-                std::fprintf(stderr, "dj-ui: the S4 says nothing about where its lamp colours are\n");
-                return 1;
+        QVariant servedLamps;
+        if (!QMetaObject::invokeMethod(block, "lampOrgansFor", Qt::DirectConnection,
+                                       Q_RETURN_ARG(QVariant, servedLamps))) {
+            std::fprintf(stderr, "dj-ui: the block will not name its lamps\n");
+            return 1;
+        }
+        QStringList s4Lamps;
+        for (const QVariant &name : servedLamps.toList()) {
+            s4Lamps << name.toString();
+        }
+        if (!s4Lamps.contains(QStringLiteral("deck_a.play_pause"))
+            || s4Lamps.contains(QStringLiteral("grid1"))) {
+            std::fprintf(stderr,
+                         "dj-ui: the S4's lamp list is not its own: %s\n",
+                         qPrintable(s4Lamps.join(QStringLiteral(", ")).left(300)));
+            return 1;
+        }
+        // And the list is the driver's: a lamp the service names but the table forgets (or the other way round) is a
+        // rule that writes nowhere, so the gate compares the two.
+        if (auto *settings = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                                QAnyStringView("Settings"))) {
+            QStringList served;
+            QMetaObject::invokeMethod(settings, "organs", Q_RETURN_ARG(QStringList, served),
+                                      Q_ARG(QString, QStringLiteral("s4mk3")),
+                                      Q_ARG(QString, QStringLiteral("lamp")));
+            if (!served.isEmpty()) {
+                QStringList want = served;
+                QStringList have = s4Lamps;
+                want.sort();
+                have.sort();
+                if (want != have) {
+                    std::fprintf(stderr,
+                                 "dj-ui: the S4's lamp list has drifted from the driver: the service names %lld, the "
+                                 "editor offers %lld\n",
+                                 static_cast<long long>(want.size()),
+                                 static_cast<long long>(have.size()));
+                    return 1;
+                }
             }
         }
+
+        // A rule written through the window reaches the profile the service loads: a real device in the file, a profile
+        // of its own, one lamp, and the same question a restart asks. The file is seeded here, at the end, so the table
+        // above could still be checked empty.
+        {
+            // A registered controller, through the very call the Use switch makes: the file may already exist (the
+            // engine writes its audio settings into it), so it is amended rather than replaced.
+            // The C++ side returns a real `bool`: a QVariant in `Q_RETURN_ARG` would find no such method and call
+            // nobody, which is how a check passes without doing anything (the same trap as `Qt::DirectConnection`).
+            bool registered = false;
+            if (auto *settings = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                                    QAnyStringView("Settings"))) {
+                QMetaObject::invokeMethod(settings, "addDevice", Q_RETURN_ARG(bool, registered),
+                                          Q_ARG(QString, QStringLiteral("s4mk3")),
+                                          Q_ARG(QString, QStringLiteral("s4mk3")),
+                                          Q_ARG(QString, QStringLiteral("default")),
+                                          Q_ARG(QString, QString()));
+            }
+            Q_UNUSED(settingsFile);
+        }
+        block->setProperty("rows", QVariantList {});
+        QMetaObject::invokeMethod(block, "refresh", Qt::DirectConnection);
+        settle(300);
+        if (!QMetaObject::invokeMethod(block, "selectByName", Qt::DirectConnection,
+                                       Q_ARG(QVariant, QStringLiteral("s4mk3")))) {
+            std::fprintf(stderr, "dj-ui: the seeded S4 is not in the table\n");
+            return 1;
+        }
+        settle(150);
+        QVariant madeProfile;
+        if (!QMetaObject::invokeMethod(block, "newProfile", Qt::DirectConnection,
+                                       Q_RETURN_ARG(QVariant, madeProfile),
+                                       Q_ARG(QVariant, QStringLiteral("lampcheck")))
+            || !madeProfile.toBool()) {
+            std::fprintf(stderr, "dj-ui: the S4's profile could not be made\n");
+            return 1;
+        }
+        settle(300);
+        QMetaObject::invokeMethod(block, "refresh", Qt::DirectConnection);
+        settle(150);
+        QVariant ruled;
+        if (!QMetaObject::invokeMethod(block, "addLampFor", Qt::DirectConnection, Q_RETURN_ARG(QVariant, ruled),
+                                       Q_ARG(QVariant, QStringLiteral("playing_a")),
+                                       Q_ARG(QVariant, QStringLiteral("deck_a.play_pause")),
+                                       Q_ARG(QVariant, QStringLiteral("azalea")),
+                                       Q_ARG(QVariant, QStringLiteral("steady")))) {
+            std::fprintf(stderr, "dj-ui: the lamp row refused its own plus\n");
+            return 1;
+        }
+        settle(200);
+        QStringList written;
+        if (auto *settings = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                                QAnyStringView("Settings"))) {
+            QMetaObject::invokeMethod(settings, "bindingRows", Q_RETURN_ARG(QStringList, written),
+                                      Q_ARG(QString, QStringLiteral("s4mk3")),
+                                      Q_ARG(QString, QStringLiteral("lampcheck")));
+        }
+        bool landed = false;
+        for (const QString &line : written) {
+            if (line.contains(QStringLiteral("deck_a.play_pause.playing_a"))
+                && line.contains(QStringLiteral("azalea"))) {
+                landed = true;
+            }
+        }
+        if (!landed) {
+            const QString folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                                   + QStringLiteral("/hauler-dj/profiles/s4mk3/lampcheck.toml");
+            QFile leak(folder);
+            QString text = QStringLiteral("(no file at %1)").arg(folder);
+            if (leak.open(QIODevice::ReadOnly)) {
+                text = QString::fromUtf8(leak.readAll());
+            }
+            std::fprintf(stderr,
+                         "dj-ui: the S4's lamp rule did not reach the profile (rule added: %s): %s | %s\n",
+                         ruled.toBool() ? "yes" : "no",
+                         qPrintable(written.join(QStringLiteral(" ; ")).left(300)), qPrintable(text.left(300)));
+            return 1;
+        }
         std::fprintf(stderr,
-                     "dj-ui: each family's editor offers its own controls — %lld keys and %lld sliders for the S4, "
-                     "and the S4 has no lamp-rule table, but a word about Lighting\n",
-                     static_cast<long long>(s4Keys.size()), static_cast<long long>(s4Sliders.size()));
+                     "dj-ui: each family's editor offers its own controls — %lld keys, %lld sliders and %lld lamps for "
+                     "the S4, and a lamp rule written there lands in its profile\n",
+                     static_cast<long long>(s4Keys.size()), static_cast<long long>(s4Sliders.size()),
+                     static_cast<long long>(s4Lamps.size()));
         block->setProperty("rows", QVariantList {});
         block->setProperty("chosen", -1);
         QCoreApplication::processEvents();

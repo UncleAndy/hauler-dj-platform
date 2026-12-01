@@ -8,10 +8,11 @@
 
 use dj_controller_s4mk3::Colour;
 use dj_controller_s4mk3::lights::{
-    LIGHTS_LENGTH, LightsReport, Pad, Palette, REPORT_LIGHTS, Show, bright, brightness_probe,
-    byte_of, bytes_for, colour_by_name, colour_name, colour_walk, colours, cue_slot_colour, dim,
-    fill_only, fx_colour, hotcue_bytes, known_bytes, map, map_line, meter_report, name_of,
-    nearest_colour, parse_map, pick_line, report_at_rest, report_for, report_with, sweep, walk,
+    LAMP_ORGANS, LIGHTS_LENGTH, LightsReport, Pad, Palette, REPORT_LIGHTS, Show, bright,
+    brightness_probe, byte_of, bytes_for, colour_by_name, colour_name, colour_walk, colours,
+    cue_slot_colour, dim, fill_only, fx_colour, hotcue_bytes, known_bytes, lamp_byte, lamp_organs,
+    map, map_line, meter_report, name_of, nearest_colour, paint_rule, parse_map, pick_line,
+    report_at_rest, report_for, report_with, sweep, walk,
 };
 
 #[test]
@@ -697,4 +698,96 @@ fn a_cue_without_a_colour_wears_the_hue_of_its_slot() {
         "an unpainted cue must not wear the colour of an empty pad"
     );
     assert_eq!(cue_slot_colour(9), Colour::White, "past the eighth pad");
+}
+
+#[test]
+fn a_lamp_rule_lands_on_the_byte_the_owner_probed() {
+    // Both sides are the map's own names: the organ the driver reads, the light the sweep found for it.
+    assert_eq!(lamp_byte("deck_a.play_pause"), byte_of("Left PLAY button"));
+    assert_eq!(lamp_byte("deck_b.play_pause"), byte_of("Right PLAY button"));
+    assert_eq!(lamp_byte("deck_a.hotcue3"), byte_of("Left CUE3"));
+    assert_eq!(lamp_byte("deck_b.hotcue8"), byte_of("Right CUE8"));
+    assert_eq!(lamp_byte("deck_a.pfl"), byte_of("Deck A CUE (headphones)"));
+    assert_eq!(lamp_byte("deck_d.pfl"), byte_of("Deck D CUE"));
+    assert_eq!(lamp_byte("deck_a.fx"), byte_of("Deck A FX on"));
+    assert_eq!(lamp_byte("deck_c.fx"), byte_of("Deck C FX on button"));
+    assert_eq!(lamp_byte("panel.deck_c"), byte_of("Deck select C"));
+    assert_eq!(
+        lamp_byte("panel.fx_filter"),
+        byte_of("FX select filter button")
+    );
+    // A control with no lamp says so: the editor must not offer it, and a rule for it lights nothing.
+    assert_eq!(lamp_byte("deck_a.tempo"), None);
+    assert_eq!(lamp_byte("deck_a.loop"), None);
+    assert_eq!(lamp_byte("panel.encoder"), None);
+    assert_eq!(lamp_byte("f1.grid1"), None);
+    assert_eq!(lamp_byte("nothing-at-all"), None);
+}
+
+#[test]
+fn every_lamp_organ_has_a_light() {
+    let organs = lamp_organs();
+    assert_eq!(
+        organs.len(),
+        LAMP_ORGANS.len(),
+        "an organ without a light slipped into the table"
+    );
+    assert_eq!(organs.first().copied(), Some("deck_a.hotcue1"));
+    assert_eq!(organs.last().copied(), Some("panel.fx_filter"));
+}
+
+#[test]
+fn a_rule_paints_its_own_colour_and_goes_dark_between_blinks() {
+    use dj_controller_core::lighting::Blink;
+    let mut report = LightsReport::dark();
+    assert!(paint_rule(
+        &mut report,
+        "deck_a.sync",
+        Colour::Azalea,
+        Blink::Steady,
+        false
+    ));
+    let byte = lamp_byte("deck_a.sync").unwrap_or_default();
+    assert_eq!(
+        report.body[usize::from(byte)],
+        bright(Colour::Azalea.code())
+    );
+
+    // A blinking lamp is dark in the half of its cycle that is off, and lit in the other.
+    assert!(paint_rule(
+        &mut report,
+        "panel.fx_2",
+        Colour::Red,
+        Blink::Blink,
+        false
+    ));
+    let byte = lamp_byte("panel.fx_2").unwrap_or_default();
+    assert_eq!(report.body[usize::from(byte)], 0);
+    assert!(paint_rule(
+        &mut report,
+        "panel.fx_2",
+        Colour::Red,
+        Blink::Blink,
+        true
+    ));
+    assert_eq!(report.body[usize::from(byte)], bright(Colour::Red.code()));
+
+    // `off` means dark, whatever the blink is doing.
+    assert!(paint_rule(
+        &mut report,
+        "panel.fx_2",
+        Colour::Off,
+        Blink::Steady,
+        true
+    ));
+    assert_eq!(report.body[usize::from(byte)], 0);
+
+    // And a control with no lamp is refused out loud, not quietly lit somewhere else.
+    assert!(!paint_rule(
+        &mut report,
+        "deck_a.tempo",
+        Colour::Red,
+        Blink::Steady,
+        true
+    ));
 }

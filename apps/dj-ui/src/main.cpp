@@ -1748,7 +1748,7 @@ int main(int argc, char *argv[])
     }
 
     if (parser.isSet(settingsWindowCheckOption)) {
-        return checks::runSettingsWindowCheck(engine, bridge);
+        return checks::runSettingsWindowCheck(engine, bridge, engineSettings.file());
     }
 
     if (parser.isSet(deviceUseCheckOption)) {

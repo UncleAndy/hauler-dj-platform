@@ -2852,14 +2852,23 @@ fn run(arguments: &[String]) -> Result<(), String> {
         Mode::LightsMap(path) => lights_map(&devices, &path, &sweep),
         Mode::LightsColours(byte) => lights_colours(&devices, byte, &sweep),
         Mode::LightsDemo => lights_demo(&devices, &sweep, sweep_send),
-        Mode::LightsShow => lights_show(
-            &devices,
-            engine.as_deref(),
-            sweep_body_only,
-            night || lights.night,
-            &palette,
-            None,
-        ),
+        Mode::LightsShow => {
+            // The S4's own profile carries the DJ's lamp rules; the panel paints them over the palette (owner's
+            // instruction, 02.12: «у S4 должна быть возможность описать Lamp Rules так же, как у F1»).
+            let rules = lamp_rules(&s4_profile_bindings(
+                profiles.as_ref(),
+                config.controller.devices(),
+            ));
+            lights_show(
+                &devices,
+                engine.as_deref(),
+                sweep_body_only,
+                night || lights.night,
+                &palette,
+                None,
+                &rules,
+            )
+        }
         Mode::LightsFill(code) => lights_fill(&devices, code, sweep_send, sweep_body_only),
         Mode::LightsOff => lights_off(&devices),
         Mode::RingProbe => ring_probe(&devices),
@@ -3670,17 +3679,22 @@ fn serve(
     // that exits because one report was not taken takes the buttons and the screens with it — exactly what the owner saw
     // on Windows: one refused meter report ended everything, and the panel looked dead (28.11). The lighting belongs to
     // the deck panel: without the S4's section there is no panel to light.
-    if options.plans.contains(&Family::S4Mk3)
-        && let Err(reason) = lights_show(
+    if options.plans.contains(&Family::S4Mk3) {
+        // The S4's profile carries the DJ's own lamp rules: the palette says the ordinary news, and these come over it.
+        let rules = lamp_rules(&s4_profile_bindings(options.profiles, options.devices));
+        if let Err(reason) = lights_show(
             devices,
             Some(endpoint),
             options.body_only,
             options.night,
             options.palette,
             Some(&playing),
-        )
-    {
-        println!("dj-controller: the lights stopped: {reason}; presses and screens keep running");
+            &rules,
+        ) {
+            println!(
+                "dj-controller: the lights stopped: {reason}; presses and screens keep running"
+            );
+        }
     }
     // A worker runs for as long as the panel is on the bus: joining it is what makes the service live exactly that
     // long, instead of exiting the moment the last thread was started.
@@ -6669,6 +6683,7 @@ fn lights_show(
     night: bool,
     palette: &dj_controller_s4mk3::lights::Palette,
     playing: Option<&Playing>,
+    rules: &[dj_controller_core::lighting::Rule],
 ) -> Result<(), String> {
     let Some(endpoint) = engine else {
         return Err(format!("--lights-show wants --engine <endpoint>. {USAGE}"));
@@ -6701,6 +6716,8 @@ fn lights_show(
         );
     }
     let mut last: Option<Vec<u8>> = Some(glow.wire(with_id));
+    // The blink's own clock: a lamp that blinks must blink whether or not anything else changed.
+    let began = std::time::Instant::now();
     if night_kept {
         println!(
             "dj-controller: lighting the panel from {endpoint}; the whole panel stays lit; Ctrl-C stops"
@@ -6876,6 +6893,15 @@ fn lights_show(
                 palette,
                 pitch_zero_inverted,
             );
+            // The profile's own lamp rules come last, over everything the palette says: a key whose lamp answers a
+            // state shows that, and a blinking lamp is dark in the half of its cycle that is off.
+            if !rules.is_empty()
+                && let Some(playing) = playing
+                && let Ok(state) = playing.lock()
+            {
+                let blink_on = (began.elapsed().as_millis() / 250).is_multiple_of(2);
+                paint_lamp_rules(&mut report, rules, &state, true, blink_on);
+            }
             let wire = report.wire(with_id);
             // Level meters, report 129: the panel's VU column per channel. Sent every snapshot, not only when the lights
             // change — a meter moves while the buttons do not (owner's request, 24.11).
@@ -7708,6 +7734,34 @@ fn lamp_for(
         .map(|rule| (rule.colour, rule.mode))
 }
 
+/// The profile's lamp rules, painted over the palette of the state.
+///
+/// One lamp answers one thing, so the rules are applied lightest first and the heaviest event lands on top — the same
+/// order `lamp_for` gives the F1's pads. A rule for a control with no lamp behind it lights nothing: `paint_rule` says
+/// so, and the editor no longer offers such a control.
+fn paint_lamp_rules(
+    report: &mut dj_controller_s4mk3::lights::LightsReport,
+    rules: &[dj_controller_core::lighting::Rule],
+    state: &DeckFactsShared,
+    connected: bool,
+    blink_on: bool,
+) {
+    let mut ordered = rules.iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|rule| rule.event.weight());
+    for rule in ordered {
+        if !rule_holds(rule.event, state, connected) {
+            continue;
+        }
+        dj_controller_s4mk3::lights::paint_rule(
+            report,
+            &rule.organ,
+            rule.colour.into(),
+            rule.mode,
+            blink_on,
+        );
+    }
+}
+
 /// A component from the file's 0…255 into the 0…0x7f this panel answers.
 ///
 /// Above 0x7f the panel does not dim a key, it puts the key out — the owner's own probe: words about 0…255 belong to
@@ -8022,7 +8076,8 @@ fn status(
 fn organs(family: Family) {
     match family {
         Family::S4Mk3 => {
-            // The map's own order is the panel's order: decks, then the mixer, then the browser's keys.
+            // The map's own order is the panel's order: decks, then the mixer, then the browser's keys. A control that
+            // has a light is also offered as `lamp`: a profile may bind it to an action and give its lamp a rule.
             for field in dj_controller_s4mk3::inputs::InputMap::built_in().fields() {
                 let kind = if field.relative || field.width > 1 {
                     "slide"
@@ -8030,6 +8085,9 @@ fn organs(family: Family) {
                     "push"
                 };
                 println!("dj-controller: {}\t{kind}", field.control);
+            }
+            for organ in dj_controller_s4mk3::lights::lamp_organs() {
+                println!("dj-controller: {organ}\tlamp");
             }
         }
         Family::F1 => {
@@ -8062,6 +8120,27 @@ fn organs(family: Family) {
             }
             // The encoder turns like a knob and presses like a key: the press is `select_push` above, the turn here.
             println!("dj-controller: encoder\tslide");
+            // Every key of the panel has a lamp — the pads carry RGB, the rest are lit or dark — so the F1's lamp list is
+            // its key list (owner's table, 29.11).
+            for pad in 1..=16 {
+                println!("dj-controller: grid{pad}\tlamp");
+            }
+            for key in 1..=4 {
+                println!("dj-controller: play{key}\tlamp");
+            }
+            for key in [
+                "select_push",
+                "browse",
+                "size",
+                "type",
+                "reverse",
+                "shift",
+                "capture",
+                "quant",
+                "sync",
+            ] {
+                println!("dj-controller: {key}\tlamp");
+            }
         }
         Family::Z1 => println!("dj-controller: z1 has no input map in this build yet"),
     }
@@ -8921,6 +9000,73 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_rule_reaches_the_byte_of_its_lamp() {
+        use dj_controller_core::lighting::{Blink, Colour, Event, Rule};
+
+        let rule = |organ: &str, event: Event, colour: Colour, mode: Blink| Rule {
+            organ: organ.to_string(),
+            event,
+            colour,
+            mode,
+        };
+        let rules = vec![
+            rule(
+                "deck_a.play_pause",
+                Event::Playing(0),
+                Colour::Azalea,
+                Blink::Steady,
+            ),
+            rule(
+                "panel.fx_2",
+                Event::EndWarning(0),
+                Colour::Red,
+                Blink::Blink,
+            ),
+        ];
+        let mut state = super::DeckFactsShared::default();
+        state.playing[0] = true;
+
+        let mut report = dj_controller_s4mk3::lights::LightsReport::dark();
+        super::paint_lamp_rules(&mut report, &rules, &state, true, false);
+        let play = dj_controller_s4mk3::lights::lamp_byte("deck_a.play_pause").unwrap_or_default();
+        // Steady: the same byte whether or not the blink is on.
+        assert_eq!(
+            report.body[usize::from(play)],
+            dj_controller_s4mk3::lights::bright(dj_controller_s4mk3::Colour::Azalea.code())
+        );
+        // Blinking and the warning not yet held: nothing lights, because the event does not hold.
+        let fx = dj_controller_s4mk3::lights::lamp_byte("panel.fx_2").unwrap_or_default();
+        assert_eq!(report.body[usize::from(fx)], 0);
+
+        // The end warning holds now, and the second half of the blink is off.
+        state.end_warning[0] = true;
+        let mut report = dj_controller_s4mk3::lights::LightsReport::dark();
+        super::paint_lamp_rules(&mut report, &rules, &state, true, false);
+        assert_eq!(report.body[usize::from(fx)], 0);
+        let mut report = dj_controller_s4mk3::lights::LightsReport::dark();
+        super::paint_lamp_rules(&mut report, &rules, &state, true, true);
+        assert_eq!(
+            report.body[usize::from(fx)],
+            dj_controller_s4mk3::lights::bright(dj_controller_s4mk3::Colour::Red.code())
+        );
+
+        // A rule for a control with no lamp lights nothing and does not stop the others.
+        let mut rules = rules;
+        rules.push(rule(
+            "deck_a.tempo",
+            Event::Playing(0),
+            Colour::White,
+            Blink::Steady,
+        ));
+        let mut report = dj_controller_s4mk3::lights::LightsReport::dark();
+        super::paint_lamp_rules(&mut report, &rules, &state, true, true);
+        assert_eq!(
+            report.body[usize::from(play)],
+            dj_controller_s4mk3::lights::bright(dj_controller_s4mk3::Colour::Azalea.code())
+        );
+    }
+
+    #[test]
     fn a_pad_bound_to_recording_lights_while_the_master_is_written() {
         use dj_controller_core::lighting::{Blink, Colour, Event, Rule};
         let rules = vec![
@@ -9137,6 +9283,7 @@ mod tests {
             false,
             &dj_controller_s4mk3::lights::Palette::default(),
             None,
+            &[],
         ) {
             Ok(()) => panic!("a show without an endpoint lit something"),
             Err(refused) => assert!(refused.contains("--engine"), "{refused}"),

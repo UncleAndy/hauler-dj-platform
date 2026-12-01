@@ -233,6 +233,37 @@ impl Colour {
     }
 }
 
+/// A profile's colour, in the panel's own vocabulary.
+///
+/// Two enums name the same eighteen colours: the profile's (`dj_controller_core::lighting::Colour`, what a person writes
+/// in a file) and the panel's (this one, which knows the byte each colour is). The mapping is written once, here, so a
+/// lamp rule and a palette setting cannot disagree about what "azure" means.
+impl From<dj_controller_core::lighting::Colour> for Colour {
+    fn from(colour: dj_controller_core::lighting::Colour) -> Self {
+        use dj_controller_core::lighting::Colour as Written;
+        match colour {
+            Written::Off => Self::Off,
+            Written::Red => Self::Red,
+            Written::Carrot => Self::Carrot,
+            Written::Orange => Self::Orange,
+            Written::Honey => Self::Honey,
+            Written::Yellow => Self::Yellow,
+            Written::Lime => Self::Lime,
+            Written::Green => Self::Green,
+            Written::Aqua => Self::Aqua,
+            Written::Celeste => Self::Celeste,
+            Written::Sky => Self::Sky,
+            Written::Blue => Self::Blue,
+            Written::Purple => Self::Purple,
+            Written::Fuscia => Self::Fuscia,
+            Written::Magenta => Self::Magenta,
+            Written::Azalea => Self::Azalea,
+            Written::Salmon => Self::Salmon,
+            Written::White => Self::White,
+        }
+    }
+}
+
 /// The tempo fader's own scale: `0…4096` across 77 mm of travel.
 pub const TEMPO_RANGE: u16 = 4096;
 /// Ticks per millimetre of travel.

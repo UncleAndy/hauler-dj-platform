@@ -244,7 +244,8 @@ int runAnalyzeBatchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, La
 int runFxCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge);
 
 /// `--settings-window-check`: the window, its sections and its geometry.
-int runSettingsWindowCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge);
+int runSettingsWindowCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge,
+                             const QString& settingsFile);
 
 /// The master page's preset bar: the list, and a preset saved through the real button.
 /// The Use switch of a controller: the window toggles it, the controller writes the file, and the row
