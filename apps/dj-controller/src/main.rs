@@ -6402,6 +6402,7 @@ fn palette_from(
         reverse: colour_of(lights.reverse),
         slip: colour_of(lights.slip),
         hotcue: colour_of(lights.hotcue),
+        hotcue_empty: colour_of(lights.hotcue_empty),
         loop_: colour_of(lights.loop_),
         fx: colour_of(lights.fx),
         pitch_zero_on: colour_of(lights.pitch_zero_on),
@@ -6510,7 +6511,9 @@ fn pad_colours(
         } else if has_cue {
             painted.unwrap_or_else(|| dj_controller_s4mk3::lights::cue_slot_colour(slot))
         } else {
-            palette.hotcue
+            // An empty slot has a colour of its own: `hotcue` says what a stored cue looks like, and the places
+            // between them are usually nothing at all (owner's request, 01.12).
+            palette.hotcue_empty
         };
         *pad = Some(dj_controller_s4mk3::lights::Pad {
             colour,
@@ -8438,6 +8441,40 @@ mod tests {
     }
 
     #[test]
+    fn the_empty_slot_colour_comes_from_the_settings() {
+        // A settings file says what an empty slot wears; the palette the panel is lit from must carry it.
+        let lights = dj_config::ControllerLights {
+            hotcue_empty: dj_config::LightColour::Lime,
+            ..Default::default()
+        };
+        let palette = super::palette_from(&lights, &dj_config::ControllerFx::default());
+        assert_eq!(palette.hotcue_empty, dj_controller_s4mk3::Colour::Lime);
+    }
+
+    #[test]
+    fn an_empty_slot_and_a_stored_cue_are_two_settings() {
+        // "Hotcue" says what a stored cue looks like; the places between them have their own colour, and `off`
+        // means those places are dark (owner's request, 01.12).
+        let palette = dj_controller_s4mk3::lights::Palette {
+            hotcue: dj_controller_s4mk3::Colour::Green,
+            hotcue_empty: dj_controller_s4mk3::Colour::Off,
+            ..Default::default()
+        };
+        let cues = vec![None, None];
+        let pads = super::pad_colours(true, &cues, &[], &[], &palette);
+        assert_eq!(pads[0], Some(pad(dj_controller_s4mk3::Colour::Off, false)));
+
+        // A stored cue keeps the colour the DJ painted it with, whatever the empty slots say.
+        let cues = vec![cue_at(4800), None];
+        let pads = super::pad_colours(true, &cues, &[], &[], &palette);
+        assert_eq!(
+            pads[0],
+            Some(pad(dj_controller_s4mk3::lights::cue_slot_colour(0), true))
+        );
+        assert_eq!(pads[1], Some(pad(dj_controller_s4mk3::Colour::Off, false)));
+    }
+
+    #[test]
     fn a_loaded_deck_lights_every_pad_and_the_stored_ones_brightly() {
         // A pad that cannot be found in the dark is a pad nobody presses, and a pad that shines like a stored cue
         // promises one it does not have (owner's rule, 24.11).
@@ -8449,10 +8486,14 @@ mod tests {
             Some(pad(dj_controller_s4mk3::lights::cue_slot_colour(0), true)),
             "a stored cue wears its slot's own hue"
         );
-        assert_eq!(pads[1], Some(pad(palette.hotcue, false)), "an empty slot");
+        assert_eq!(
+            pads[1],
+            Some(pad(palette.hotcue_empty, false)),
+            "an empty slot wears its own colour, not the stored cue's"
+        );
         assert_eq!(
             pads[7],
-            Some(pad(palette.hotcue, false)),
+            Some(pad(palette.hotcue_empty, false)),
             "past the cue list"
         );
     }
@@ -8526,7 +8567,7 @@ mod tests {
         );
         assert_eq!(
             pads[1],
-            Some(pad(palette.hotcue, false)),
+            Some(pad(palette.hotcue_empty, false)),
             "the next slot is still empty"
         );
     }

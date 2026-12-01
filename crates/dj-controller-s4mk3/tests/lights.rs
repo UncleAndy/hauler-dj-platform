@@ -487,6 +487,8 @@ fn the_settings_choose_the_colours() {
     let palette = Palette {
         play: Colour::Red,
         hotcue: Colour::Purple,
+        // An empty slot has a colour of its own now; here it is white so the test can tell the two apart.
+        hotcue_empty: Colour::White,
         fx: Colour::Sky,
         cue: Colour::Salmon,
         sync: Colour::Lime,

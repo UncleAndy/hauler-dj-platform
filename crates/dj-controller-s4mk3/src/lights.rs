@@ -311,8 +311,10 @@ pub struct Palette {
     pub reverse: Colour,
     /// A deck whose sound is slipped away from its head: the FLX lamp.
     pub slip: Colour,
-    /// A stored hotcue slot.
+    /// A stored hotcue slot that carries no colour of its own.
     pub hotcue: Colour,
+    /// A hotcue slot with nothing in it: dark unless the DJ wants its place visible (owner's request, 01.12).
+    pub hotcue_empty: Colour,
     /// A pad that holds a loop: the colour the screen draws a loop with.
     pub loop_: Colour,
     /// A deck whose effect is switched in.
@@ -335,6 +337,7 @@ impl Default for Palette {
             reverse: Colour::Red,
             slip: Colour::Sky,
             hotcue: Colour::Green,
+            hotcue_empty: Colour::Off,
             loop_: Colour::Yellow,
             fx: Colour::Magenta,
             // The ordinary rule: lit at the deck's own pitch, dark away from it.

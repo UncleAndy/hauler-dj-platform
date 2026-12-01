@@ -1827,6 +1827,31 @@ int main(int argc, char *argv[])
             std::fprintf(stderr, "dj-ui: the layout file does not carry the value: %s\n", qPrintable(saved.left(400)));
             return 1;
         }
+        // The S4's colour rows are written where the panel reads them — the `s4mk3` section — and an empty hotcue slot
+        // has a row of its own, off unless the DJ asks for it (owner's request, 01.12).
+        const QString row = QStringLiteral("engine:controller.s4mk3.lights.hotcue_empty");
+        const bool colourStored = settingsModel.set(row, QStringLiteral("lime"));
+        const QVariant empty = settingsModel.value(row);
+        if (!colourStored || empty.toString() != QStringLiteral("lime")) {
+            std::fprintf(stderr, "dj-ui: an empty hotcue slot's colour did not come back: stored %d, read \"%s\"\n",
+                         colourStored, qPrintable(empty.toString()));
+            return 1;
+        }
+        QFile engineFile(settingsModel.fileOf(row));
+        if (!engineFile.open(QIODevice::ReadOnly)) {
+            std::fprintf(stderr, "dj-ui: the settings file is not there: %s\n", qPrintable(engineFile.fileName()));
+            return 1;
+        }
+        const QString settingsText = QString::fromUtf8(engineFile.readAll());
+        if (!settingsText.contains(QStringLiteral("[controller.s4mk3.lights]"))
+            || !settingsText.contains(QStringLiteral("hotcue_empty = \"lime\""))) {
+            std::fprintf(stderr,
+                         "dj-ui: the colour was not written into the section the panel reads: %s\n",
+                         qPrintable(settingsText.left(400)));
+            return 1;
+        }
+        std::fprintf(stderr, "dj-ui: the empty hotcue colour went into %s and came back: %s\n",
+                     qPrintable(engineFile.fileName()), qPrintable(empty.toString()));
         std::fprintf(stderr, "dj-ui: the engine value went in and came back: block frames %d\n", block.toInt());
         std::fprintf(stderr, "dj-ui: the layout value was written to the file: waveform beats %.0f\n",
                      beats.toDouble());

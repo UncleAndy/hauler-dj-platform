@@ -135,32 +135,36 @@ impl ControllerSettings {
     ///
     /// Two generations of old files arrive here: files up to 0.2.1 with a flat `driver` and its flat fields at the
     /// `[controller]` level, and the first multi-device builds with family sections. The flat fields belonged to the
-    /// S4 and move into the `s4mk3` section first (so the settings survive), then every section that is present
-    /// becomes a registered device, named after its family. New files already carry `devices` and get none of this;
-    /// a `driver = "none"` alone was "on, but nothing claimed" and stays that way — no device is created.
+    /// S4 and move into the `s4mk3` section first (so the settings survive), and that happens whatever the device
+    /// list holds: the flat colours were still being written on 01.12 while the panel read the section. A file
+    /// without a device list then has every section it carries registered as a device, named after its family; a
+    /// `driver = "none"` alone was "on, but nothing claimed" and stays that way — no device is created.
     fn migrate_legacy(&mut self) {
+        // Files up to 0.2.1 wrote the S4's settings flat at the `[controller]` level, and they move into the `s4mk3`
+        // section so the numbers survive. This holds for a file that already registers devices as well: the window
+        // wrote its colour rows to the flat place while the panel read the section, so a colour the DJ chose did
+        // nothing — the flat values were dropped here and never seen (owner's report, 01.12).
+        let first_build_layout = self.driver == Some(ControllerDriver::S4Mk3)
+            || self.device.is_some()
+            || self.pfl.is_some()
+            || self.lights.is_some()
+            || self.fx.is_some()
+            || self.scratch_scale.is_some()
+            || self.nudge_scale.is_some();
+        if first_build_layout && self.s4mk3.is_none() {
+            self.s4mk3 = Some(S4Mk3Settings {
+                device: self.device.take(),
+                pfl: self.pfl.take().unwrap_or_default(),
+                lights: self.lights.take().unwrap_or_default(),
+                fx: self.fx.take().unwrap_or_default(),
+                scratch_scale: self.scratch_scale.take().unwrap_or(8.0),
+                nudge_scale: self.nudge_scale.take().unwrap_or(4.0e-4),
+            });
+        }
         if self.devices.is_empty() {
-            // Files up to 0.2.1 wrote the S4's settings flat at the `[controller]` level; they move into the s4mk3
-            // section so the numbers survive, and every section that is present becomes a registered device, named
+            // A file from before the device list: every section that is present becomes a registered device, named
             // after its family. A `driver = "none"` alone was "on, but nothing claimed" and stays that way — no
             // device is created.
-            let first_build_layout = self.driver == Some(ControllerDriver::S4Mk3)
-                || self.device.is_some()
-                || self.pfl.is_some()
-                || self.lights.is_some()
-                || self.fx.is_some()
-                || self.scratch_scale.is_some()
-                || self.nudge_scale.is_some();
-            if first_build_layout && self.s4mk3.is_none() {
-                self.s4mk3 = Some(S4Mk3Settings {
-                    device: self.device.take(),
-                    pfl: self.pfl.take().unwrap_or_default(),
-                    lights: self.lights.take().unwrap_or_default(),
-                    fx: self.fx.take().unwrap_or_default(),
-                    scratch_scale: self.scratch_scale.take().unwrap_or(8.0),
-                    nudge_scale: self.nudge_scale.take().unwrap_or(4.0e-4),
-                });
-            }
             if self.s4mk3.is_some() || self.driver == Some(ControllerDriver::S4Mk3) {
                 self.devices.push(Device {
                     name: "s4mk3".to_string(),
@@ -382,8 +386,15 @@ pub struct ControllerLights {
     pub reverse: LightColour,
     /// A deck whose sound is slipped away from its head (the FLX lamp).
     pub slip: LightColour,
-    /// A stored hotcue slot.
+    /// A stored hotcue slot that carries no colour of its own.
     pub hotcue: LightColour,
+    /// A hotcue slot with nothing in it.
+    ///
+    /// A slot is drawn so a hand can find it in the dark without claiming a cue nobody stored, and `off` is a real
+    /// choice: a panel where only what exists is lit says what the record holds and nothing more. The two are separate
+    /// settings because a DJ may want one colour for stored cues and none at all for the empty places between them
+    /// (owner's request, 01.12).
+    pub hotcue_empty: LightColour,
     /// A pad that holds a loop rather than a cue.
     ///
     /// The screen draws a loop amber (`DeckPanel.qml`, `loopColor = #ffd400`), and the panel's nearest colour is yellow:
@@ -437,6 +448,7 @@ impl Default for ControllerLights {
             reverse: LightColour::Red,
             slip: LightColour::Sky,
             hotcue: LightColour::Green,
+            hotcue_empty: LightColour::Off,
             loop_: LightColour::Yellow,
             pitch_zero_on: LightColour::White,
             pitch_zero_off: LightColour::Off,
@@ -1382,14 +1394,21 @@ pub fn get_value(path: &std::path::Path, key: &str) -> Result<Option<String>, Co
     let document: toml_edit::DocumentMut = text
         .parse()
         .map_err(|error: toml_edit::TomlError| ConfigError::Parse(error.to_string()))?;
-    let mut item: &toml_edit::Item = document.as_item();
-    for name in key.split('.') {
-        let Some(next) = item.get(name) else {
-            return Ok(None);
-        };
-        item = next;
+    let lookup = |key: &str| -> Option<String> {
+        let mut item: &toml_edit::Item = document.as_item();
+        for name in key.split('.') {
+            item = item.get(name)?;
+        }
+        Some(item.to_string().trim().to_string())
+    };
+    if let Some(value) = lookup(key) {
+        return Ok(Some(value));
     }
-    Ok(Some(item.to_string().trim().to_string()))
+    // The S4's rows asked at the flat place before 01.12; a file written then still answers there.
+    if let Some(rest) = key.strip_prefix("controller.s4mk3.") {
+        return Ok(lookup(&format!("controller.{rest}")));
+    }
+    Ok(None)
 }
 
 impl std::fmt::Display for ConfigError {

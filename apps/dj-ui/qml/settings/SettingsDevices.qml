@@ -602,33 +602,36 @@ Rectangle {
     // block before), so each row names a settings path instead of a profile line. Same tables, same look, one source
     // per family (owner's instruction, 29.11).
     property var s4Lighting: [
-        { path: "engine:controller.lights.resting", label: qsTr("Resting colour"), kind: "colour", fallback: "white" },
-        { path: "engine:controller.lights.jog", label: qsTr("Jog ring"), kind: "colour", fallback: "white" },
-        { path: "engine:controller.lights.play", label: qsTr("Play"), kind: "colour", fallback: "green" },
-        { path: "engine:controller.lights.cue", label: qsTr("Cue"), kind: "colour", fallback: "carrot" },
-        { path: "engine:controller.lights.sync", label: qsTr("Sync"), kind: "colour", fallback: "green" },
-        { path: "engine:controller.lights.master", label: qsTr("Master"), kind: "colour", fallback: "white" },
-        { path: "engine:controller.lights.reverse", label: qsTr("Reverse"), kind: "colour", fallback: "red" },
-        { path: "engine:controller.lights.slip", label: qsTr("Slip"), kind: "colour", fallback: "sky" },
-        { path: "engine:controller.lights.hotcue", label: qsTr("Hotcue"), kind: "colour", fallback: "green" },
-        { path: "engine:controller.lights.loop", label: qsTr("Loop"), kind: "colour", fallback: "yellow" },
-        { path: "engine:controller.lights.fx", label: qsTr("FX"), kind: "colour", fallback: "purple" },
-        { path: "engine:controller.lights.pitch_zero_on", label: qsTr("Pitch zero, lit"), kind: "colour", fallback: "white" },
-        { path: "engine:controller.lights.pitch_zero_off", label: qsTr("Pitch zero, dark"), kind: "colour", fallback: "off" },
-        { path: "engine:controller.lights.pitch_zero_target", label: qsTr("Pitch zero, target"), kind: "colour", fallback: "honey" },
-        { path: "engine:controller.fx.key1_effect", label: qsTr("FX key 1 effect"), kind: "effect", fallback: "echo" },
-        { path: "engine:controller.fx.key1_colour", label: qsTr("FX key 1 colour"), kind: "colour", fallback: "blue" },
-        { path: "engine:controller.fx.key2_effect", label: qsTr("FX key 2 effect"), kind: "effect", fallback: "roll" },
-        { path: "engine:controller.fx.key2_colour", label: qsTr("FX key 2 colour"), kind: "colour", fallback: "green" },
-        { path: "engine:controller.fx.key3_effect", label: qsTr("FX key 3 effect"), kind: "effect", fallback: "flanger" },
-        { path: "engine:controller.fx.key3_colour", label: qsTr("FX key 3 colour"), kind: "colour", fallback: "aqua" },
-        { path: "engine:controller.fx.key4_effect", label: qsTr("FX key 4 effect"), kind: "effect", fallback: "phaser" },
-        { path: "engine:controller.fx.key4_colour", label: qsTr("FX key 4 colour"), kind: "colour", fallback: "aqua" }
+        { path: "engine:controller.s4mk3.lights.resting", label: qsTr("Resting colour"), kind: "colour", fallback: "white" },
+        { path: "engine:controller.s4mk3.lights.jog", label: qsTr("Jog ring"), kind: "colour", fallback: "white" },
+        { path: "engine:controller.s4mk3.lights.play", label: qsTr("Play"), kind: "colour", fallback: "green" },
+        { path: "engine:controller.s4mk3.lights.cue", label: qsTr("Cue"), kind: "colour", fallback: "carrot" },
+        { path: "engine:controller.s4mk3.lights.sync", label: qsTr("Sync"), kind: "colour", fallback: "green" },
+        { path: "engine:controller.s4mk3.lights.master", label: qsTr("Master"), kind: "colour", fallback: "white" },
+        { path: "engine:controller.s4mk3.lights.reverse", label: qsTr("Reverse"), kind: "colour", fallback: "red" },
+        { path: "engine:controller.s4mk3.lights.slip", label: qsTr("Slip"), kind: "colour", fallback: "sky" },
+        { path: "engine:controller.s4mk3.lights.hotcue", label: qsTr("Hotcue"), kind: "colour", fallback: "green" },
+        // The places between stored cues: a slot with nothing in it has its own colour, and `off` leaves the panel
+        // saying only what the record holds (owner's request, 01.12).
+        { path: "engine:controller.s4mk3.lights.hotcue_empty", label: qsTr("Hotcue (empty)"), kind: "colour", fallback: "off" },
+        { path: "engine:controller.s4mk3.lights.loop", label: qsTr("Loop"), kind: "colour", fallback: "yellow" },
+        { path: "engine:controller.s4mk3.lights.fx", label: qsTr("FX"), kind: "colour", fallback: "purple" },
+        { path: "engine:controller.s4mk3.lights.pitch_zero_on", label: qsTr("Pitch zero, lit"), kind: "colour", fallback: "white" },
+        { path: "engine:controller.s4mk3.lights.pitch_zero_off", label: qsTr("Pitch zero, dark"), kind: "colour", fallback: "off" },
+        { path: "engine:controller.s4mk3.lights.pitch_zero_target", label: qsTr("Pitch zero, target"), kind: "colour", fallback: "honey" },
+        { path: "engine:controller.s4mk3.fx.key1_effect", label: qsTr("FX key 1 effect"), kind: "effect", fallback: "echo" },
+        { path: "engine:controller.s4mk3.fx.key1_colour", label: qsTr("FX key 1 colour"), kind: "colour", fallback: "blue" },
+        { path: "engine:controller.s4mk3.fx.key2_effect", label: qsTr("FX key 2 effect"), kind: "effect", fallback: "roll" },
+        { path: "engine:controller.s4mk3.fx.key2_colour", label: qsTr("FX key 2 colour"), kind: "colour", fallback: "green" },
+        { path: "engine:controller.s4mk3.fx.key3_effect", label: qsTr("FX key 3 effect"), kind: "effect", fallback: "flanger" },
+        { path: "engine:controller.s4mk3.fx.key3_colour", label: qsTr("FX key 3 colour"), kind: "colour", fallback: "aqua" },
+        { path: "engine:controller.s4mk3.fx.key4_effect", label: qsTr("FX key 4 effect"), kind: "effect", fallback: "phaser" },
+        { path: "engine:controller.s4mk3.fx.key4_colour", label: qsTr("FX key 4 colour"), kind: "colour", fallback: "aqua" }
     ]
     property var s4Modes: [
-        { path: "engine:controller.pfl", label: qsTr("Headphone button"), kind: "pfl", fallback: "hold" },
-        { path: "engine:controller.lights.night", label: qsTr("Light the whole panel"), kind: "switch", fallback: "false" },
-        { path: "engine:controller.lights.pitch_zero_inverted", label: qsTr("Invert the pitch-zero lamp"), kind: "switch", fallback: "false" },
+        { path: "engine:controller.s4mk3.pfl", label: qsTr("Headphone button"), kind: "pfl", fallback: "hold" },
+        { path: "engine:controller.s4mk3.lights.night", label: qsTr("Light the whole panel"), kind: "switch", fallback: "false" },
+        { path: "engine:controller.s4mk3.lights.pitch_zero_inverted", label: qsTr("Invert the pitch-zero lamp"), kind: "switch", fallback: "false" },
         { path: "layout:hideDeckButtonsWithController", label: qsTr("Hide deck buttons with a controller"), kind: "switch", fallback: "false" }
     ]
 
@@ -802,7 +805,7 @@ Rectangle {
     }
 
     property var modeSettings: [
-        { path: "engine:controller.pfl", label: qsTr("Headphone button"), kind: "pfl", fallback: "hold" },
+        { path: "engine:controller.s4mk3.pfl", label: qsTr("Headphone button"), kind: "pfl", fallback: "hold" },
         { key: "lights.night", label: qsTr("Light the whole panel"), kind: "switch", fallback: "on" },
         { key: "modes.hide_deck_buttons", label: qsTr("Hide deck buttons with a controller"), kind: "switch", fallback: "off" },
         { key: "modes.shift_lock", label: qsTr("Shift lock"), kind: "switch", fallback: "off" }

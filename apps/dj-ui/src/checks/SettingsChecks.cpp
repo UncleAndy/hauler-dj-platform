@@ -1402,7 +1402,9 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     // buttons — plus its own Shift lock; and the night light stands in one table only, because one switch in two tables
     // is one thing with two places to set it (owner's instruction, 29.11).
     if (QQuickItem *block = findInWindow(QStringLiteral("devicesBlock"))) {
-        QStringList wanted { QStringLiteral("engine:controller.pfl"),
+        // The S4's own rows live in its section now: the panel reads `[controller.s4mk3.*]`, and a window that
+        // writes the flat place only pretends to work (owner's report, 01.12).
+        QStringList wanted { QStringLiteral("engine:controller.s4mk3.pfl"),
                              QStringLiteral("lights.night"),
                              QStringLiteral("modes.hide_deck_buttons"),
                              QStringLiteral("modes.shift_lock") };
@@ -1419,6 +1421,31 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
                 return 1;
             }
         }
+        // The S4's colours: every row names the section the panel reads, and the places between stored cues have a
+        // colour of their own, dark by default (owner's request, 01.12).
+        const QVariantList s4rows = block->property("s4Lighting").toList();
+        bool emptyRow = false;
+        for (const QVariant &row : s4rows) {
+            const QVariantMap map = row.toMap();
+            const QString path = map.value(QStringLiteral("path")).toString();
+            if (!path.startsWith(QStringLiteral("engine:controller.s4mk3."))) {
+                std::fprintf(stderr, "dj-ui: %s is not read from the S4's own section\n", qPrintable(path));
+                return 1;
+            }
+            if (path.endsWith(QStringLiteral("lights.hotcue_empty"))) {
+                emptyRow = true;
+                if (map.value(QStringLiteral("fallback")).toString() != QStringLiteral("off")) {
+                    std::fprintf(stderr, "dj-ui: an empty hotcue slot starts lit\n");
+                    return 1;
+                }
+            }
+        }
+        if (!emptyRow) {
+            std::fprintf(stderr, "dj-ui: the lighting table has no row for an empty hotcue slot\n");
+            return 1;
+        }
+        std::fprintf(stderr,
+                     "dj-ui: the S4's rows read their own section, and an empty hotcue slot has a colour of its own, off\n");
         for (const QVariant &row : block->property("lightingSettings").toList()) {
             const QVariantMap map = row.toMap();
             if (map.value(QStringLiteral("key")).toString() == QStringLiteral("lights.night")) {
