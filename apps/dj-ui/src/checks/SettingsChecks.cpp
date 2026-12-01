@@ -328,6 +328,135 @@ int runMasterPageCheck(QQmlApplicationEngine &engine, const QString &presetsFile
     return 0;
 }
 
+int runDeviceUseCheck(QQmlApplicationEngine &engine, const QString &settingsFile)
+{
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no window to put settings in\n");
+        return 1;
+    }
+    auto *content = window->contentItem();
+    // The caller seeds the file with a registered, switched-off controller before the window starts: the table
+    // is built once, when the shell loads, and reads the devices from the file as it stands then.
+
+    QQuickItem *gear = named(content, QStringLiteral("settingsButton"));
+    if (gear == nullptr || !press(gear)) {
+        std::fprintf(stderr, "dj-ui: the settings button does not answer a click\n");
+        return 1;
+    }
+    settle(80);
+    QObject *settingsWindow = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindow == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings window in the shell\n");
+        return 1;
+    }
+    auto *inside = qobject_cast<QQuickItem *>(settingsWindow->property("contentItem").value<QObject *>());
+    if (inside == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings window has no content\n");
+        return 1;
+    }
+    if (!press(named(inside, QStringLiteral("settingsSection_controller")))) {
+        std::fprintf(stderr, "dj-ui: the controller section does not answer a click\n");
+        return 1;
+    }
+    auto *model = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                    QAnyStringView("Settings"));
+    QStringList rows;
+    if (model == nullptr
+        || !QMetaObject::invokeMethod(model, "controllerStatus", Q_RETURN_ARG(QStringList, rows))
+        || rows.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the table has no controller rows to switch on\n");
+        return 1;
+    }
+    // The table asks the controller service, which is a process: the rows exist only after it has answered.
+    QQuickItem *use = nullptr;
+    for (int attempt = 0; attempt < 40 && use == nullptr; ++attempt) {
+        settle(100);
+        use = named(inside, QStringLiteral("deviceUse"));
+    }
+    if (use == nullptr) {
+        QQuickItem *devicesRow = named(inside, QStringLiteral("settingRow_devices"));
+        QString tree;
+        if (devicesRow != nullptr) {
+            tree = QStringLiteral("%1x%2: ").arg(devicesRow->width()).arg(devicesRow->height());
+            const std::function<void(QQuickItem *, int)> dump = [&](QQuickItem *node, int depth) {
+                if (depth > 6 || tree.size() > 600) {
+                    return;
+                }
+                for (QQuickItem *child : node->childItems()) {
+                    const QString name = child->objectName();
+                    tree += (name.isEmpty() ? QStringLiteral("·") : name) + QLatin1Char(' ');
+                    dump(child, depth + 1);
+                }
+            };
+            dump(devicesRow, 0);
+        } else {
+            tree = QStringLiteral("no row");
+        }
+        std::fprintf(stderr,
+                     "dj-ui: the controllers table has no Use switch — seed the settings file with a "
+                     "switched-off controller first (rows: %s; tree: %s)\n",
+                     qPrintable(rows.join(QStringLiteral(" ; "))), qPrintable(tree));
+        return 1;
+    }
+    if (use->property("checked").toBool()) {
+        std::fprintf(stderr, "dj-ui: the switch of a switched-off device reads on\n");
+        return 1;
+    }
+    // The press the DJ makes, through the very function the switch's `onToggled` calls: a Switch in an
+    // offscreen window does not emit `toggled` for a programmatic `checked`, and poking the signal instead of
+    // the handler would test the test.
+    QQuickItem *block = named(inside, QStringLiteral("devicesBlock"));
+    if (block == nullptr) {
+        std::fprintf(stderr, "dj-ui: the controllers block is not there\n");
+        return 1;
+    }
+    QVariantList parts;
+    for (const QString &piece : rows.first().split(QLatin1Char('|'))) {
+        parts << piece;
+    }
+    if (!QMetaObject::invokeMethod(block, "useToggled", Q_ARG(QVariant, true),
+                                   Q_ARG(QVariant, parts))) {
+        std::fprintf(stderr, "dj-ui: the block refused the Use press\n");
+        return 1;
+    }
+    settle(900);
+
+    QFile written(settingsFile);
+    if (!written.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        std::fprintf(stderr, "dj-ui: the settings file vanished at %s\n", qPrintable(settingsFile));
+        return 1;
+    }
+    const QString text = QString::fromUtf8(written.readAll());
+    // The device's own line, not the global switch: `[controller] enabled = true` was already there.
+    if (text.contains(QStringLiteral("enabled = false"))) {
+        std::fprintf(stderr, "dj-ui: pressing Use wrote nothing into %s\n", qPrintable(settingsFile));
+        return 1;
+    }
+    // And what a restart would read: the same question the window asks for its table.
+    rows.clear();
+    if (!QMetaObject::invokeMethod(model, "controllerStatus", Q_RETURN_ARG(QStringList, rows))) {
+        std::fprintf(stderr, "dj-ui: the model does not answer controllerStatus\n");
+        return 1;
+    }
+    bool seen_on = false;
+    for (const QString &row : rows) {
+        const QStringList parts = row.split(QLatin1Char('|'));
+        if (parts.size() >= 6 && parts.at(5) == QStringLiteral("on")) {
+            seen_on = true;
+        }
+    }
+    if (!seen_on) {
+        std::fprintf(stderr, "dj-ui: the table still reads the device as off after Use: %s\n",
+                     qPrintable(rows.join(QStringLiteral(" ; "))));
+        return 1;
+    }
+    std::fprintf(stdout,
+                 "dj-ui: Use writes enabled into %s and the row reads it back as on\n",
+                 qPrintable(settingsFile));
+    return 0;
+}
+
 int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<BridgeClient> &bridge)
 {
     Q_UNUSED(bridge);

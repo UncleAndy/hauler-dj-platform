@@ -397,6 +397,15 @@ case "${1:-}" in
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --master-page-check \
         --engine "$engine_bin" --presets-file "$run_dir/master-presets.json" \
         --settings-file "$run_dir/preset-settings/config.toml" --layout-file "$run_dir/preset-layout.json"
+    # The Use switch of a controller: a registered, switched-off device in the file, the window's press, and the
+    # same question the next start asks — the file must say on and the table must read it back (owner's report,
+    # 01.12: the switch read off after every restart; the cause was the controller program, not the switch).
+    mkdir -p "$run_dir/device-use"
+    printf '[controller]\nenabled = true\n\n[[controller.devices]]\nname = "s4mk3"\nfamily = "s4_mk3"\nphysical = ""\nprofile = "default"\nenabled = false\n' \
+        > "$run_dir/device-use/config.toml"
+    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --device-use-check \
+        --engine "$engine_bin" \
+        --settings-file "$run_dir/device-use/config.toml" --layout-file "$run_dir/device-use-layout.json"
     # And the round trip through the model alone, on both files, for a run that cannot open a window.
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --settings-check --engine "$engine_bin" \
         --settings-file "$run_dir/settings-round/config.toml" --layout-file "$run_dir/settings-round-layout.json"

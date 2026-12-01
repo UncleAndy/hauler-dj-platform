@@ -500,6 +500,10 @@ int main(int argc, char *argv[])
         QStringLiteral("Where the master presets are remembered (default $XDG_CONFIG_HOME/hauler-dj/"
                        "master-presets.json)."),
         QStringLiteral("path"));
+    const QCommandLineOption deviceUseCheckOption(
+        QStringLiteral("device-use-check"),
+        QStringLiteral("Press the Use switch of a registered controller and read the setting back: the "
+                       "switch must survive a restart, which is what the file and the table say."));
     const QCommandLineOption masterPageCheckOption(
         QStringLiteral("master-page-check"),
         QStringLiteral("Open Settings on the master page and save a preset through its button: the page "
@@ -690,6 +694,7 @@ int main(int argc, char *argv[])
     parser.addOption(enginePathOption);
     parser.addOption(settingsWindowCheckOption);
     parser.addOption(presetsFileOption);
+    parser.addOption(deviceUseCheckOption);
     parser.addOption(masterPageCheckOption);
     parser.addOption(presetCheckOption);
     parser.addOption(settingsCheckOption);
@@ -1738,6 +1743,10 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(settingsWindowCheckOption)) {
         return checks::runSettingsWindowCheck(engine, bridge);
+    }
+
+    if (parser.isSet(deviceUseCheckOption)) {
+        return checks::runDeviceUseCheck(engine, engineSettings.file());
     }
 
     if (parser.isSet(masterPageCheckOption)) {

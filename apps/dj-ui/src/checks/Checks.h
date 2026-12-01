@@ -247,6 +247,10 @@ int runFxCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bri
 int runSettingsWindowCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge);
 
 /// The master page's preset bar: the list, and a preset saved through the real button.
+/// The Use switch of a controller: the window toggles it, the controller writes the file, and the row
+/// reads back what was written — the whole loop the DJ sees across a restart.
+int runDeviceUseCheck(QQmlApplicationEngine& engine, const QString& settingsFile);
+
 int runMasterPageCheck(QQmlApplicationEngine& engine, const QString& presetsFile,
                        const QString& settingsFile);
 
