@@ -9135,6 +9135,30 @@ mod tests {
     }
 
     #[test]
+    fn a_key_the_profile_binds_to_record_toggles_the_recording() {
+        use dj_controller_core::ControlEvent;
+        // What the S4 sends when the red RECORD key is pressed under a profile line `s4mk3.deck_a.record = record`: the
+        // organ arrives with its family in front, and the command builder turns it into the engine's toggle. Without
+        // this, a binding is a line nobody acts on (owner's report, 02.12: saved, and the key did nothing).
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert("s4mk3.deck_a.record".to_string(), "record".to_string());
+        let state = super::DeckFactsShared::default();
+        let mut modifiers = super::F1Modifiers::new(false);
+        let press = ControlEvent::button("s4mk3.deck_a.record", true);
+        let commands = super::f1_commands(&press, &mut modifiers, &state, &bindings);
+        assert!(
+            matches!(commands.as_slice(), [dj_domain::DjCommand::RecordToggle]),
+            "{commands:?}"
+        );
+        // The release asks for nothing: one press, one toggle.
+        let release = ControlEvent::button("s4mk3.deck_a.record", false);
+        assert!(
+            super::f1_commands(&release, &mut modifiers, &state, &bindings).is_empty(),
+            "a release is not a second press"
+        );
+    }
+
+    #[test]
     fn a_pad_bound_to_recording_lights_while_the_master_is_written() {
         use dj_controller_core::lighting::{Blink, Colour, Event, Rule};
         let rules = vec![

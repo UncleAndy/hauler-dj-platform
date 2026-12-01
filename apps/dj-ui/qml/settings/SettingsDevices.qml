@@ -491,6 +491,17 @@ Rectangle {
                 }
             }
         }
+        Label {
+            objectName: "profileReadOnlyHint"
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            visible: devicesBlock.profileIsReadOnly && devicesBlock.chosen >= 0
+            text: qsTr("built-in profile: New or Copy makes one you can save")
+            color: UiSettings.themeTextDim
+            font.pixelSize: 9
+            elide: Text.ElideRight
+            width: Math.max(0, verbsRow.width - 640)
+        }
         Button {
             objectName: "profileDeleteButton"
             width: 46
@@ -643,15 +654,15 @@ Rectangle {
         "panel.fx_1", "panel.fx_2", "panel.fx_3",
         "panel.fx_4", "panel.list", "panel.rating",
         "panel.prelisten", "panel.list_right", "panel.rating_right",
-        "panel.prelisten_right", "panel.quant", "deck_a.hotcues",
-        "deck_a.record", "deck_a.samples", "deck_a.mute",
-        "deck_a.stems", "deck_a.grid", "deck_a.jog",
-        "deck_a.turntable", "deck_a.move_press", "deck_a.fx_unit1",
-        "deck_a.fx_unit2", "deck_a.gain_push", "deck_b.hotcues",
-        "deck_b.record", "deck_b.samples", "deck_b.mute",
-        "deck_b.stems", "deck_b.grid", "deck_b.jog",
-        "deck_b.turntable", "deck_b.move_press", "deck_b.fx_unit1",
-        "deck_b.fx_unit2", "deck_b.gain_push"
+        "panel.prelisten_right", "deck_a.hotcues", "deck_a.record",
+        "deck_a.samples", "deck_a.mute", "deck_a.stems",
+        "deck_a.grid", "deck_a.jog", "deck_a.turntable",
+        "deck_a.move_press", "deck_a.fx_unit1", "deck_a.fx_unit2",
+        "deck_a.gain_push", "deck_b.hotcues", "deck_b.record",
+        "deck_b.samples", "deck_b.mute", "deck_b.stems",
+        "deck_b.grid", "deck_b.jog", "deck_b.turntable",
+        "deck_b.move_press", "deck_b.fx_unit1", "deck_b.fx_unit2",
+        "deck_b.gain_push"
     ]
     property var s4SlideOrgans: [
         "panel.encoder", "panel.encoder_right", "deck_a.move",
@@ -941,11 +952,17 @@ Rectangle {
         return rows;
     }
 
+    /// Whether the picked profile can hold an edited binding at all: the compiled-in one cannot, and Save is locked
+    /// while it is picked. Saying so is the difference between «read-only» and «lost» (owner's report, 02.12: the
+    /// binding looked saved and was gone after a restart).
+    readonly property bool profileIsReadOnly: devicesBlock.chosenProfile() === "default"
+
     function saveProfileNow() {
         const family = devicesBlock.chosenFamily();
         const profile = devicesBlock.chosenProfile();
         if (family === "" || profile === "" || profile === "default") {
-            return true;
+            // Nothing was written, and the caller must not be told otherwise.
+            return false;
         }
         return Settings.saveProfile(family, profile, devicesBlock.bindingsFromEditor());
     }

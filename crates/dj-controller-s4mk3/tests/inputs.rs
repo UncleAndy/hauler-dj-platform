@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use dj_controller_core::{DeckStanding, Mapping, PadState};
+use dj_controller_core::{ControlEvent, DeckStanding, Mapping, PadState};
 use dj_controller_s4mk3::inputs::{InputMap, merge, parse_inputs};
 use dj_domain::{DeckId, DjCommand};
 
@@ -77,6 +77,42 @@ fn the_shipped_map_carries_the_controls_this_program_binds() {
         knob.width, 12,
         "a knob is twelve bits of value in a sixteen-bit field"
     );
+}
+
+#[test]
+fn the_record_key_is_the_record_key_and_nothing_else() {
+    // The owner pressed the red RECORD key and the panel answered with a control nobody had asked for: byte 8's
+    // five FX-select bits are named, bit 4 was the hole left over, and a made-up name filled it. He bound that name and
+    // his key did nothing. The map now says only what the panel does: report 1, byte 4, bit 3 — the pad-mode key the
+    // device's own description calls `recordPadModeButton`.
+    let map = InputMap::built_in();
+    let names: Vec<&str> = map.fields().iter().map(|f| f.control.as_str()).collect();
+    assert!(
+        !names.iter().any(|name| name.contains("quant")),
+        "a control invented to fill a hole in the table must not answer a real key"
+    );
+
+    let mut previous = HashMap::new();
+    let mut payload = vec![0_u8; 48];
+    assert!(map.decode(1, &payload, &mut previous).is_empty());
+
+    payload[4] = 0b0000_1000;
+    let events = map.decode(1, &payload, &mut previous);
+    let records: Vec<&ControlEvent> = events
+        .iter()
+        .filter(|event| event.control.ends_with(".record"))
+        .collect();
+    assert_eq!(records.len(), 1, "one key, one control: {events:?}");
+    assert_eq!(records[0].control, "deck_a.record");
+    assert!((records[0].value - 1.0).abs() < f32::EPSILON);
+
+    // And the meaning it carries: a profile line `s4mk3.deck_a.record = record` becomes the engine's toggle.
+    let organ = format!("s4mk3.{}", records[0].control);
+    assert_eq!(
+        dj_controller_core::Action::parse("record"),
+        Some(dj_controller_core::Action::Record)
+    );
+    assert_eq!(organ, "s4mk3.deck_a.record");
 }
 
 #[test]

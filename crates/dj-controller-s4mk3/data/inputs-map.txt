@@ -176,7 +176,6 @@ panel.prelisten 1 0 5 1
 panel.list_right 1 9 3 1
 panel.rating_right 1 9 1 1
 panel.prelisten_right 1 9 2 1
-panel.quant 1 8 4 1
 
 # --- tempo faders, report 2 (two bytes, little-endian, 0…65535)
 deck_a.tempo 2 12 0 12
