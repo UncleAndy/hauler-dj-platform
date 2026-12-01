@@ -203,6 +203,12 @@ impl ControllerSettings {
 #[serde(rename_all = "snake_case")]
 pub enum DeviceFamily {
     /// Native Instruments Traktor Kontrol S4 MK3.
+    ///
+    /// Written as the service spells it everywhere else, `s4mk3`, and read under the older file's spelling
+    /// too: the writer used `DeviceFamily::name()` while serde wanted `s4_mk3`, so a device added from the
+    /// window landed in the file as a family the engine refused to parse — and the program stopped at start
+    /// (owner's report, 01.12).
+    #[serde(rename = "s4mk3", alias = "s4_mk3")]
     S4Mk3,
     /// Native Instruments Traktor Kontrol Z1.
     Z1,
