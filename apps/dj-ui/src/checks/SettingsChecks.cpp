@@ -352,6 +352,45 @@ int runSettingsWindowCheck(QQmlApplicationEngine &engine, std::unique_ptr<Bridge
     // A popup lays its content out on the next turn of the loop, and a panel measured before that is a panel of no size.
     settle(80);
 
+    // Rec belongs on the window's own centre line, level with the buttons at the ends of the strip
+    // (owner's request, 30.11). Two numbers: half the window, and the vertical centre of the gear.
+    {
+        QQuickItem *record = named(root, QStringLiteral("recordButton"));
+        QQuickItem *gearButton = named(root, QStringLiteral("settingsButton"));
+        if (record == nullptr || gearButton == nullptr) {
+            std::fprintf(stderr, "dj-ui: the strip has no record or settings button\n");
+            return 1;
+        }
+        const QRectF recordRect(record->mapToScene(QPointF(0, 0)), record->size());
+        const QRectF gearRect(gearButton->mapToScene(QPointF(0, 0)), gearButton->size());
+        const double centre = root->width() / 2.0;
+        if (std::abs(recordRect.center().x() - centre) > 2.0) {
+            std::fprintf(stderr,
+                         "dj-ui: the record button stands at %.0f, not on the window's centre %.0f "
+                         "(content %.0f, parent %s %.0f at %.0f)\n",
+                         recordRect.center().x(), centre, window->contentItem()->width(),
+                         record->parentItem() == nullptr
+                             ? "none"
+                             : record->parentItem()->metaObject()->className(),
+                         record->parentItem() == nullptr ? 0.0 : record->parentItem()->width(),
+                         record->parentItem() == nullptr
+                             ? 0.0
+                             : record->parentItem()->mapToScene(QPointF(0, 0)).x());
+            return 1;
+        }
+        if (std::abs(recordRect.center().y() - gearRect.center().y()) > 2.0) {
+            std::fprintf(stderr,
+                         "dj-ui: the record button is not on the strip's line (%.0f and %.0f)\n",
+                         recordRect.center().y(), gearRect.center().y());
+            return 1;
+        }
+        std::fprintf(stdout,
+                     "dj-ui: the record button stands on the window's centre (%.0f of %.0f) and level "
+                     "with the strip\n",
+                     recordRect.center().x(), centre);
+    }
+
+
     // The order here is the order of the buttons in the window: the page a section turns to is its
     // index in this list, so a section added to the window is added here too.
     // The pages in the order the window shows them: a page added between two others must not move this

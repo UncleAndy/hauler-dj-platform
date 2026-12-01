@@ -44,66 +44,61 @@ Pane {
         return name;
     }
 
+    // Three parts, two of them equal: the left block, Rec, and the right block. Both sides take the same
+    // share of the width, so what stands between them — the Rec button — sits on the window's own centre
+    // line and not wherever an uneven stretch happens to leave it (owner's request, 30.11: Rec belongs in
+    // the middle of the strip, on the same line as the rest).
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         spacing: 12
 
-        Label {
-            text: qsTr("DJ Platform")
-            font.bold: true
-            color: UiSettings.themeText
-        }
-        // The layout lives here, where the old build only printed its name. One button, one list: the
-        // arrangements are not a mode the DJ has to remember a flag for.
-        Button {
-            id: layoutButton
-            objectName: "layoutButton"
-            Layout.preferredWidth: 176
-            text: qsTr("Layout: %1").arg(bar.labelFor(LayoutState.preset))
-            font.pixelSize: 10
-            padding: 4
-            ToolTip.text: qsTr("Arrange the shell")
-            ToolTip.visible: hovered
-            // The list opens under the button, not at a fixed corner: a menu that appears far from the
-            // hand that asked for it reads as a menu from another window (owner's report, 2026-11-19).
-            onClicked: {
-                // In the popup's own parent (the overlay), not in the strip: a popup is placed in the
-                // window's coordinates, and a corner taken from the strip lands a few pixels off.
-                const at = layoutButton.mapToItem(layoutMenu.parent, 0, 0);
-                layoutMenu.x = at.x;
-                layoutMenu.y = at.y + layoutButton.height;
-                layoutMenu.open();
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            RowLayout {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 12
+
+                Label {
+                    text: qsTr("DJ Platform")
+                    font.bold: true
+                    color: UiSettings.themeText
+                }
+                // The layout lives here, where the old build only printed its name. One button, one list: the
+                // arrangements are not a mode the DJ has to remember a flag for.
+                Button {
+                    id: layoutButton
+                    objectName: "layoutButton"
+                    Layout.preferredWidth: 176
+                    text: qsTr("Layout: %1").arg(bar.labelFor(LayoutState.preset))
+                    font.pixelSize: 10
+                    padding: 4
+                    ToolTip.text: qsTr("Arrange the shell")
+                    ToolTip.visible: hovered
+                    // The list opens under the button, not at a fixed corner: a menu that appears far from the
+                    // hand that asked for it reads as a menu from another window (owner's report, 2026-11-19).
+                    onClicked: {
+                        // In the popup's own parent (the overlay), not in the strip: a popup is placed in the
+                        // window's coordinates, and a corner taken from the strip lands a few pixels off.
+                        const at = layoutButton.mapToItem(layoutMenu.parent, 0, 0);
+                        layoutMenu.x = at.x;
+                        layoutMenu.y = at.y + layoutButton.height;
+                        layoutMenu.open();
+                    }
+                }
             }
         }
-        Item { Layout.fillWidth: true }
-        Label {
-            text: Bridge.status
-            color: Bridge.connected ? UiSettings.themeText : UiSettings.themeDanger
-        }
-        Label {
-            // The endpoint is part of the message: "no engine" alone leaves the DJ guessing which name was
-            // asked for, and the engine's own log answers with the name it bound.
-            text: Bridge.connected
-                  ? qsTr("rev %1").arg(Bridge.snapshot.revision !== undefined
-                                        ? Bridge.snapshot.revision : 0)
-                  : qsTr("no engine on %1").arg(Bridge.endpoint)
-            color: UiSettings.themeTextDim
-            font.pixelSize: 10
-            elide: Text.ElideMiddle
-            Layout.maximumWidth: 320
-        }
-        // Справа от счётчика и с постоянной шириной: текст состояния меняется каждую секунду, и
-        // кнопка, стоящая слева от него, ездила бы под рукой.
-        // One door to everything the three files hold. The gear stands next to the model button, where the
-        // other window-wide actions live.
-        // Recording is one button, in the strip where the window-wide actions live: a red dot while it
-        // runs and the time already written, because the one thing a DJ checks mid-set is that it is
-        // still going (DJP-MIX-005).
+
+        // Recording, in the middle of the strip: a red dot while it runs and the time already written,
+        // because the one thing a DJ checks mid-set is that it is still going (DJP-MIX-005).
         Button {
             objectName: "recordButton"
-            Layout.preferredWidth: 84
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: 96
             readonly property bool recording: Bridge.snapshot.recording !== undefined
             readonly property int seconds: recording
                 ? Math.floor(Bridge.snapshot.recording.frames
@@ -121,25 +116,54 @@ Pane {
             ToolTip.visible: hovered
             onClicked: Bridge.recordToggle()
         }
-        Button {
-            objectName: "settingsButton"
-            Layout.preferredWidth: 92
-            text: qsTr("Settings")
-            font.pixelSize: 10
-            padding: 4
-            ToolTip.text: qsTr("Sound, library, effects, interface")
-            ToolTip.visible: hovered
-            onClicked: bar.settingsAsked()
-        }
-        Button {
-            objectName: "modelButton"
-            Layout.preferredWidth: 112
-            text: Bridge.snapshot.model !== undefined && Bridge.snapshot.model.variant !== undefined
-                  ? qsTr("Model: %1").arg(Bridge.snapshot.model.variant)
-                  : qsTr("Model: built-in")
-            font.pixelSize: 10
-            padding: 4
-            onClicked: modelPanel.open()
+
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            RowLayout {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 12
+
+                Label {
+                    text: Bridge.status
+                    color: Bridge.connected ? UiSettings.themeText : UiSettings.themeDanger
+                }
+                Label {
+                    // The endpoint is part of the message: "no engine" alone leaves the DJ guessing which name was
+                    // asked for, and the engine's own log answers with the name it bound.
+                    text: Bridge.connected
+                          ? qsTr("rev %1").arg(Bridge.snapshot.revision !== undefined
+                                                ? Bridge.snapshot.revision : 0)
+                          : qsTr("no engine on %1").arg(Bridge.endpoint)
+                    color: UiSettings.themeTextDim
+                    font.pixelSize: 10
+                    elide: Text.ElideMiddle
+                    Layout.maximumWidth: 320
+                }
+                // A fixed width, so the button does not travel under the hand as the status text changes.
+                Button {
+                    objectName: "settingsButton"
+                    Layout.preferredWidth: 92
+                    text: qsTr("Settings")
+                    font.pixelSize: 10
+                    padding: 4
+                    ToolTip.text: qsTr("Sound, library, effects, interface")
+                    ToolTip.visible: hovered
+                    onClicked: bar.settingsAsked()
+                }
+                Button {
+                    objectName: "modelButton"
+                    Layout.preferredWidth: 112
+                    text: Bridge.snapshot.model !== undefined && Bridge.snapshot.model.variant !== undefined
+                          ? qsTr("Model: %1").arg(Bridge.snapshot.model.variant)
+                          : qsTr("Model: built-in")
+                    font.pixelSize: 10
+                    padding: 4
+                    onClicked: modelPanel.open()
+                }
+            }
         }
     }
 

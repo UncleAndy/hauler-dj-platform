@@ -2230,16 +2230,17 @@ int runLayoutMenuCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Layo
             std::fprintf(stderr, "dj-ui: the layout list did not open\n");
             return 1;
         }
-        // Under the button: same left edge, its top at the button's bottom. The menu's parent is the
-        // strip, so the wanted place is the button's corner in the strip's coordinates.
-        QQuickItem* strip = menu->property("parentItem").value<QQuickItem*>();
-        if (strip == nullptr) {
-            strip = button->parentItem();
-        }
-        const QPointF corner = strip != nullptr ? button->mapToItem(strip, QPointF(0, button->height()))
-                                                : QPointF(0, 0);
-        const double menuLeft = menu->property("x").toDouble();
-        const double menuTop = menu->property("y").toDouble();
+        // Under the button: same left edge, its top at the button's bottom. A popup's x and y are in the
+        // overlay's coordinates, and the button may stand in a nested row of its own, so both places are
+        // compared in the window's coordinates — one system for the two, whatever the strip's nesting is.
+        QQuickItem* overlay = qobject_cast<QQuickItem*>(menu->parent());
+        const QPointF corner = button->mapToScene(QPointF(0, button->height()));
+        const QPointF menuScene = overlay != nullptr
+                ? overlay->mapToScene(QPointF(menu->property("x").toDouble(),
+                                              menu->property("y").toDouble()))
+                : QPointF(menu->property("x").toDouble(), menu->property("y").toDouble());
+        const double menuLeft = menuScene.x();
+        const double menuTop = menuScene.y();
         // Qt insets a Menu's content by its own padding (8 px here), so the left edge is compared with a
         // finger's width and the top exactly: the list has to hang under the button, not line up with a
         // pixel that the style owns.
