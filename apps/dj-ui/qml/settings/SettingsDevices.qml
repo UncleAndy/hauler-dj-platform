@@ -654,25 +654,41 @@ Rectangle {
         "deck_b.tempo"
     ]
 
-    /// The S4's lamps: the controls the owner's sweep found a light behind (`dj-controller --organs --family s4mk3`,
-    /// kind `lamp`). Generated from that answer and checked against it by the gate, exactly like the key list.
+    /// The S4's lamps: every light the panel has (`dj-controller --organs --family s4mk3`, kind `lamp`) — the whole
+    /// 94, the C and D columns included. Generated from that answer and checked against it by the gate.
     property var s4LampOrgans: [
         "deck_a.hotcue1", "deck_a.hotcue2", "deck_a.hotcue3",
         "deck_a.hotcue4", "deck_a.hotcue5", "deck_a.hotcue6",
-        "deck_a.hotcue7", "deck_a.hotcue8", "deck_a.play_pause",
-        "deck_a.sync", "deck_a.master", "deck_a.reverse",
-        "deck_a.slip", "deck_a.shift", "deck_a.fx",
-        "deck_a.pfl", "deck_b.hotcue1", "deck_b.hotcue2",
-        "deck_b.hotcue3", "deck_b.hotcue4", "deck_b.hotcue5",
-        "deck_b.hotcue6", "deck_b.hotcue7", "deck_b.hotcue8",
-        "deck_b.play_pause", "deck_b.sync", "deck_b.master",
-        "deck_b.reverse", "deck_b.slip", "deck_b.shift",
-        "deck_b.fx", "deck_b.pfl", "deck_c.pfl",
-        "deck_c.fx", "deck_d.pfl", "deck_d.fx",
-        "panel.deck_a", "panel.deck_b", "panel.deck_c",
-        "panel.deck_d", "panel.view", "panel.view_right",
+        "deck_a.hotcue7", "deck_a.hotcue8", "deck_a.cue",
+        "deck_a.mode_hotcue", "deck_a.mode_stems", "deck_a.pitch_zero",
+        "deck_a.sync", "deck_a.master", "deck_a.jog",
+        "deck_a.turntable", "deck_a.grid", "panel.view",
+        "panel.list", "panel.rating", "panel.prelisten",
+        "deck_a.play_pause", "deck_a.mode_record", "deck_a.mode_samples",
+        "deck_a.mode_mute", "deck_a.shift", "deck_a.reverse",
+        "deck_a.slip", "deck_a.fx1", "deck_a.fx2",
+        "deck_a.fx3", "deck_a.fx4", "deck_b.hotcue1",
+        "deck_b.hotcue2", "deck_b.hotcue3", "deck_b.hotcue4",
+        "deck_b.hotcue5", "deck_b.hotcue6", "deck_b.hotcue7",
+        "deck_b.hotcue8", "deck_b.cue", "deck_b.mode_hotcue",
+        "deck_b.mode_stems", "deck_b.pitch_zero", "deck_b.sync",
+        "deck_b.master", "deck_b.jog", "deck_b.turntable",
+        "deck_b.grid", "panel.view_right", "panel.list_right",
+        "panel.rating_right", "panel.prelisten_right", "deck_b.play_pause",
+        "deck_b.mode_record", "deck_b.mode_samples", "deck_b.mode_mute",
+        "deck_b.shift", "deck_b.reverse", "deck_b.slip",
+        "deck_b.fx1", "deck_b.fx2", "deck_b.fx3",
+        "deck_b.fx4", "panel.deck_a", "panel.deck_c",
+        "panel.deck_b", "panel.deck_d", "deck_a.fx",
+        "deck_b.fx", "deck_c.fx", "deck_d.fx",
         "panel.fx_1", "panel.fx_2", "panel.fx_3",
-        "panel.fx_4", "panel.fx_filter"
+        "panel.fx_4", "panel.fx_filter", "deck_a.pfl",
+        "deck_a.fx_unit1", "deck_a.fx_unit2", "deck_a.gain_push",
+        "deck_b.pfl", "deck_b.fx_unit1", "deck_b.fx_unit2",
+        "deck_b.gain_push", "deck_c.pfl", "deck_c.fx_unit1",
+        "deck_c.fx_unit2", "deck_c.gain_push", "deck_d.pfl",
+        "deck_d.fx_unit1", "deck_d.fx_unit2", "deck_d.gain_push",
+        "panel.quant"
     ]
 
     /// The controls the editor offers, per family: the S4's list is generated from the driver's own map

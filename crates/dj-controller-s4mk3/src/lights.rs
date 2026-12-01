@@ -282,62 +282,127 @@ fn control(name: &str) -> Option<u8> {
     byte_of(name)
 }
 
-/// Where a profile's lamp rule lands: the panel light an organ wears, by the names the map was probed with.
+/// Every lamp of the panel, with the map's own name for it: the organ a profile writes, and the light the byte map
+/// found behind it.
 ///
-/// Only lamps the owner's own sweep found (`lights-map.txt`) and the driver reads (`inputs-map.txt`) are here: a rule
-/// for a control with no light behind it would be a line nobody ever sees. `deck_a.loop` is absent on purpose — no byte
-/// in the map answers to the LOOP key, and inventing one is how a table starts lying.
+/// The list is the whole panel, not only the controls the driver reads as inputs: a lamp whose button the service does
+/// not use yet still answers a rule, and half a table was the owner's complaint («не все лампочки есть в списках»
+/// and «не хватает лампочек для дек C и D», 02.12). The byte side is the owner's sweep (`lights-map.txt`); the pairs
+/// were matched against Mixxx's S4 MK3 mapping (`tmp/mixxx/res/controllers/Traktor-Kontrol-S4-MK3.js`), which names
+/// the `outByte` of every control — that is where the C and D columns came from.
+///
+/// A control the driver *does* read (an input, `inputs-map.txt`) keeps the input's name, so a profile can bind it to an
+/// action and give its lamp a rule with one word.
+pub const LAMPS: &[(&str, &str)] = &[
+    ("deck_a.hotcue1", "Left CUE1"),
+    ("deck_a.hotcue2", "Left CUE2"),
+    ("deck_a.hotcue3", "Left CUE3"),
+    ("deck_a.hotcue4", "Left CUE4"),
+    ("deck_a.hotcue5", "Left CUE5"),
+    ("deck_a.hotcue6", "Left CUE6"),
+    ("deck_a.hotcue7", "Left CUE7"),
+    ("deck_a.hotcue8", "Left CUE8"),
+    ("deck_a.cue", "Left CUE"),
+    ("deck_a.mode_hotcue", "Left HOTCUES"),
+    ("deck_a.mode_stems", "Left STEMS"),
+    ("deck_a.pitch_zero", "Left pitch zero point light"),
+    ("deck_a.sync", "Left Sync/Lock"),
+    ("deck_a.master", "Left Master/Reset"),
+    ("deck_a.jog", "Left JOG"),
+    ("deck_a.turntable", "Left TT"),
+    ("deck_a.grid", "Left GRID"),
+    ("panel.view", "Left View"),
+    ("panel.list", "Left List"),
+    ("panel.rating", "Left Rating"),
+    ("panel.prelisten", "Left Prelisten"),
+    ("deck_a.play_pause", "Left PLAY button"),
+    ("deck_a.mode_record", "Left RECORD button"),
+    ("deck_a.mode_samples", "Left SAMPLES button"),
+    ("deck_a.mode_mute", "Left MUTE button"),
+    ("deck_a.shift", "Left SHIFT button"),
+    ("deck_a.reverse", "Left REV button"),
+    ("deck_a.slip", "Left FLX button"),
+    ("deck_a.fx1", "Left FX1 on button"),
+    ("deck_a.fx2", "Left FX2 on button"),
+    ("deck_a.fx3", "Left FX3 on button"),
+    ("deck_a.fx4", "Left FX4 on button"),
+    ("deck_b.hotcue1", "Right CUE1"),
+    ("deck_b.hotcue2", "Right CUE2"),
+    ("deck_b.hotcue3", "Right CUE3"),
+    ("deck_b.hotcue4", "Right CUE4"),
+    ("deck_b.hotcue5", "Right CUE5"),
+    ("deck_b.hotcue6", "Right CUE6"),
+    ("deck_b.hotcue7", "Right CUE7"),
+    ("deck_b.hotcue8", "Right CUE8"),
+    ("deck_b.cue", "Right CUE"),
+    ("deck_b.mode_hotcue", "Right HOTCUES"),
+    ("deck_b.mode_stems", "Right STEMS"),
+    ("deck_b.pitch_zero", "Right pitch zero light"),
+    ("deck_b.sync", "Right SYNC/LOCK"),
+    ("deck_b.master", "Right MASTER/RESET"),
+    ("deck_b.jog", "Right JOG"),
+    ("deck_b.turntable", "Right TT"),
+    ("deck_b.grid", "Right GRID"),
+    ("panel.view_right", "Right View"),
+    ("panel.list_right", "Right List"),
+    ("panel.rating_right", "Right Rating"),
+    ("panel.prelisten_right", "Right Prelisten"),
+    ("deck_b.play_pause", "Right PLAY button"),
+    ("deck_b.mode_record", "Right RECORD button"),
+    ("deck_b.mode_samples", "Right SAMPLES button"),
+    ("deck_b.mode_mute", "Right MUTE button"),
+    ("deck_b.shift", "Right SHIFT button"),
+    ("deck_b.reverse", "Right REV button"),
+    ("deck_b.slip", "Right FLX button"),
+    ("deck_b.fx1", "Right FX1 button"),
+    ("deck_b.fx2", "Right FX2 button"),
+    ("deck_b.fx3", "Right FX3 button"),
+    ("deck_b.fx4", "Right FX4 button"),
+    ("panel.deck_a", "Deck select A"),
+    ("panel.deck_c", "Deck select C"),
+    ("panel.deck_b", "Deck select B"),
+    ("panel.deck_d", "Deck select D"),
+    ("deck_a.fx", "Deck A FX on"),
+    ("deck_b.fx", "Deck B FX on button"),
+    ("deck_c.fx", "Deck C FX on button"),
+    ("deck_d.fx", "Deck D FX on button"),
+    ("panel.fx_1", "FX select 1 button"),
+    ("panel.fx_2", "FX select 2 button"),
+    ("panel.fx_3", "FX select 3 button"),
+    ("panel.fx_4", "FX select 4 button"),
+    ("panel.fx_filter", "FX select filter button"),
+    ("deck_a.pfl", "Deck A CUE (headphones)"),
+    ("deck_a.fx_unit1", "Deck A use left FX button"),
+    ("deck_a.fx_unit2", "Deck A use right FX button"),
+    ("deck_a.gain_push", "Deck A EXT button"),
+    ("deck_b.pfl", "Deck B CUE"),
+    ("deck_b.fx_unit1", "Deck B use left FX button"),
+    ("deck_b.fx_unit2", "Deck B use right FX button"),
+    ("deck_b.gain_push", "Deck B EXT button"),
+    ("deck_c.pfl", "Deck C CUE"),
+    ("deck_c.fx_unit1", "Deck C use left FX"),
+    ("deck_c.fx_unit2", "Deck C use right FX"),
+    ("deck_c.gain_push", "Deck C EXT"),
+    ("deck_d.pfl", "Deck D CUE"),
+    ("deck_d.fx_unit1", "Deck D use left FX"),
+    ("deck_d.fx_unit2", "Deck D use right FX"),
+    ("deck_d.gain_push", "Deck D EXT"),
+    ("panel.quant", "QUANT/Snap button"),
+];
+
+/// Where a profile's lamp rule lands: the light an organ wears, by the names the map was probed with.
+///
+/// `None` for a control the panel does not light (a knob with no lamp of its own, a fader, a platter's touch), so a
+/// rule for it is refused instead of lighting something else.
 #[must_use]
 pub fn lamp_byte(organ: &str) -> Option<u8> {
-    let (deck, rest) = organ.split_once('.')?;
-    let (side, letter) = match deck {
-        "deck_a" => ("Left", "A"),
-        "deck_b" => ("Right", "B"),
-        "deck_c" => ("Deck", "C"),
-        "deck_d" => ("Deck", "D"),
-        "panel" => ("", ""),
-        _ => return None,
-    };
-    let platter = deck == "deck_a" || deck == "deck_b";
-    // The pads carry their side in the map's own words: "Left CUE3" and "Right CUE5".
-    if let Some(slot) = rest.strip_prefix("hotcue")
-        && platter
-        && let Ok(slot) = slot.parse::<usize>()
-        && (1..=8).contains(&slot)
-    {
-        return hotcue_byte(usize::from(deck == "deck_b"), slot - 1);
-    }
-    let name = match (deck, rest) {
-        ("deck_a", "play_pause") => "Left PLAY button".to_string(),
-        ("deck_b", "play_pause") => "Right PLAY button".to_string(),
-        // The map spells the right pair differently (a typo the owner corrected, and a capitalisation): the lookup is
-        // by name, so both spellings are written down rather than guessed.
-        ("deck_a", "sync") => "Left Sync/Lock".to_string(),
-        ("deck_b", "sync") => "Right SYNC/LOCK".to_string(),
-        ("deck_a", "master") => "Left Master/Reset".to_string(),
-        ("deck_b", "master") => "Right MASTER/RESET".to_string(),
-        ("deck_a" | "deck_b", "reverse") => format!("{side} REV button"),
-        ("deck_a" | "deck_b", "slip") => format!("{side} FLX button"),
-        ("deck_a" | "deck_b", "shift") => format!("{side} SHIFT button"),
-        ("deck_a", "pfl") => "Deck A CUE (headphones)".to_string(),
-        ("deck_b", "pfl") => "Deck B CUE".to_string(),
-        ("deck_c" | "deck_d", "pfl") => format!("Deck {letter} CUE"),
-        ("deck_a", "fx") => "Deck A FX on".to_string(),
-        ("deck_b" | "deck_c" | "deck_d", "fx") => format!("Deck {letter} FX on button"),
-        ("panel", "deck_a") => "Deck select A".to_string(),
-        ("panel", "deck_b") => "Deck select B".to_string(),
-        ("panel", "deck_c") => "Deck select C".to_string(),
-        ("panel", "deck_d") => "Deck select D".to_string(),
-        ("panel", "view") => "Left View".to_string(),
-        ("panel", "view_right") => "Right View".to_string(),
-        ("panel", "fx_1") => "FX select 1 button".to_string(),
-        ("panel", "fx_2") => "FX select 2 button".to_string(),
-        ("panel", "fx_3") => "FX select 3 button".to_string(),
-        ("panel", "fx_4") => "FX select 4 button".to_string(),
-        ("panel", "fx_filter") => "FX select filter button".to_string(),
-        _ => return None,
-    };
-    byte_of(&name)
+    let (_, light) = LAMPS.iter().find(|(name, _)| *name == organ)?;
+    // An exact match, not `byte_of`'s "contains": "Left CUE" is a button of its own, and a substring search found the
+    // pad "Left CUE1" first — the CUE lamp lit the first hotcue pad instead (02.12).
+    map()
+        .iter()
+        .find(|(_, name)| name == light)
+        .map(|(byte, _)| *byte)
 }
 
 /// Every organ a profile may light, in the panel's order: what the settings window offers for this family.
@@ -350,14 +415,30 @@ pub const LAMP_ORGANS: &[&str] = &[
     "deck_a.hotcue6",
     "deck_a.hotcue7",
     "deck_a.hotcue8",
-    "deck_a.play_pause",
+    "deck_a.cue",
+    "deck_a.mode_hotcue",
+    "deck_a.mode_stems",
+    "deck_a.pitch_zero",
     "deck_a.sync",
     "deck_a.master",
+    "deck_a.jog",
+    "deck_a.turntable",
+    "deck_a.grid",
+    "panel.view",
+    "panel.list",
+    "panel.rating",
+    "panel.prelisten",
+    "deck_a.play_pause",
+    "deck_a.mode_record",
+    "deck_a.mode_samples",
+    "deck_a.mode_mute",
+    "deck_a.shift",
     "deck_a.reverse",
     "deck_a.slip",
-    "deck_a.shift",
-    "deck_a.fx",
-    "deck_a.pfl",
+    "deck_a.fx1",
+    "deck_a.fx2",
+    "deck_a.fx3",
+    "deck_a.fx4",
     "deck_b.hotcue1",
     "deck_b.hotcue2",
     "deck_b.hotcue3",
@@ -366,29 +447,60 @@ pub const LAMP_ORGANS: &[&str] = &[
     "deck_b.hotcue6",
     "deck_b.hotcue7",
     "deck_b.hotcue8",
-    "deck_b.play_pause",
+    "deck_b.cue",
+    "deck_b.mode_hotcue",
+    "deck_b.mode_stems",
+    "deck_b.pitch_zero",
     "deck_b.sync",
     "deck_b.master",
+    "deck_b.jog",
+    "deck_b.turntable",
+    "deck_b.grid",
+    "panel.view_right",
+    "panel.list_right",
+    "panel.rating_right",
+    "panel.prelisten_right",
+    "deck_b.play_pause",
+    "deck_b.mode_record",
+    "deck_b.mode_samples",
+    "deck_b.mode_mute",
+    "deck_b.shift",
     "deck_b.reverse",
     "deck_b.slip",
-    "deck_b.shift",
-    "deck_b.fx",
-    "deck_b.pfl",
-    "deck_c.pfl",
-    "deck_c.fx",
-    "deck_d.pfl",
-    "deck_d.fx",
+    "deck_b.fx1",
+    "deck_b.fx2",
+    "deck_b.fx3",
+    "deck_b.fx4",
     "panel.deck_a",
-    "panel.deck_b",
     "panel.deck_c",
+    "panel.deck_b",
     "panel.deck_d",
-    "panel.view",
-    "panel.view_right",
+    "deck_a.fx",
+    "deck_b.fx",
+    "deck_c.fx",
+    "deck_d.fx",
     "panel.fx_1",
     "panel.fx_2",
     "panel.fx_3",
     "panel.fx_4",
     "panel.fx_filter",
+    "deck_a.pfl",
+    "deck_a.fx_unit1",
+    "deck_a.fx_unit2",
+    "deck_a.gain_push",
+    "deck_b.pfl",
+    "deck_b.fx_unit1",
+    "deck_b.fx_unit2",
+    "deck_b.gain_push",
+    "deck_c.pfl",
+    "deck_c.fx_unit1",
+    "deck_c.fx_unit2",
+    "deck_c.gain_push",
+    "deck_d.pfl",
+    "deck_d.fx_unit1",
+    "deck_d.fx_unit2",
+    "deck_d.gain_push",
+    "panel.quant",
 ];
 
 /// The same list with the duds removed: an organ the map cannot place has no light to write a rule into.

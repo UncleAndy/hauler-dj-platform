@@ -725,15 +725,35 @@ fn a_lamp_rule_lands_on_the_byte_the_owner_probed() {
 }
 
 #[test]
-fn every_lamp_organ_has_a_light() {
+fn every_lamp_organ_has_a_light_and_every_light_has_an_organ() {
     let organs = lamp_organs();
     assert_eq!(
         organs.len(),
         LAMP_ORGANS.len(),
         "an organ without a light slipped into the table"
     );
-    assert_eq!(organs.first().copied(), Some("deck_a.hotcue1"));
-    assert_eq!(organs.last().copied(), Some("panel.fx_filter"));
+    // The panel has 94 lights (the map's own count). Every one of them must be reachable by a rule, or a DJ is told
+    // half the panel does not exist — the owner's complaint of 02.12, and the reason the C and D columns were missing.
+    let bytes: Vec<u8> = organs.iter().filter_map(|organ| lamp_byte(organ)).collect();
+    assert_eq!(bytes.len(), 94, "the panel has 94 lights");
+    let mut sorted = bytes.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 94, "two organs write the same light");
+    assert_eq!(sorted.first().copied(), Some(0));
+    assert_eq!(sorted.last().copied(), Some(93));
+    for byte in 0..=93u8 {
+        assert!(sorted.contains(&byte), "no organ lights byte {byte}");
+    }
+    // The decks the owner missed: C and D have their own column on the panel.
+    for organ in [
+        "deck_c.pfl",
+        "deck_c.fx_unit1",
+        "deck_c.fx_unit2",
+        "deck_c.gain_push",
+    ] {
+        assert!(organs.contains(&organ), "{organ} is missing");
+    }
 }
 
 #[test]

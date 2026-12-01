@@ -9,7 +9,9 @@
 #
 # Опечатки исправлены при переносе: имя описывает железо, а не мнение снимавшего, и поиск по имени не должен зависеть
 # от того, попала ли буква. Что исправлено: `Rigth` → `Right`, `Lefr` → `Left`, `lft` → `left`, `selec` → `select`,
-# `hedphones` → `headphones`, и `Deck A FX on` → `Deck A FX on button` (у соседних дек кнопка названа так же).
+# `hedphones` → `headphones`, `Deck A FX on` → `Deck A FX on button` (у соседних дек кнопка названа так же),
+# и `FX1..4 on button` → `Left FX1..4 on button`: правые клавиши в карте названы `Right FX1`, а левые стояли без
+# стороны, и поиск по имени находил их только угадывая (02.12).
 #
 # Формат: байт, табуляция, что загорелось.
 0	Left CUE1
@@ -74,10 +76,10 @@
 59	Left SHIFT button
 60	Left REV button
 61	Left FLX button
-62	FX1 on button
-63	FX2 on button
-64	FX3 on button
-65	FX4 on button
+62	Left FX1 on button
+63	Left FX2 on button
+64	Left FX3 on button
+65	Left FX4 on button
 66	Right PLAY button
 67	Right RECORD button
 68	Right SAMPLES button

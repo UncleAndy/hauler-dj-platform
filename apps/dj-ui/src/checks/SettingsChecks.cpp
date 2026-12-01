@@ -1741,7 +1741,17 @@ int runSettingsWindowCheck(
         for (const QVariant &name : servedLamps.toList()) {
             s4Lamps << name.toString();
         }
-        if (!s4Lamps.contains(QStringLiteral("deck_a.play_pause"))
+        // The whole panel: 94 lights, the C and D columns among them (owner's report, 02.12: no lamps for C and D).
+        bool wholePanel = s4Lamps.size() == 94;
+        for (const char *organ : {"deck_a.play_pause", "deck_a.cue", "deck_c.pfl", "deck_c.fx_unit1",
+                                  "deck_c.fx_unit2", "deck_c.gain_push", "deck_d.pfl", "deck_d.fx_unit1",
+                                  "deck_d.fx_unit2", "deck_d.gain_push", "panel.quant"}) {
+            if (!s4Lamps.contains(QString::fromLatin1(organ))) {
+                std::fprintf(stderr, "dj-ui: the S4's lamp list has no %s\n", organ);
+                wholePanel = false;
+            }
+        }
+        if (!wholePanel || !s4Lamps.contains(QStringLiteral("deck_a.play_pause"))
             || s4Lamps.contains(QStringLiteral("grid1"))) {
             std::fprintf(stderr,
                          "dj-ui: the S4's lamp list is not its own: %s\n",
