@@ -8,11 +8,11 @@
 
 use dj_controller_s4mk3::Colour;
 use dj_controller_s4mk3::lights::{
-    LAMP_ORGANS, LIGHTS_LENGTH, LightsReport, Pad, Palette, REPORT_LIGHTS, Show, bright,
-    brightness_probe, byte_of, bytes_for, colour_by_name, colour_name, colour_walk, colours,
-    cue_slot_colour, dim, fill_only, fx_colour, hotcue_bytes, known_bytes, lamp_byte, lamp_organs,
-    map, map_line, meter_report, name_of, nearest_colour, paint_rule, parse_map, pick_line,
-    report_at_rest, report_for, report_with, sweep, walk,
+    LIGHTS_LENGTH, LightsReport, Pad, Palette, REPORT_LIGHTS, Show, bright, brightness_probe,
+    byte_of, bytes_for, colour_by_name, colour_name, colour_walk, colours, cue_slot_colour, dim,
+    fill_only, fx_colour, hotcue_bytes, known_bytes, lamp_byte, lamp_organs, map, map_line,
+    meter_report, name_of, nearest_colour, paint_rule, parse_map, pick_line, report_at_rest,
+    report_for, report_with, sweep, walk,
 };
 
 #[test]
@@ -727,11 +727,7 @@ fn a_lamp_rule_lands_on_the_byte_the_owner_probed() {
 #[test]
 fn every_lamp_organ_has_a_light_and_every_light_has_an_organ() {
     let organs = lamp_organs();
-    assert_eq!(
-        organs.len(),
-        LAMP_ORGANS.len(),
-        "an organ without a light slipped into the table"
-    );
+    assert_eq!(organs.len(), 94, "the panel has 94 lights");
     // The panel has 94 lights (the map's own count). Every one of them must be reachable by a rule, or a DJ is told
     // half the panel does not exist — the owner's complaint of 02.12, and the reason the C and D columns were missing.
     let bytes: Vec<u8> = organs.iter().filter_map(|organ| lamp_byte(organ)).collect();

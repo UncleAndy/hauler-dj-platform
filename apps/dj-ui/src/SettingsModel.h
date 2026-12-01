@@ -6,6 +6,8 @@
 #include <QVariant>
 #include <QVariantMap>
 
+class QProcess;
+
 class EngineSettings;
 class LayoutSettings;
 class SessionState;
@@ -135,7 +137,9 @@ public:
 
     /// Listen to the controller and name the first organ a hand touches (`f1.grid5`, …), or "" on a timeout.
     /// The Detect button of the binding editor lives on this: the window never reads HID, it asks the command line.
-    Q_INVOKABLE QString detectOrgan(const QString &family = QString());
+    /// Starts listening for a press and returns at once; `organDetected` names the organ when it arrives (an empty
+    /// name when nobody touched the panel). The window must not freeze for the eight seconds the service listens.
+    Q_INVOKABLE void detectOrgan(const QString &family = QString());
 
 
     /// The profiles a family has, `default` first: what a registered controller can use.
@@ -176,12 +180,17 @@ public:
     Q_INVOKABLE void copyReport() const;
 
 signals:
+    /// The organ the DJ touched while Detect was listening, or an empty name when the time ran out.
+    void organDetected(const QString &organ);
+
     void changed();
     void chosenDeviceChanged();
 
 private:
     QString m_chosenDeviceFamily;
     /// The rows of a profile, kept for a moment: the deck panel asks on every redraw, and each answer costs a process.
+    /// The listener behind the Detect button, while it runs: one press at a time, and the window stays awake.
+    QProcess *m_detect = nullptr;
     QHash<QString, QStringList> m_profileRows;
     QElapsedTimer m_profileRowsAt;
     /// The controls of each family, kept for a moment: the editor asks on every switch, and each answer costs a process.

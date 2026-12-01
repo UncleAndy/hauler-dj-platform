@@ -637,9 +637,21 @@ Rectangle {
         "deck_b.hotcue6", "deck_b.hotcue7", "deck_b.hotcue8",
         "deck_a.pfl", "deck_b.pfl", "deck_c.pfl",
         "deck_d.pfl", "deck_a.fx", "deck_b.fx",
-        "deck_c.fx", "deck_d.fx", "panel.fx_filter",
+        "deck_c.fx", "deck_d.fx", "deck_c.fx_unit1",
+        "deck_c.fx_unit2", "deck_c.gain_push", "deck_d.fx_unit1",
+        "deck_d.fx_unit2", "deck_d.gain_push", "panel.fx_filter",
         "panel.fx_1", "panel.fx_2", "panel.fx_3",
-        "panel.fx_4"
+        "panel.fx_4", "panel.list", "panel.rating",
+        "panel.prelisten", "panel.list_right", "panel.rating_right",
+        "panel.prelisten_right", "panel.quant", "deck_a.hotcues",
+        "deck_a.record", "deck_a.samples", "deck_a.mute",
+        "deck_a.stems", "deck_a.grid", "deck_a.jog",
+        "deck_a.turntable", "deck_a.move_press", "deck_a.fx_unit1",
+        "deck_a.fx_unit2", "deck_a.gain_push", "deck_b.hotcues",
+        "deck_b.record", "deck_b.samples", "deck_b.mute",
+        "deck_b.stems", "deck_b.grid", "deck_b.jog",
+        "deck_b.turntable", "deck_b.move_press", "deck_b.fx_unit1",
+        "deck_b.fx_unit2", "deck_b.gain_push"
     ]
     property var s4SlideOrgans: [
         "panel.encoder", "panel.encoder_right", "deck_a.move",
@@ -660,22 +672,22 @@ Rectangle {
         "deck_a.hotcue1", "deck_a.hotcue2", "deck_a.hotcue3",
         "deck_a.hotcue4", "deck_a.hotcue5", "deck_a.hotcue6",
         "deck_a.hotcue7", "deck_a.hotcue8", "deck_a.cue",
-        "deck_a.mode_hotcue", "deck_a.mode_stems", "deck_a.pitch_zero",
+        "deck_a.hotcues", "deck_a.stems", "deck_a.pitch_zero",
         "deck_a.sync", "deck_a.master", "deck_a.jog",
         "deck_a.turntable", "deck_a.grid", "panel.view",
         "panel.list", "panel.rating", "panel.prelisten",
-        "deck_a.play_pause", "deck_a.mode_record", "deck_a.mode_samples",
-        "deck_a.mode_mute", "deck_a.shift", "deck_a.reverse",
+        "deck_a.play_pause", "deck_a.record", "deck_a.samples",
+        "deck_a.mute", "deck_a.shift", "deck_a.reverse",
         "deck_a.slip", "deck_a.fx1", "deck_a.fx2",
         "deck_a.fx3", "deck_a.fx4", "deck_b.hotcue1",
         "deck_b.hotcue2", "deck_b.hotcue3", "deck_b.hotcue4",
         "deck_b.hotcue5", "deck_b.hotcue6", "deck_b.hotcue7",
-        "deck_b.hotcue8", "deck_b.cue", "deck_b.mode_hotcue",
-        "deck_b.mode_stems", "deck_b.pitch_zero", "deck_b.sync",
+        "deck_b.hotcue8", "deck_b.cue", "deck_b.hotcues",
+        "deck_b.stems", "deck_b.pitch_zero", "deck_b.sync",
         "deck_b.master", "deck_b.jog", "deck_b.turntable",
         "deck_b.grid", "panel.view_right", "panel.list_right",
         "panel.rating_right", "panel.prelisten_right", "deck_b.play_pause",
-        "deck_b.mode_record", "deck_b.mode_samples", "deck_b.mode_mute",
+        "deck_b.record", "deck_b.samples", "deck_b.mute",
         "deck_b.shift", "deck_b.reverse", "deck_b.slip",
         "deck_b.fx1", "deck_b.fx2", "deck_b.fx3",
         "deck_b.fx4", "panel.deck_a", "panel.deck_c",
@@ -709,6 +721,24 @@ Rectangle {
     /// behind it is not offered — a rule for it would be a line nobody ever sees.
     function lampOrgansFor() {
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4LampOrgans : devicesBlock.lampOrgans;
+    }
+
+    // What Detect is listening for, and what it heard. The service answers after a press (or after eight seconds), and
+    // the row that asked picks the answer up: the window must not freeze while a hand travels to the panel (owner's
+    // report, 02.12: «зависание на несколько секунд» and nothing found).
+    property string detectingAction: ""
+    property string detectedFor: ""
+    property string detectedOrgan: ""
+
+    Connections {
+        target: Settings
+        function onOrganDetected(organ) {
+            if (organ !== "") {
+                devicesBlock.detectedFor = devicesBlock.detectingAction;
+                devicesBlock.detectedOrgan = devicesBlock.organLabelForKey(organ);
+            }
+            devicesBlock.detectingAction = "";
+        }
     }
 
     /// The prefix every line of a profile carries: the chosen family's name. Hard-coding `f1.` here is why the S4's profile
@@ -1135,6 +1165,17 @@ Rectangle {
             Component.onCompleted: applyData()
             onModelDataChanged: applyData()
 
+            // Detect answers here, at the row that asked: a handler inside the button's Row cannot see the row's action,
+            // and `action` there is nobody — which is why the picker stayed empty (owner's report, 02.12).
+            Connections {
+                target: devicesBlock
+                function onDetectedOrganChanged() {
+                    if (devicesBlock.detectedFor === action && devicesBlock.detectedOrgan !== "") {
+                        organAdd.editText = devicesBlock.detectedOrgan;
+                    }
+                }
+            }
+
             function syncFromBindings() {
                 organsList.text = devicesBlock.actionOrgans(action).map(devicesBlock.organLabelForKey).join(", ");
             }
@@ -1175,7 +1216,7 @@ Rectangle {
                 Label {
                     id: organsList
                     objectName: "editorOrganList"
-                    width: parent.width - parent.parent.actionWidth - 76 - 42 - 54 - 46 - 15
+                    width: parent.width - parent.parent.actionWidth - 172 - 42 - 74 - 46 - 15
                     anchors.verticalCenter: parent.verticalCenter
                     text: ""
                     color: UiSettings.themeAccent
@@ -1185,7 +1226,9 @@ Rectangle {
                 ComboBox {
                     id: organAdd
                     objectName: "editOrgan"
-                    width: 76
+                    // The organ names are long ("deck_a.play_pause", "Shift + deck_b.hotcue7") and a 76 px box cut them
+                    // to their first letters (owner's request, 02.12: twice as wide).
+                    width: 172
                     height: 22
                     anchors.verticalCenter: parent.verticalCenter
                     font.pixelSize: 8
@@ -1210,23 +1253,23 @@ Rectangle {
                 }
                 Button {
                     objectName: "editDetect"
-                    width: 54
+                    width: 74
                     height: 22
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Detect")
+                    // While the service listens the button says so, and the window keeps painting: the press is made on
+                    // the panel, not here.
+                    text: devicesBlock.detectingAction === parent.parent.action ? qsTr("Listening…") : qsTr("Detect")
                     font.pixelSize: 8
                     padding: 2
+                    enabled: devicesBlock.detectingAction === ""
                     onClicked: {
+                        devicesBlock.detectedFor = "";
+                        devicesBlock.detectedOrgan = "";
+                        devicesBlock.detectingAction = parent.parent.action;
                         // Detect FILLS the picker; the DJ then presses Add (owner's 7d.7: «Что-бы пользователь мог
-                        // нажать Add далее»).
-                        // The family the editor is on, always named: `familyPrefix` answers "f1" only when
-                        // no row is chosen at all, which is the same default the editor has always had.
-                        const organ = Settings.detectOrgan(devicesBlock.familyPrefix());
-                        if (organ !== "") {
-                            // The picker answers to its id inside this component's scope; an id is not a property of
-                            // the row, so "parent.organAdd" would be nobody (owner's report: Detect stopped filling).
-                            organAdd.editText = devicesBlock.organLabelForKey(organ);
-                        }
+                        // нажать Add далее»). The family is always named: `familyPrefix` answers "f1" only when no row
+                        // is chosen at all, which is the same default the editor has always had.
+                        Settings.detectOrgan(devicesBlock.familyPrefix());
                     }
                 }
                 Button {
@@ -1544,7 +1587,8 @@ Rectangle {
                     ComboBox {
                         id: organPick
                         objectName: "lampOrgan_" + eventName
-                        width: content.width * 0.2
+                        // Wide enough for a whole name: the lamp organs are deck-prefixed too.
+                        width: content.width * 0.4
                         height: 24
                         font.pixelSize: 9
                         model: devicesBlock.lampOrgansFor()

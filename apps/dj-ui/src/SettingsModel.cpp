@@ -746,28 +746,48 @@ QString SettingsModel::chosenDeviceFamily() const
     return m_chosenDeviceFamily;
 }
 
-QString SettingsModel::detectOrgan(const QString &family)
+void SettingsModel::detectOrgan(const QString &family)
 {
-    // A Detect press is a person ready at the controller: eight seconds is long enough to touch an organ, short
-    // enough that a mistouch does not stall the window forever. The family is the row's, not the F1's: with only an S4
-    // on the desk the listener used to look for an F1 and find nothing (owner's report, 02.12).
+    // A Detect press is a person ready at the controller: eight seconds is long enough to touch an organ. The listener
+    // runs as a process of its own and the window returns at once — waiting for it froze the whole shell for those
+    // eight seconds, and the press arrived to a window that looked dead (owner's report, 02.12). The family is the
+    // row's, not the F1's: with only an S4 on the desk the listener used to look for an F1 and find nothing.
+    if (m_detect != nullptr) {
+        return;
+    }
+    const QString binary = controllerBinary();
+    if (binary.isEmpty()) {
+        emit organDetected(QString());
+        return;
+    }
     QStringList arguments {QStringLiteral("--organ-detect"), QStringLiteral("--seconds"), QStringLiteral("8")};
     if (!family.isEmpty()) {
         arguments << QStringLiteral("--family") << family;
     }
-    QString out;
-    if (!runController(arguments, &out)) {
-        return {};
-    }
-    const QStringList lines = out.split(QLatin1Char('\n'));
-    for (const QString &line : lines) {
-        const QString trimmed = line.trimmed();
-        if (trimmed.startsWith(QStringLiteral("detected="))) {
-            const QString organ = trimmed.mid(9).trimmed();
-            return organ.isEmpty() ? QString() : organ;
-        }
-    }
-    return {};
+    m_detect = new QProcess(this);
+    QProcess *running = m_detect;
+    connect(running, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, running](int, QProcess::ExitStatus status) {
+                QString organ;
+                if (status == QProcess::NormalExit) {
+                    const QString out = QString::fromUtf8(running->readAllStandardOutput());
+                    for (const QString &line : out.split(QLatin1Char('\n'))) {
+                        const QString trimmed = line.trimmed();
+                        if (trimmed.startsWith(QStringLiteral("detected="))) {
+                            organ = trimmed.mid(9).trimmed();
+                        }
+                    }
+                } else {
+                    uiLogAt(1, QStringLiteral("detect: the listener was stopped: %1")
+                                   .arg(QString::fromUtf8(running->readAllStandardError()).trimmed()));
+                }
+                running->deleteLater();
+                if (m_detect == running) {
+                    m_detect = nullptr;
+                }
+                emit organDetected(organ);
+            });
+    running->start(binary, arguments);
 }
 
 void SettingsModel::chooseDevice(const QString &family)

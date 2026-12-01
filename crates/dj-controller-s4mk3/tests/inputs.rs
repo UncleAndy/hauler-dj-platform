@@ -285,7 +285,7 @@ fn a_second_deck_s_button_is_a_different_intent() {
 fn a_learned_line_that_contradicts_the_shipped_one_loses() {
     // A file left over from an earlier attempt must not put a command on the wrong button.
     let shipped = InputMap::built_in();
-    let learned = parse_inputs("deck_a.play_pause 1 5 0 1\ndeck_a.pause 1 5 6 1\n")
+    let learned = parse_inputs("deck_a.play_pause 1 5 0 1\ndeck_a.pause 1 15 6 1\n")
         .expect("the learned map parses");
     let (merged, notes) = merge(&shipped, &learned);
     let play = merged

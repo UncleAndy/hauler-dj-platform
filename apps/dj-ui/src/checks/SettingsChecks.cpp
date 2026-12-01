@@ -2015,17 +2015,28 @@ int runSettingsWindowCheck(
         std::fprintf(stderr, "dj-ui: the Detect button of a bindings row does not answer a click\n");
         return 1;
     }
-    settle(60);
+    // The listener answers when a press arrives, and the window does not wait for it: the check waits instead. A
+    // synchronous Detect froze the whole shell for eight seconds and the press landed on a dead window (owner's
+    // report, 02.12).
+    auto *organPicker = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editOrgan")));
+    if (organPicker == nullptr) {
+        qputenv("PATH", pathBefore);
+        std::fprintf(stderr, "dj-ui: the row for deck_a.hotcue_1 has no organ picker\n");
+        return 1;
+    }
+    QString picked;
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        settle(100);
+        picked = organPicker->property("editText").toString();
+        if (picked == QStringLiteral("browse")) {
+            break;
+        }
+    }
     qputenv("PATH", pathBefore);
     if (controllerBefore.isEmpty()) {
         qunsetenv("DJ_CONTROLLER");
     } else {
         qputenv("DJ_CONTROLLER", controllerBefore);
-    }
-    auto *organPicker = qobject_cast<QQuickItem *>(clearRow->findChild<QObject *>(QStringLiteral("editOrgan")));
-    if (organPicker == nullptr) {
-        std::fprintf(stderr, "dj-ui: the row for deck_a.hotcue_1 has no organ picker\n");
-        return 1;
     }
     {
         QFile argv(fakeDir + QStringLiteral("/argv.txt"));
@@ -2039,7 +2050,7 @@ int runSettingsWindowCheck(
             return 1;
         }
     }
-    const QString picked = organPicker->property("editText").toString();
+
     if (picked != QStringLiteral("browse")) {
         std::fprintf(stderr, "dj-ui: Detect found f1.browse and the picker shows \"%s\"\n", qPrintable(picked));
         return 1;
