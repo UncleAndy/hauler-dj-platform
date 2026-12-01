@@ -390,12 +390,45 @@ pub const LAMPS: &[(&str, &str)] = &[
     ("panel.quant", "QUANT/Snap button"),
 ];
 
+/// Names a profile may still carry from before a lamp was renamed: the old spelling, and the organ it means now.
+///
+/// The pad-mode keys were called `mode_hotcue`, `mode_record`, `mode_samples`, `mode_mute`, `mode_stems` in the first
+/// version of this table, and were renamed to the input's own names (`hotcues`, `record`, …) so a key and its lamp use
+/// one word. Renaming the organ silently orphaned every rule already written down: the profile line still read
+/// `lights.deck_a.mode_record.recording`, found no byte, and the panel went dark exactly where the DJ had configured a
+/// light (owner's report, 02.12: «перестали работать… подсветка не меняется при включении записи»).
+///
+/// A rename in this table must add a line here. `the_old_names_still_light_the_same_lamps` fails otherwise.
+pub const RENAMED: &[(&str, &str)] = &[
+    ("deck_a.mode_hotcue", "deck_a.hotcues"),
+    ("deck_a.mode_stems", "deck_a.stems"),
+    ("deck_a.mode_record", "deck_a.record"),
+    ("deck_a.mode_samples", "deck_a.samples"),
+    ("deck_a.mode_mute", "deck_a.mute"),
+    ("deck_b.mode_hotcue", "deck_b.hotcues"),
+    ("deck_b.mode_stems", "deck_b.stems"),
+    ("deck_b.mode_record", "deck_b.record"),
+    ("deck_b.mode_samples", "deck_b.samples"),
+    ("deck_b.mode_mute", "deck_b.mute"),
+];
+
+/// The organ a profile's spelling means today: the name itself, or what it was renamed to.
+#[must_use]
+pub fn canonical_organ(organ: &str) -> &str {
+    RENAMED
+        .iter()
+        .find(|(old, _)| *old == organ)
+        .map_or(organ, |(_, now)| *now)
+}
+
 /// Where a profile's lamp rule lands: the light an organ wears, by the names the map was probed with.
 ///
 /// `None` for a control the panel does not light (a knob with no lamp of its own, a fader, a platter's touch), so a
-/// rule for it is refused instead of lighting something else.
+/// rule for it is refused instead of lighting something else. A name from before a rename answers through
+/// [`canonical_organ`], so the profile the DJ already saved keeps lighting its lamp.
 #[must_use]
 pub fn lamp_byte(organ: &str) -> Option<u8> {
+    let organ = canonical_organ(organ);
     let (_, light) = LAMPS.iter().find(|(name, _)| *name == organ)?;
     // An exact match, not `byte_of`'s "contains": "Left CUE" is a button of its own, and a substring search found the
     // pad "Left CUE1" first — the CUE lamp lit the first hotcue pad instead (02.12).

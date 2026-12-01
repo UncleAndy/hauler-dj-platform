@@ -7816,17 +7816,28 @@ fn paint_lamp_rules(
 ) {
     let mut ordered = rules.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|rule| rule.event.weight());
+    let mut reported: Vec<&str> = Vec::new();
     for rule in ordered {
         if !rule_holds(rule.event, state, connected) {
             continue;
         }
-        dj_controller_s4mk3::lights::paint_rule(
+        let painted = dj_controller_s4mk3::lights::paint_rule(
             report,
             &rule.organ,
             rule.colour.into(),
             rule.mode,
             blink_on,
         );
+        // A rule naming a lamp the panel does not have lights nothing, and a silent nothing is exactly how a renamed
+        // organ took the owner's light away: the profile still held the line, the panel just stayed dark (02.12). Said
+        // once per organ, because this runs on every state change.
+        if !painted && !reported.contains(&rule.organ.as_str()) {
+            reported.push(&rule.organ);
+            println!(
+                "dj-controller: the profile lights {:?}, and no lamp on this panel answers that name",
+                rule.organ
+            );
+        }
     }
 }
 
@@ -9155,6 +9166,95 @@ mod tests {
         assert!(
             super::f1_commands(&release, &mut modifiers, &state, &bindings).is_empty(),
             "a release is not a second press"
+        );
+    }
+
+    #[test]
+    fn a_saved_rule_for_the_record_key_lights_it_and_keeps_working_after_the_rename() {
+        use dj_controller_core::lighting::{Blink, Colour};
+        // Exactly what a profile file holds after the DJ presses Add on the RECORD lamp and saves: the family, `lights.`,
+        // the organ and the event. Written here the way the window writes it, not as a Rule built by hand — a Rule built
+        // by hand proves the painter and not the file (owner's instruction, 02.12: «допиши тексты»).
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert(
+            "s4mk3.lights.deck_a.record.recording".to_string(),
+            "red".to_string(),
+        );
+        let rules = super::lamp_rules(&bindings);
+        assert_eq!(rules.len(), 1, "the file's one line is one rule: {rules:?}");
+        // The panel's own colour codes: the profile names a colour, the panel has a number for it.
+        let red = dj_controller_s4mk3::lights::bright(
+            dj_controller_s4mk3::Colour::from(Colour::Red).code(),
+        );
+        assert_eq!(rules[0].organ, "deck_a.record");
+        assert_eq!(rules[0].colour, Colour::Red);
+        assert_eq!(rules[0].mode, Blink::Steady);
+
+        let record_lamp = match dj_controller_s4mk3::lights::lamp_byte("deck_a.record") {
+            Some(byte) => byte,
+            None => panic!("the RECORD key has no lamp in the map"),
+        };
+        let mut report = dj_controller_s4mk3::lights::LightsReport::dark();
+
+        // Nothing is being written, so the rule does not hold and the lamp stays dark.
+        let quiet = super::DeckFactsShared::default();
+        super::paint_lamp_rules(&mut report, &rules, &quiet, true, true);
+        assert_eq!(
+            report.body[usize::from(record_lamp)],
+            0,
+            "no recording, no light"
+        );
+
+        // The master is being written: the lamp the DJ configured is the lamp that lights.
+        let state = super::DeckFactsShared {
+            recording: true,
+            ..Default::default()
+        };
+        super::paint_lamp_rules(&mut report, &rules, &state, true, true);
+        assert_eq!(
+            report.body[usize::from(record_lamp)],
+            red,
+            "a rule saved under the current name lights its lamp"
+        );
+
+        // And the same rule spelled the way it was before the organ was renamed: the profile the DJ already has must
+        // keep working, because a rename in a table is not the DJ's business (owner's report, 02.12).
+        let mut older = std::collections::BTreeMap::new();
+        older.insert(
+            "s4mk3.lights.deck_a.mode_record.recording".to_string(),
+            "red".to_string(),
+        );
+        let older_rules = super::lamp_rules(&older);
+        assert_eq!(older_rules.len(), 1);
+        let mut older_report = dj_controller_s4mk3::lights::LightsReport::dark();
+        super::paint_lamp_rules(&mut older_report, &older_rules, &state, true, true);
+        assert_eq!(
+            older_report.body[usize::from(record_lamp)],
+            red,
+            "a rule saved before the rename still lights the same lamp"
+        );
+    }
+
+    #[test]
+    fn a_rule_for_a_lamp_the_panel_lacks_lights_nothing_and_is_named() {
+        // The old failure mode in one test: an organ nobody has must not paint somebody else's lamp, and the log line is
+        // the only way the DJ learns why his rule went dark.
+        use dj_controller_core::lighting::{Blink, Colour, Event, Rule};
+        let rules = vec![Rule {
+            organ: "deck_a.no_such_key".to_string(),
+            event: Event::Recording,
+            colour: Colour::Red,
+            mode: Blink::Steady,
+        }];
+        let state = super::DeckFactsShared {
+            recording: true,
+            ..Default::default()
+        };
+        let mut report = dj_controller_s4mk3::lights::LightsReport::dark();
+        super::paint_lamp_rules(&mut report, &rules, &state, true, true);
+        assert!(
+            report.body.iter().all(|byte| *byte == 0),
+            "an unknown organ painted something"
         );
     }
 

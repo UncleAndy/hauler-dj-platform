@@ -6,13 +6,14 @@
 // A failing expectation in a test is a failure message; the workspace forbids them in library code.
 #![allow(clippy::expect_used)]
 
+use dj_controller_core::lighting::Blink;
 use dj_controller_s4mk3::Colour;
 use dj_controller_s4mk3::lights::{
-    LIGHTS_LENGTH, LightsReport, Pad, Palette, REPORT_LIGHTS, Show, bright, brightness_probe,
-    byte_of, bytes_for, colour_by_name, colour_name, colour_walk, colours, cue_slot_colour, dim,
-    fill_only, fx_colour, hotcue_bytes, known_bytes, lamp_byte, lamp_organs, map, map_line,
-    meter_report, name_of, nearest_colour, paint_rule, parse_map, pick_line, report_at_rest,
-    report_for, report_with, sweep, walk,
+    LIGHTS_LENGTH, LightsReport, Pad, Palette, RENAMED, REPORT_LIGHTS, Show, bright,
+    brightness_probe, byte_of, bytes_for, canonical_organ, colour_by_name, colour_name,
+    colour_walk, colours, cue_slot_colour, dim, fill_only, fx_colour, hotcue_bytes, known_bytes,
+    lamp_byte, lamp_organs, map, map_line, meter_report, name_of, nearest_colour, paint_rule,
+    parse_map, pick_line, report_at_rest, report_for, report_with, sweep, walk,
 };
 
 #[test]
@@ -806,4 +807,193 @@ fn a_rule_paints_its_own_colour_and_goes_dark_between_blinks() {
         Blink::Steady,
         true
     ));
+}
+
+#[test]
+fn the_old_names_still_light_the_same_lamps() {
+    // Every lamp the table has ever offered under another name. A profile written then is still on the DJ's disk, and a
+    // rename that quietly stops resolving it is the bug this test exists for: the line stays, the panel goes dark, and
+    // nothing anywhere says why (owner's report, 02.12: the recording light stopped answering).
+    for (old, now) in RENAMED {
+        let old_byte = lamp_byte(old);
+        assert!(
+            old_byte.is_some(),
+            "{old} is listed as renamed, and resolves to no lamp at all"
+        );
+        assert_eq!(
+            old_byte,
+            lamp_byte(now),
+            "{old} and its new name {now} must light the same lamp"
+        );
+        assert_eq!(canonical_organ(old), *now, "{old} means {now} now");
+    }
+}
+
+#[test]
+fn the_window_offers_the_new_names_and_not_the_old_ones() {
+    // The picker is built from `lamp_organs`. If a renamed name leaked back into it, the DJ would configure a lamp under
+    // a name the next rename could orphan again.
+    let organs = lamp_organs();
+    for (old, now) in RENAMED {
+        assert!(
+            !organs.contains(old),
+            "the picker offers the retired name {old}"
+        );
+        assert!(organs.contains(now), "the picker lost {now}");
+    }
+}
+
+#[test]
+fn every_lamp_the_window_offers_can_actually_be_painted() {
+    // One rule per offered organ, painted into a dark report: each must land on a byte of its own, bright. A name in the
+    // picker that paints nothing is the silent failure the DJ cannot debug, and this is the cheapest possible guard.
+    let organs = lamp_organs();
+    let mut painted: Vec<u8> = Vec::new();
+    for organ in &organs {
+        let mut report = LightsReport::dark();
+        assert!(
+            paint_rule(&mut report, organ, Colour::Red, Blink::Steady, true),
+            "{organ} is offered and paints nothing"
+        );
+        let lit: Vec<u8> = report
+            .body
+            .iter()
+            .enumerate()
+            .filter(|(_, byte)| **byte != 0)
+            .map(|(at, _)| at as u8)
+            .collect();
+        assert_eq!(lit.len(), 1, "{organ} painted {} lamps", lit.len());
+        assert_eq!(
+            report.body[usize::from(lit[0])],
+            bright(Colour::Red.code()),
+            "{organ} did not paint bright red"
+        );
+        assert!(
+            !painted.contains(&lit[0]),
+            "{organ} shares byte {} with an earlier organ",
+            lit[0]
+        );
+        painted.push(lit[0]);
+    }
+}
+
+/// Every lamp organ this panel has ever offered, frozen.
+///
+/// This list is a contract, not a snapshot of the table: a name in it must keep resolving to a lamp for as long as the
+/// program ships. Adding a lamp means adding a line here; renaming one means adding the old spelling to `RENAMED` — the
+/// test refuses anything else. Without it, moving a name in `LAMPS` silently takes the light away from a profile the DJ
+/// already saved, and the panel just stays dark where he configured a colour (owner's report, 02.12: «Lamp Rules
+/// перестали работать… подсветка не меняется при включении записи»).
+const EVER_OFFERED: &[&str] = &[
+    "deck_a.hotcue1",
+    "deck_a.hotcue2",
+    "deck_a.hotcue3",
+    "deck_a.hotcue4",
+    "deck_a.hotcue5",
+    "deck_a.hotcue6",
+    "deck_a.hotcue7",
+    "deck_a.hotcue8",
+    "deck_a.cue",
+    "deck_a.hotcues",
+    "deck_a.stems",
+    "deck_a.pitch_zero",
+    "deck_a.sync",
+    "deck_a.master",
+    "deck_a.jog",
+    "deck_a.turntable",
+    "deck_a.grid",
+    "panel.view",
+    "panel.list",
+    "panel.rating",
+    "panel.prelisten",
+    "deck_a.play_pause",
+    "deck_a.record",
+    "deck_a.samples",
+    "deck_a.mute",
+    "deck_a.shift",
+    "deck_a.reverse",
+    "deck_a.slip",
+    "deck_a.fx1",
+    "deck_a.fx2",
+    "deck_a.fx3",
+    "deck_a.fx4",
+    "deck_b.hotcue1",
+    "deck_b.hotcue2",
+    "deck_b.hotcue3",
+    "deck_b.hotcue4",
+    "deck_b.hotcue5",
+    "deck_b.hotcue6",
+    "deck_b.hotcue7",
+    "deck_b.hotcue8",
+    "deck_b.cue",
+    "deck_b.hotcues",
+    "deck_b.stems",
+    "deck_b.pitch_zero",
+    "deck_b.sync",
+    "deck_b.master",
+    "deck_b.jog",
+    "deck_b.turntable",
+    "deck_b.grid",
+    "panel.view_right",
+    "panel.list_right",
+    "panel.rating_right",
+    "panel.prelisten_right",
+    "deck_b.play_pause",
+    "deck_b.record",
+    "deck_b.samples",
+    "deck_b.mute",
+    "deck_b.shift",
+    "deck_b.reverse",
+    "deck_b.slip",
+    "deck_b.fx1",
+    "deck_b.fx2",
+    "deck_b.fx3",
+    "deck_b.fx4",
+    "panel.deck_a",
+    "panel.deck_c",
+    "panel.deck_b",
+    "panel.deck_d",
+    "deck_a.fx",
+    "deck_b.fx",
+    "deck_c.fx",
+    "deck_d.fx",
+    "panel.fx_1",
+    "panel.fx_2",
+    "panel.fx_3",
+    "panel.fx_4",
+    "panel.fx_filter",
+    "deck_a.pfl",
+    "deck_a.fx_unit1",
+    "deck_a.fx_unit2",
+    "deck_a.gain_push",
+    "deck_b.pfl",
+    "deck_b.fx_unit1",
+    "deck_b.fx_unit2",
+    "deck_b.gain_push",
+    "deck_c.pfl",
+    "deck_c.fx_unit1",
+    "deck_c.fx_unit2",
+    "deck_c.gain_push",
+    "deck_d.pfl",
+    "deck_d.fx_unit1",
+    "deck_d.fx_unit2",
+    "deck_d.gain_push",
+    "panel.quant",
+];
+
+#[test]
+fn a_name_the_window_offered_once_still_finds_its_lamp() {
+    for organ in EVER_OFFERED {
+        assert!(
+            lamp_byte(organ).is_some(),
+            "{organ} was offered to the DJ once and now names no lamp: restore it, or add it to RENAMED"
+        );
+    }
+    // The retired spellings are the other half of the same promise.
+    for (old, _) in RENAMED {
+        assert!(
+            lamp_byte(old).is_some(),
+            "{old} is retired and unresolvable"
+        );
+    }
 }
