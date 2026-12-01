@@ -1219,7 +1219,9 @@ Rectangle {
                     onClicked: {
                         // Detect FILLS the picker; the DJ then presses Add (owner's 7d.7: «Что-бы пользователь мог
                         // нажать Add далее»).
-                        const organ = Settings.detectOrgan();
+                        // The family the editor is on, always named: `familyPrefix` answers "f1" only when
+                        // no row is chosen at all, which is the same default the editor has always had.
+                        const organ = Settings.detectOrgan(devicesBlock.familyPrefix());
                         if (organ !== "") {
                             // The picker answers to its id inside this component's scope; an id is not a property of
                             // the row, so "parent.organAdd" would be nobody (owner's report: Detect stopped filling).

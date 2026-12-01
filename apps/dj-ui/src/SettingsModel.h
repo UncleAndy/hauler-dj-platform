@@ -135,7 +135,7 @@ public:
 
     /// Listen to the controller and name the first organ a hand touches (`f1.grid5`, …), or "" on a timeout.
     /// The Detect button of the binding editor lives on this: the window never reads HID, it asks the command line.
-    Q_INVOKABLE QString detectOrgan();
+    Q_INVOKABLE QString detectOrgan(const QString &family = QString());
 
 
     /// The profiles a family has, `default` first: what a registered controller can use.

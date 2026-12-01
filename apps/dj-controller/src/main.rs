@@ -2884,7 +2884,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             seconds,
         } => pads_ramp(&devices, colour, walk, seconds),
         Mode::PadsSet { colours, seconds } => pads_set(&devices, &colours, seconds),
-        Mode::OrganDetect { seconds } => organ_detect(&devices, seconds),
+        Mode::OrganDetect { seconds } => organ_detect(&devices, seconds, family),
         Mode::Serve => {
             // The service serves every family the build knows: the S4 MK3 has the deck panel and the lights, and the F1
             // has its pads, its play keys and its resting light. A build asked for a family it does not have says so;
@@ -7461,33 +7461,79 @@ fn detected_spelling(control: &str, shift_down: bool) -> Option<String> {
 }
 
 /// reports itself: this command listens for up to `seconds` and prints `detected=<organ>` (or admits no press).
-fn organ_detect(devices: &[DeviceInfo], seconds: f64) -> Result<(), String> {
+fn organ_detect(
+    devices: &[DeviceInfo],
+    seconds: f64,
+    wanted: Option<Family>,
+) -> Result<(), String> {
     use dj_hid::Transport as _;
+    // The panel of the family the window is working on — not the F1's panel: with only an S4 on the desk, Detect said
+    // «no F1 is plugged in» and the button did nothing (owner's report, 02.12). A caller that names no family gets the
+    // panel that is actually plugged, so the command works from a terminal as well.
+    let family = match wanted {
+        Some(family) => family,
+        None => Family::ALL
+            .into_iter()
+            .find(|family| {
+                devices
+                    .iter()
+                    .any(|device| device.is(Family::VENDOR, family.product()))
+            })
+            .ok_or_else(|| {
+                "no controller this build reads is plugged in, so there is nothing to detect"
+                    .to_string()
+            })?,
+    };
     let Some(node) = devices
         .iter()
-        .find(|device| device.is(Family::VENDOR, Family::F1.product()))
+        .find(|device| device.is(Family::VENDOR, family.product()))
     else {
-        return Err("no F1 is plugged in, so there is nothing to detect".to_string());
+        return Err(format!(
+            "no {} is plugged in, so there is nothing to detect",
+            family.name()
+        ));
     };
     let transport = dj_hid::HidTransport::new();
-    let mut source = transport
-        .open(node)
-        .map_err(|error| format!("{}: {error}", node.path.display()))?;
+    let mut source = transport.open(node).map_err(|error| {
+        format!(
+            "{}: {error} — while the program runs, its service holds the panel",
+            node.path.display()
+        )
+    })?;
     let (sender, receiver) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
+        // The S4's buttons are read with its input map (the driver itself knows only the platters); the F1 has a
+        // driver of its own.
+        let map = dj_controller_s4mk3::inputs::InputMap::built_in();
+        let mut previous = std::collections::HashMap::new();
         let mut driver = dj_controller_f1::F1::new();
         let mut buffer = [0_u8; 128];
         loop {
             match source.read_report(&mut buffer) {
                 Ok(0) | Err(_) => return,
                 Ok(read) => {
-                    for event in driver.feed(&buffer[..read]) {
+                    let report = &buffer[..read];
+                    let events = match family {
+                        Family::S4Mk3 => match report.split_first() {
+                            Some((&id, payload)) => map.decode(id, payload, &mut previous),
+                            None => Vec::new(),
+                        },
+                        Family::F1 => driver.feed(report),
+                        Family::Z1 => Vec::new(),
+                    };
+                    for event in events {
                         if event.control.ends_with(".shift") || event.control == "shift" {
                             continue;
                         }
                         // Only a press names an organ — a release names nothing.
                         if event.value <= 0.5 {
                             continue;
+                        }
+                        if family == Family::S4Mk3 {
+                            // The S4's organs already carry their deck (`deck_a.play_pause`): the window writes a
+                            // profile line with the family in front and strips it when it shows the label.
+                            let _ = sender.send(event.control);
+                            return;
                         }
                         // The level is read from the driver, not tracked from events: the DJ holds Shift before the
                         // listener opens the panel, and that hold is never announced as a change (owner's report, 29.11).
@@ -7517,6 +7563,28 @@ fn organ_detect(devices: &[DeviceInfo], seconds: f64) -> Result<(), String> {
 #[cfg(test)]
 mod detect_tests {
     use super::detected_spelling;
+    use dj_hid::DeviceInfo;
+
+    #[test]
+    fn detect_says_which_panel_it_wanted_and_admits_an_empty_desk() {
+        // The family the window is on decides which panel is listened to: with only an S4 plugged, a listener looking
+        // for an F1 finds nothing and the button looks broken (owner's report, 02.12).
+        let empty: [DeviceInfo; 0] = [];
+        let refused = super::organ_detect(&empty, 0.1, Some(super::Family::S4Mk3))
+            .err()
+            .unwrap_or_default();
+        assert!(refused.contains("no s4mk3"), "{refused}");
+        let refused = super::organ_detect(&empty, 0.1, Some(super::Family::F1))
+            .err()
+            .unwrap_or_default();
+        assert!(refused.contains("no f1"), "{refused}");
+        // No family named: the panel that is plugged is the one that answers, and with nothing plugged the message
+        // says so instead of naming a family nobody asked about.
+        let refused = super::organ_detect(&empty, 0.1, None)
+            .err()
+            .unwrap_or_default();
+        assert!(refused.contains("nothing to detect"), "{refused}");
+    }
 
     #[test]
     fn a_plain_press_keeps_its_own_name() {

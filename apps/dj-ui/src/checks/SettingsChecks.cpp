@@ -1974,9 +1974,12 @@ int runSettingsWindowCheck(
             std::fprintf(stderr, "dj-ui: no shell to run the stand-in controller with\n");
             return 1;
         }
+        // The stand-in writes down the words it was given: the window has to name the family it is working on, or the
+        // listener looks at another panel and finds nothing (owner's report, 02.12: Detect stopped working).
         script.write(("#!" + shellPath + "\n"
                       "case \"$1\" in\n"
-                      "  --organ-detect) echo \"detected=f1.browse\" ;;\n"
+                      "  --organ-detect) echo \"$@\" > \"$(dirname \"$0\")/argv.txt\"; "
+                      "echo \"detected=f1.browse\" ;;\n"
                       "  *) exit 0 ;;\n"
                       "esac\n")
                          .toUtf8());
@@ -2023,6 +2026,18 @@ int runSettingsWindowCheck(
     if (organPicker == nullptr) {
         std::fprintf(stderr, "dj-ui: the row for deck_a.hotcue_1 has no organ picker\n");
         return 1;
+    }
+    {
+        QFile argv(fakeDir + QStringLiteral("/argv.txt"));
+        if (!argv.open(QIODevice::ReadOnly)) {
+            std::fprintf(stderr, "dj-ui: Detect asked the controller service nothing at all\n");
+            return 1;
+        }
+        const QString words = QString::fromUtf8(argv.readAll());
+        if (!words.contains(QStringLiteral("--family"))) {
+            std::fprintf(stderr, "dj-ui: Detect did not say which family it is on: %s\n", qPrintable(words));
+            return 1;
+        }
     }
     const QString picked = organPicker->property("editText").toString();
     if (picked != QStringLiteral("browse")) {
