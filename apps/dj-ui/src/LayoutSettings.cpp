@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QUrl>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QStorageInfo>
@@ -230,10 +231,25 @@ QStringList LayoutSettings::normalisedRoots(const QStringList &roots)
         if (trimmed.isEmpty()) {
             continue;
         }
+        // A URL is not a folder: `QFileInfo("file:///home/x").absoluteFilePath()` answers the working directory with the
+        // URL glued to it — `…/file:/home/x` — which is exactly the path the owner saw in his list (02.12).
+        QString path = trimmed;
+        if (path.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive)) {
+            const QUrl url(path);
+            if (!url.isLocalFile()) {
+                continue;
+            }
+            path = url.toLocalFile();
+        }
         // Absolute: the shell's working directory is not the DJ's business, and a relative root would
-        // point somewhere else after a start from another folder. Unique: a root listed twice would
-        // list its tracks twice.
-        const QString absolute = QFileInfo(trimmed).absoluteFilePath();
+        // point somewhere else after a start from another folder. A relative one is dropped here too,
+        // not joined — the caller that wants to explain the refusal does it before this point.
+        const QFileInfo info(path);
+        if (!info.isAbsolute()) {
+            continue;
+        }
+        // Unique: a root listed twice would list its tracks twice.
+        const QString absolute = info.absoluteFilePath();
         if (!normalised.contains(absolute)) {
             normalised.append(absolute);
         }

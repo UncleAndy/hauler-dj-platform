@@ -269,17 +269,44 @@ QStringList SettingsModel::collectionRoots() const
     return m_layout.collectionRoots();
 }
 
+QString SettingsModel::folderPathFrom(const QString &text) const
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString();
+    }
+    // Both spellings arrive here: a person types a path, the dialog hands over a URL. `file:///home/x` written into the
+    // settings became a folder called `file:` under the shell's own working directory, and the collection scanned
+    // nothing (owner's report, 02.12).
+    QString path = trimmed;
+    if (trimmed.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive)) {
+        const QUrl url(trimmed);
+        if (!url.isLocalFile()) {
+            return QString();
+        }
+        path = url.toLocalFile();
+    }
+    const QFileInfo info(path);
+    if (!info.isAbsolute()) {
+        // A relative folder means a different folder after every start: refused, with the reason in the log, instead of
+        // silently joined to wherever the shell happened to run.
+        qWarning("dj-ui: %s is not an absolute folder, so it cannot be a collection root", qPrintable(path));
+        return QString();
+    }
+    return info.absoluteFilePath();
+}
+
 bool SettingsModel::addCollectionRoot(const QString &path)
 {
-    const QString trimmed = path.trimmed();
-    if (trimmed.isEmpty()) {
+    const QString folder = folderPathFrom(path);
+    if (folder.isEmpty()) {
         return false;
     }
     QStringList roots = m_layout.collectionRoots();
-    if (roots.contains(trimmed)) {
+    if (roots.contains(folder)) {
         return false;
     }
-    roots.append(trimmed);
+    roots.append(folder);
     m_layout.setCollectionRoots(roots);
     return true;
 }

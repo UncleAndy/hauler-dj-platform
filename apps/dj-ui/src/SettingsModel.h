@@ -97,6 +97,8 @@ public:
     Q_INVOKABLE QStringList collectionRoots() const;
     /// Add a folder to the collection. False when the path is empty or already there: a duplicate is not an edit.
     Q_INVOKABLE bool addCollectionRoot(const QString &path);
+    /// The folder a typed text or a dialog's URL means: an absolute path, or nothing when it is neither.
+    Q_INVOKABLE QString folderPathFrom(const QString &text) const;
     /// Take a folder out of the collection. False when it was not there.
     Q_INVOKABLE bool removeCollectionRoot(const QString &path);
     /// Whether the folder still exists: a root whose disk went away is shown as missing, not silently kept.

@@ -199,10 +199,32 @@ Item {
         row.folders = row.kind === "folders" ? Settings.collectionRoots() : [];
     }
 
+    /// What the folder dialog's answer means when it lands in the field: a local file URL becomes a path.
+    ///
+    /// A dialog speaks URLs (`file:///home/x`) and the collection speaks paths; written through as it came, the URL
+    /// became the shell's own folder with the URL glued to it — `…/file:/home/x` — and the collection scanned nothing
+    /// (owner's report, 02.12: «странный путь относительно текущего пути… с префиксом file:»).
+    function folderFromAnswer(answer) {
+        let text = String(answer);
+        if (!text.startsWith("file:")) {
+            return text;
+        }
+        // `file:///home/x` loses its scheme and its slashes become the path's own; `file://localhost/home/x` keeps the
+        // same path. A space arrives as `%20`, so the escape goes too — the field holds what the DJ would have typed.
+        text = text.replace(/^file:\/\/(localhost)?/, "");
+        try {
+            return decodeURIComponent(text);
+        } catch (error) {
+            return text;
+        }
+    }
+
     function addFolder(path) {
         if (Settings.addCollectionRoot(path)) {
             row.loadFolders();
+            return true;
         }
+        return false;
     }
 
     function removeFolder(path) {
@@ -532,8 +554,11 @@ Item {
                     font.pixelSize: 9
                     enabled: folderField.text.trim() !== ""
                     onClicked: {
-                        row.addFolder(folderField.text);
-                        folderField.text = "";
+                        // The field keeps what the DJ typed when nothing was added: a path the collection cannot take is
+                        // an answer, and clearing the text hid it (owner's report, 02.12).
+                        if (row.addFolder(folderField.text)) {
+                            folderField.text = "";
+                        }
                     }
                 }
 
@@ -555,8 +580,13 @@ Item {
 
             FolderDialog {
                 id: folderDialog
+                // Named so a check can hand it a folder and press the same button the DJ presses: the dialog's answer is
+                // what went wrong (a URL in a list of paths), and a check that calls the row's function instead skips
+                // exactly the line that broke (owner's report, 02.12).
+                objectName: "folderDialog"
                 title: qsTr("Choose a music folder")
-                onAccepted: folderField.text = folderDialog.selectedFolder.toString()
+                // The dialog's answer goes through the same conversion the check measures: a URL becomes a path.
+                onAccepted: folderField.text = row.folderFromAnswer(folderDialog.selectedFolder)
             }
         }
 

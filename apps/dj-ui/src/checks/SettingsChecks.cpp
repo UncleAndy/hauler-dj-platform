@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFileInfo>
+#include <QUrl>
 #include <QStandardPaths>
 #include <QVariantMap>
 #include <QQmlApplicationEngine>
@@ -2261,6 +2262,109 @@ int runSettingsWindowCheck(
         std::fprintf(stderr, "dj-ui: the removed folder is still in the model\n");
         return 1;
     }
+    // A folder picked in the dialog arrives as a URL, because a Qt dialog speaks URLs. Written into the list as it
+    // comes, it became the shell's own working folder with the URL glued to it — `…/file:/home/…` — and the collection
+    // then scanned nothing (owner's report, 02.12: «странный путь относительно текущего пути с конкатенацией… с
+    // префиксом file:»). The row, the model and the file must all hold the folder the DJ chose.
+    const QString pickedRoot = QDir::tempPath() + QStringLiteral("/hauler-collection-picked");
+    QDir().mkpath(pickedRoot);
+    const QString pickedUrl = QUrl::fromLocalFile(pickedRoot).toString();
+    if (!pickedUrl.startsWith(QStringLiteral("file://"))) {
+        std::fprintf(stderr, "dj-ui: the check could not build a file URL out of %s\n", qPrintable(pickedRoot));
+        return 1;
+    }
+    // The gesture the owner made: the dialog answers with a URL, and the Add button puts what the field holds into the
+    // list. Calling the row's function directly would skip the dialog's answer — the one line that was wrong.
+    // Inside this row, not merely on screen: the page holds more than one framed block, and a name found elsewhere would
+    // test somebody else's Add (the row's own children are the ones the DJ's eye is on).
+    auto *folderDialog = foldersRow->findChild<QObject *>(QStringLiteral("folderDialog"));
+    auto *folderField = foldersRow->findChild<QQuickItem *>(QStringLiteral("folderAddField"));
+    auto *addFolderButton = foldersRow->findChild<QQuickItem *>(QStringLiteral("folderAdd"));
+    if (folderDialog == nullptr || folderField == nullptr || addFolderButton == nullptr) {
+        std::fprintf(stderr, "dj-ui: the folder dialog, its field or its Add button is missing\n");
+        return 1;
+    }
+    // What the dialog's answer means in the field: the same conversion the handler runs, with a URL as the dialog hands
+    // it over. A dialog cannot be driven offscreen, and this is the expression its answer passes through — so this is
+    // where a URL written into a list of paths is caught (owner's report, 02.12).
+    QVariant fromAnswer;
+    if (!QMetaObject::invokeMethod(foldersRow, "folderFromAnswer",
+                                   Q_RETURN_ARG(QVariant, fromAnswer),
+                                   Q_ARG(QVariant, QVariant(QUrl(pickedUrl))))) {
+        std::fprintf(stderr, "dj-ui: the collection row cannot read a dialog's answer\n");
+        return 1;
+    }
+    const QString typed = fromAnswer.toString();
+    if (typed != pickedRoot) {
+        std::fprintf(stderr, "dj-ui: the dialog answered %s and the field would hold \"%s\"\n",
+                     qPrintable(pickedUrl), qPrintable(typed));
+        return 1;
+    }
+    folderField->setProperty("text", typed);
+    if (!press(addFolderButton)) {
+        std::fprintf(stderr, "dj-ui: the Add button under the path field does not answer a click\n");
+        return 1;
+    }
+    settle(60);
+    QStringList afterUrl;
+    if (!QMetaObject::invokeMethod(settings, "collectionRoots", Q_RETURN_ARG(QStringList, afterUrl))
+        || !afterUrl.contains(pickedRoot)) {
+        std::fprintf(stderr,
+                     "dj-ui: the folder picked in the dialog did not reach the list as a path: %s\n",
+                     qPrintable(afterUrl.join(QStringLiteral(", "))));
+        return 1;
+    }
+    for (const QString &root : afterUrl) {
+        if (root.contains(QStringLiteral("file:")) || !QFileInfo(root).isAbsolute()) {
+            std::fprintf(stderr, "dj-ui: the list holds %s, which is not the folder that was chosen\n",
+                         qPrintable(root));
+            return 1;
+        }
+    }
+    // A relative folder is refused, and it is refused out loud: joining it to the shell's own working folder is what
+    // produced the strange path in the first place. Nothing new may appear in the list.
+    QMetaObject::invokeMethod(foldersRow, "addFolder", Q_ARG(QVariant, QStringLiteral("music/sub")));
+    settle(40);
+    QStringList afterRelative;
+    if (!QMetaObject::invokeMethod(settings, "collectionRoots", Q_RETURN_ARG(QStringList, afterRelative))
+        || afterRelative.size() != afterUrl.size()) {
+        std::fprintf(stderr, "dj-ui: a relative folder was taken into the collection: %s\n",
+                     qPrintable(afterRelative.join(QStringLiteral(", "))));
+        return 1;
+    }
+    for (const QString &root : afterRelative) {
+        if (root.endsWith(QStringLiteral("/music/sub")) || root.endsWith(QStringLiteral("music/sub"))) {
+            std::fprintf(stderr, "dj-ui: a relative folder was taken into the collection as %s\n",
+                         qPrintable(root));
+            return 1;
+        }
+    }
+    // The second line of the same defence: whatever writes a root, a URL that reaches the model must still become a
+    // path — a caller other than this dialog is one refactor away.
+    const QString otherRoot = QDir::tempPath() + QStringLiteral("/hauler-collection-from-url");
+    QDir().mkpath(otherRoot);
+    bool added = false;
+    if (!QMetaObject::invokeMethod(settings, "addCollectionRoot", Q_RETURN_ARG(bool, added),
+                                   Q_ARG(QString, QUrl::fromLocalFile(otherRoot).toString()))
+        || !added) {
+        std::fprintf(stderr, "dj-ui: the model refused a folder handed over as a URL\n");
+        return 1;
+    }
+    QStringList afterDirect;
+    if (!QMetaObject::invokeMethod(settings, "collectionRoots", Q_RETURN_ARG(QStringList, afterDirect))
+        || !afterDirect.contains(otherRoot)) {
+        std::fprintf(stderr, "dj-ui: a URL reached the collection list instead of a path: %s\n",
+                     qPrintable(afterDirect.join(QStringLiteral(", "))));
+        return 1;
+    }
+    QMetaObject::invokeMethod(settings, "removeCollectionRoot", Q_RETURN_ARG(bool, added),
+                              Q_ARG(QString, otherRoot));
+    // The rows on screen agree with the model, which is the promise of every settings row on this page.
+    if (!foldersRow->property("folders").toList().contains(QVariant(pickedRoot))) {
+        std::fprintf(stderr, "dj-ui: the collection row does not show the folder it added\n");
+        return 1;
+    }
+
     // The table has to be a table the eye can use: tall enough for four rows even when the collection is empty, and
     // nothing drawn over it (owner's report, 22.11: the list was too low and the lines below sat on top of it).
     QQuickItem *table = findInWindow(QStringLiteral("folderTable"));
