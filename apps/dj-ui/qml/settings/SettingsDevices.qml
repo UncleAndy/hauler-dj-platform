@@ -778,7 +778,9 @@ Rectangle {
         return list;
     }
     property var lampEvents: {
-        const list = ["browser_open", "connected"];
+        // A recording is the program's own state, like the browser and the connection: the record bus takes the
+        // master after processing, whatever the decks do (owner's report, 01.12: no Recording among the lamps).
+        const list = ["recording", "browser_open", "connected"];
         // «In the headphones» is the app's own state and a lamp may answer it (owner's request, 29.11).
         for (const what of ["playing", "paused", "end_warning", "monitoring", "master", "synced",
                             "reversed", "slipped", "loop"]) {

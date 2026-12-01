@@ -5364,6 +5364,9 @@ struct DeckFactsShared {
     pitch_zero_point: [Option<std::time::Instant>; 2],
     /// Whether the browser is on the screen: the VIEW button asks for the opposite of this.
     browser_open: bool,
+    /// Whether the master is being written to a file: a lamp may answer it (owner's report, 01.12 — «в наборе Lamps
+    /// нет действия Recording»).
+    recording: bool,
     /// The path the window's browser cursor stands on: what a press of the encoder loads.
     browser_cursor: Option<String>,
     /// Shift of each deck side: with it held, the encoder walks the left block instead of the rows, and the knobs
@@ -5401,6 +5404,7 @@ impl Default for DeckFactsShared {
             pitch_lead: [PitchLead::default(); 4],
             pitch_zero_point: [None; 2],
             browser_open: true,
+            recording: false,
             browser_cursor: None,
             shift: [false; 2],
             move_beats: [4.0; 2],
@@ -6601,6 +6605,7 @@ fn apply_engine_snapshot(state: &mut DeckFactsShared, snapshot: &dj_domain::Snap
         }
     }
     state.browser_open = snapshot.browser.open;
+    state.recording = snapshot.recording.is_some();
     state.browser_cursor = snapshot.browser.cursor.clone();
     state.panel_left = snapshot.panel.left;
     state.panel_right = snapshot.panel.right;
@@ -6777,6 +6782,7 @@ fn lights_show(
                     state.fx[index] = deck.fx;
                 }
                 state.browser_open = snapshot.browser.open;
+                state.recording = snapshot.recording.is_some();
                 state.panel_left = snapshot.panel.left;
                 state.panel_right = snapshot.panel.right;
                 state.browser_cursor = snapshot.browser.cursor.clone();
@@ -7665,6 +7671,7 @@ fn rule_holds(
         Event::Reversed(deck) => state.reversed[index(deck)],
         Event::Slipped(deck) => state.slipped[index(deck)],
         Event::LoopActive(deck) => state.active_loop[index(deck)],
+        Event::Recording => state.recording,
         Event::BrowserOpen => state.browser_open,
         Event::Connected => connected,
     }
@@ -8846,6 +8853,39 @@ mod tests {
                  (inverted: {inverted})"
             );
         }
+    }
+
+    #[test]
+    fn a_pad_bound_to_recording_lights_while_the_master_is_written() {
+        use dj_controller_core::lighting::{Blink, Colour, Event, Rule};
+        let rules = vec![
+            Rule {
+                organ: "grid1".to_string(),
+                event: Event::Recording,
+                colour: Colour::Red,
+                mode: Blink::Blink,
+            },
+            Rule {
+                organ: "grid1".to_string(),
+                event: Event::Playing(0),
+                colour: Colour::Green,
+                mode: Blink::Steady,
+            },
+        ];
+        let mut state = super::DeckFactsShared::default();
+        state.playing[0] = true;
+        // What the engine says while it writes the master: the pad answers the recording, not the deck.
+        assert_eq!(
+            super::lamp_for(&rules, "grid1", &state, true),
+            Some((Colour::Green, Blink::Steady)),
+            "before the recording starts the pad answers the deck"
+        );
+        state.recording = true;
+        assert_eq!(
+            super::lamp_for(&rules, "grid1", &state, true),
+            Some((Colour::Red, Blink::Blink)),
+            "a recording wins over the deck's own news"
+        );
     }
 
     #[test]

@@ -191,6 +191,9 @@ pub enum Event {
     Slipped(u8),
     /// The deck runs a loop.
     LoopActive(u8),
+    /// The master is being written to a file — a fact of the whole program, not of one deck: the record bus takes the
+    /// master after processing, whatever the decks are doing.
+    Recording,
     /// The browser is on screen.
     BrowserOpen,
     /// The service is talking to the engine.
@@ -211,6 +214,7 @@ impl Event {
             Self::Reversed(deck) => format!("reversed_{}", deck_letter(deck)),
             Self::Slipped(deck) => format!("slipped_{}", deck_letter(deck)),
             Self::LoopActive(deck) => format!("loop_{}", deck_letter(deck)),
+            Self::Recording => "recording".to_string(),
             Self::BrowserOpen => "browser_open".to_string(),
             Self::Connected => "connected".to_string(),
         }
@@ -221,6 +225,7 @@ impl Event {
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim().to_ascii_lowercase();
         match text.as_str() {
+            "recording" => return Some(Self::Recording),
             "browser_open" => return Some(Self::BrowserOpen),
             "connected" => return Some(Self::Connected),
             _ => {}
@@ -255,6 +260,9 @@ impl Event {
     pub fn weight(self) -> u8 {
         match self {
             Self::EndWarning(_) => 90,
+            // A recording is a fact about to be lost, not a state: while it runs it has to be visible under a hand that
+            // may be on any pad, so it outranks what a deck is doing and loses only to «the record is nearly over».
+            Self::Recording => 80,
             Self::Paused(_) => 70,
             Self::Playing(_) => 60,
             Self::Reversed(_) | Self::Slipped(_) => 50,
@@ -572,7 +580,7 @@ mod tests {
 
     #[test]
     fn every_event_speaks_and_reads_back() {
-        let mut events = vec![Event::BrowserOpen, Event::Connected];
+        let mut events = vec![Event::Recording, Event::BrowserOpen, Event::Connected];
         for deck in 0..4u8 {
             events.extend([
                 Event::Playing(deck),
@@ -595,6 +603,29 @@ mod tests {
         }
         assert_eq!(Event::parse("playing_e"), None);
         assert_eq!(Event::parse("nearly_over_a"), None);
+    }
+
+    #[test]
+    fn a_recording_is_a_state_of_the_program_and_a_lamp_answers_it() {
+        // The record bus takes the master after processing, whatever the decks do, so «recording» is not a deck
+        // event: one name, no letter (owner's report, 01.12).
+        assert_eq!(Event::Recording.name(), "recording");
+        assert_eq!(Event::parse("recording"), Some(Event::Recording));
+        assert_eq!(Event::parse("recording_a"), None);
+        // A recording about to be lost has to be seen under a hand that may be on any pad: it outranks what a deck
+        // says, and loses only to the end of the record.
+        assert!(Event::Recording.weight() > Event::Playing(0).weight());
+        assert!(Event::Recording.weight() > Event::Paused(0).weight());
+        assert!(Event::Recording.weight() < Event::EndWarning(0).weight());
+        assert_eq!(
+            Rule::parse("grid1.recording", "red/blink"),
+            Some(Ok(Rule {
+                organ: "grid1".to_string(),
+                event: Event::Recording,
+                colour: Colour::Red,
+                mode: Blink::Blink,
+            }))
+        );
     }
 
     #[test]
