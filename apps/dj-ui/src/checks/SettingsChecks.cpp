@@ -451,6 +451,34 @@ int runDeviceUseCheck(QQmlApplicationEngine &engine, const QString &settingsFile
                      qPrintable(rows.join(QStringLiteral(" ; "))));
         return 1;
     }
+    // The other switch the DJ meets: a node nobody claimed yet. The scan prints it with an empty name, and
+    // Use has to register it under the family's name (owner's case: the row says s4mk3 and nothing is saved).
+    QVariantList fresh;
+    for (const QString &piece : QStringLiteral("||z1|usb-0000:00:14.0-3|Present|off|")
+                                     .split(QLatin1Char('|'))) {
+        fresh << piece;
+    }
+    // A direct call: a QML function that returns nothing needs the connection type spelled out, otherwise
+    // `invokeMethod` finds the name, reports success and dispatches to nobody.
+    if (!QMetaObject::invokeMethod(block, "useToggled", Qt::DirectConnection, Q_ARG(QVariant, true),
+                                   Q_ARG(QVariant, fresh))) {
+        std::fprintf(stderr, "dj-ui: the block refused the Use press on a fresh node\n");
+        return 1;
+    }
+    settle(900);
+    {
+        QFile after(settingsFile);
+        if (!after.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            std::fprintf(stderr, "dj-ui: the settings file vanished at %s\n", qPrintable(settingsFile));
+            return 1;
+        }
+        const QString text = QString::fromUtf8(after.readAll());
+        if (!text.contains(QStringLiteral("name = \"z1\""))) {
+            std::fprintf(stderr, "dj-ui: Use on a fresh node registered nothing: %s\n",
+                         qPrintable(text));
+            return 1;
+        }
+    }
     std::fprintf(stdout,
                  "dj-ui: Use writes enabled into %s and the row reads it back as on\n",
                  qPrintable(settingsFile));

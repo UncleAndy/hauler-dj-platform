@@ -2123,6 +2123,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let mut family: Option<Family> = None;
     let mut watch_seconds = 30.0_f32;
     let mut device_name: Option<String> = None;
+    let mut device_family_name: Option<String> = None;
     let mut settings: Option<String> = None;
     let mut index = 0;
     while index < arguments.len() {
@@ -2138,6 +2139,13 @@ fn run(arguments: &[String]) -> Result<(), String> {
                         "--family: no controller called {name:?}; this build knows s4mk3, z1 and f1"
                     )
                 })?);
+                // The same word names the family of a device being added: `--device add ... --family s4mk3`
+                // is one sentence, and reading only the first half made the window's Use switch add nothing
+                // (owner's report, 01.12).
+                if let Mode::Device { family: slot, .. } = &mut mode {
+                    *slot = Some(name.clone());
+                }
+                device_family_name = Some(name.clone());
                 index += 1;
             }
             "--profile" => {
@@ -2255,7 +2263,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                         action: sub.clone(),
                         name: None,
                         new_name: None,
-                        family: None,
+                        family: device_family_name.clone(),
                         physical: None,
                         with_profile: None,
                         enabled: None,
