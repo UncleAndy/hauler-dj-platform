@@ -2237,13 +2237,10 @@ fn run(arguments: &[String]) -> Result<(), String> {
             "--device" => {
                 let Some(sub) = arguments.get(index + 1) else {
                     return Err(format!(
-                        "--device wants add|rename|remove|set-profile|list, or the name of a registered controller. {USAGE}"
+                        "--device wants add|rename|remove|set-profile|set-enabled|list, or the name of a registered controller. {USAGE}"
                     ));
                 };
-                if matches!(
-                    sub.as_str(),
-                    "add" | "rename" | "remove" | "set-profile" | "list"
-                ) {
+                if is_device_action(sub) {
                     mode = Mode::Device {
                         action: sub.clone(),
                         name: None,
@@ -2253,6 +2250,13 @@ fn run(arguments: &[String]) -> Result<(), String> {
                         with_profile: None,
                         enabled: None,
                     };
+                } else if device_action_flags_follow(arguments, index) {
+                    // Flags that only a `--device` subcommand takes, with a subcommand nobody knows: that is a
+                    // typo, and it used to be read as a device's name and pass silently (owner's report, 01.12:
+                    // the Use switch saved nothing and the row read "off" after a restart).
+                    return Err(format!(
+                        "--device: no such action {sub:?}; it takes add|rename|remove|set-profile|set-enabled|list. {USAGE}"
+                    ));
                 } else {
                     // The other reading of `--device <name>`: status and capture look at one instance's node.
                     device_name = Some(sub.clone());
@@ -7547,6 +7551,29 @@ fn pads_colour(
 }
 
 /// Parses `--pad-set`'s argument: the pad's number, a colon, the colour (`3:ff0000`).
+/// The actions `--device` takes.
+///
+/// `set-enabled` belongs here: while it was missing, `--device set-enabled --name s4mk3 --enabled true` was
+/// read as the name of a controller called "set-enabled", the run went on to the engine path, exited 0, and
+/// the window believed the Use switch had been saved (owner's report, 01.12: the row read "off" after a
+/// restart).
+fn is_device_action(word: &str) -> bool {
+    matches!(
+        word,
+        "add" | "rename" | "remove" | "set-profile" | "set-enabled" | "list"
+    )
+}
+
+/// Whether the words after `--device <word>` are flags only a subcommand takes.
+///
+/// A word nobody recognises, followed by `--name`/`--enabled`/`--new-name`, is a typo and not a device's
+/// name: saying so beats a silent no-op.
+fn device_action_flags_follow(arguments: &[String], index: usize) -> bool {
+    arguments[index + 2..]
+        .iter()
+        .any(|word| word == "--name" || word == "--enabled" || word == "--new-name")
+}
+
 fn parse_pad_set(text: &str) -> Result<(u8, [u8; 3]), String> {
     let (pad, colour) = text
         .split_once(':')
@@ -8242,6 +8269,28 @@ fn send_commands(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_device_switch_has_an_action_of_its_own() {
+        assert!(is_device_action("set-enabled"));
+        for action in ["add", "rename", "remove", "set-profile", "list"] {
+            assert!(is_device_action(action), "{action} is not an action");
+        }
+        assert!(!is_device_action("s4mk3"));
+    }
+
+    #[test]
+    fn a_device_word_with_action_flags_is_a_typo_not_a_name() {
+        let typo = ["--device", "set-enabeld", "--name", "s4mk3"]
+            .iter()
+            .map(|word| (*word).to_string())
+            .collect::<Vec<_>>();
+        assert!(device_action_flags_follow(&typo, 0));
+        let name = ["--device", "s4mk3"]
+            .iter()
+            .map(|word| (*word).to_string())
+            .collect::<Vec<_>>();
+        assert!(!device_action_flags_follow(&name, 0));
+    }
     fn cue_at(frame: u64) -> Option<dj_domain::SourceFrame> {
         Some(dj_domain::SourceFrame(frame))
     }
