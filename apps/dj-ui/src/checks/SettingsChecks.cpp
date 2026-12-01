@@ -1979,7 +1979,7 @@ int runSettingsWindowCheck(
         script.write(("#!" + shellPath + "\n"
                       "case \"$1\" in\n"
                       "  --organ-detect) echo \"$@\" > \"$(dirname \"$0\")/argv.txt\"; "
-                      "echo \"detected=f1.browse\" ;;\n"
+                      "echo \"detected=deck_a.record\" ;;\n"
                       "  *) exit 0 ;;\n"
                       "esac\n")
                          .toUtf8());
@@ -2028,7 +2028,7 @@ int runSettingsWindowCheck(
     for (int attempt = 0; attempt < 40; ++attempt) {
         settle(100);
         picked = organPicker->property("editText").toString();
-        if (picked == QStringLiteral("browse")) {
+        if (picked == QStringLiteral("deck_a.record")) {
             break;
         }
     }
@@ -2051,8 +2051,10 @@ int runSettingsWindowCheck(
         }
     }
 
-    if (picked != QStringLiteral("browse")) {
-        std::fprintf(stderr, "dj-ui: Detect found f1.browse and the picker shows \"%s\"\n", qPrintable(picked));
+    if (picked != QStringLiteral("deck_a.record")) {
+        // A deck carrying its own name is the whole point: a bare "record" is a key that exists nowhere, and the DJ
+        // binds it and gets nothing (owner's report, 02.12).
+        std::fprintf(stderr, "dj-ui: Detect found deck_a.record and the picker shows \"%s\"\n", qPrintable(picked));
         return 1;
     }
     std::fprintf(stderr, "dj-ui: Detect puts the organ into the picker of its own row\n");
@@ -2064,8 +2066,10 @@ int runSettingsWindowCheck(
     }
     settle(40);
     const QVariantMap afterAdd = bindingsRoot->property("editorBindings").toMap();
-    if (afterAdd.value(QStringLiteral("f1.browse")).toString() != QStringLiteral("deck_a.hotcue_1")) {
-        std::fprintf(stderr, "dj-ui: Add did not bind f1.browse to deck_a.hotcue_1: the editor holds %lld keys\n",
+    if (afterAdd.value(QStringLiteral("f1.deck_a.record")).toString()
+        != QStringLiteral("deck_a.hotcue_1")) {
+        std::fprintf(stderr,
+                     "dj-ui: Add did not bind the detected organ to deck_a.hotcue_1: the editor holds %lld keys\n",
                      static_cast<long long>(afterAdd.size()));
         return 1;
     }

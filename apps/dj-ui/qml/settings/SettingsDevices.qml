@@ -1035,9 +1035,15 @@ Rectangle {
     function organLabelForKey(key) {
         let rest = key;
         // Any family: `f1.grid1` and `s4mk3.panel.view` both lose their prefix here.
-        const dot = rest.indexOf(".");
-        if (dot > 0) {
-            rest = rest.slice(dot + 1);
+        //
+        // Only a family prefix is stripped, and only a known one: the S4's organs carry their deck and no family
+        // (`deck_a.record`), and cutting at the first dot there turned the key into `record` — the DJ then bound a name
+        // that exists nowhere and his key did nothing (owner's report, 02.12).
+        for (const family of ["s4mk3", "f1", "z1", "x1"]) {
+            if (rest.startsWith(family + ".")) {
+                rest = rest.slice(family.length + 1);
+                break;
+            }
         }
         // The modifiers live between "f1." and the organ; "shift+grid3" -> "Shift + grid3".
         const plus = rest.indexOf("+");
