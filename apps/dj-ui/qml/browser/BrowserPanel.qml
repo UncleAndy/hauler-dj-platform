@@ -1197,6 +1197,12 @@ Pane {
     /// The preview the engine is playing, or null: the bar is drawn from it and nothing else.
     readonly property var preview: Bridge.snapshot !== undefined && Bridge.snapshot.preview !== undefined
                                    && Bridge.snapshot.preview !== null ? Bridge.snapshot.preview : null
+    // The player is remembered as used: from then on, only the engine can take it away.
+    onPreviewChanged: {
+        if (preview !== null) {
+            previewSeen = true;
+        }
+    }
 
     /// The time of the last tap on a row, and on which row: a double click is counted here because the
     /// delegate that takes the first tap is rebuilt by the choice itself, and Qt's own double-tap never
@@ -1266,6 +1272,10 @@ Pane {
         const frames = Math.round(Math.max(0, Math.min(1, Number(share))) * Number(playing.duration_frames));
         Bridge.previewSeek(frames);
     }
+
+    /// Whether a preview has ever been shown: the player stands at startup, and only a preview the DJ
+    /// stopped can take it away.
+    property bool previewSeen: false
 
     /// Where the volume slider stands: the strip runs from silence to the file as it is.
     function previewGainShare() {
@@ -3297,32 +3307,36 @@ Pane {
             }
 
     // The preview player: a bar along the bottom of the list, drawn from the engine's own preview state
-    // (owner's request, 02.12). It appears when a preview starts, and it goes when the preview stops unless the
-    // settings keep it — the hiding is the engine's decision, so the window only draws what it is given.
+    // (owner's request, 02.12). It stands from the first moment the window opens — a player that appears
+    // only after a preview would be a player the DJ has to find first.
     Rectangle {
         objectName: "previewBar"
-        // The bar is a row of the panel's own layout, under the list: an anchored item inside a layout is
-        // undefined behaviour, and Qt says so once per frame.
+        // A row of the panel's own layout, under the list: an anchored item inside a layout is undefined
+        // behaviour, and Qt says so once per frame.
         Layout.fillWidth: true
-        Layout.preferredHeight: 36
-        visible: browser.preview !== null
+        Layout.preferredHeight: 40
+        // Visible until the engine takes the player away: `hide_when_stopped` drops the record only after a
+        // preview has been stopped, and only when the setting is on.
+        visible: browser.preview !== null || !browser.previewSeen
         color: UiSettings.themePanel
         border.width: 1
         border.color: UiSettings.themeBorder
 
-        Row {
+        // A layout, not a row: fixed widths walked off the right edge of the window as soon as the title was
+        // long, and took the playhead and the volume with them (owner's report, 02.12).
+        RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            spacing: 8
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            spacing: 10
 
-            // Stop: the one control a preview must have. A player that can only be stopped by loading a deck is
-            // not a player.
+            // Stop: the one control a preview must have. A player that can only be stopped by loading a
+            // deck is not a player.
             Rectangle {
                 objectName: "previewStop"
-                width: 26
-                height: 26
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.preferredWidth: 28
+                Layout.preferredHeight: 28
+                Layout.alignment: Qt.AlignVCenter
                 radius: 3
                 color: previewStopArea.containsMouse ? UiSettings.themeAccentDim : UiSettings.themeBackground
                 border.width: 1
@@ -3335,6 +3349,7 @@ Pane {
                 }
                 MouseArea {
                     id: previewStopArea
+                    objectName: "previewStopArea"
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
@@ -3342,38 +3357,54 @@ Pane {
                 }
             }
 
-            // Where the preview is: the title, and the clock beside the playhead.
+            // The name of the track: cut to a fixed width, never to nothing. A player wide enough to hold a
+            // whole title is a player with no room for the playhead.
             Label {
                 objectName: "previewTitle"
-                width: Math.max(80, parent.width - 26 - 12 - 220 - 120 - 6 * 8)
-                height: parent.height
-                anchors.verticalCenter: parent.verticalCenter
-                text: browser.preview !== null ? String(browser.preview.title) : ""
-                color: UiSettings.themeText
+                Layout.preferredWidth: 220
+                Layout.minimumWidth: 120
+                Layout.maximumWidth: 220
+                Layout.alignment: Qt.AlignVCenter
+                text: browser.preview !== null ? String(browser.preview.title) : qsTr("no preview")
+                color: browser.preview !== null ? UiSettings.themeText : UiSettings.themeTextDim
                 font: browser.listFace
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
             }
 
-            // The playhead: a line the DJ clicks to move the preview to that place.
+            // The playhead: a line the DJ clicks to move the preview to that place. It takes what is left,
+            // so it can neither leave the bar nor squeeze the volume out of it.
             Item {
                 objectName: "previewSeek"
-                width: Math.max(80, parent.width - 26 - 12 - 220 - 120 - 6 * 8 - 6 * 8)
-                height: 20
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.fillWidth: true
+                Layout.minimumWidth: 60
+                Layout.preferredHeight: 22
+                Layout.alignment: Qt.AlignVCenter
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width
-                    height: 3
+                    height: 4
+                    radius: 2
                     color: UiSettings.themeBorder
                 }
                 Rectangle {
+                    objectName: "previewSeekDone"
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width * browser.previewShare()
-                    height: 3
+                    height: 4
+                    radius: 2
                     color: UiSettings.themeAccent
                 }
+                Rectangle {
+                    objectName: "previewSeekHead"
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: Math.max(0, Math.min(parent.width - 3, parent.width * browser.previewShare() - 1.5))
+                    width: 3
+                    height: 12
+                    color: UiSettings.themeText
+                }
                 MouseArea {
+                    objectName: "previewSeekArea"
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onPressed: function (mouse) {
@@ -3389,46 +3420,60 @@ Pane {
 
             Label {
                 objectName: "previewClock"
-                width: 96
-                height: parent.height
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.preferredWidth: 92
+                Layout.alignment: Qt.AlignVCenter
                 text: browser.preview !== null
                       ? browser.previewClock(browser.preview.position_frames) + " / "
                         + browser.previewClock(browser.preview.duration_frames)
-                      : ""
+                      : "0:00 / 0:00"
                 color: UiSettings.themeTextDim
                 font: browser.listFace
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
             }
 
-            // The preview's own volume: the only processing a preview gets.
+            // The preview's own volume: the only processing a preview gets. Wide enough to be seen and hit,
+            // and drawn even when nothing plays — a control that appears only sometimes is a control the DJ
+            // has to hunt for.
             Item {
                 objectName: "previewVolume"
-                width: 120
-                height: 20
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.preferredWidth: 150
+                Layout.minimumWidth: 90
+                Layout.preferredHeight: 22
+                Layout.alignment: Qt.AlignVCenter
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width
-                    height: 3
+                    height: 4
+                    radius: 2
                     color: UiSettings.themeBorder
                 }
                 Rectangle {
+                    objectName: "previewVolumeDone"
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width * browser.previewGainShare()
-                    height: 3
+                    height: 4
+                    radius: 2
                     color: UiSettings.themeTextDim
                 }
+                Rectangle {
+                    objectName: "previewVolumeHead"
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: Math.max(0, Math.min(parent.width - 3, parent.width * browser.previewGainShare() - 1.5))
+                    width: 3
+                    height: 12
+                    color: UiSettings.themeText
+                }
                 MouseArea {
+                    objectName: "previewVolumeArea"
                     anchors.fill: parent
                     cursorShape: Qt.SizeHorCursor
                     onPressed: function (mouse) {
-                        Browser.setPreviewGain(browser.previewGainAt(mouse.x / Math.max(1, parent.width)));
+                        browser.setPreviewGain(browser.previewGainAt(mouse.x / Math.max(1, parent.width)));
                     }
                     onPositionChanged: function (mouse) {
                         if (mouse.buttons & Qt.LeftButton) {
-                            Browser.setPreviewGain(browser.previewGainAt(mouse.x / Math.max(1, parent.width)));
+                            browser.setPreviewGain(browser.previewGainAt(mouse.x / Math.max(1, parent.width)));
                         }
                     }
                 }

@@ -2993,10 +2993,33 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         std::fprintf(stderr, "dj-ui: the shell has no preview bar\n");
         return 1;
     }
-    if (bar->isVisible()) {
-        std::fprintf(stderr, "dj-ui: the preview bar is on screen with nothing playing\n");
+    // The player stands at startup (owner's report, 02.12): a bar that appears only after a preview is a
+    // bar the DJ has to find first.
+    if (!bar->isVisible()) {
+        std::fprintf(stderr, "dj-ui: the preview bar is not on screen at startup\n");
         return 1;
     }
+    // And it holds its controls: the playhead and the volume used to walk off the right edge of the window
+    // with a long title, and the volume went with them.
+    const auto inside = [&](const QString& name) {
+        QQuickItem* item = findItem(window->contentItem(), name);
+        if (item == nullptr || !item->isVisible() || item->width() < 1.0) {
+            return false;
+        }
+        const QPointF corner = item->mapToScene(QPointF(item->width(), 0.0));
+        const QPointF barCorner = bar->mapToScene(QPointF(bar->width(), 0.0));
+        return corner.x() <= barCorner.x() + 0.5 && item->mapToScene(QPointF(0.0, 0.0)).x() >=
+                                                     bar->mapToScene(QPointF(0.0, 0.0)).x() - 0.5;
+    };
+    for (const QString& name : {QStringLiteral("previewSeek"), QStringLiteral("previewVolume"),
+                                QStringLiteral("previewClock"), QStringLiteral("previewStop"),
+                                QStringLiteral("previewTitle")}) {
+        if (!inside(name)) {
+            std::fprintf(stderr, "dj-ui: %s is missing or stands outside the player\n", qPrintable(name));
+            return 1;
+        }
+    }
+    std::fprintf(stderr, "dj-ui: the player stands at startup, and its controls are inside it\n");
 
     browser.openCollection({collectionRoot});
     for (int tick = 0; tick < 400 && browser.rowOf(track) < 0; ++tick) {
