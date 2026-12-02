@@ -758,6 +758,52 @@ void FileBrowser::publishGenres()
     emit genresChanged();
 }
 
+/// Ctrl+End: the end of the list, not the end of what has been read.
+///
+/// The rows are read page by page, and the pages keep coming until the count the index gave is in hand. A
+/// jump that stopped at the last row of the page would be a jump to a place the DJ did not ask for.
+void FileBrowser::jumpToLast()
+{
+    if (m_all.isEmpty() && m_paged == false) {
+        return;
+    }
+    uiLog(QStringLiteral("jump to the end: %1 rows, offset %2 of %3").arg(m_all.size()).arg(m_pageOffset).arg(m_pageTotal));
+    m_jumpToEnd = true;
+    m_jumpTries = 0;
+    m_jumpThread = 0;
+    browserJumpStep();
+}
+
+/// One step of the jump: ask for the next page, and ask again a moment later if it did not arrive. A question
+/// already in flight swallows the next one, so the jump is driven by its own clock rather than by the answer —
+/// otherwise a jump started while the shell was mid-question stopped after one page (measured, 02.12).
+void FileBrowser::browserJumpStep()
+{
+    if (!m_jumpToEnd) {
+        return;
+    }
+    if (!m_paged || m_pageOffset >= m_pageTotal || m_jumpTries >= 60) {
+        finishJumpToEnd();
+        return;
+    }
+    ++m_jumpTries;
+    uiLog(QStringLiteral("jump step %1: asking offset %2 of %3").arg(m_jumpTries).arg(m_pageOffset).arg(m_pageTotal));
+    askPage(m_pageOffset);
+    QTimer::singleShot(250, this, [this]() { browserJumpStep(); });
+}
+
+void FileBrowser::finishJumpToEnd()
+{
+    m_jumpToEnd = false;
+    if (m_all.isEmpty()) {
+        return;
+    }
+    const QString path = m_all.last().toMap().value(QStringLiteral("path")).toString();
+    if (!path.isEmpty()) {
+        setCursor(path);
+    }
+}
+
 void FileBrowser::loadMore()
 {
     if (!m_paged || m_bridge == nullptr || m_pageOffset <= 0 || m_pageOffset >= m_pageTotal) {
@@ -961,6 +1007,7 @@ void FileBrowser::takePage()
         m_pageOffset += tracks.size();
         m_pageTotal = total;
     }
+    // A jump to the end keeps reading: the pages follow each other until the index's own count is in hand.
     // The list under no search is the one a cancelled search has to come back to: keep it, and keep the
     // signature it belongs to, so a list that changed under the DJ is told apart from one that did not.
     if (m_filter.isEmpty()) {
@@ -1004,6 +1051,11 @@ void FileBrowser::takePage()
         // pressed refresh (measured, 22.11). The ladder below is the honest version: a few asks, each further
         // apart, and then the answer stands.
         askAgainAfterEmpty();
+    }
+    // The jump finishes after the rows are published: a jump that ended before `applyFilter` left the page
+    // it had just read out of the list the DJ sees (measured, 02.12).
+    if (m_jumpToEnd && (!m_paged || m_pageOffset >= m_pageTotal)) {
+        finishJumpToEnd();
     }
 }
 

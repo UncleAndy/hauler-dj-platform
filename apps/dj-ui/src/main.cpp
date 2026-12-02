@@ -296,6 +296,10 @@ int main(int argc, char *argv[])
     const QCommandLineOption endCheckOption(
         QStringLiteral("end-check"),
         QStringLiteral("Play a deck to its last frame and require it to stand still and take a track again."));
+    const QCommandLineOption ctrlEndCheckOption(
+        QStringLiteral("ctrl-end-check"),
+        QStringLiteral("From a long collection: press Ctrl+End and require the whole list to be read and the "
+                       "cursor to stand on its last row."));
     const QCommandLineOption lockCheckOption(
         QStringLiteral("lock-check"),
         QStringLiteral("Press the grid lock on a deck and require the collection's row to wear it at once, "
@@ -664,6 +668,7 @@ int main(int argc, char *argv[])
     parser.addOption(sortCheckOption);
     parser.addOption(lockCheckOption);
     parser.addOption(endCheckOption);
+    parser.addOption(ctrlEndCheckOption);
     parser.addOption(genreCheckOption);
     parser.addOption(collectionLoadCheckOption);
     parser.addOption(rowPatchCheckOption);
@@ -2774,6 +2779,12 @@ int main(int argc, char *argv[])
         bridge->connectToEngine(parser.value(connectOption));
         return runCollectionLoadCheck(engine, browser, *bridge,
                                       parser.values(collectionRootOption).value(0));
+    }
+
+    if (parser.isSet(ctrlEndCheckOption)) {
+        bridge->connectToEngine(parser.value(connectOption));
+        return checks::runEndCheck(engine, browser, *bridge, parser.value(importFixtureOption),
+                                   parser.values(collectionRootOption).value(0));
     }
 
     if (parser.isSet(searchCheckOption)) {

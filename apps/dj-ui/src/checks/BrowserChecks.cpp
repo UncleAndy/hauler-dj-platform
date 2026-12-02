@@ -3472,4 +3472,120 @@ int runSearchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeCl
     return 0;
 }
 
+/// `--end-check --collection-root <каталог> --import-fixture <трек>`: Ctrl+End читает список до конца.
+///
+/// Владелец (02.12): «"Ctrl-End" однозначно должен ставить курсор в самый конец полностью скаченного
+/// списка». Здесь меряется: нажатие приходит на список, страницы дочитываются, курсор стоит на последней
+/// строке всей коллекции.
+int runEndCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                const QString& fixture, const QString& collectionRoot) {
+    Q_UNUSED(client);
+    if (fixture.isEmpty() || collectionRoot.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --end-check needs a fixture and a collection root\n");
+        return 1;
+    }
+    QDir dir;
+    if (!dir.mkpath(collectionRoot + QStringLiteral("/.djmeta"))) {
+        std::fprintf(stderr, "dj-ui: cannot make the metadata folder under %s\n", qPrintable(collectionRoot));
+        return 1;
+    }
+    constexpr int kTracks = 260;
+    for (int at = 0; at < kTracks; ++at) {
+        const QString name = QStringLiteral("Track %1").arg(at, 3, 10, QLatin1Char('0'));
+        const QString target = QDir(collectionRoot).filePath(name + QStringLiteral(".wav"));
+        if (!QFile::exists(target) && !QFile::copy(fixture, target)) {
+            std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(target));
+            return 1;
+        }
+        QFile record(collectionRoot + QStringLiteral("/.djmeta/") + name + QStringLiteral(".wav.json"));
+        if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+            return 1;
+        }
+        const QJsonObject meta{
+            {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+            {QStringLiteral("revision"), 1},
+            {QStringLiteral("updated_at_ms"), 0},
+            {QStringLiteral("fingerprint"),
+             QJsonObject{
+                 {QStringLiteral("size"), static_cast<double>(QFileInfo(target).size())},
+                 {QStringLiteral("head"), QString::number(qHash(name), 16)},
+                 {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+            {QStringLiteral("tags"),
+             QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                         {QStringLiteral("title"), name},
+                         {QStringLiteral("genres"), QJsonArray{QStringLiteral("Techno")}}}}};
+        record.write(QJsonDocument(meta).toJson());
+        record.close();
+    }
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no window for the end check\n");
+        return 1;
+    }
+    const auto pump = [](int ms) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+    };
+    window->resize(1200, 800);
+    QCoreApplication::processEvents();
+    QQuickItem* list = nullptr;
+    for (int tick = 0; tick < 300; ++tick) {
+        list = findItem(window->contentItem(), QStringLiteral("browserList"));
+        if (list != nullptr && list->width() > 0.0) {
+            break;
+        }
+        pump(5);
+    }
+    if (list == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no list\n");
+        return 1;
+    }
+    browser.openCollection({collectionRoot});
+    for (int tick = 0; tick < 400 && browser.entries().isEmpty(); ++tick) {
+        pump(25);
+    }
+    const int firstPage = browser.entries().size();
+    if (firstPage <= 0 || firstPage >= kTracks) {
+        std::fprintf(stderr, "dj-ui: the first page held %d rows of %d\n", firstPage, kTracks);
+        return 1;
+    }
+
+    // The keys belong to the list: a click takes the focus there, as a hand does.
+    const QPointF at = list->mapToScene(QPointF(list->width() / 2.0, list->height() / 2.0));
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent event(type, at, window->mapToGlobal(at.toPoint()), Qt::LeftButton, Qt::LeftButton,
+                          Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &event);
+    }
+    pump(200);
+    for (const QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+        QKeyEvent event(type, Qt::Key_End, Qt::ControlModifier);
+        QCoreApplication::sendEvent(window, &event);
+    }
+    QElapsedTimer wait;
+    wait.start();
+    while (wait.elapsed() < 25000 && browser.entries().size() < kTracks) {
+        pump(50);
+    }
+    pump(300);
+    const int loaded = browser.entries().size();
+    const QString expected = browser.entries().last().toMap().value(QStringLiteral("path")).toString();
+    if (loaded < kTracks) {
+        std::fprintf(stderr, "dj-ui: Ctrl+End read %d rows of %d\n", loaded, kTracks);
+        return 1;
+    }
+    if (browser.cursor() != expected) {
+        std::fprintf(stderr, "dj-ui: the cursor stands on %s, not on the last row %s\n",
+                     qPrintable(browser.cursor()), qPrintable(expected));
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: Ctrl+End read %d rows and stood on the last: %s\n", loaded,
+                 qPrintable(QFileInfo(expected).fileName()));
+    return 0;
+}
+
 } // namespace checks

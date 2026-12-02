@@ -129,6 +129,8 @@ public:
     Q_INVOKABLE void openCollection(const QStringList &roots);
     /// The list reached its end: append the next batch of the index, a page at a time.
     Q_INVOKABLE void loadMore();
+    /// Ctrl+End: read the rest of the list and stand on its last row.
+    Q_INVOKABLE void jumpToLast();
     /// How many page questions have left the shell: a cancelled search must not add one.
     Q_INVOKABLE int questionsAsked() const { return m_pageQuery; }
     /// Read the collection again from the files: what the Rescan command does, for the DJ's menu.
@@ -213,6 +215,15 @@ public:
     Q_INVOKABLE void openPlaylist(qint64 id, const QString &name);
     /// Drop the kept list: the collection is about to be asked again for a reason of its own.
     void forgetKeptList();
+
+    /// Ctrl+End: stand on the last row of the whole list, reading the pages it takes to get there. The
+    /// cursor of a list that is still arriving stands on the end of what arrived, which is not the end of
+    /// the collection (owner's report, 02.12).
+    bool m_jumpToEnd = false;
+    int m_jumpTries = 0;
+    int m_jumpThread = 0;
+    void browserJumpStep();
+    void finishJumpToEnd();
 
     /// The whole collection as it stood with no search in it. A search narrows the list; cancelling it puts
     /// the list back, and walking the index again for rows the shell already has is a wait the DJ did not

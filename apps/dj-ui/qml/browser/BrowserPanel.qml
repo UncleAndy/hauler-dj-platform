@@ -3048,8 +3048,15 @@ Pane {
                         event.accepted = true;
                         return;
                     }
-                    if (!control && event.key === Qt.Key_End) {
-                        browser.moveCursorRow(browser.showingRows.length - 1, shift);
+                    if (event.key === Qt.Key_End) {
+                        // Ctrl+End is the end of the collection, not the end of the page that happens to be
+                        // read: the shell reads the rest first, then stands on the last row. End alone stays
+                        // the end of what has arrived (owner's decision, 02.12).
+                        if (control) {
+                            Browser.jumpToLast();
+                        } else {
+                            browser.moveCursorRow(browser.showingRows.length - 1, shift);
+                        }
                         event.accepted = true;
                         return;
                     }

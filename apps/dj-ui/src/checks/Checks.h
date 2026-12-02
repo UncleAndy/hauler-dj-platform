@@ -99,6 +99,10 @@ int runCollectionProbe(FileBrowser& browser, const QString& root);
 bool holdsName(const QVariant& value, const QString& name);
 /// A track loaded out of the collection takes its tempo and key into the row it came from, and the list
 /// is not replaced for it (owner's report, 02.12).
+/// Ctrl+End reads the collection to its end and stands on the last row.
+int runEndCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                const QString& fixture, const QString& collectionRoot);
+
 /// A cancelled search comes back from the kept list, with no question to the engine.
 int runSearchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
                    const QString& fixture, const QString& collectionRoot);
