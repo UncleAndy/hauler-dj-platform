@@ -524,6 +524,8 @@ public:
     /// The preview is not a deck: these four are the whole of its control, and they say what the player does
     /// rather than what a deck does. The bar under the list draws itself from `snapshot.preview`.
     Q_INVOKABLE int previewPlay(const QString &path);
+    /// Play the preview the bar is showing, from its playhead: the button after a stop.
+    Q_INVOKABLE int previewResume();
     Q_INVOKABLE int previewStop();
     Q_INVOKABLE int previewSeek(double position_frames);
     Q_INVOKABLE int previewGain(double gain_db);

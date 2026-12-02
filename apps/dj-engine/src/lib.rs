@@ -3720,9 +3720,11 @@ impl EngineGraph {
         if let Some(shared) = self.preview_shared.as_ref() {
             shared.set_position(self.preview_position);
         }
-        // The end of the file stops the preview: a player that sits at the last frame is a player the DJ has
-        // to stop by hand, and the bar would sit there for ever.
-        if got < wanted || self.preview_position >= self.preview_duration {
+        // Only the end of the file stops the player. A short read is what a seek looks like from here — the
+        // source was just flushed and its first block is smaller — so treating it as the end stopped the
+        // preview the moment the DJ moved the playhead, and the bar then refused to be moved again
+        // (owner's report, 02.12).
+        if self.preview_position >= self.preview_duration {
             self.preview = None;
             if let Some(shared) = self.preview_shared.as_ref() {
                 shared.stop();

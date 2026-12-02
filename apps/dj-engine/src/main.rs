@@ -1664,6 +1664,38 @@ fn run(argv: &[String]) -> Result<(), String> {
                     // Resolved before it reaches this queue: a button's press becomes a file in the
                     // command arm, where the browser is.
                     dj_domain::PreviewAction::StartCursor => {}
+                    // The bar's play button: the same file, from the frame the DJ stopped at. A player that
+                    // forgets its place is a player nobody presses twice.
+                    dj_domain::PreviewAction::Play => {
+                        if let Some(state) = preview_shared.state()
+                            && !state.playing
+                            && !state.path.is_empty()
+                            && !preview_shared.is_playing()
+                        {
+                            let file = std::path::PathBuf::from(&state.path);
+                            if let Ok(track) = dj_engine::open_preview(&file, rate) {
+                                let title = file
+                                    .file_stem()
+                                    .and_then(|stem| stem.to_str())
+                                    .unwrap_or("preview")
+                                    .to_owned();
+                                let at = state.position_frames.min(track.duration_frames);
+                                preview_shared.start(
+                                    state.path.clone(),
+                                    title,
+                                    track.duration_frames,
+                                    preview_in_monitor,
+                                );
+                                preview_shared.set_position(at);
+                                let _ = preview_loads.send(GraphLoad::Preview(Box::new(track)));
+                                let _ = preview_loads.send(GraphLoad::PreviewSeek(at));
+                                dj_engine::log::info(format!(
+                                    "preview: {} again at {at}",
+                                    state.path
+                                ));
+                            }
+                        }
+                    }
                     dj_domain::PreviewAction::Start { path } => {
                         let file = std::path::PathBuf::from(&path);
                         match dj_engine::open_preview(&file, rate) {

@@ -2556,6 +2556,13 @@ int BridgeClient::previewStop()
     return sendCommand(QString(), command);
 }
 
+int BridgeClient::previewResume()
+{
+    QJsonObject command;
+    command.insert(QStringLiteral("Preview"), QStringLiteral("Play"));
+    return sendCommand(QString(), command);
+}
+
 int BridgeClient::previewSeek(double position_frames)
 {
     QJsonObject options;

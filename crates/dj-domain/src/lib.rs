@@ -2128,6 +2128,8 @@ pub enum PreviewAction {
     /// A controller does not know paths — it knows the row the DJ turned to — and the engine holds the cursor,
     /// so the resolution happens there and the button stays one button.
     StartCursor,
+    /// Play what the bar is showing, from where its playhead stands: the button the DJ presses after a stop.
+    Play,
     /// Stop playing and give the file back.
     Stop,
     /// Move the playhead, in source frames.

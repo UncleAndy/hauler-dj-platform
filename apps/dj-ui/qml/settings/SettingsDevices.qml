@@ -390,7 +390,10 @@ Rectangle {
                 anchors.leftMargin: parent.width * 0.78
                 anchors.verticalCenter: parent.verticalCenter
                 checked: enabledText === "on"
-                enabled: !parent.absent
+                // A controller that is configured but unplugged can still be switched off: "In use" is a
+                // setting, and the DJ must be able to say «not this one» without hunting for the cable
+                // (owner's report, 02.12 — the switch was dead while the device read Absent).
+                enabled: true
                 onToggled: devicesBlock.useToggled(checked, devicesBlock.splitRow(modelData))
             }
 

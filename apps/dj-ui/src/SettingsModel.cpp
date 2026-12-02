@@ -215,7 +215,26 @@ bool SettingsModel::hardwareOwnsCue() const
 {
     // The engine owns the rule: it reads the settings file and it knows which driver is in use. Asking costs one short
     // process that answers and leaves before it touches the logger or the audio device.
-    return m_engine.ask(QStringList{QStringLiteral("--cue-hardware")}).trimmed() == QStringLiteral("hardware");
+    if (m_engine.ask(QStringList{QStringLiteral("--cue-hardware")}).trimmed() != QStringLiteral("hardware")) {
+        return false;
+    }
+    // "In use" is a setting; being here is a fact. A configured S4 that is unplugged owns no knob, and a window that
+    // locked the headphone volume for it left the DJ with no way to set the volume at all (owner's report, 02.12).
+    // The rows come from the controller's own scan — the same ones the device page draws.
+    for (const QString &row : controllerStatus()) {
+        const QStringList parts = row.split(QLatin1Char('|'));
+        if (parts.size() < 6) {
+            continue;
+        }
+        if (parts.at(2) != QStringLiteral("s4mk3")) {
+            continue;
+        }
+        if (parts.at(4) == QStringLiteral("Absent") || parts.at(5) != QStringLiteral("on")) {
+            continue;
+        }
+        return true;
+    }
+    return false;
 }
 
 bool SettingsModel::headphoneDeviceDiffers() const

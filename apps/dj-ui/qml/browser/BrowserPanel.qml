@@ -1273,6 +1273,9 @@ Pane {
         Bridge.previewSeek(frames);
     }
 
+    /// True while the preview sounds: the bar's own button is a stop then, and a play otherwise.
+    readonly property bool previewPlaying: browser.preview !== null && browser.preview.playing === true
+
     /// Whether a preview has ever been shown: the player stands at startup, and only a preview the DJ
     /// stopped can take it away.
     property bool previewSeen: false
@@ -3341,9 +3344,12 @@ Pane {
                 color: previewStopArea.containsMouse ? UiSettings.themeAccentDim : UiSettings.themeBackground
                 border.width: 1
                 border.color: UiSettings.themeBorder
+                // One button, two states: the square stops what sounds, the triangle starts it again from the
+                // frame the DJ stopped at (owner's request, 02.12).
                 Label {
+                    objectName: "previewPlayIcon"
                     anchors.centerIn: parent
-                    text: "\u25A0"
+                    text: browser.previewPlaying ? "\u25A0" : "\u25B6"
                     color: UiSettings.themeText
                     font.pixelSize: 12
                 }
@@ -3353,7 +3359,13 @@ Pane {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: Bridge.previewStop()
+                    onClicked: {
+                        if (browser.previewPlaying) {
+                            Bridge.previewStop();
+                        } else {
+                            Bridge.previewResume();
+                        }
+                    }
                 }
             }
 

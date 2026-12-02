@@ -3122,6 +3122,54 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
     }
     std::fprintf(stderr, "dj-ui: the preview volume went from %.1f to %.1f dB\n", before, after);
 
+    // A seek while it sounds must not stop the sound (owner's report, 02.12): the playhead moves, and the
+    // preview keeps playing from there.
+    const auto playingNow = [&]() {
+        return client.snapshot()
+            .value(QStringLiteral("preview"))
+            .toMap()
+            .value(QStringLiteral("playing"))
+            .toBool();
+    };
+    const auto positionNow = [&]() {
+        return client.snapshot()
+            .value(QStringLiteral("preview"))
+            .toMap()
+            .value(QStringLiteral("position_frames"))
+            .toDouble();
+    };
+    if (!playingNow()) {
+        std::fprintf(stderr, "dj-ui: nothing was playing before the seek\n");
+        return 1;
+    }
+    const double length = client.snapshot()
+                              .value(QStringLiteral("preview"))
+                              .toMap()
+                              .value(QStringLiteral("duration_frames"))
+                              .toDouble();
+    const double target = length / 2.0;
+    QQuickItem* seek = findItem(window->contentItem(), QStringLiteral("previewSeekArea"));
+    if (seek == nullptr || seek->width() < 10.0) {
+        std::fprintf(stderr, "dj-ui: the bar has no playhead to click\n");
+        return 1;
+    }
+    const QPointF onSeek = seek->mapToScene(QPointF(seek->width() / 2.0, seek->height() / 2.0));
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent event(type, onSeek, window->mapToGlobal(onSeek.toPoint()), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &event);
+    }
+    wait.restart();
+    while (wait.elapsed() < 8000 && std::abs(positionNow() - target) > length / 10.0) {
+        pump(50);
+    }
+    if (!playingNow()) {
+        std::fprintf(stderr, "dj-ui: the preview stopped when the playhead was moved\n");
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the playhead moved to %.0f of %.0f and the preview kept playing\n",
+                 positionNow(), length);
+
     // The stop button: the player stands by default (owner's decision, 02.12), so the bar stays and the
     // engine is what stops; the playhead stays where the DJ left it.
     client.previewStop();
@@ -3145,6 +3193,40 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         return 1;
     }
     std::fprintf(stderr, "dj-ui: the bar stays after the stop, with the playhead where it was\n");
+
+    // The button is a play now, and it starts the same file from the same place (owner's request, 02.12).
+    QQuickItem* icon = findItem(window->contentItem(), QStringLiteral("previewPlayIcon"));
+    QQuickItem* button = findItem(window->contentItem(), QStringLiteral("previewStopArea"));
+    if (icon == nullptr || button == nullptr) {
+        std::fprintf(stderr, "dj-ui: the bar has no stop/play button\n");
+        return 1;
+    }
+    if (icon->property("text").toString() != QString::fromUtf8("\xE2\x96\xB6")) {
+        std::fprintf(stderr, "dj-ui: the button still shows a square after the stop\n");
+        return 1;
+    }
+    const double stoppedAt = positionNow();
+    const QPointF onButton = button->mapToScene(QPointF(button->width() / 2.0, button->height() / 2.0));
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent event(type, onButton, window->mapToGlobal(onButton.toPoint()), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &event);
+    }
+    wait.restart();
+    while (wait.elapsed() < 10000 && !playingNow()) {
+        pump(50);
+    }
+    if (!playingNow()) {
+        std::fprintf(stderr, "dj-ui: the play button did not start the preview again\n");
+        return 1;
+    }
+    if (std::abs(positionNow() - stoppedAt) > 48000.0) {
+        std::fprintf(stderr, "dj-ui: the play button started at %.0f, not at %.0f\n", positionNow(),
+                     stoppedAt);
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the button became a play and started the file where it was stopped\n");
+    client.previewStop();
 
     // And the double click hears the row again.
     click(2);
