@@ -3243,4 +3243,123 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
     return 0;
 }
 
+/// `--append-check --collection-root <каталог> --import-fixture <трек>`: подкачка не двигает список.
+///
+/// Владелец (02.12): «при подкачке следующих композиций в длинной коллекции при скроллинге список
+/// перепрыгивает». Здесь меряется именно это: список стоит на середине, движок отдаёт следующую страницу, и
+/// `contentY` обязан остаться тем же — с точностью до пикселя.
+int runAppendCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                   const QString& fixture, const QString& collectionRoot) {
+    Q_UNUSED(client);
+    if (fixture.isEmpty() || collectionRoot.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --append-check needs a fixture and a collection root\n");
+        return 1;
+    }
+    QDir dir;
+    if (!dir.mkpath(collectionRoot + QStringLiteral("/.djmeta"))) {
+        std::fprintf(stderr, "dj-ui: cannot make the metadata folder under %s\n", qPrintable(collectionRoot));
+        return 1;
+    }
+    // More rows than one page: the collection answers in pages, and only a second page makes an append.
+    // Each track carries its own record, because a record is what the collection reads — a copy of a file
+    // with no record beside it is a file, not a row.
+    constexpr int kTracks = 260;
+    for (int at = 0; at < kTracks; ++at) {
+        const QString name = QStringLiteral("Track %1").arg(at, 3, 10, QLatin1Char('0'));
+        const QString target = QDir(collectionRoot).filePath(name + QStringLiteral(".wav"));
+        if (!QFile::exists(target) && !QFile::copy(fixture, target)) {
+            std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(target));
+            return 1;
+        }
+        QFile record(collectionRoot + QStringLiteral("/.djmeta/") + name + QStringLiteral(".wav.json"));
+        if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+            return 1;
+        }
+        const QJsonObject meta{
+            {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+            {QStringLiteral("revision"), 1},
+            {QStringLiteral("updated_at_ms"), 0},
+            {QStringLiteral("fingerprint"),
+             QJsonObject{
+                 {QStringLiteral("size"), static_cast<double>(QFileInfo(target).size())},
+                 {QStringLiteral("head"), QString::number(qHash(name), 16)},
+                 {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+            {QStringLiteral("tags"),
+             QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                         {QStringLiteral("title"), name},
+                         {QStringLiteral("genres"), QJsonArray{QStringLiteral("Techno")}}}}};
+        record.write(QJsonDocument(meta).toJson());
+        record.close();
+    }
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no window for the append check\n");
+        return 1;
+    }
+    const auto pump = [](int ms) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+    };
+    window->resize(1200, 800);
+    QCoreApplication::processEvents();
+    QQuickItem* list = nullptr;
+    for (int tick = 0; tick < 300; ++tick) {
+        list = findItem(window->contentItem(), QStringLiteral("browserList"));
+        if (list != nullptr && list->width() > 0.0) {
+            break;
+        }
+        pump(5);
+    }
+    if (list == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no list\n");
+        return 1;
+    }
+    browser.openCollection({collectionRoot});
+    for (int tick = 0; tick < 600 && browser.entries().size() < 50; ++tick) {
+        pump(20);
+    }
+    const int firstPage = browser.entries().size();
+    if (firstPage < 50) {
+        std::fprintf(stderr, "dj-ui: the collection listed %d rows\n", firstPage);
+        return 1;
+    }
+
+    // Where a DJ scrolling a long list stands: well below the top, above the end.
+    const double rowHeight = list->property("rowHeight").toDouble() > 0.0
+                                 ? list->property("rowHeight").toDouble()
+                                 : 22.0;
+    const double before = 20.0 * rowHeight;
+    list->setProperty("contentY", before);
+    pump(200);
+    const double stood = list->property("contentY").toDouble();
+    const int rowsBefore = browser.entries().size();
+
+    // The next page: exactly what the list asks for when the DJ reaches the end of what he has.
+    QMetaObject::invokeMethod(&browser, "loadMore");
+    QElapsedTimer wait;
+    wait.start();
+    while (wait.elapsed() < 20000 && browser.entries().size() <= rowsBefore) {
+        pump(50);
+    }
+    pump(300);
+    const int rowsAfter = browser.entries().size();
+    const double stayed = list->property("contentY").toDouble();
+    if (rowsAfter <= rowsBefore) {
+        std::fprintf(stderr, "dj-ui: no page was appended (%d rows)\n", rowsAfter);
+        return 1;
+    }
+    if (std::abs(stayed - stood) > 0.6) {
+        std::fprintf(stderr, "dj-ui: the list moved from %.0f to %.0f when %d rows arrived\n", stood,
+                     stayed, rowsAfter - rowsBefore);
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: %d rows arrived and the list stayed at %.0f\n", rowsAfter - rowsBefore,
+                 stayed);
+    return 0;
+}
+
 } // namespace checks

@@ -916,11 +916,17 @@ Pane {
     property bool scrollingBack: false
     /// The page count the list has already taken into account.
     property int seenGeneration: 0
+    /// How many rows the list held the last time it changed: a list that is only longer is a page appended
+    /// under the scroll, not a new list.
+    property int seenRows: 0
 
     function rememberScroll() {
-        if (!browser.scrollingBack) {
-            browser.keptScrollY = list.contentY;
+        // A reset that lands together with new rows is the view being handed a new model, not the DJ
+        // scrolling: the offset worth keeping is the one from before the rows arrived.
+        if (browser.scrollingBack || Browser.entries.length !== browser.seenRows) {
+            return;
         }
+        browser.keptScrollY = list.contentY;
     }
 
     function restoreScroll() {
@@ -1040,9 +1046,27 @@ Pane {
             browser.clearAnchor();
         }
         function onChanged() {
+            // Three different arrivals wear the same signal.
+            //
+            // A page appended under a scroll is the one the DJ never asked to see move: the collection gives
+            // its next page while he is wheeling through the list, and the list was centring the cursor on
+            // every answer, so the window jumped under his hand (owner's report, 02.12). An append changes
+            // nothing here — not the offset, not the centring.
+            const rows = Browser.entries.length;
+            const replaced = Browser.pageGeneration !== browser.seenGeneration;
+            const appended = !replaced && browser.seenRows > 0 && rows > browser.seenRows;
+            browser.seenGeneration = Browser.pageGeneration;
+            browser.seenRows = rows;
+            if (appended) {
+                // The longer list is a new model, and Qt lays a new model out from the top. The DJ's offset
+                // goes back exactly — without centring anything, because a page arriving is not a reason to
+                // move the window under his hand (owner's report, 02.12).
+                browser.restoreScrollTo(browser.keptScrollY, 0);
+                return;
+            }
             // A page answer replaces every row (the lock asks the collection again), and a view handed a new
             // model starts at the top: the DJ's place goes back before anything else is asked of the list.
-            if (Browser.pageGeneration !== browser.seenGeneration) {
+            if (replaced) {
                 browser.seenGeneration = Browser.pageGeneration;
                 // New rows are not always a new list: the cursor reaching the bottom asks for the next page, and the run
                 // being drawn is still the run the DJ meant. The anchor is a **row of the list**, and a page is only a
