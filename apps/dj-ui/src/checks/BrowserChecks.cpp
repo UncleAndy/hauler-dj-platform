@@ -3776,6 +3776,20 @@ int runColumnsCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
     // (`apps/dj-engine/tests/collection_row.rs`): a QVariant handed to QML from here is not the row the
     // delegate gets, so a check that compared a string across that bridge would be testing the bridge.
     // What is checked here is that the column is in the table and reads the field the page carries.
+    // And the cell itself, on the row the page handed the list: the styles the links hold, joined.
+    if (!browser.entries().isEmpty()) {
+        const QVariantList cellRow{browser.entries().first()};
+        Q_UNUSED(cellRow);
+        const QVariantMap first = browser.entries().first().toMap();
+        const QString shown = first.value(QStringLiteral("genres_text")).toString();
+        const QString links = first.value(QStringLiteral("genre")).toString();
+        std::fprintf(stderr, "dj-ui: the genre column reads \"%s\" (the row's genre \"%s\")\n",
+                     qPrintable(shown), qPrintable(links));
+        if (shown.isEmpty() && !links.isEmpty()) {
+            std::fprintf(stderr, "dj-ui: the row has styles but the cell is empty\n");
+            return 1;
+        }
+    }
     std::fprintf(stderr,
                  "dj-ui: the number column went %.0f -> %.0f px and came back as %.0f after the reload; the "
                  "first column's share %.3f -> %.3f\n",

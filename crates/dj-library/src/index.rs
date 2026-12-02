@@ -622,7 +622,12 @@ impl Index {
         let mut sql = String::from(
             "SELECT COALESCE(r.fingerprint, t.fingerprint), COALESCE(t.path, ''), \
                     COALESCE(r.artist, ''), COALESCE(r.title, ''), COALESCE(r.album, ''), \
-                    COALESCE(r.genre, ''), COALESCE(r.year, 0), COALESCE(r.bpm, 0), \
+                    COALESCE((SELECT group_concat(name, ', ') FROM (
+                        SELECT g.name AS name FROM track_genres tg
+                        JOIN genres g ON g.id = tg.genre_id
+                        WHERE tg.fingerprint = r.fingerprint ORDER BY g.name)),
+                        COALESCE(r.genre, '')),
+                    COALESCE(r.year, 0), COALESCE(r.bpm, 0), \
                     COALESCE(r.musical_key, ''), COALESCE(r.rating, 0), COALESCE(r.duration_frames, 0), \
                     COALESCE(r.sample_rate, 0), COALESCE(r.gain, 0), COALESCE(r.play_count, 0), \
                     COALESCE(r.last_played_ms, 0), COALESCE(r.analysis_lock, 0), \
@@ -1099,8 +1104,17 @@ impl Index {
         ));
         let offset_at = args.len();
 
+        // The genre a row shows is the one the links say, not the string the row was imported with: the
+        // filter reads `track_genres`, and a list that read `tracks.genre` showed nothing for every track
+        // whose styles were split after the import (owner's report, 02.12).
         let sql = format!(
-            "SELECT fingerprint, path, artist, title, album, genre, year, bpm, musical_key,
+            "SELECT fingerprint, path, artist, title, album,
+                    COALESCE((SELECT group_concat(name, ', ') FROM (
+                        SELECT g.name AS name FROM track_genres tg
+                        JOIN genres g ON g.id = tg.genre_id
+                        WHERE tg.fingerprint = tracks.fingerprint ORDER BY g.name)),
+                        COALESCE(genre, '')),
+                    year, bpm, musical_key,
                     rating, duration_frames, sample_rate, gain, play_count, last_played_ms, analysis_lock, bpm_trend
              FROM tracks{where_sql}{} LIMIT ?{limit_at} OFFSET ?{offset_at}",
             order_clause(&query.order)

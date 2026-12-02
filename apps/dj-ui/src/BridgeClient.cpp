@@ -790,9 +790,19 @@ void FileBrowser::browserJumpStep()
         return;
     }
     ++m_jumpTries;
-    uiLog(QStringLiteral("jump step %1: asking offset %2 of %3").arg(m_jumpTries).arg(m_pageOffset).arg(m_pageTotal));
-    askPage(m_pageOffset);
-    QTimer::singleShot(250, this, [this]() { browserJumpStep(); });
+    // The rest of the list in one question: a page at a time took a page's worth of round trips for a
+    // collection of tens of thousands, and the DJ waited half a minute for End to arrive (owner's report,
+    // 02.12).
+    const int remaining = qMax(1, m_pageTotal - m_pageOffset);
+    uiLog(QStringLiteral("jump step %1: asking offset %2 of %3, %4 rows at once")
+              .arg(m_jumpTries)
+              .arg(m_pageOffset)
+              .arg(m_pageTotal)
+              .arg(remaining));
+    askPage(m_pageOffset, remaining);
+    // The answer asks for the next step at once; this timer is only the net under a question the shell
+    // swallowed because another one was in flight.
+    QTimer::singleShot(700, this, [this]() { browserJumpStep(); });
 }
 
 void FileBrowser::finishJumpToEnd()
@@ -1057,8 +1067,13 @@ void FileBrowser::takePage()
     }
     // The jump finishes after the rows are published: a jump that ended before `applyFilter` left the page
     // it had just read out of the list the DJ sees (measured, 02.12).
-    if (m_jumpToEnd && (!m_paged || m_pageOffset >= m_pageTotal)) {
-        finishJumpToEnd();
+    if (m_jumpToEnd) {
+        if (!m_paged || m_pageOffset >= m_pageTotal) {
+            finishJumpToEnd();
+        } else {
+            // More to read: the next question goes out now, not on the timer.
+            browserJumpStep();
+        }
     }
 }
 
