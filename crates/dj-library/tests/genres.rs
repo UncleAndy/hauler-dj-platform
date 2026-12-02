@@ -560,3 +560,42 @@ fn a_sidecar_without_genres_still_reads() {
         "старая запись — без жанров, не с ошибкой"
     );
 }
+
+// ---- запись: сырой тег, из которого получился список --------------------------------------------
+
+#[test]
+fn a_record_keeps_the_tag_its_styles_came_from() {
+    // The list cannot be turned back into the tag: a reprocessing pass needs the tag itself, or a rule
+    // change could never be applied to a collection that was already built.
+    let tags = dj_library::meta::FileTags {
+        artist: "A".to_owned(),
+        album: "T".to_owned(),
+        title: "One".to_owned(),
+        genres: vec!["Electro".to_owned(), "Dance-Pop".to_owned()],
+        genre_raw: dj_library::meta::FileTags::genre_raw_from("  Electro Dance Pop  "),
+    };
+    let json = serde_json::to_string(&tags).expect("json");
+    assert!(
+        json.contains("\"genre_raw\":\"Electro Dance Pop\""),
+        "the tag is trimmed and written: {json}"
+    );
+    let read: dj_library::meta::FileTags = serde_json::from_str(&json).expect("read back");
+    assert_eq!(read, tags);
+}
+
+#[test]
+fn an_empty_tag_is_not_stored_at_all() {
+    assert_eq!(dj_library::meta::FileTags::genre_raw_from("   "), None);
+    let tags = dj_library::meta::FileTags {
+        artist: String::new(),
+        album: String::new(),
+        title: String::new(),
+        genres: vec![UNKNOWN_STYLE.to_owned()],
+        genre_raw: None,
+    };
+    let json = serde_json::to_string(&tags).expect("json");
+    assert!(
+        !json.contains("genre_raw"),
+        "a record without a tag does not carry the field: {json}"
+    );
+}

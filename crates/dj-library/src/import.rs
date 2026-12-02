@@ -399,6 +399,7 @@ fn place(
             .into_iter()
             .map(|genre| genre.name)
             .collect(),
+        genre_raw: meta::FileTags::genre_raw_from(&prepared.tags.genre),
     });
     let meta_path = sidecar::file_of(&target).ok_or_else(|| ImportError::Io {
         path: target.clone(),

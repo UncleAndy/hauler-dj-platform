@@ -263,6 +263,7 @@ fn a_file_nobody_touched_is_not_even_opened() {
         album: "Nowhere".to_owned(),
         title: "A name the file never had".to_owned(),
         genres: Vec::new(),
+        genre_raw: None,
     });
     meta.updated_at_ms = now + 60_000;
     store
@@ -308,6 +309,7 @@ fn a_file_nobody_touched_is_not_even_opened() {
         album: "Nowhere".to_owned(),
         title: "A name the file never had".to_owned(),
         genres: Vec::new(),
+        genre_raw: None,
     });
     meta.updated_at_ms = now + 120_000;
     store

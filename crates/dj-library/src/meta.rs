@@ -197,6 +197,22 @@ pub struct FileTags {
     /// the collection filters by them. An older record has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub genres: Vec<String>,
+    /// The genre tag exactly as the file carried it, before it was split.
+    ///
+    /// The split list is what the list and the filter use, but it cannot be turned back into the tag it
+    /// came from — a reprocessing pass that only had the list could never tell a tag it should split
+    /// differently. Records written before this field existed have none, and the tag is read from the
+    /// file instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre_raw: Option<String>,
+}
+
+impl FileTags {
+    /// The raw tag as it should be stored: trimmed, and nothing at all when the tag was empty.
+    pub fn genre_raw_from(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
 }
 
 /// Everything the metadata file holds.

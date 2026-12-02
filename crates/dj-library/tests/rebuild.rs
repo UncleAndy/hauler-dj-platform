@@ -26,6 +26,7 @@ fn record(root: &Path, name: &str, genres: &[&str]) -> PathBuf {
         title: name.trim_end_matches(".wav").to_owned(),
         album: "T".to_owned(),
         genres: genres.iter().map(|genre| (*genre).to_owned()).collect(),
+        genre_raw: None,
     });
     let path = dj_library::sidecar::file_of(&track).expect("record path");
     dj_library::sidecar::write(&path, &meta).expect("record");
@@ -109,6 +110,7 @@ fn a_rebuild_ignores_the_duplicates_folder() {
         title: "Two".to_owned(),
         album: "T".to_owned(),
         genres: vec!["Techno".to_owned()],
+        genre_raw: None,
     });
     let path = dj_library::sidecar::file_of(&loser).expect("record path");
     dj_library::sidecar::write(&path, &meta).expect("record");

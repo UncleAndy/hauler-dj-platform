@@ -288,6 +288,7 @@ fn record(dir: &Path, store: &dj_library::Store, file: &Path) -> bool {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default(),
         genres: vec!["House".to_owned()],
+        genre_raw: None,
     });
     store.save("vol", dir, file, &meta).is_ok()
 }

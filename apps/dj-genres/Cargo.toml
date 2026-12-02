@@ -1,0 +1,15 @@
+[package]
+name = "dj-genres"
+description = "Reprocess the styles of an already built collection: the tag again, the record rewritten, the index rebuilt."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+dj-library = { path = "../../crates/dj-library" }
+dj-paths = { path = "../../crates/dj-paths" }
+
+[lints]
+workspace = true

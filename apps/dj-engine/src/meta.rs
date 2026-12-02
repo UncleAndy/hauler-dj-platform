@@ -486,6 +486,7 @@ pub fn rescan_file(
             album: tags.album,
             title: tags.title,
             genres: genres.iter().map(|genre| genre.name.clone()).collect(),
+            genre_raw: dj_library::meta::FileTags::genre_raw_from(&tags.genre),
         };
         if meta.tags.as_ref() != Some(&names) {
             meta.tags = Some(names);
@@ -582,6 +583,7 @@ pub fn write_names(
         album: tags.album,
         title: tags.title,
         genres: genres.iter().map(|genre| genre.name.clone()).collect(),
+        genre_raw: dj_library::meta::FileTags::genre_raw_from(&tags.genre),
     });
     if existed {
         meta.bump(now_ms);

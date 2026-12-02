@@ -1324,6 +1324,7 @@ fn read_record(record: &Path) -> Option<(TrackRow, Vec<GenreName>)> {
                     .into_iter()
                     .map(|genre| genre.name)
                     .collect(),
+                genre_raw: crate::meta::FileTags::genre_raw_from(&tags.genre),
             });
         }
     }
@@ -1378,7 +1379,11 @@ pub fn audio_files_under(roots: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
-fn records_under(roots: &[PathBuf]) -> Vec<PathBuf> {
+/// Every `.djmeta` record under these roots, as file paths.
+///
+/// A rebuild needs the files themselves, and so does the reprocessing tool: both walk the same way, and a
+/// second walker would eventually disagree with the first about what a record is.
+pub fn records_under(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for root in roots {
         let mut stack = vec![root.clone()];

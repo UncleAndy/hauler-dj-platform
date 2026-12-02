@@ -548,6 +548,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dj-genres"
+version = "0.2.1"
+dependencies = [
+ "dj-library",
+ "dj-paths",
+]
+
+[[package]]
 name = "dj-headless"
 version = "0.2.1"
 dependencies = [
