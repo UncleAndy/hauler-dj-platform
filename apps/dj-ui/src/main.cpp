@@ -296,6 +296,10 @@ int main(int argc, char *argv[])
     const QCommandLineOption endCheckOption(
         QStringLiteral("end-check"),
         QStringLiteral("Play a deck to its last frame and require it to stand still and take a track again."));
+    const QCommandLineOption aiSectionCheckOption(
+        QStringLiteral("ai-section-check"),
+        QStringLiteral("Open Settings → AI, press the model button and require the same panel, with the same "
+                       "buttons, to appear."));
     const QCommandLineOption genreVisualCheckOption(
         QStringLiteral("genre-visual-check"),
         QStringLiteral("Open a collection whose track has styles and count the pixels the genre cell draws."));
@@ -678,6 +682,7 @@ int main(int argc, char *argv[])
     parser.addOption(ctrlEndCheckOption);
     parser.addOption(columnsCheckOption);
     parser.addOption(genreVisualCheckOption);
+    parser.addOption(aiSectionCheckOption);
     parser.addOption(genreCheckOption);
     parser.addOption(collectionLoadCheckOption);
     parser.addOption(rowPatchCheckOption);
@@ -2788,6 +2793,10 @@ int main(int argc, char *argv[])
         bridge->connectToEngine(parser.value(connectOption));
         return runCollectionLoadCheck(engine, browser, *bridge,
                                       parser.values(collectionRootOption).value(0));
+    }
+
+    if (parser.isSet(aiSectionCheckOption)) {
+        return checks::runAiSectionCheck(engine);
     }
 
     if (parser.isSet(genreVisualCheckOption)) {

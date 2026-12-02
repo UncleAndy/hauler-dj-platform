@@ -153,16 +153,9 @@ Pane {
                     ToolTip.visible: hovered
                     onClicked: bar.settingsAsked()
                 }
-                Button {
-                    objectName: "modelButton"
-                    Layout.preferredWidth: 112
-                    text: Bridge.snapshot.model !== undefined && Bridge.snapshot.model.variant !== undefined
-                          ? qsTr("Model: %1").arg(Bridge.snapshot.model.variant)
-                          : qsTr("Model: built-in")
-                    font.pixelSize: 10
-                    padding: 4
-                    onClicked: modelPanel.open()
-                }
+                // The beat model is not a thing of the top bar: its button and its dialog live in
+                // Settings → AI, where a model is a setting and not a transport control (owner's request,
+                // 02.12). Its `objectName` moved with it, so the checks that press it still press it.
             }
         }
     }
@@ -265,10 +258,6 @@ Pane {
             enabled: false
             visible: LayoutState.preset === "custom"
         }
-    }
-
-    ModelPanel {
-        id: modelPanel
     }
 
 }

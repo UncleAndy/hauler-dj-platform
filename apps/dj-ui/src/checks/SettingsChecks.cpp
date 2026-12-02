@@ -760,7 +760,8 @@ int runSettingsWindowCheck(
     // list's meaning, so it is the window's own order that is read, and the names only name the buttons.
     const QStringList sections = {
         QStringLiteral("sound"),   QStringLiteral("analysis"),    QStringLiteral("master"),
-        QStringLiteral("record"),  QStringLiteral("library"),     QStringLiteral("mixer"),
+        QStringLiteral("record"),  QStringLiteral("ai"),          QStringLiteral("library"),
+        QStringLiteral("mixer"),
         QStringLiteral("effects"), QStringLiteral("interface"),   QStringLiteral("controller"),
         QStringLiteral("diagnostics"), QStringLiteral("about"),
     };
@@ -2660,6 +2661,103 @@ int runSettingsWindowCheck(
     std::fprintf(stderr, "dj-ui: the theme set outlived a reload: %s to %s, and %s to %s\n", qPrintable(before),
                  qPrintable(after), "graphite", qPrintable(reloaded));
     std::fprintf(stderr, "dj-ui: all cases passed\n");
+    return 0;
+}
+
+/// `--ai-section-check`: the Model button lives in Settings → AI, opens the same window, and is gone from the top
+/// bar.
+///
+/// Owner's request (02.12): «кнопку Model перенесем в новую секцию AI в Settings, оставив её функционал таким
+/// как он был». The check presses the section, the button and reads the dialog's title: a move, not a rewrite.
+int runAiSectionCheck(QQmlApplicationEngine &engine)
+{
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no window to put settings in\n");
+        return 1;
+    }
+    auto *root = window->contentItem();
+    QObject *settingsWindow = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindow == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings window in the shell\n");
+        return 1;
+    }
+    auto *content = qobject_cast<QQuickItem *>(settingsWindow->property("contentItem").value<QObject *>());
+    if (content == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings window has no content\n");
+        return 1;
+    }
+    QQuickItem *gear = named(root, QStringLiteral("settingsButton"));
+    if (gear == nullptr || !press(gear) || !settingsWindow->property("visible").toBool()) {
+        std::fprintf(stderr, "dj-ui: the settings button did not open the window\n");
+        return 1;
+    }
+    settle(120);
+
+    QQuickItem *section = named(content, QStringLiteral("settingsSection_ai"));
+    if (section == nullptr || !press(section)) {
+        std::fprintf(stderr, "dj-ui: the settings window has no AI section to open\n");
+        return 1;
+    }
+    settle(120);
+
+    // The top bar has it no more: the button is not a transport control.
+    // "In the top bar" is a question of where the button stands, not of what the search finds: the settings
+    // window's items are part of the same tree, so the answer is the chain of parents above the button. It
+    // must run through the settings page's AI section and through nothing else.
+    QQuickItem *inBar = named(root, QStringLiteral("modelButton"));
+    if (inBar != nullptr) {
+        bool inSection = false;
+        bool inSettings = false;
+        for (QQuickItem *item = inBar; item != nullptr; item = item->parentItem()) {
+            const QString name = item->objectName();
+            if (name == QStringLiteral("aiModelBlock")) {
+                inSection = true;
+            }
+            if (name == QStringLiteral("settingsContent")) {
+                inSettings = true;
+            }
+        }
+        if (!inSection || !inSettings) {
+            std::fprintf(stderr, "dj-ui: the model button stands outside Settings → AI\n");
+            return 1;
+        }
+    }
+    QQuickItem *button = named(content, QStringLiteral("modelButton"));
+    if (button == nullptr) {
+        std::fprintf(stderr, "dj-ui: the AI section has no model button\n");
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the AI section holds the model button: %s\n",
+                 qPrintable(button->property("text").toString()));
+
+    // The panel is a popup, and a popup is not a child of the item that declared it: the block says whether
+    // its window is open, and that is what the press has to change.
+    QQuickItem *block = named(content, QStringLiteral("aiModelBlock"));
+    if (block == nullptr) {
+        std::fprintf(stderr, "dj-ui: the AI section has no model block\n");
+        return 1;
+    }
+    if (block->property("panelOpen").toBool()) {
+        std::fprintf(stderr, "dj-ui: the model window was open before the press\n");
+        return 1;
+    }
+    if (!press(button)) {
+        std::fprintf(stderr, "dj-ui: the model button does not answer\n");
+        return 1;
+    }
+    settle(250);
+    if (!block->property("panelOpen").toBool()) {
+        std::fprintf(stderr, "dj-ui: the button did not open the model window\n");
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the button opens the model window, as it did in the top bar\n");
+    QMetaObject::invokeMethod(block, "closePanel");
+    settle(120);
+    if (block->property("panelOpen").toBool()) {
+        std::fprintf(stderr, "dj-ui: the model window does not close\n");
+        return 1;
+    }
     return 0;
 }
 

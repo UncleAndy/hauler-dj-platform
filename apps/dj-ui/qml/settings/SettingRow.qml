@@ -282,6 +282,7 @@ Item {
             // The collection block and the devices block carry their own labels inside their frames; a second one on
             // the left would say it twice.
             visible: row.kind !== "folders" && row.kind !== "devices" && row.kind !== "heading"
+                     && row.kind !== "ai"
             text: row.label
             color: row.open ? UiSettings.themeText : UiSettings.themeTextDim
             font.pixelSize: 11
@@ -597,6 +598,26 @@ Item {
         // line — dozens of copies per page, each asking the controller program about devices and each starting with
         // nothing chosen (owner's report: no keys shown, and a chosen profile never stayed; the window's log showed
         // the same two commands repeating twenty times a second).
+        // The beat model's block: one button and the line that says what measures the tempo now. Its dialog is
+        // the panel the top bar used to open, with the same objectNames (owner's request, 02.12).
+        Loader {
+            id: aiLoader
+            visible: row.kind === "ai"
+            active: row.kind === "ai"
+            width: parent.width - 28
+            height: aiLoader.item !== null ? aiLoader.item.contentHeight : 74
+            Layout.preferredHeight: height
+            sourceComponent: aiBlock
+        }
+
+        Component {
+            id: aiBlock
+
+            AiModelBlock {
+                width: aiLoader.width
+            }
+        }
+
         Loader {
             id: controllersLoader
             visible: row.kind === "devices"

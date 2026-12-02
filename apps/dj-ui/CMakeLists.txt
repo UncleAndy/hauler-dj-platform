@@ -72,6 +72,7 @@ qt_add_qml_module(dj-ui
         qml/settings/SettingRow.qml
         qml/settings/PresetBar.qml
         qml/settings/SettingsDevices.qml
+        qml/settings/AiModelBlock.qml
         qml/mixer/TrimKnob.qml
         qml/mixer/FaderKnob.qml
         qml/mixer/EqKnob.qml

@@ -179,6 +179,11 @@ case "${1:-}" in
         --collection-load-check --collection-root "$root"
     ;;
 
+  --ai-section-check)
+    # The Model button lives in Settings → AI and opens the same window; the top bar has it no more.
+    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --ai-section-check
+    ;;
+
   --genre-visual-check)
     # The styles in the column, by their own pixels: the window is grabbed and the cell is counted.
     fixture="${2:-crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav}"

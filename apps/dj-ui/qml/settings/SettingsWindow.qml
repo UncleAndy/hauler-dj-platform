@@ -371,6 +371,19 @@ Popup {
             ],
         },
         {
+            key: "ai",
+            title: qsTr("AI"),
+            about: qsTr("The models the engine can use. Nothing here is required: without a model the built-in "
+                        + "detector measures the tempo by itself."),
+            rows: [
+                { label: qsTr("Beat model"),
+                  hint: qsTr("The external model that measures tempo (ADR-0012). The button opens its own window — "
+                             + "what is installed, what it costs, its licence and its attribution — the same window "
+                             + "the top bar used to open."),
+                  path: "", kind: "ai", name: "settingRow_ai_model" }
+            ]
+        },
+        {
             key: "library",
             title: qsTr("Library"),
             about: qsTr("Where the music is, and how much of it the engine remembers."),
