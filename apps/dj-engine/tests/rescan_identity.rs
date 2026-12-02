@@ -236,3 +236,92 @@ fn a_whole_walk_identifies_and_measures_nothing_else() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_file_nobody_touched_is_not_even_opened() {
+    // What a resumed rescan costs on the part of the collection that is already done: one `stat`, not a tag read. The
+    // proof is a record whose names disagree with the file that is still on disk — if the rescan opened the file, it
+    // would read the tag and correct the record. It does not open it, so the record keeps what it had (owner's request,
+    // 02.12).
+    let dir = scratch("untouched");
+    let path = track(&dir, "Track");
+    let store = dj_library::Store::new(dir.join("mirror"));
+    assert!(dj_engine::meta::rescan_file(
+        &store, "vol", &dir, &path, None
+    ));
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock")
+        .as_millis() as u64;
+
+    // A record written now, holding a name the file never had. The file itself is untouched: same length, older
+    // timestamp.
+    let mut meta = store.load("vol", &dir, &path).expect("the record").meta;
+    meta.tags = Some(dj_library::meta::FileTags {
+        artist: "Nobody".to_owned(),
+        album: "Nowhere".to_owned(),
+        title: "A name the file never had".to_owned(),
+        genres: Vec::new(),
+    });
+    meta.updated_at_ms = now + 60_000;
+    store
+        .save("vol", &dir, &path, &meta)
+        .expect("a record from the future");
+
+    assert!(
+        !dj_engine::meta::rescan_file(&store, "vol", &dir, &path, None),
+        "an untouched file is not walked over again"
+    );
+    let kept = store.load("vol", &dir, &path).expect("the record").meta;
+    assert_eq!(
+        kept.tags.as_ref().map(|tags| tags.title.clone()),
+        Some("A name the file never had".to_owned()),
+        "the record was left as it stood, which is only possible if the file was never opened"
+    );
+
+    // The other side of the rule: a record older than the file is not trusted. This is what a tag edited in another
+    // program looks like, and the rescan has to read it.
+    let mut meta = store.load("vol", &dir, &path).expect("the record").meta;
+    meta.updated_at_ms = 1_000;
+    store
+        .save("vol", &dir, &path, &meta)
+        .expect("an older record");
+    assert!(
+        dj_engine::meta::rescan_file(&store, "vol", &dir, &path, None),
+        "a file newer than its record is read again"
+    );
+    let refreshed = store.load("vol", &dir, &path).expect("the record").meta;
+    assert_eq!(
+        refreshed.tags.as_ref().map(|tags| tags.title.clone()),
+        Some("Track".to_owned()),
+        "the name in the file reached the record"
+    );
+
+    // And a file of another length is not the file the record describes, even with an older timestamp: it is read too.
+    let mut longer = std::fs::read(&path).expect("the bytes");
+    longer.extend_from_slice(&[0_u8; 64]);
+    std::fs::write(&path, &longer).expect("a longer file");
+    let mut meta = store.load("vol", &dir, &path).expect("the record").meta;
+    meta.tags = Some(dj_library::meta::FileTags {
+        artist: "Nobody".to_owned(),
+        album: "Nowhere".to_owned(),
+        title: "A name the file never had".to_owned(),
+        genres: Vec::new(),
+    });
+    meta.updated_at_ms = now + 120_000;
+    store
+        .save("vol", &dir, &path, &meta)
+        .expect("a later record");
+    assert!(
+        dj_engine::meta::rescan_file(&store, "vol", &dir, &path, None),
+        "a file whose length changed is read even though its timestamp is older"
+    );
+    let again = store.load("vol", &dir, &path).expect("the record").meta;
+    assert_eq!(
+        again.tags.as_ref().map(|tags| tags.title.clone()),
+        Some("Track".to_owned()),
+        "the length is what told the rescan the file is not the one the record describes"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

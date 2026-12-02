@@ -410,6 +410,30 @@ pub fn analyze_file(store: &Store, volume: &str, root: &Path, path: &Path, force
     measured
 }
 
+/// Whether the file has been left alone since its record was written: an older timestamp, and the same length.
+///
+/// A tag edited in another program rewrites the file, so its timestamp moves forward; a different file under the same
+/// name almost always has a different length. Both answers come from one `stat` — no open, no read, no decode — which is
+/// what makes a resumed rescan cheap on the part of the collection that is already done (owner's request, 02.12).
+///
+/// The one case this cannot see is a file replaced by one of exactly the same length and with an older timestamp; such
+/// a copy is the exception, and the next full pass over the collection reads its tags anyway.
+fn untouched_since(path: &Path, meta: &TrackMeta) -> bool {
+    let Ok(found) = std::fs::metadata(path) else {
+        return false;
+    };
+    if found.len() != meta.fingerprint.size {
+        return false;
+    }
+    let Ok(modified) = found.modified() else {
+        return false;
+    };
+    let Ok(since) = modified.duration_since(UNIX_EPOCH) else {
+        return false;
+    };
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX) <= meta.updated_at_ms
+}
+
 /// What a rescan does to one file: name it, identify it, and measure nothing else.
 ///
 /// The rescan's job is the list — which tracks the collection holds, what they are called and which of them are the same
@@ -420,7 +444,9 @@ pub fn analyze_file(store: &Store, volume: &str, root: &Path, path: &Path, force
 ///
 /// A record that is already beside the file is used as it stands: its grid, key, gain and cues return from `.djmeta`
 /// instead of being measured again. Only the names are read again — that is a tag read, not a decode — because a track
-/// whose tag was fixed in another program has to appear under its new name.
+/// whose tag was fixed in another program has to appear under its new name. And when the file has not been touched at
+/// all since its record was written (an older timestamp, the same length), even that read is skipped: the file is not
+/// opened.
 ///
 /// Returns whether the record was written.
 pub fn rescan_file(
@@ -446,6 +472,12 @@ pub fn rescan_file(
             }
         },
     };
+    // A record that is complete, and a file nobody has touched since: nothing to do, and nothing to open. This is the
+    // whole saving of a resumed rescan — the part of the collection that is already done costs one `stat` per track
+    // instead of a tag read.
+    if existed && meta.chromaprint.is_some() && untouched_since(path, &meta) {
+        return false;
+    }
     let mut changed = !existed;
     if let Ok(tags) = dj_library::tags::read(path) {
         let genres = dj_library::genres::split(&tags.genre);
