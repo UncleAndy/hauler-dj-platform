@@ -1883,21 +1883,29 @@ impl StateCells {
                 state.place_step = std::mem::take(&mut guard.place_step);
                 state
             },
+            // Handed over once, like the browser's nudges: a page of a thirty-thousand-track collection is eight
+            // megabytes of JSON and a hundred and eighty milliseconds to encode, and the publisher is asked for a
+            // snapshot twenty times a second. Republishing it every tick does not merely waste a core — it puts the
+            // publisher three times behind real time, the socket queue grows without end, and the shell loses the
+            // engine exactly when a genre filter makes the page big (owner's report, 02.12: filtering «often fails»,
+            // and the window says "no engine"). One answer, one snapshot; a client that missed it asks again, which
+            // the browser already does when an answer never arrives.
             collection: self
                 .collection
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .clone(),
+                .take(),
             playlists: self
                 .playlists
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone(),
+            // The same reason as the collection page: a playlist is a page too, and the same size.
             playlist_page: self
                 .playlist_page
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .clone(),
+                .take(),
             genres: self
                 .genres
                 .lock()

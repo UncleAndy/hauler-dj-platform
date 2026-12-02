@@ -23,7 +23,14 @@ pub const BRIDGE_PROTOCOL: &str = "bridge-v1";
 
 /// Largest frame either side will accept. A snapshot with four decks is a few kilobytes; a
 /// megabyte is generous and still refuses to allocate on a lie.
-pub const MAX_FRAME_BYTES: usize = 1 << 20;
+/// The largest message either side may send.
+///
+/// This is a size of an *answer*, not a precaution: a page of a thirty-thousand-track collection is 8.1 MB of JSON
+/// (measured), and a hundred-thousand-track one about 27 MB. At the old megabyte the engine could not frame such a page
+/// at all — `write_frame` refused it, the client's writer thread returned without a word, the subscriber was dropped
+/// and the engine left after its grace period, so the window lost the engine exactly when a big filter was applied
+/// (owner's report, 02.12: «фильтрация по жанрам довольно часто даёт сбой»).
+pub const MAX_FRAME_BYTES: usize = 64 << 20;
 
 /// What a client sends to the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

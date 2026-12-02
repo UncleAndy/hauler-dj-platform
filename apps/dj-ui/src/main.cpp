@@ -2838,8 +2838,14 @@ int main(int argc, char *argv[])
         return 0;
     }
 
-    const QString path = parser.isSet(connectOption) ? parser.value(connectOption)
-                                                     : defaultSocketPath();
+    // A `--connect` with nothing after it is a wrapper script with an unset variable, not a choice: the default socket
+    // is what that shell meant, and the line says so rather than leaving a window that can never reach an engine.
+    QString path = parser.isSet(connectOption) ? parser.value(connectOption) : defaultSocketPath();
+    if (path.trimmed().isEmpty()) {
+        path = defaultSocketPath();
+        std::fprintf(stderr, "dj-ui: --connect was given nothing; using the default socket %s\n",
+                     qPrintable(path));
+    }
     bridge->connectToEngine(path);
     std::fprintf(stdout, "dj-ui: connecting to %s\n", qPrintable(path));
 

@@ -1270,7 +1270,17 @@ fn run(argv: &[String]) -> Result<(), String> {
                 let message = ServerMessage::Snapshot(Box::new(snapshot));
 
                 if let Ok(mut list) = subscribers.lock() {
-                    list.retain(|subscriber| subscriber.send(message.clone()).is_ok());
+                    list.retain(|subscriber| match subscriber.send(message.clone()) {
+                        Ok(()) => true,
+                        Err(_) => {
+                            // The channel is closed: this client's writer has stopped, and the reason is in the line
+                            // the writer itself printed.
+                            dj_engine::log::info(
+                                "a client stopped listening; it is dropped from the stream",
+                            );
+                            false
+                        }
+                    });
                 }
             }
         });
@@ -2436,7 +2446,11 @@ fn serve_client(
     // The writer only writes: it blocks on the channel, never polls with a deadline.
     std::thread::spawn(move || {
         for message in outgoing {
-            if writer.send(&message).is_err() {
+            if let Err(error) = writer.send(&message) {
+                // A message that cannot be framed ends this client's stream. Saying so is the difference between a
+                // window that went quiet for a reason and one that went quiet for none: a page too large to send was
+                // dropped here in silence, and the DJ saw a lost engine (owner's report, 02.12).
+                dj_engine::log::error(format!("the client cannot be sent its message: {error}"));
                 return;
             }
         }

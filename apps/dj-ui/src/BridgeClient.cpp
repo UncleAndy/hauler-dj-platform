@@ -829,13 +829,19 @@ void FileBrowser::takePage()
         return;
     }
     // The entry is logged before anything is read: a crash that leaves the journal without this line did not happen
-    // here, and one that leaves it as the last line happened in the reading.
+    // here, and one that leaves it as the last line happened in the reading. The engine hands the page over once, so
+    // this read is the only chance at it; an answer that is still missing after a second is a question asked again.
     uiLogAt(4, QStringLiteral("page seen: asked %1, answered %2")
                    .arg(m_pageQuery)
                    .arg(m_pageAnsweredFor));
     const QVariantMap answer = m_bridge->collectionPage();
     const int id = answer.value(QStringLiteral("id")).toInt();
     if (answer.isEmpty()) {
+        // The engine sends a page once, not in every snapshot: an empty slot after the answer has been taken is the
+        // ordinary state of the wire, not a fault, and only a question still waiting can be told apart from it.
+        if (m_pageQuery == m_pageAnsweredFor) {
+            return;
+        }
         // The page is missing from the snapshot itself, and that is a different fault from an answer that carries
         // the wrong number: the engine may have answered, and the shell never saw it. The keys of the snapshot say
         // what did arrive — once a second, so a stream of identical snapshots stays readable.
@@ -2106,6 +2112,18 @@ void BridgeClient::setEndpoint(const QString &endpoint)
 
 void BridgeClient::connectToEngine(const QString &path)
 {
+    // An empty name is not a name: `QLocalSocket::connectToServer("")` answers "invalid server name", which is what a
+    // shell started with `--connect` and an unset variable shows instead of its own state (owner's screenshot, 02.12).
+    // Nothing is asked of the socket in that case — the line says what is wrong and where the fallback is.
+    if (path.trimmed().isEmpty()) {
+        setEndpoint(QString());
+        setConnected(false);
+        setStatus(QStringLiteral("no engine address: --connect was empty"));
+        uiLog(QStringLiteral(
+            "the endpoint is empty, so nothing is connected: pass --connect with a socket name, or leave it out and \
+             the default is used"));
+        return;
+    }
     setEndpoint(path);
     // The environment, once per process: without it two installations of one version are indistinguishable, and a
     // report about «no engine» cannot be checked against the name the engine actually took.
@@ -2312,7 +2330,20 @@ void BridgeClient::handleMessage(const QJsonObject &message)
     }
 
     if (message.contains(QStringLiteral("Snapshot"))) {
-        m_snapshot = message.value(QStringLiteral("Snapshot")).toObject().toVariantMap();
+        QVariantMap arriving = message.value(QStringLiteral("Snapshot")).toObject().toVariantMap();
+        // A page is an answer, and the engine sends an answer once: the snapshot after it carries an empty slot. The
+        // last page seen stays the current page until another arrives, so a reader that looks a moment later — a check,
+        // or any part of the shell that is not on the snapshot's own signal — still finds the list it was given rather
+        // than a hole (owner's report, 02.12: a thirty-thousand-row page republished twenty times a second could not be
+        // delivered at all).
+        for (const char *slot : {"collection", "playlist_page"}) {
+            const QString name = QString::fromLatin1(slot);
+            const QVariant kept = m_snapshot.value(name);
+            if (!arriving.contains(name) && kept.isValid()) {
+                arriving.insert(name, kept);
+            }
+        }
+        m_snapshot = arriving;
         // The browser's place, said only when it moves: a signal on every snapshot would redraw the list forty times a
         // second and fight the DJ's own scrolling.
         const QVariantMap browser = m_snapshot.value(QStringLiteral("browser")).toMap();

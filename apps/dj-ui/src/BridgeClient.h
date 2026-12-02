@@ -399,6 +399,10 @@ class BridgeClient : public QObject
     Q_PROPERTY(bool connected READ isConnected NOTIFY connectedChanged)
     // Human-readable state of the link, for the status line.
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    // Where this shell is asking for the engine, for the banner that says "no engine on …". Without the property QML
+    // read `Bridge.endpoint` as `undefined`, so the one line meant to name the socket said "no engine on undefined" —
+    // the report that came with a screenshot of exactly that (owner, 02.12).
+    Q_PROPERTY(QString endpoint READ endpoint NOTIFY endpointChanged)
     // Last published state, as the engine wrote it. Empty until the first snapshot.
     Q_PROPERTY(QVariantMap snapshot READ snapshot NOTIFY snapshotChanged)
     // Engine epoch from the handshake; a change means the engine restarted.

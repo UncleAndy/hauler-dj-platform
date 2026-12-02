@@ -75,6 +75,62 @@ fn a_frame_survives_a_round_trip() {
 }
 
 #[test]
+fn a_page_of_a_large_collection_fits_through_the_wire() {
+    // The size that broke a real session: a page of thirty thousand rows is 8.1 MB of JSON, and at the old megabyte
+    // limit the engine could not frame it at all — the writer thread returned silently and the window lost its engine
+    // as soon as a genre filter made the page big (owner's report, 02.12). The limit is a size of an answer, so this is
+    // the answer it has to carry.
+    let rows = 30_000;
+    let snapshot = Snapshot {
+        collection: Some(dj_domain::CollectionPage {
+            id: 9,
+            total: rows,
+            rows: (0..rows)
+                .map(|at| dj_domain::CollectionRow {
+                    fingerprint: format!("245760:{at}:abc"),
+                    path: format!("/music/A/B/Artist {at} - Title {at}.flac"),
+                    artist: format!("Artist {at}"),
+                    album: format!("Album {at}"),
+                    title: format!("Title {at}"),
+                    genre: "House, Deep House".to_owned(),
+                    year: None,
+                    bpm: Some(124.0),
+                    musical_key: Some("8A".to_owned()),
+                    rating: 3,
+                    duration_frames: Some(10_584_000),
+                    sample_rate: Some(48_000),
+                    analysis_lock: false,
+                    bpm_trend: String::new(),
+                    last_played_ms: None,
+                })
+                .collect(),
+        }),
+        ..empty_snapshot(1)
+    };
+    // The snapshot is what is large: frame it on its own, as the engine does.
+    let mut page = Vec::new();
+    write_frame(&mut page, &ServerMessage::Snapshot(Box::new(snapshot)))
+        .unwrap_or_else(|error| panic!("a page of {rows} rows cannot be sent: {error}"));
+    assert!(
+        page.len() > (1 << 20),
+        "the fixture has to be larger than the limit that used to refuse it, and it is {} bytes",
+        page.len()
+    );
+    let decoded: ServerMessage =
+        read_frame(&mut Cursor::new(page)).unwrap_or_else(|error| panic!("{error}"));
+    match decoded {
+        ServerMessage::Snapshot(seen) => {
+            let page = match seen.collection {
+                Some(page) => page,
+                None => panic!("the page did not come through"),
+            };
+            assert_eq!(page.rows.len(), rows);
+        }
+        other => panic!("the page came back as {other:?}"),
+    }
+}
+
+#[test]
 fn a_frame_that_lies_about_its_length_is_refused_before_allocating() {
     let mut buffer = Vec::new();
     buffer
