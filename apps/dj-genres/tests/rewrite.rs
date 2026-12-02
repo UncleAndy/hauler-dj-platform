@@ -81,6 +81,10 @@ fn a_whole_tag_is_split_into_the_styles_it_names() {
 
     let report = run(&root, &[]);
     assert!(report.contains("1 changed"), "report: {report}");
+    assert!(
+        report.contains("what changed:") && report.contains("Dance-Pop"),
+        "the report names what it did: {report}"
+    );
     assert_eq!(
         genres_of(&path),
         vec!["Electro", "Dance-Pop", "International Pop", "Disco"]

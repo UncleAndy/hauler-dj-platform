@@ -142,6 +142,7 @@ struct Outcome {
     before: Vec<String>,
     after: Vec<String>,
     changed: bool,
+    raw: String,
 }
 
 /// The whole run's numbers.
@@ -153,6 +154,10 @@ struct Stats {
     styles_before: BTreeMap<String, usize>,
     styles_after: BTreeMap<String, usize>,
     unknown: BTreeMap<String, usize>,
+    /// `before → after`, the same text twice counted once: the report has to say what it would do.
+    transitions: BTreeMap<String, usize>,
+    /// The raw tags that left a track without a style: either the tag says nothing, or it is a stop word.
+    without_style_tags: BTreeMap<String, usize>,
     without_style: usize,
 }
 
@@ -185,9 +190,26 @@ fn run(options: &Options) -> Result<String, String> {
                         Ok(outcome) => {
                             if outcome.changed {
                                 stats.changed += 1;
+                                let from = if outcome.before.is_empty() {
+                                    "(empty)".to_owned()
+                                } else {
+                                    outcome.before.join(", ")
+                                };
+                                let to = outcome.after.join(", ");
+                                *stats
+                                    .transitions
+                                    .entry(format!("{from} → {to}"))
+                                    .or_default() += 1;
                             }
                             if outcome.after.iter().any(|name| name == UNKNOWN_STYLE) {
                                 stats.without_style += 1;
+                                let tag = outcome.raw.trim();
+                                let key = if tag.is_empty() {
+                                    "(no tag)".to_owned()
+                                } else {
+                                    tag.to_owned()
+                                };
+                                *stats.without_style_tags.entry(key).or_default() += 1;
                             }
                             for name in &outcome.before {
                                 *stats.styles_before.entry(name.clone()).or_default() += 1;
@@ -244,6 +266,13 @@ fn run(options: &Options) -> Result<String, String> {
         stats.without_style
     ));
     push_top(&mut report, "  top styles", &stats.styles_after, 20);
+    push_top(&mut report, "  what changed", &stats.transitions, 12);
+    push_top(
+        &mut report,
+        "  tags that left no style",
+        &stats.without_style_tags,
+        10,
+    );
     push_top(
         &mut report,
         "  names the dictionary does not know",
@@ -348,6 +377,7 @@ fn reprocess(record: &Path, dry_run: bool) -> Result<Outcome, String> {
         before,
         after,
         changed,
+        raw,
     })
 }
 
