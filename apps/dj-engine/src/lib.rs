@@ -1142,13 +1142,18 @@ pub struct StateCells {
     model: std::sync::Mutex<dj_domain::ModelStatus>,
     /// The analysis the DJ started from the collection: progress of the batch.
     analysis: std::sync::Mutex<Option<dj_domain::AnalyzeState>>,
-    /// The last collection page the browser asked for: the engine writes it, the panel reads it.
-    collection: std::sync::Mutex<Option<dj_domain::CollectionPage>>,
+    /// The collection pages the browser asked for and no snapshot has carried yet, oldest first.
+    ///
+    /// A queue, not one slot. Two questions are in flight all the time — the list itself and a check of it, or the list
+    /// before and after a genre click — and one slot meant the later answer overwrote the earlier one before any
+    /// snapshot carried it: the answer was simply gone, and `--collection-page-check` sat waiting for its own id on a
+    /// correct engine (defect found while measuring the thirty-thousand-track page, 02.12). Each answer leaves the
+    /// queue once, in the snapshot that carries it.
+    collection: std::sync::Mutex<Vec<dj_domain::CollectionPage>>,
     /// The folders and playlists the DJ has (DJP-MEDIA-004): the tree the panel draws.
     playlists: std::sync::Mutex<Option<dj_domain::PlaylistTree>>,
-    /// The last playlist page asked for, in its own cell: two questions in flight must not overwrite each
-    /// other's answers.
-    playlist_page: std::sync::Mutex<Option<dj_domain::CollectionPage>>,
+    /// The playlist pages no snapshot has carried yet, oldest first: the same queue for the same reason.
+    playlist_page: std::sync::Mutex<Vec<dj_domain::CollectionPage>>,
     /// Which deck each side of the panel drives: written by the command thread, read by the publisher.
     panel: std::sync::Mutex<dj_domain::PanelDecks>,
     /// Where the browser stands: on screen or folded away, what its cursor points at, the last nudge.
@@ -1470,9 +1475,9 @@ impl StateCells {
             import: std::sync::Mutex::new(None),
             model: std::sync::Mutex::new(dj_domain::ModelStatus::default()),
             analysis: std::sync::Mutex::new(None),
-            collection: std::sync::Mutex::new(None),
+            collection: std::sync::Mutex::new(Vec::new()),
             playlists: std::sync::Mutex::new(None),
-            playlist_page: std::sync::Mutex::new(None),
+            playlist_page: std::sync::Mutex::new(Vec::new()),
             panel: std::sync::Mutex::new(dj_domain::PanelDecks::default()),
             browser: std::sync::Mutex::new(dj_domain::BrowserState::default()),
             genres: std::sync::Mutex::new(Vec::new()),
@@ -1483,6 +1488,12 @@ impl StateCells {
     ///
     /// The writer is the engine's own thread and the reader is the publisher: a mutex, not an atomic —
     /// a page is a vector, and half a vector is not a page.
+    /// The answers a queue keeps before the oldest is given up on.
+    ///
+    /// Twenty snapshots a second carry twenty answers a second, so eight is four hundred milliseconds of backlog: enough
+    /// for a burst of questions, small enough that a client which stopped reading cannot grow the engine's memory.
+    const PAGE_QUEUE: usize = 8;
+
     /// Put the genre counts where the snapshot publishes them.
     pub fn set_genres(&self, genres: Vec<dj_domain::GenreCount>) {
         if let Ok(mut slot) = self.genres.lock() {
@@ -1490,10 +1501,38 @@ impl StateCells {
         }
     }
 
-    /// Put a collection page where the snapshot publishes it.
+    /// Put a collection page in the queue the snapshots take from.
+    ///
+    /// An answer with the same id replaces its twin instead of queueing twice: a question asked again while its first
+    /// answer is still waiting is one answer, and two copies of a fifty-thousand-row page is memory nobody wants.
     pub fn set_collection(&self, page: dj_domain::CollectionPage) {
-        if let Ok(mut slot) = self.collection.lock() {
-            *slot = Some(page);
+        if let Ok(mut queue) = self.collection.lock() {
+            Self::enqueue(&mut queue, page);
+        }
+    }
+
+    /// One answer into a queue of answers, oldest given up when the queue is full.
+    fn enqueue(queue: &mut Vec<dj_domain::CollectionPage>, page: dj_domain::CollectionPage) {
+        if let Some(at) = queue.iter().position(|held| held.id == page.id) {
+            queue[at] = page;
+            return;
+        }
+        queue.push(page);
+        while queue.len() > Self::PAGE_QUEUE {
+            let dropped = queue.remove(0);
+            crate::log::error(format!(
+                "the answer to question {} was never carried by a snapshot and is given up on",
+                dropped.id
+            ));
+        }
+    }
+
+    /// The oldest answer waiting for a snapshot, taken out of the queue.
+    fn dequeue(queue: &mut Vec<dj_domain::CollectionPage>) -> Option<dj_domain::CollectionPage> {
+        if queue.is_empty() {
+            None
+        } else {
+            Some(queue.remove(0))
         }
     }
 
@@ -1504,10 +1543,10 @@ impl StateCells {
         }
     }
 
-    /// Publish a page of one playlist, in its own cell.
+    /// Publish a page of one playlist: its own queue, because its questions race with the collection's.
     pub fn set_playlist_page(&self, page: dj_domain::CollectionPage) {
-        if let Ok(mut slot) = self.playlist_page.lock() {
-            *slot = Some(page);
+        if let Ok(mut queue) = self.playlist_page.lock() {
+            Self::enqueue(&mut queue, page);
         }
     }
 
@@ -1890,22 +1929,27 @@ impl StateCells {
             // engine exactly when a genre filter makes the page big (owner's report, 02.12: filtering «often fails»,
             // and the window says "no engine"). One answer, one snapshot; a client that missed it asks again, which
             // the browser already does when an answer never arrives.
-            collection: self
-                .collection
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .take(),
+            //
+            // The queue is what keeps two questions from eating each other: the oldest answer waiting goes out first,
+            // and the answers behind it go out in the snapshots that follow.
+            collection: Self::dequeue(
+                &mut self
+                    .collection
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()),
+            ),
             playlists: self
                 .playlists
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone(),
             // The same reason as the collection page: a playlist is a page too, and the same size.
-            playlist_page: self
-                .playlist_page
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .take(),
+            playlist_page: Self::dequeue(
+                &mut self
+                    .playlist_page
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()),
+            ),
             genres: self
                 .genres
                 .lock()

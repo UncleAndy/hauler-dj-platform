@@ -183,6 +183,10 @@ case "${1:-}" in
     # The same collection from two sources: the walk over `.djmeta` and the page out of the index. The
     # question is not which one the list uses today — it is whether the index gives the same rows at all.
     # The copy is imported into a fresh root, so the DJ's collection is not touched.
+    #
+    # The track it is given has to carry a genre: the last phase compares the genre boxes with the walk, and a
+    # fixture without tags makes it say "the index said nothing about genres" — a true sentence about the file,
+    # which reads like a broken index. A one-second tone tagged `genre = House` is enough.
     root="${COLLECTION_ROOT:-$HOME/.local/share/hauler-dj/collection}"
     fixture="${2:-}"
     if [ -z "$fixture" ] && [ -d "$root" ]; then
