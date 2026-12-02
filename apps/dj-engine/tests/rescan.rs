@@ -274,3 +274,120 @@ fn the_walk_leaves_two_cores_for_the_mix() {
         );
     }
 }
+
+/// A record for a file, written the way the walk's step writes one — without decoding anything. The rebuild reads these
+/// records; the test is about the list, not about measurement.
+fn record(dir: &Path, store: &dj_library::Store, file: &Path) -> bool {
+    let print = dj_library::fingerprint::of_path(file).expect("a fingerprint");
+    let mut meta = dj_library::TrackMeta::new(print, 1_000);
+    meta.tags = Some(dj_library::meta::FileTags {
+        artist: "Artist".to_owned(),
+        album: "Album".to_owned(),
+        title: file
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        genres: vec!["House".to_owned()],
+    });
+    store.save("vol", dir, file, &meta).is_ok()
+}
+
+#[test]
+fn a_stopped_walk_still_leaves_its_tracks_in_the_collection() {
+    // The owner's question (02.12): the tracks that were already processed before Cancel — do they reach the collection?
+    // They do: the rebuild reads the records and decodes nothing, so it runs even when the walk was stopped. What the
+    // stop saves is the measuring, not the listing.
+    let dir = std::env::temp_dir().join(format!("dj-rescan-list-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    for (at, name) in ["one.wav", "two.wav", "three.wav", "four.wav"]
+        .into_iter()
+        .enumerate()
+    {
+        // Bytes, not an empty file — a record is made from the file's own fingerprint — and different bytes in each:
+        // four copies of one file are one track, and the row key is the fingerprint.
+        let bytes: Vec<u8> = (0..4096).map(|byte| (byte + at) as u8).collect();
+        std::fs::write(dir.join(name), bytes).expect("a file to walk");
+    }
+    let store = dj_library::Store::new(dir.join("mirror"));
+    let index_dir = dir.join("index");
+    let index = dj_library::Index::open_in(&index_dir).expect("an index of its own");
+    let cells = Arc::new(StateCells::new());
+    let cancel = AtomicBool::new(false);
+    let running = AtomicBool::new(true);
+    let walked = AtomicUsize::new(0);
+    let unwritten = AtomicUsize::new(0);
+    // Which files the walk actually got through. The walk's order is the file system's, not the alphabet's, so the
+    // check compares sets and not names in a row.
+    let reached: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let step = |file: &Path, _index: Option<&mut dj_library::Index>| {
+        let at = walked.fetch_add(1, Ordering::Relaxed) + 1;
+        let wrote = record(&dir, &store, file);
+        if !wrote {
+            unwritten.fetch_add(1, Ordering::Relaxed);
+        }
+        {
+            let mut kept = match reached.lock() {
+                Ok(kept) => kept,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            kept.push(
+                file.file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            );
+        }
+        // The DJ's Cancel arrives after the second file: two records are on disk, two were never looked at.
+        if at >= 2 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        wrote
+    };
+    run_rescan(
+        &[dir.display().to_string()],
+        &cells,
+        &cancel,
+        &running,
+        1,
+        &step,
+        Some(index),
+    );
+
+    let state = cells_state(&cells);
+    assert!(
+        unwritten.load(Ordering::Relaxed) == 0,
+        "a record the test wrote by hand did not reach the mirror, so the page below proves nothing"
+    );
+    assert!(
+        state.done < 4,
+        "the walk stopped early: {} of 4",
+        state.done
+    );
+    let page = dj_library::Index::open_in(&index_dir)
+        .expect("the index the walk rebuilt")
+        .page(&dj_library::index::PageQuery {
+            order: Vec::new(),
+            genres: Vec::new(),
+            search: None,
+            offset: 0,
+            limit: 10,
+            roots: vec![dir.clone()],
+        })
+        .expect("a page of the collection");
+    assert_eq!(
+        page.total, state.done,
+        "every track the walk got through is in the collection, and nothing else is"
+    );
+    let mut titled: Vec<String> = page.rows.iter().map(|row| row.title.clone()).collect();
+    titled.sort();
+    let mut expected = match reached.lock() {
+        Ok(kept) => kept.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    expected.sort();
+    assert_eq!(
+        titled, expected,
+        "the collection holds exactly the tracks the walk got through"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -3435,9 +3435,10 @@ pub type RescanStep<'a> =
 /// Walk the folders the DJ asked to rescan, publishing progress and stopping between files when told.
 ///
 /// The walk is the long half of the rescan, and it has to be interruptible: the DJ's Cancel answers nothing if the loop
-/// never looks at the flag (owner's report, 27.11). A stopped walk does **not** rebuild the index — the rebuild is
-/// another walk of the same folders, and a DJ who stopped the rescan asked for it to stop, not to carry on writing. The
-/// records already written stay: half a file's record is still true.
+/// never looks at the flag (owner's report, 27.11). A stopped walk **does** rebuild the index: the rebuild reads the
+/// `.djmeta` records and decodes nothing, so it costs seconds, and without it the tracks the walk already identified
+/// were on disk but invisible in the browser — a rescan the DJ stopped looked like a rescan that did nothing (owner's
+/// question, 02.12). What a stop saves is the measuring, not the listing.
 ///
 /// `running` is cleared here, not by the caller: the loop that answers a Cancel reads it to know whether there is
 /// anything to stop.
@@ -3563,11 +3564,26 @@ pub fn run_rescan(
     }
     let stopped = stopped.load(Ordering::Relaxed);
     // The records are the source: the index is rebuilt from them, so the genre counts and the list both follow what the
-    // files say now. A walk that was stopped does not rebuild.
-    if let Some(mut index) = index
-        && !stopped
-    {
-        let _ = index.rebuild_from(&folders);
+    // files say now. This happens even when the walk was stopped. The rebuild reads records — it decodes no audio, needs
+    // no measurement and takes seconds — so stopping the walk stops the expensive half and still leaves the DJ's list
+    // holding every track the walk got through. A stopped rescan that wrote records nobody could see was the owner's
+    // question of 02.12: «те композиции что уже обработались, добавятся в коллекцию?»
+    if let Some(mut index) = index {
+        match index.rebuild_from(&folders) {
+            Ok(report) => crate::log::info(format!(
+                "the rescan rebuilt the index: {} tracks, {} genre links{}",
+                report.tracks,
+                report.genres,
+                if stopped {
+                    " (the walk was stopped)"
+                } else {
+                    ""
+                }
+            )),
+            Err(error) => {
+                crate::log::error(format!("the rescan could not rebuild the index: {error}"))
+            }
+        }
     }
     let state = dj_domain::ImportState {
         total,
