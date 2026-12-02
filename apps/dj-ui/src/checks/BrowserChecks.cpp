@@ -3009,9 +3009,48 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
     browser.setCursor(track);
     QCoreApplication::processEvents();
 
-    // Enter is the owner's default key for a preview: the check presses the key the DJ would.
-    QVariant previewed;
-    QMetaObject::invokeMethod(panel, "previewCursor", Q_RETURN_ARG(QVariant, previewed));
+    // The gestures, not the function behind them: a check that calls `previewCursor` passes on a window that
+    // answers neither key nor mouse — which is exactly what the owner met on 02.12.
+    QQuickItem* list = findItem(window->contentItem(), QStringLiteral("browserList"));
+    if (list == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no list to click\n");
+        return 1;
+    }
+    const int row = browser.rowOf(track);
+    double rowHeight = list->property("rowHeight").toDouble();
+    if (rowHeight <= 0.0) {
+        rowHeight = 22.0;
+    }
+    QQuickItem* delegateRow = findItem(window->contentItem(),
+                                       QStringLiteral("collectionRowTap_") + QString::number(row));
+    if (delegateRow == nullptr) {
+        std::fprintf(stderr, "dj-ui: the row has no mouse area\n");
+        return 1;
+    }
+    const QPointF at = delegateRow->mapToScene(
+        QPointF(delegateRow->width() / 2.0, delegateRow->height() / 2.0));
+    std::fprintf(stderr, "dj-ui: clicking the row at %.0f,%.0f\n", at.x(), at.y());
+    const auto click = [&](int presses) {
+        for (int press = 0; press < presses; ++press) {
+            const QEvent::Type second = press == 1 ? QEvent::MouseButtonDblClick : QEvent::MouseButtonPress;
+            for (const QEvent::Type type : {second, QEvent::MouseButtonRelease}) {
+                QMouseEvent event(type, at, window->mapToGlobal(at.toPoint()), Qt::LeftButton,
+                                  Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(window, &event);
+                QCoreApplication::processEvents();
+            }
+            pump(30);
+        }
+    };
+    // One click chooses the row and gives the list the keys, as a hand does; Enter then hears it.
+    click(1);
+    for (const int key : {Qt::Key_Return, Qt::Key_Enter}) {
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &press);
+        QCoreApplication::sendEvent(window, &release);
+        pump(30);
+    }
     QElapsedTimer wait;
     wait.start();
     while (wait.elapsed() < 15000 && !bar->isVisible()) {
@@ -3060,17 +3099,42 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
     }
     std::fprintf(stderr, "dj-ui: the preview volume went from %.1f to %.1f dB\n", before, after);
 
-    // And the stop button: the bar goes, because the settings hide it on stop by default.
+    // The stop button: the player stands by default (owner's decision, 02.12), so the bar stays and the
+    // engine is what stops; the playhead stays where the DJ left it.
     client.previewStop();
     wait.restart();
-    while (wait.elapsed() < 10000 && bar->isVisible()) {
+    const auto playing = [&]() {
+        return client.snapshot()
+            .value(QStringLiteral("preview"))
+            .toMap()
+            .value(QStringLiteral("playing"))
+            .toBool();
+    };
+    while (wait.elapsed() < 10000 && playing()) {
         pump(50);
     }
-    if (bar->isVisible()) {
-        std::fprintf(stderr, "dj-ui: the preview bar stayed after a stop\n");
+    if (playing()) {
+        std::fprintf(stderr, "dj-ui: the preview kept playing after a stop\n");
         return 1;
     }
-    std::fprintf(stderr, "dj-ui: the bar is gone after the stop\n");
+    if (!bar->isVisible()) {
+        std::fprintf(stderr, "dj-ui: the bar went away on stop, but the default keeps it\n");
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the bar stays after the stop, with the playhead where it was\n");
+
+    // And the double click hears the row again.
+    click(2);
+    wait.restart();
+    while (wait.elapsed() < 15000 && !playing()) {
+        pump(50);
+    }
+    if (!playing()) {
+        std::fprintf(stderr, "dj-ui: a double click did not start a preview\n");
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: a double click started a preview\n");
+    client.previewStop();
     return 0;
 }
 

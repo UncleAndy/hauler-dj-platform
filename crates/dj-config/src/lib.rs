@@ -760,7 +760,9 @@ impl Default for PreviewSettings {
         Self {
             // Twelve decibels down: a preview is heard over a room, not instead of it.
             gain_db: -12.0,
-            hide_when_stopped: true,
+            // Visible by default: the player stands under the list until the DJ hides it (owner's decision,
+            // 02.12) — a bar that vanishes on stop takes its own volume and playhead with it.
+            hide_when_stopped: false,
         }
     }
 }

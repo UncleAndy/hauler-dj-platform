@@ -1198,6 +1198,41 @@ Pane {
     readonly property var preview: Bridge.snapshot !== undefined && Bridge.snapshot.preview !== undefined
                                    && Bridge.snapshot.preview !== null ? Bridge.snapshot.preview : null
 
+    /// The time of the last tap on a row, and on which row: a double click is counted here because the
+    /// delegate that takes the first tap is rebuilt by the choice itself, and Qt's own double-tap never
+    /// sees the second one.
+    property double lastTapMs: 0
+    property int lastTapRow: -1
+
+    /// One tap chooses the row; the second one, in the same place and soon, hears it.
+    function tapRow(index) {
+        const now = Date.now();
+        const again = (browser.lastTapRow === index) && (now - browser.lastTapMs < 450);
+        browser.choose(index, Qt.NoModifier);
+        const entry = browser.showingRows[index];
+        if (entry !== undefined && entry !== null) {
+            Browser.setCursor(entry.path);
+        }
+        if (again) {
+            browser.previewRow(index);
+        }
+        browser.lastTapRow = index;
+        browser.lastTapMs = now;
+    }
+
+    /// What Enter does on a row: a folder opens, a track is previewed (owner's request, 02.12).
+    function activateRow(index) {
+        const entry = browser.showingRows[index];
+        if (entry === undefined || entry === null) {
+            return;
+        }
+        if (entry.dir === true || entry.parent === true) {
+            browser.openFolder(index);
+            return;
+        }
+        browser.previewRow(index);
+    }
+
     /// Preview a row: hear it in the monitor before loading it (owner's request, 02.12).
     ///
     /// One gesture on the row that is going to be loaded, never on the decks: a preview that cut what the room
@@ -2948,10 +2983,12 @@ Pane {
                         }
                     }
                 }
-                // A click selects; Enter or a double click acts, as in any file list.
-                // A folder opens with Enter; a track does not, because Enter is not a load key here.
-                Keys.onReturnPressed: browser.openFolder(list.currentIndex)
-                Keys.onEnterPressed: browser.openFolder(list.currentIndex)
+                // A click selects; Enter acts, as in any file list: a folder opens, a track is heard in the
+                // monitor (owner's request, 02.12 — Enter is the default key for a preview). The specific
+                // handlers win over `Keys.onPressed`, which is why the rule lives in `activateRow`: the branch
+                // inside `onPressed` never ran, and Enter did nothing to a track.
+                Keys.onReturnPressed: browser.activateRow(list.currentIndex)
+                Keys.onEnterPressed: browser.activateRow(list.currentIndex)
                 Keys.onPressed: function (event) {
                     // A page moves the cursor, not just the picture: PgUp/PgDown are the same step as an
                     // arrow, only longer, and with Shift they carry the selection with them.
@@ -3018,6 +3055,26 @@ Pane {
                                       : (row.current ? UiSettings.themeAccentDim
                                                      : (row.index % 2 === 0 ? UiSettings.themePanel
                                                                             : UiSettings.themeBackground))
+
+                    // One tap chooses the row and takes the focus (the keys belong to the list), two taps
+                    // hear it: the gesture the owner asked for, and the one the table had never answered.
+                    // A mouse area, not a pointer handler: a TapHandler next to a DragHandler in the same
+                    // delegate never saw the press, and the files list — which answers the mouse with a
+                    // MouseArea — was the only one that ever worked.
+                    MouseArea {
+                        objectName: "collectionRowTap_" + row.index
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton
+                        preventStealing: false
+                        onClicked: {
+                            list.forceActiveFocus();
+                            browser.tapRow(row.index);
+                        }
+                        onDoubleClicked: {
+                            list.forceActiveFocus();
+                            browser.previewRow(row.index);
+                        }
+                    }
 
                     // In a playlist a row is dragged to another place in the same list: the order of a
                     // playlist is the DJ's, and the gesture is how he changes it (DJP-MEDIA-004). In the
@@ -3231,11 +3288,9 @@ Pane {
                             browser.keepScrollOnCursor = false;
                         }
                         onDoubleClicked: {
-                            // Folders only: opening one is navigation. A track needs a deck button or
-                            // a number key, so a double click cannot cut what is playing.
-                            if (row.isFolder) {
-                                browser.openFolder(row.index);
-                            }
+                            // A folder opens, a track is previewed — never loaded: a double click that cut
+                            // what the room is dancing to would be the one mistake a DJ does not forgive.
+                            browser.activateRow(row.index);
                         }
                     }
                 }
