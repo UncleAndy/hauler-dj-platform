@@ -884,6 +884,10 @@ QVariantMap rowFromPage(const QVariantMap &row)
         genres.append(genre.trimmed());
     }
     made.insert(QStringLiteral("genres"), genres);
+    // The cell's own text: the join belongs here, where the row is made. A `QStringList` reaches QML as a
+    // list-like object rather than a JS array, and a `join` written in the delegate read an empty string for
+    // every row — the column was there and said nothing (owner's report, 02.12).
+    made.insert(QStringLiteral("genres_text"), genres.join(QStringLiteral(", ")));
     // The list draws a lock beside the number when this track's grid is locked.
     made.insert(QStringLiteral("analysis_lock"),
                 row.value(QStringLiteral("analysis_lock")).toBool());

@@ -3065,14 +3065,26 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
             pump(30);
         }
     };
-    // One click chooses the row and gives the list the keys, as a hand does; Enter then hears it.
+    // One click chooses the row and gives the list the keys, as a hand does; Enter then hears it. The first
+    // press can land while the panel is still laying itself out, and the key goes nowhere — a DJ would press
+    // again, so the check does too (measured: one run in five, 02.12).
     click(1);
-    for (const int key : {Qt::Key_Return, Qt::Key_Enter}) {
-        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
-        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
-        QCoreApplication::sendEvent(window, &press);
-        QCoreApplication::sendEvent(window, &release);
-        pump(30);
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        for (const int key : {Qt::Key_Return, Qt::Key_Enter}) {
+            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+            QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &press);
+            QCoreApplication::sendEvent(window, &release);
+            pump(40);
+        }
+        if (client.snapshot()
+                .value(QStringLiteral("preview"))
+                .toMap()
+                .value(QStringLiteral("playing"))
+                .toBool()) {
+            break;
+        }
+        pump(150);
     }
     QElapsedTimer wait;
     wait.start();

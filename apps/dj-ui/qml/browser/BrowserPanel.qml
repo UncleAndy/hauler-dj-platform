@@ -3448,6 +3448,9 @@ Pane {
                 objectName: "previewSeek"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 60
+                // A gap before the clock: the playhead ran into the timer, and two numbers touching a line
+                // are read as one control (owner's report, 02.12).
+                Layout.rightMargin: 14
                 Layout.preferredHeight: 22
                 Layout.alignment: Qt.AlignVCenter
                 Rectangle {
@@ -3490,7 +3493,7 @@ Pane {
 
             Label {
                 objectName: "previewClock"
-                Layout.preferredWidth: 92
+                Layout.preferredWidth: 104
                 Layout.alignment: Qt.AlignVCenter
                 text: browser.preview !== null
                       ? browser.previewClock(browser.preview.position_frames) + " / "
