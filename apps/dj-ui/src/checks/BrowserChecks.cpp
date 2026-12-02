@@ -3588,4 +3588,179 @@ int runEndCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClien
     return 0;
 }
 
+/// `--columns-check --collection-root <каталог> --import-fixture <трек>`: каждая колонка тянется за край,
+/// включая номер, и ширина переживает перезагрузку настроек.
+///
+/// Владелец (02.12): «Сделай все колонки в списках регулируемыми по ширине. С сохранением их размера после
+/// перезапуска. В том числе колонку с порядковым номером».
+int runColumnsCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                    const QString& fixture, const QString& collectionRoot) {
+    Q_UNUSED(client);
+    if (fixture.isEmpty() || collectionRoot.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --columns-check needs a fixture and a collection root\n");
+        return 1;
+    }
+    QDir dir;
+    if (!dir.mkpath(collectionRoot + QStringLiteral("/.djmeta"))) {
+        std::fprintf(stderr, "dj-ui: cannot make the metadata folder under %s\n", qPrintable(collectionRoot));
+        return 1;
+    }
+    for (int at = 0; at < 4; ++at) {
+        const QString name = QStringLiteral("Column Track %1").arg(at);
+        const QString target = QDir(collectionRoot).filePath(name + QStringLiteral(".wav"));
+        if (!QFile::exists(target) && !QFile::copy(fixture, target)) {
+            std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(target));
+            return 1;
+        }
+        QFile record(collectionRoot + QStringLiteral("/.djmeta/") + name + QStringLiteral(".wav.json"));
+        if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+            return 1;
+        }
+        const QJsonObject meta{
+            {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+            {QStringLiteral("revision"), 1},
+            {QStringLiteral("updated_at_ms"), 0},
+            {QStringLiteral("fingerprint"),
+             QJsonObject{
+                 {QStringLiteral("size"), static_cast<double>(QFileInfo(target).size())},
+                 {QStringLiteral("head"), QString::number(qHash(name), 16)},
+                 {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+            {QStringLiteral("tags"),
+             QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                         {QStringLiteral("title"), name},
+                         {QStringLiteral("genres"), QJsonArray{QStringLiteral("Techno")}}}}};
+        record.write(QJsonDocument(meta).toJson());
+        record.close();
+    }
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no window for the columns check\n");
+        return 1;
+    }
+    const auto pump = [](int ms) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+    };
+    window->resize(1400, 800);
+    QCoreApplication::processEvents();
+    browser.openCollection({collectionRoot});
+    for (int tick = 0; tick < 300 && browser.entries().isEmpty(); ++tick) {
+        pump(20);
+    }
+    QQuickItem* header = nullptr;
+    for (int tick = 0; tick < 300; ++tick) {
+        header = findItem(window->contentItem(), QStringLiteral("collectionHeaderDrag"));
+        if (header != nullptr && header->width() > 100.0) {
+            break;
+        }
+        pump(10);
+    }
+    if (header == nullptr) {
+        std::fprintf(stderr, "dj-ui: the collection has no header\n");
+        return 1;
+    }
+    QObject* layout = engine.singletonInstance<QObject*>(QAnyStringView("DjPlatform.Ui"),
+                                                        QAnyStringView("LayoutState"));
+    if (layout == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no layout settings\n");
+        return 1;
+    }
+    QQuickItem* panel = findItem(window->contentItem(), QStringLiteral("browserPanel"));
+    if (panel == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no browser panel\n");
+        return 1;
+    }
+    const double gutter = panel->property("numberWidth").toDouble()
+                          + panel->property("lockWidth").toDouble();
+
+    // A drag is a press, a move and a release: the header's own pointer does the work.
+    const auto drag = [&](double fromX, double byX) {
+        const QPointF start = header->mapToScene(QPointF(fromX, header->height() / 2.0));
+        const QPointF land = header->mapToScene(QPointF(fromX + byX, header->height() / 2.0));
+        for (const QEvent::Type type : {QEvent::MouseButtonPress}) {
+            QMouseEvent event(type, start, window->mapToGlobal(start.toPoint()), Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &event);
+        }
+        pump(60);
+        for (int step = 1; step <= 4; ++step) {
+            const QPointF at = start + (land - start) * (step / 4.0);
+            QMouseEvent event(QEvent::MouseMove, at, window->mapToGlobal(at.toPoint()), Qt::NoButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &event);
+            pump(40);
+        }
+        QMouseEvent release(QEvent::MouseButtonRelease, land, window->mapToGlobal(land.toPoint()),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &release);
+        pump(120);
+    };
+
+    const double beforeNumber = panel->property("numberWidth").toDouble();
+    drag(gutter, 48.0);
+    const double afterNumber = panel->property("numberWidth").toDouble();
+    if (afterNumber <= beforeNumber + 10.0) {
+        std::fprintf(stderr, "dj-ui: the number column did not take the drag (%.0f -> %.0f)\n",
+                     beforeNumber, afterNumber);
+        return 1;
+    }
+
+    // The first column's right edge: its share grows.
+    QVariant firstShareBefore;
+    const QVariantList columnsBefore = layout->property("collectionColumns").toList();
+    if (columnsBefore.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the layout has no columns\n");
+        return 1;
+    }
+    const double shareBefore = columnsBefore.first().toMap().value(QStringLiteral("width")).toDouble();
+    // The first column's own right edge, asked of the panel the way the header draws it: the gutter alone is
+    // not an edge, and a drag from there resizes nothing (measured, 02.12).
+    QVariant askedLeft;
+    QVariant askedWidth;
+    QMetaObject::invokeMethod(panel, "columnX", Q_RETURN_ARG(QVariant, askedLeft), Q_ARG(QVariant, 0),
+                              Q_ARG(QVariant, header->width()));
+    QMetaObject::invokeMethod(panel, "columnWidth", Q_RETURN_ARG(QVariant, askedWidth), Q_ARG(QVariant, 0),
+                              Q_ARG(QVariant, header->width()));
+    const double firstEdge = askedLeft.toDouble() + askedWidth.toDouble();
+    drag(firstEdge, 30.0);
+    const QVariantList columnsAfter = layout->property("collectionColumns").toList();
+    const double shareAfter = columnsAfter.first().toMap().value(QStringLiteral("width")).toDouble();
+    Q_UNUSED(firstShareBefore);
+
+    // The file, and a reload of it: the same path a restart takes.
+    pump(800);
+    const double savedNumber = layout->property("collectionNumberWidth").toDouble();
+    if (std::abs(savedNumber - afterNumber) > 1.5) {
+        std::fprintf(stderr, "dj-ui: the shell says %.1f px but the width it keeps is %.1f\n", afterNumber,
+                     savedNumber);
+        return 1;
+    }
+    // Forget it in memory and read the file back.
+    QMetaObject::invokeMethod(layout, "setCollectionNumberWidth", Q_ARG(double, 0.0));
+    if (!QMetaObject::invokeMethod(layout, "load")) {
+        std::fprintf(stderr, "dj-ui: the layout did not read its file back\n");
+        return 1;
+    }
+    pump(200);
+    const double loaded = panel->property("numberWidth").toDouble();
+    if (std::abs(loaded - afterNumber) > 2.0) {
+        std::fprintf(stderr, "dj-ui: the number column came back as %.0f px, not %.0f\n", loaded,
+                     afterNumber);
+        return 1;
+    }
+    std::fprintf(stderr,
+                 "dj-ui: the number column went %.0f -> %.0f px and came back as %.0f after the reload; the "
+                 "first column's share %.3f -> %.3f\n",
+                 beforeNumber, afterNumber, loaded, shareBefore, shareAfter);
+    if (shareAfter <= shareBefore) {
+        std::fprintf(stderr, "dj-ui: the first column did not take its drag (%.3f)\n", shareAfter);
+        return 1;
+    }
+    return 0;
+}
+
 } // namespace checks

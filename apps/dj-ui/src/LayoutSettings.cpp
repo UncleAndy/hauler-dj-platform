@@ -470,9 +470,24 @@ void LayoutSettings::setCollectionColumnWidth(const QString &id, double width)
             // A column narrower than this is a column nobody can read; a wider one hides the rest.
             column.second = qBound(0.04, width, 0.60);
             emit changed();
+            // And it is written at once: a width that lives only in this run is a width the DJ sets again
+            // after every start (owner's report, 02.12).
+            scheduleSave();
             return;
         }
     }
+}
+
+void LayoutSettings::setCollectionNumberWidth(double width)
+{
+    // 0 is the font's own width; anything else is a width the DJ chose, within what a gutter can be.
+    const double wanted = width <= 0.0 ? 0.0 : qBound(18.0, width, 320.0);
+    if (qFuzzyCompare(1.0 + wanted, 1.0 + m_numberWidth)) {
+        return;
+    }
+    m_numberWidth = wanted;
+    emit changed();
+    scheduleSave();
 }
 
 void LayoutSettings::moveCollectionColumn(const QString &id, int toIndex)
@@ -486,6 +501,7 @@ void LayoutSettings::moveCollectionColumn(const QString &id, int toIndex)
         const int target = qBound(0, toIndex > index ? toIndex - 1 : toIndex, m_columns.size());
         m_columns.insert(target, column);
         emit changed();
+        scheduleSave();
         return;
     }
 }
@@ -493,8 +509,11 @@ void LayoutSettings::moveCollectionColumn(const QString &id, int toIndex)
 void LayoutSettings::resetCollectionColumns()
 {
     m_columns.clear();
+    // The number column goes back to the font too: a reset that leaves one width behind is not a reset.
+    m_numberWidth = 0.0;
     normaliseColumns();
     emit changed();
+    scheduleSave();
 }
 
 void LayoutSettings::scheduleSave()
@@ -672,6 +691,10 @@ bool LayoutSettings::load()
             }
         }
     }
+    m_numberWidth = root.value(QStringLiteral("collection_number_width")).toDouble(0.0);
+    if (m_numberWidth < 0.0 || m_numberWidth > 320.0) {
+        m_numberWidth = 0.0;
+    }
     normaliseColumns();
     normalise();
     emit changed();
@@ -740,6 +763,7 @@ bool LayoutSettings::save() const
         columns.append(entry);
     }
     root.insert(QStringLiteral("collection_columns"), columns);
+    root.insert(QStringLiteral("collection_number_width"), m_numberWidth);
     root.insert(QStringLiteral("waveform_span"), m_waveformSpan);
     root.insert(QStringLiteral("waveform_beats"), m_waveformBeats);
     root.insert(QStringLiteral("snap_grid"), m_snapGrid);

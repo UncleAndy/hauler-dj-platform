@@ -662,7 +662,9 @@ Pane {
     }
     // The row number sits in its own gutter to the left of the columns. It is a position, not data: it cannot
     // be dragged away, sorted or hidden, and every column shares what is left of the width after it.
-    readonly property real numberWidth: Math.round(browser.listFont * 2.4)
+    readonly property real numberWidth: LayoutState.collectionNumberWidth > 0
+                                        ? Math.round(LayoutState.collectionNumberWidth)
+                                        : Math.round(browser.listFont * 2.4)
     // The lock column sits beside the number: a locked grid is a fact about the track, and the DJ reads it
     // where he reads the position. Empty for a track nobody locked, so the list stays quiet.
     readonly property real lockWidth: Math.round(browser.listFont * 1.6)
@@ -2776,6 +2778,12 @@ Pane {
                 }
 
                 function boundaryAt(x) {
+                    // The edge between the number gutter and the first column: the number is a column like the
+                    // rest, so its edge takes the pointer too (owner's request, 02.12). -2 is the number's own
+                    // index here — the columns themselves are 0..n-1.
+                    if (Math.abs(x - (browser.numberWidth + browser.lockWidth)) <= 5) {
+                        return -2;
+                    }
                     for (let index = 0; index < browser.columns.length; ++index) {
                         const edge = boundaryX(index);
                         if (Math.abs(x - edge) <= 5) {
@@ -2884,13 +2892,19 @@ Pane {
                     // way a DJ learns that the edge is draggable at all.
                     property int hoverBoundary: -1
                     hoverEnabled: true
-                    cursorShape: (hoverBoundary >= 0 || resizeIndex >= 0)
+                    cursorShape: (hoverBoundary !== -1 || resizeIndex !== -1)
                                  ? Qt.SizeHorCursor
                                  : (dragIndex >= 0 ? Qt.ClosedHandCursor : Qt.ArrowCursor)
                     onPressed: function (mouse) {
                         pressGutterX = mouse.x < browser.numberWidth ? mouse.x : -1;
                         const edge = header.boundaryAt(mouse.x);
-                        if (edge >= 0) {
+                        if (edge === -2) {
+                            // The number column: its width is pixels, not a share of what is left.
+                            resizeIndex = -2;
+                            startX = mouse.x;
+                            startShare = browser.numberWidth;
+                            dragIndex = -1;
+                        } else if (edge >= 0) {
                             resizeIndex = edge;
                             startX = mouse.x;
                             startShare = browser.columnShare(edge);
@@ -2905,7 +2919,9 @@ Pane {
                     }
                     onPositionChanged: function (mouse) {
                         hoverBoundary = header.boundaryAt(mouse.x);
-                        if (resizeIndex >= 0) {
+                        if (resizeIndex === -2) {
+                            LayoutState.setCollectionNumberWidth(startShare + (mouse.x - startX));
+                        } else if (resizeIndex >= 0) {
                             LayoutState.setCollectionColumnWidth(
                                 browser.columnId(resizeIndex),
                                 startShare + (mouse.x - startX) / Math.max(1, header.width));
@@ -2919,11 +2935,11 @@ Pane {
                         // the wrong view (owner's report, 15.11.2026). Width and order of the columns
                         // stay where they are: they are the table's, not the list's.
                         const sortable = browser.section === "collection";
-                        if (sortable && resizeIndex < 0 && pressGutterX >= 0
+                        if (sortable && resizeIndex === -1 && pressGutterX >= 0
                             && Math.abs(mouse.x - pressGutterX) <= 4) {
                             // A click on the number column: no key decides the order any more.
                             Browser.clearCollectionSort();
-                        } else if (sortable && resizeIndex < 0 && pressIndex >= 0
+                        } else if (sortable && resizeIndex === -1 && pressIndex >= 0
                                    && dropIndex === pressIndex
                                    && Math.abs(mouse.x - pressX) <= 4) {
                             // A click on the name: sort by this column, or by it second with Shift.

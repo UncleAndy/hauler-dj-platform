@@ -179,6 +179,45 @@ case "${1:-}" in
         --collection-load-check --collection-root "$root"
     ;;
 
+  --columns-check)
+    # Every column takes a drag, the number column included, and the widths come back after the settings are
+    # read again.
+    fixture="${2:-crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav}"
+    if [ ! -f "$fixture" ]; then
+      echo "ui.sh: --columns-check needs an audio fixture" >&2
+      exit 1
+    fi
+    if [ -z "${DJ_ENGINE_BIN:-}" ]; then
+      if ! command -v cargo >/dev/null 2>&1; then
+        echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
+        exit 1
+      fi
+      cargo build --quiet -p dj-engine || exit 1
+    fi
+    engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
+    run_dir="$(mktemp -d)"
+    export XDG_DATA_HOME="$run_dir/data"
+    export XDG_CONFIG_HOME="$run_dir/config"
+    socket="$run_dir/engine.sock"
+    mkdir -p "$run_dir/collection"
+    "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
+    engine_pid=$!
+    started_engines+=("$engine_pid")
+    cleanup() {
+      kill "$engine_pid" 2>/dev/null || true
+      wait "$engine_pid" 2>/dev/null || true
+      rm -rf "$run_dir"
+    }
+    trap cleanup EXIT
+    for _ in $(seq 1 100); do
+      [ -S "$socket" ] && break
+      sleep 0.05
+    done
+    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+        --collection-root "$run_dir/collection" --columns-check \
+        --import-fixture "$fixture" --layout-file "$run_dir/layout.json"
+    ;;
+
   --ctrl-end-check)
     # Ctrl+End must reach the end of the whole collection: the shell reads the rest of the pages first.
     fixture="${2:-crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav}"

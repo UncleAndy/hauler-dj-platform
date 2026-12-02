@@ -76,6 +76,10 @@ class LayoutSettings : public QObject
     Q_PROPERTY(QString file READ file NOTIFY changed)
     // The collection's columns, in the DJ's order: a table he arranges once and finds again.
     Q_PROPERTY(QVariantList collectionColumns READ collectionColumns NOTIFY changed)
+    /// The row-number column's width in pixels: 0 means «as wide as the font needs». The number is a column
+    /// like the rest, and a five-digit index in a gutter nobody can widen is a truncated index (owner's
+    /// request, 02.12).
+    Q_PROPERTY(double collectionNumberWidth READ collectionNumberWidth NOTIFY changed)
 
 public:
     explicit LayoutSettings(QObject *parent = nullptr);
@@ -118,6 +122,9 @@ public:
     Q_INVOKABLE void setCollectionColumnWidth(const QString &id, double width);
     Q_INVOKABLE void moveCollectionColumn(const QString &id, int toIndex);
     Q_INVOKABLE void resetCollectionColumns();
+    /// Set the number column's width in pixels; 0 hands it back to the font.
+    Q_INVOKABLE void setCollectionNumberWidth(double width);
+    double collectionNumberWidth() const { return m_numberWidth; }
     double waveformSpan() const { return m_waveformSpan; }
     double waveformBeats() const { return m_waveformBeats; }
     void setWaveformBeats(double beats);
@@ -219,6 +226,9 @@ private:
         {QStringLiteral("bpm"), 0.07},    {QStringLiteral("key"), 0.05},
         {QStringLiteral("recent"), 0.05},
     };
+    /// The row-number column's width in pixels; 0 hands it back to the font. The number is a column like the
+    /// rest, and a gutter nobody can widen truncates a five-digit index (owner's request, 02.12).
+    double m_numberWidth = 0.0;
     double m_waveformSpan = 0.0;
     double m_waveformBeats = 16.0;
     // The deck's modes, on by default as the deck switches and the mixer's were.

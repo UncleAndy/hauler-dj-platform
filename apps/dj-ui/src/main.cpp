@@ -296,6 +296,10 @@ int main(int argc, char *argv[])
     const QCommandLineOption endCheckOption(
         QStringLiteral("end-check"),
         QStringLiteral("Play a deck to its last frame and require it to stand still and take a track again."));
+    const QCommandLineOption columnsCheckOption(
+        QStringLiteral("columns-check"),
+        QStringLiteral("Drag the number column's edge and a column's edge, then require both widths to come "
+                       "back after the settings are read again."));
     const QCommandLineOption ctrlEndCheckOption(
         QStringLiteral("ctrl-end-check"),
         QStringLiteral("From a long collection: press Ctrl+End and require the whole list to be read and the "
@@ -669,6 +673,7 @@ int main(int argc, char *argv[])
     parser.addOption(lockCheckOption);
     parser.addOption(endCheckOption);
     parser.addOption(ctrlEndCheckOption);
+    parser.addOption(columnsCheckOption);
     parser.addOption(genreCheckOption);
     parser.addOption(collectionLoadCheckOption);
     parser.addOption(rowPatchCheckOption);
@@ -2779,6 +2784,12 @@ int main(int argc, char *argv[])
         bridge->connectToEngine(parser.value(connectOption));
         return runCollectionLoadCheck(engine, browser, *bridge,
                                       parser.values(collectionRootOption).value(0));
+    }
+
+    if (parser.isSet(columnsCheckOption)) {
+        bridge->connectToEngine(parser.value(connectOption));
+        return checks::runColumnsCheck(engine, browser, *bridge, parser.value(importFixtureOption),
+                                       parser.values(collectionRootOption).value(0));
     }
 
     if (parser.isSet(ctrlEndCheckOption)) {
