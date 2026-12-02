@@ -822,6 +822,12 @@ Zimbabwean Sungura
 Zouk Music
 Zulu Music
 
+# Добавлено после первого разбора настоящей коллекции (02.12). В MusicBrainz нет отдельного «rap» —
+# только составные («battle rap», «cloud rap»…), а у владельца это 339 треков. Голого «alternative» там
+# тоже нет, поэтому русское название остаётся своим стилем, пока не решено иначе.
+Rap
+Альтернативная Музыка
+
 [aliases]
 bassline house = Bassline
 chill out = Chillout
@@ -848,6 +854,20 @@ nudisco = Nu-Disco
 r and b = R&B
 rhythm and blues = R&B
 rhythm blues = R&B
+# Русские написания ведут к английскому канону (решение владельца 02.12: одно семейство — один стиль,
+# иначе «Техно» и «Techno» живут в списке двумя строками). Сами русские слова в словаре остаются как
+# псевдонимы, поэтому тег на кириллице разбирается так же честно, как на латинице.
+рэп = Rap
+электронная музыка = Electronic
+танцевальная музыка = Dance
+поп = Pop
+транс = Trance
+диско = Disco
+техно = Techno
+хаус = House
+рок = Rock
+хип-хоп = Hip Hop
+хип хоп = Hip Hop
 rnb = R&B
 rythm and blues = R&B
 synthpop = Synth-Pop

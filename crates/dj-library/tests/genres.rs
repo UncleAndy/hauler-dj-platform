@@ -59,10 +59,35 @@ fn spaces_inside_a_name_are_collapsed() {
 
 #[test]
 fn cyrillic_is_folded_too() {
-    let genres = split("Техно, техно");
+    let genres = split("Киберфолк, киберфолк");
     assert_eq!(genres.len(), 1);
-    assert_eq!(genres[0].name, "Техно");
-    assert_eq!(genres[0].key, "техно");
+    assert_eq!(genres[0].name, "Киберфолк");
+    assert_eq!(genres[0].key, "киберфолк");
+}
+
+#[test]
+fn a_russian_spelling_finds_the_english_name() {
+    // Решение владельца (02.12): коллекция помечена по-русски, а стиль должен быть один на семейство.
+    for (raw, expected) in [
+        ("Техно", "Techno"),
+        ("Хаус", "House"),
+        ("Транс", "Trance"),
+        ("Диско", "Disco"),
+        ("Поп", "Pop"),
+        ("Рок", "Rock"),
+        ("Рэп", "Rap"),
+        ("Хип-хоп", "Hip Hop"),
+        ("Электронная Музыка", "Electronic"),
+        ("Танцевальная Музыка", "Dance"),
+    ] {
+        assert_eq!(names(raw), vec![expected], "тег {raw:?}");
+    }
+    assert_eq!(names("Поп, Рок"), vec!["Pop", "Rock"]);
+    assert_eq!(
+        names("Альтернативная Музыка"),
+        vec!["Альтернативная Музыка"],
+        "голого «alternative» в словаре нет: имя остаётся как есть, но не распадается"
+    );
 }
 
 #[test]
