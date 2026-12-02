@@ -221,10 +221,10 @@ private:
     /// The collection's columns, in order: id and its share of the list. These are the defaults; a
     /// saved arrangement replaces them, and a column the file forgot joins at the end.
     QVector<QPair<QString, double>> m_columns = {
-        {QStringLiteral("artist"), 0.22}, {QStringLiteral("album"), 0.20},
-        {QStringLiteral("title"), 0.30},  {QStringLiteral("time"), 0.08},
-        {QStringLiteral("bpm"), 0.07},    {QStringLiteral("key"), 0.05},
-        {QStringLiteral("recent"), 0.05},
+        {QStringLiteral("artist"), 0.19}, {QStringLiteral("album"), 0.15},
+        {QStringLiteral("title"), 0.24},  {QStringLiteral("genre"), 0.17},
+        {QStringLiteral("time"), 0.07},   {QStringLiteral("bpm"), 0.06},
+        {QStringLiteral("key"), 0.05},    {QStringLiteral("recent"), 0.05},
     };
     /// The row-number column's width in pixels; 0 hands it back to the font. The number is a column like the
     /// rest, and a gutter nobody can widen truncates a five-digit index (owner's request, 02.12).

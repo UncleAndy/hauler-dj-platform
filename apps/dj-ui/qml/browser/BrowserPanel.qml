@@ -1400,8 +1400,15 @@ Pane {
         // Every style the track belongs to, in the order the index keeps them: a comma-separated list, because
         // a DJ reading the column wants the set of styles, not the first one (owner's request, 02.12).
         case "genre": {
+            // The engine joins the styles into `genres_text` when it makes the row. A `QStringList` reaches
+            // QML as a list-like object rather than a JS array, so `Array.isArray` said no to every row and the
+            // cell stayed empty (owner's report, 02.12 — and this is the branch that was empty).
+            const text = browser.rowField(entry, "genres_text", "");
+            if (text !== "" && text !== undefined && text !== null) {
+                return String(text);
+            }
             const styles = browser.rowField(entry, "genres", []);
-            return Array.isArray(styles) ? styles.join(", ") : "";
+            return styles !== undefined && styles !== null ? String(styles) : "";
         }
         case "recent": return browser.playedRecently(entry) ? "\u2713" : "";
         }
@@ -3258,6 +3265,18 @@ Pane {
                             elide: Text.ElideRight
                             font: browser.listFace
                             color: browser.rowTextColour(row.chosen, row.current, UiSettings.themeText)
+                        }
+                        Label {
+                            objectName: "collectionCell_genre_" + row.index
+                            readonly property int column: browser.columnIndexOf("genre")
+                            x: column >= 0 ? browser.columnX(column, row.width) + 6 : 0
+                            width: column >= 0 ? Math.max(0, browser.columnWidth(column, row.width) - 12) : 0
+                            visible: column >= 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: browser.columnText(row.modelData, "genre")
+                            elide: Text.ElideRight
+                            font: browser.listFace
+                            color: browser.rowTextColour(row.chosen, row.current, UiSettings.themeTextDim)
                         }
                         Label {
                             objectName: "collectionCell_time_" + row.index

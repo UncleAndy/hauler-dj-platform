@@ -296,6 +296,9 @@ int main(int argc, char *argv[])
     const QCommandLineOption endCheckOption(
         QStringLiteral("end-check"),
         QStringLiteral("Play a deck to its last frame and require it to stand still and take a track again."));
+    const QCommandLineOption genreVisualCheckOption(
+        QStringLiteral("genre-visual-check"),
+        QStringLiteral("Open a collection whose track has styles and count the pixels the genre cell draws."));
     const QCommandLineOption columnsCheckOption(
         QStringLiteral("columns-check"),
         QStringLiteral("Drag the number column's edge and a column's edge, then require both widths to come "
@@ -674,6 +677,7 @@ int main(int argc, char *argv[])
     parser.addOption(endCheckOption);
     parser.addOption(ctrlEndCheckOption);
     parser.addOption(columnsCheckOption);
+    parser.addOption(genreVisualCheckOption);
     parser.addOption(genreCheckOption);
     parser.addOption(collectionLoadCheckOption);
     parser.addOption(rowPatchCheckOption);
@@ -2784,6 +2788,16 @@ int main(int argc, char *argv[])
         bridge->connectToEngine(parser.value(connectOption));
         return runCollectionLoadCheck(engine, browser, *bridge,
                                       parser.values(collectionRootOption).value(0));
+    }
+
+    if (parser.isSet(genreVisualCheckOption)) {
+        bridge->connectToEngine(parser.value(connectOption));
+        // The picture is written beside the collection, where the run keeps its other proof.
+        const QString folder = parser.values(collectionRootOption).value(0);
+        const QString shot = folder.isEmpty() ? QString() : QDir(folder).filePath(QStringLiteral(".."));
+        return checks::runGenreVisualCheck(
+            engine, browser, *bridge, parser.value(importFixtureOption), folder,
+            shot.isEmpty() ? QString() : QDir(shot).absoluteFilePath(QStringLiteral("genre-window.png")));
     }
 
     if (parser.isSet(columnsCheckOption)) {

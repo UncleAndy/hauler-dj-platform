@@ -23,6 +23,11 @@ LayoutSettings::LayoutSettings(QObject *parent)
     m_saveTimer->setSingleShot(true);
     m_saveTimer->setInterval(400);
     connect(m_saveTimer, &QTimer::timeout, this, [this] { save(); });
+    // A column added to the product has to reach the table before anything is loaded: the default list above
+    // is the table a fresh start shows, and the whole point of `normaliseColumns` is that a list saved before
+    // the column existed still gets it. Without this call a fresh run drew seven columns and the eighth (the
+    // genre) had no width at all — a cell that says its text and occupies nothing (owner's report, 02.12).
+    normaliseColumns();
 }
 
 QString LayoutSettings::defaultFile()

@@ -3069,13 +3069,22 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
     // press can land while the panel is still laying itself out, and the key goes nowhere — a DJ would press
     // again, so the check does too (measured: one run in five, 02.12).
     click(1);
+    // One key per attempt: Enter on the row that is already playing stops it — the press is a toggle, and a
+    // check that sent Return and then Enter heard a preview start and instantly stop (measured, 02.12).
     for (int attempt = 0; attempt < 5; ++attempt) {
-        for (const int key : {Qt::Key_Return, Qt::Key_Enter}) {
-            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
-            QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
-            QCoreApplication::sendEvent(window, &press);
-            QCoreApplication::sendEvent(window, &release);
-            pump(40);
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &press);
+        QCoreApplication::sendEvent(window, &release);
+        for (int tick = 0; tick < 12; ++tick) {
+            pump(25);
+            if (client.snapshot()
+                    .value(QStringLiteral("preview"))
+                    .toMap()
+                    .value(QStringLiteral("playing"))
+                    .toBool()) {
+                break;
+            }
         }
         if (client.snapshot()
                 .value(QStringLiteral("preview"))
@@ -3084,7 +3093,7 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
                 .toBool()) {
             break;
         }
-        pump(150);
+        pump(100);
     }
     QElapsedTimer wait;
     wait.start();
@@ -3150,6 +3159,11 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
             .value(QStringLiteral("position_frames"))
             .toDouble();
     };
+    // The snapshot is a picture taken twenty times a second: a preview that started a moment ago is not in the
+    // last one, and a check that read it at once called a playing preview silent (measured, 02.12).
+    for (int tick = 0; tick < 60 && !playingNow(); ++tick) {
+        pump(50);
+    }
     if (!playingNow()) {
         std::fprintf(stderr, "dj-ui: nothing was playing before the seek\n");
         return 1;
@@ -3238,7 +3252,12 @@ int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         return 1;
     }
     std::fprintf(stderr, "dj-ui: the button became a play and started the file where it was stopped\n");
+    // The double click below is a toggle: it starts what stands still and stops what sounds, so the silence has
+    // to be true before the press, not merely requested (measured, 02.12).
     client.previewStop();
+    for (int tick = 0; tick < 100 && playingNow(); ++tick) {
+        pump(50);
+    }
 
     // And the double click hears the row again.
     click(2);
@@ -3808,6 +3827,177 @@ int runColumnsCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
                  beforeNumber, afterNumber, loaded, shareBefore, shareAfter);
     if (shareAfter <= shareBefore) {
         std::fprintf(stderr, "dj-ui: the first column did not take its drag (%.3f)\n", shareAfter);
+        return 1;
+    }
+    return 0;
+}
+
+/// `--genre-visual-check --collection-root <каталог> --import-fixture <трек> [--screenshot <png>]`:
+/// стили в колонке — глазами, по пикселям.
+///
+/// Владелец (02.12): «Жанры все еще не видно в колонке. Сделай визуальный тест для того что-бы убедиться и
+/// исправить». Проверка открывает коллекцию в окне, находит ячейку колонки «Genre», снимает окно в картинку
+/// и считает в этой ячейке пиксели, отличные от фона строки. Пустая ячейка — ноль пикселей, и это видно
+/// независимо от того, что отвечают свойства.
+int runGenreVisualCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                        const QString& fixture, const QString& collectionRoot, const QString& shot) {
+    Q_UNUSED(client);
+    if (fixture.isEmpty() || collectionRoot.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --genre-visual-check needs a fixture and a collection root\n");
+        return 1;
+    }
+    QDir dir;
+    if (!dir.mkpath(collectionRoot + QStringLiteral("/.djmeta"))) {
+        std::fprintf(stderr, "dj-ui: cannot make the metadata folder under %s\n", qPrintable(collectionRoot));
+        return 1;
+    }
+    const QString name = QStringLiteral("Styled Track");
+    const QString track = QDir(collectionRoot).filePath(name + QStringLiteral(".wav"));
+    if (!QFile::exists(track) && !QFile::copy(fixture, track)) {
+        std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(track));
+        return 1;
+    }
+    QFile record(collectionRoot + QStringLiteral("/.djmeta/") + name + QStringLiteral(".wav.json"));
+    if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+        return 1;
+    }
+    const QJsonObject meta{
+        {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+        {QStringLiteral("revision"), 2},
+        {QStringLiteral("updated_at_ms"), 0},
+        {QStringLiteral("fingerprint"),
+         QJsonObject{
+             {QStringLiteral("size"), static_cast<double>(QFileInfo(track).size())},
+             {QStringLiteral("head"), QString::number(qHash(name), 16)},
+             {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+        {QStringLiteral("tags"),
+         QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                     {QStringLiteral("album"), QStringLiteral("Visual")},
+                     {QStringLiteral("title"), name},
+                     {QStringLiteral("genres"), QJsonArray{QStringLiteral("Techno"), QStringLiteral("House")}}}}};
+    record.write(QJsonDocument(meta).toJson());
+    record.close();
+
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no window for the genre check\n");
+        return 1;
+    }
+    const auto pump = [](int ms) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+    };
+    window->resize(1400, 800);
+    QCoreApplication::processEvents();
+    browser.openCollection({collectionRoot});
+    for (int tick = 0; tick < 400 && browser.entries().isEmpty(); ++tick) {
+        pump(20);
+    }
+    if (browser.entries().isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the collection listed nothing\n");
+        return 1;
+    }
+    pump(400);
+
+    const auto cell = [&](const QString& id) {
+        for (int index = 0; index < 40; ++index) {
+            QQuickItem* item = findItem(window->contentItem(),
+                                        QStringLiteral("collectionCell_%1_%2").arg(id).arg(index));
+            if (item != nullptr) {
+                return item;
+            }
+        }
+        return static_cast<QQuickItem*>(nullptr);
+    };
+    QQuickItem* genreCell = cell(QStringLiteral("genre"));
+    QQuickItem* titleCell = cell(QStringLiteral("title"));
+    if (genreCell == nullptr) {
+        std::fprintf(stderr, "dj-ui: the row has no genre cell at all\n");
+        return 1;
+    }
+    if (titleCell == nullptr) {
+        std::fprintf(stderr, "dj-ui: the row has no title cell — the comparison is impossible\n");
+        return 1;
+    }
+    const QString shown = genreCell->property("text").toString();
+    // The pixels: the window is grabbed, and the two cells are compared by how much ink they carry. A cell
+    // that draws nothing is a cell with no ink, whatever its `text` says.
+    const QImage frame = window->grabWindow();
+    if (frame.isNull()) {
+        std::fprintf(stderr, "dj-ui: the window did not render\n");
+        return 1;
+    }
+    const auto ink = [&](QQuickItem* item) {
+        const QPointF corner = item->mapToScene(QPointF(0.0, 0.0));
+        const QRect box(static_cast<int>(corner.x()), static_cast<int>(corner.y()),
+                        static_cast<int>(item->width()), static_cast<int>(item->height()));
+        const QRect inside = box.intersected(frame.rect());
+        if (inside.isEmpty()) {
+            return 0;
+        }
+        // The row's background is the most common colour in the box; everything far from it is drawn.
+        QHash<QRgb, int> counts;
+        for (int y = inside.top(); y <= inside.bottom(); ++y) {
+            for (int x = inside.left(); x <= inside.right(); ++x) {
+                counts[frame.pixel(x, y)] += 1;
+            }
+        }
+        QRgb background = 0;
+        int best = -1;
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+            if (it.value() > best) {
+                best = it.value();
+                background = it.key();
+            }
+        }
+        const int br = qRed(background);
+        const int bg = qGreen(background);
+        const int bb = qBlue(background);
+        int drawn = 0;
+        for (int y = inside.top(); y <= inside.bottom(); ++y) {
+            for (int x = inside.left(); x <= inside.right(); ++x) {
+                const QRgb pixel = frame.pixel(x, y);
+                if (std::abs(qRed(pixel) - br) > 24 || std::abs(qGreen(pixel) - bg) > 24
+                    || std::abs(qBlue(pixel) - bb) > 24) {
+                    ++drawn;
+                }
+            }
+        }
+        return drawn;
+    };
+    if (QObject* layout = engine.singletonInstance<QObject*>(QAnyStringView("DjPlatform.Ui"),
+                                                             QAnyStringView("LayoutState"))) {
+        QStringList ids;
+        for (const QVariant& column : layout->property("collectionColumns").toList()) {
+            const QVariantMap box = column.toMap();
+            ids << QStringLiteral("%1=%2").arg(box.value(QStringLiteral("id")).toString()).arg(
+                box.value(QStringLiteral("width")).toDouble());
+        }
+        std::fprintf(stderr, "dj-ui: the table's columns: %s\n", qPrintable(ids.join(QStringLiteral(", "))));
+    }
+    std::fprintf(stderr,
+                 "dj-ui: genre cell geometry x=%.0f w=%.0f visible=%d, title x=%.0f w=%.0f\n",
+                 genreCell->x(), genreCell->width(), static_cast<int>(genreCell->isVisible()),
+                 titleCell->x(), titleCell->width());
+    const int genreInk = ink(genreCell);
+    const int titleInk = ink(titleCell);
+    if (!shot.isEmpty()) {
+        frame.save(shot);
+        std::fprintf(stderr, "dj-ui: the window is saved to %s\n", qPrintable(shot));
+    }
+    std::fprintf(stderr, "dj-ui: the genre cell says \"%s\" and carries %d pixels; the title cell carries %d\n",
+                 qPrintable(shown), genreInk, titleInk);
+    if (shown.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the genre cell has no text to draw\n");
+        return 1;
+    }
+    if (genreInk < 20) {
+        std::fprintf(stderr, "dj-ui: the genre cell draws nothing (%d pixels) while the title draws %d\n",
+                     genreInk, titleInk);
         return 1;
     }
     return 0;

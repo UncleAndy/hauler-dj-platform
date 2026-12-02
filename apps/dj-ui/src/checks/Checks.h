@@ -99,6 +99,10 @@ int runCollectionProbe(FileBrowser& browser, const QString& root);
 bool holdsName(const QVariant& value, const QString& name);
 /// A track loaded out of the collection takes its tempo and key into the row it came from, and the list
 /// is not replaced for it (owner's report, 02.12).
+/// The genre cell, by its own pixels: the window is grabbed and the cell is counted.
+int runGenreVisualCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                        const QString& fixture, const QString& collectionRoot, const QString& shot);
+
 /// Every column takes a drag, the number column included, and the width survives a reload.
 int runColumnsCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
                     const QString& fixture, const QString& collectionRoot);
