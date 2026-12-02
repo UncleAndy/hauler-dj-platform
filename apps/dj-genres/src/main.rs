@@ -193,9 +193,9 @@ fn run(options: &Options) -> Result<String, String> {
                                 let from = if outcome.before.is_empty() {
                                     "(empty)".to_owned()
                                 } else {
-                                    outcome.before.join(", ")
+                                    format!("[{}]", outcome.before.join(", "))
                                 };
-                                let to = outcome.after.join(", ");
+                                let to = format!("[{}]", outcome.after.join(", "));
                                 *stats
                                     .transitions
                                     .entry(format!("{from} → {to}"))

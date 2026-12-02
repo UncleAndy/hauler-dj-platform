@@ -60,11 +60,15 @@ fn main() {
     top.sort_by(|left, right| right.1.cmp(left.1).then(left.0.cmp(right.0)));
     println!("\nсырые строки тега (топ 25):");
     for (raw, count) in top.iter().take(25) {
-        let parsed = dj_library::genres::split(raw)
-            .into_iter()
-            .map(|genre| genre.name)
-            .collect::<Vec<_>>()
-            .join(" | ");
+        // Скобки не для красоты: «House, Trance» без них читается как один стиль с запятой в имени.
+        let parsed = format!(
+            "[{}]",
+            dj_library::genres::split(raw)
+                .into_iter()
+                .map(|genre| genre.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         println!("  {count:4}  «{raw}»  ->  {parsed}");
     }
 
