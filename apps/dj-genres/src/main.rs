@@ -284,6 +284,12 @@ fn run(options: &Options) -> Result<String, String> {
         report.push_str("  index: not rebuilt (dry run)\n");
     } else {
         let mut index = open_index(options.database.as_deref())?;
+        // A rebuild starts from nothing and fills itself from the records under the roots it was given.
+        // Name one root of two and the other root's tracks are simply gone from the list — so the count
+        // is taken before and after, and a drop is said out loud.
+        let had = index
+            .count()
+            .map_err(|error| format!("the index: {error}"))?;
         let rebuild = index
             .rebuild_from(&options.roots)
             .map_err(|error| format!("the index was not rebuilt: {error}"))?;
@@ -291,6 +297,15 @@ fn run(options: &Options) -> Result<String, String> {
             "  index: {} tracks, {} genre links, {} records skipped\n",
             rebuild.tracks, rebuild.genres, rebuild.skipped
         ));
+        let now = index
+            .count()
+            .map_err(|error| format!("the index: {error}"))?;
+        if now < had {
+            report.push_str(&format!(
+                "  warning: the index held {} tracks and now holds {} — does --roots name every root?\n",
+                had, now
+            ));
+        }
     }
 
     if let Some(path) = &options.report {

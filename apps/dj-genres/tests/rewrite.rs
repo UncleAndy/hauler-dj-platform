@@ -215,3 +215,50 @@ fn the_style_table_holds_only_the_styles_the_tracks_have() {
         "the table is exactly the styles the tracks carry"
     );
 }
+
+#[test]
+fn a_run_that_names_one_root_of_two_says_the_index_shrank() {
+    // The rebuild starts from nothing: a run given half the roots fills the index with half the collection.
+    // It is still the operator's call, but it must not happen in silence.
+    let root = scratch("two-roots");
+    let first = root.join("collection");
+    let second = root.join("second");
+    std::fs::create_dir_all(&second).expect("second root");
+    let one = record(&first, "One.wav", &["Хаус"], Some("Хаус"));
+    record(&second, "Two.wav", &["Транс"], Some("Транс"));
+
+    let both = std::process::Command::new(env!("CARGO_BIN_EXE_dj-genres"))
+        .arg("--roots")
+        .arg(&first)
+        .arg("--roots")
+        .arg(&second)
+        .arg("--database")
+        .arg(root.join("library.db"))
+        .output()
+        .expect("dj-genres runs");
+    assert!(
+        both.status.success(),
+        "{}",
+        String::from_utf8_lossy(&both.stderr)
+    );
+    let report = String::from_utf8_lossy(&both.stdout).to_string();
+    assert!(
+        report.contains("2 tracks"),
+        "both roots are in the index: {report}"
+    );
+
+    let only_one = std::process::Command::new(env!("CARGO_BIN_EXE_dj-genres"))
+        .arg("--roots")
+        .arg(&first)
+        .arg("--database")
+        .arg(root.join("library.db"))
+        .output()
+        .expect("dj-genres runs");
+    assert!(only_one.status.success());
+    let report = String::from_utf8_lossy(&only_one.stdout).to_string();
+    assert!(
+        report.contains("warning: the index held 2 tracks and now holds 1"),
+        "the shrink is named: {report}"
+    );
+    assert_eq!(genres_of(&one), vec!["House"]);
+}
