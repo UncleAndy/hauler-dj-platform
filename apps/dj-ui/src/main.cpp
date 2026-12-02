@@ -312,6 +312,10 @@ int main(int argc, char *argv[])
         QStringLiteral("collection-load-check"),
         QStringLiteral("From a real collection, read only: choose a row and load it into deck A — the "
                        "engine must report the track in the deck, not only the panel its message."));
+    const QCommandLineOption rowPatchCheckOption(
+        QStringLiteral("row-patch-check"),
+        QStringLiteral("From the collection: load a track nobody has analysed and require the row to take "
+                       "the tempo and the key without the list being replaced or moved."));
     const QCommandLineOption analyzeCheckOption(
         QStringLiteral("analyze-check"),
         QStringLiteral("From the collection: Analyze… on one track and on three — a progress window, "
@@ -650,6 +654,7 @@ int main(int argc, char *argv[])
     parser.addOption(endCheckOption);
     parser.addOption(genreCheckOption);
     parser.addOption(collectionLoadCheckOption);
+    parser.addOption(rowPatchCheckOption);
     parser.addOption(collectionProbeOption);
     parser.addOption(importFixtureOption);
     parser.addOption(gridReconnectOption);
@@ -2754,6 +2759,12 @@ int main(int argc, char *argv[])
         bridge->connectToEngine(parser.value(connectOption));
         return runCollectionLoadCheck(engine, browser, *bridge,
                                       parser.values(collectionRootOption).value(0));
+    }
+
+    if (parser.isSet(rowPatchCheckOption)) {
+        bridge->connectToEngine(parser.value(connectOption));
+        return checks::runRowPatchCheck(engine, browser, *bridge, parser.value(importFixtureOption),
+                                        parser.values(collectionRootOption).value(0));
     }
 
     if (parser.isSet(analyzeCheckOption)) {

@@ -481,6 +481,7 @@ pub fn snapshot(
         recent_window_ms: 0,
         frame_hz: 0,
         library_revision: crate::meta::GRIDS_WRITTEN.load(std::sync::atomic::Ordering::Relaxed),
+        rows_changed: Vec::new(),
         // A snapshot built from the mixer alone has no decks to read a key from.
         key_reference: None,
         import: None,
@@ -1154,6 +1155,9 @@ pub struct StateCells {
     playlists: std::sync::Mutex<Option<dj_domain::PlaylistTree>>,
     /// The playlist pages no snapshot has carried yet, oldest first: the same queue for the same reason.
     playlist_page: std::sync::Mutex<Vec<dj_domain::CollectionPage>>,
+    /// Rows that moved and no snapshot has carried yet: a tempo measured on load, a key written on the way
+    /// into a deck. A queue like the pages, and for the same reason — two decks loaded together are two rows.
+    rows_changed: std::sync::Mutex<Vec<dj_library::TrackRow>>,
     /// Which deck each side of the panel drives: written by the command thread, read by the publisher.
     panel: std::sync::Mutex<dj_domain::PanelDecks>,
     /// Where the browser stands: on screen or folded away, what its cursor points at, the last nudge.
@@ -1478,6 +1482,7 @@ impl StateCells {
             collection: std::sync::Mutex::new(Vec::new()),
             playlists: std::sync::Mutex::new(None),
             playlist_page: std::sync::Mutex::new(Vec::new()),
+            rows_changed: std::sync::Mutex::new(Vec::new()),
             panel: std::sync::Mutex::new(dj_domain::PanelDecks::default()),
             browser: std::sync::Mutex::new(dj_domain::BrowserState::default()),
             genres: std::sync::Mutex::new(Vec::new()),
@@ -1498,6 +1503,28 @@ impl StateCells {
     pub fn set_genres(&self, genres: Vec<dj_domain::GenreCount>) {
         if let Ok(mut slot) = self.genres.lock() {
             *slot = genres;
+        }
+    }
+
+    /// Put a refreshed row where the snapshots take it from.
+    ///
+    /// One row per fingerprint: a load writes the grid and then the key, and the second write is the same
+    /// row again — the client wants the last one, not both.
+    pub fn publish_row(&self, row: dj_library::TrackRow) {
+        if let Ok(mut queue) = self.rows_changed.lock() {
+            if let Some(at) = queue
+                .iter()
+                .position(|held| held.fingerprint == row.fingerprint)
+            {
+                queue[at] = row;
+                return;
+            }
+            queue.push(row);
+            // Sixty-four rows is more than two decks and a batch can move between two snapshots, and small
+            // enough that a client which stopped reading cannot grow the engine's memory.
+            while queue.len() > 64 {
+                queue.remove(0);
+            }
         }
     }
 
@@ -1943,6 +1970,18 @@ impl StateCells {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone(),
+            // Handed over once each: a row is small, but the same row twenty times a second is a redraw the
+            // client does not need.
+            rows_changed: {
+                let mut queue = self
+                    .rows_changed
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                std::mem::take(&mut *queue)
+                    .iter()
+                    .map(collection_row)
+                    .collect()
+            },
             // The same reason as the collection page: a playlist is a page too, and the same size.
             playlist_page: Self::dequeue(
                 &mut self

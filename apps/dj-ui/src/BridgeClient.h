@@ -395,6 +395,14 @@ private:
 class BridgeClient : public QObject
 {
     Q_OBJECT
+    /// The numbers that changed after the page was drawn, by fingerprint: `bpm`, `bpm_trend`, `key`,
+    /// `duration_ms`.
+    ///
+    /// A track loaded from the collection is analysed on its way into a deck, and the row it came from says
+    /// nothing about the tempo it now has. Asking the page again would replace the whole list and move the
+    /// DJ's window; the cells read the patch instead, and one row changes where it stands (owner's request,
+    /// 02.12).
+    Q_PROPERTY(QVariantMap rowPatches READ rowPatches NOTIFY rowPatchesChanged)
     // True while the socket is connected and the handshake was accepted.
     Q_PROPERTY(bool connected READ isConnected NOTIFY connectedChanged)
     // Human-readable state of the link, for the status line.
@@ -424,6 +432,7 @@ class BridgeClient : public QObject
     Q_PROPERTY(int browserPlaceToggleSeq READ browserPlaceToggleSeq NOTIFY browserChanged)
 
 public:
+    QVariantMap rowPatches() const { return m_rowPatches; }
     explicit BridgeClient(QObject *parent = nullptr);
     // The socket is a member: its destructor emits disconnected(), which lands in onDisconnected()
     // while the QML scene that listens to this object is already gone. That signal has to stop before
@@ -635,6 +644,9 @@ signals:
     /// The endpoint moved: the shell is now asking another name for the engine.
     void endpointChanged();
     void snapshotChanged();
+    /// The numbers of a row moved after the page was drawn: an analysis finished on load, a key was measured.
+    /// The cells read the patch, and the list is not replaced for it.
+    void rowPatchesChanged();
     /// The browser moved: on screen or folded away, or its cursor stands somewhere else, or the panel asked for a row.
     void browserChanged();
     // An ack arrived: the engine applied (or refused) command `id`.
@@ -693,6 +705,8 @@ private:
     // Called with the folder a track was loaded from, so the browser can open there next time.
     std::function<void(const QString &)> m_loadFolder;
     QVariantMap m_snapshot;
+    /// The rows whose numbers moved, by fingerprint: `bpm`, `bpm_trend`, `key`, `duration_ms`.
+    QVariantMap m_rowPatches;
     /// What the browser's own cell said last, so a signal is only sent when it moved.
     bool m_browserOpen = true;
     QString m_browserCursor;

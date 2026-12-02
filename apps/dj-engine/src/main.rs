@@ -1019,6 +1019,12 @@ fn run(argv: &[String]) -> Result<(), String> {
         Arc::new(Mutex::new(vec![None; dj_domain::DeckId::COUNT]));
     // Loads never enter the audio callback: clients hand them to a loader thread, which hands a
     // prepared source back to the graph and a new description to the publisher.
+    // A row the loader refreshed (a tempo, a key, a grid) goes to the screen through the snapshot, not
+    // through a page asked again: the list patches the row where it stands and does not move.
+    {
+        let row_cells = Arc::clone(&cells);
+        dj_engine::meta::set_row_sink(Box::new(move |row| row_cells.publish_row(row)));
+    }
     let (load_requests, load_requests_rx) = std::sync::mpsc::channel::<LoadRequest>();
     // Cue and loop edits become files here, on a thread of their own (DJP-DATA-006). The audio
     // callback only sends; a disk call inside it is the one thing the RT contract forbids.

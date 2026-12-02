@@ -5,6 +5,9 @@
 #include "Checks.h"
 
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QHash>
 #include <QThread>
 
@@ -2737,6 +2740,180 @@ int runWholeListCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bridg
     }
     std::fprintf(stdout, "dj-ui: shift-end took %d rows from row 101 to row %d\n",
                  static_cast<int>(chosen.size()), last + 1);
+    return 0;
+}
+
+/// `--row-patch-check <трек> --collection-root <каталог>`: у строки появляется темп, а список стоит.
+///
+/// Владелец (02.12): композиция из коллекции, которой ещё не мерили темп, грузится в деку — на деке темп и
+/// тональность есть, в списке пусто. Причина не в записи: загрузчик пишет сетку и ключ в `.djmeta` и в
+/// индекс, но страницу списка никто не спрашивал заново, а спрашивать её — значит заменить все строки и
+/// сдвинуть окно. Поэтому движок отдаёт изменившуюся строку снапшотом, а ячейки читают её.
+///
+/// Здесь это меряется целиком: запись без сетки и без ключа, загрузка в деку, патч в `rowPatches`, текст
+/// ячейки из виджета и — то, ради чего всё делалось — ни `pageGeneration`, ни `contentY` не сдвинулись.
+int runRowPatchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                     const QString& fixture,
+                     const QString& collectionRoot) {
+    if (fixture.isEmpty() || collectionRoot.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --row-patch-check needs a fixture and a collection root\n");
+        return 1;
+    }
+    QDir dir;
+    if (!dir.mkpath(collectionRoot + QStringLiteral("/.djmeta"))) {
+        std::fprintf(stderr, "dj-ui: cannot make the metadata folder under %s\n",
+                     qPrintable(collectionRoot));
+        return 1;
+    }
+    // The record says who the track is and says nothing about its tempo: that is the case the owner met.
+    const QString name = QStringLiteral("Never Analysed");
+    const QString track = QDir(collectionRoot).filePath(name + QStringLiteral(".wav"));
+    QFile::remove(track);
+    if (!QFile::copy(fixture, track)) {
+        std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(track));
+        return 1;
+    }
+    QFile record(collectionRoot + QStringLiteral("/.djmeta/") + name + QStringLiteral(".wav.json"));
+    if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+        return 1;
+    }
+    const QJsonObject meta{
+        {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+        {QStringLiteral("revision"), 1},
+        {QStringLiteral("updated_at_ms"), 0},
+        {QStringLiteral("fingerprint"),
+         QJsonObject{
+             {QStringLiteral("size"), static_cast<double>(QFileInfo(track).size())},
+             {QStringLiteral("head"), QString::number(qHash(name), 16)},
+             {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+        {QStringLiteral("tags"),
+         QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                     {QStringLiteral("title"), name},
+                     {QStringLiteral("genres"), QJsonArray{QStringLiteral("Techno")}}}}};
+    record.write(QJsonDocument(meta).toJson());
+    record.close();
+
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no window for the row check\n");
+        return 1;
+    }
+    const auto pump = [](int ms) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+    };
+    window->resize(1200, 800);
+    QCoreApplication::processEvents();
+    QQuickItem* panel = nullptr;
+    for (int tick = 0; tick < 300; ++tick) {
+        panel = findItem(window->contentItem(), QStringLiteral("browserPanel"));
+        if (panel != nullptr && panel->width() > 0.0) {
+            break;
+        }
+        pump(5);
+    }
+    if (panel == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no browser panel\n");
+        return 1;
+    }
+    QQuickItem* list = findItem(window->contentItem(), QStringLiteral("browserList"));
+    if (list == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no list\n");
+        return 1;
+    }
+
+    browser.openCollection({collectionRoot});
+    for (int tick = 0; tick < 400 && browser.rowOf(track) < 0; ++tick) {
+        pump(20);
+    }
+    const int row = browser.rowOf(track);
+    if (row < 0) {
+        std::fprintf(stderr, "dj-ui: the collection never listed %s (%d rows)\n", qPrintable(track),
+                     static_cast<int>(browser.entries().size()));
+        return 1;
+    }
+    // The identity the engine keys its patches by, taken from the row itself: a fingerprint the check
+    // invents would never be the one the engine publishes.
+    const QVariantMap entry = browser.entries().value(row).toMap();
+    const QString fingerprint = entry.value(QStringLiteral("fingerprint")).toString();
+    if (fingerprint.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the row carries no fingerprint\n");
+        return 1;
+    }
+    // The list is built from more than one answer in its first moments — the page, then the genres behind the
+    // filter — and a check that measures the pull between them blames the load for a page it never caused. The
+    // pull is measured once the page counter has stood still for half a second.
+    int generation = browser.pageGeneration();
+    for (int quiet = 0; quiet < 10;) {
+        pump(50);
+        if (browser.pageGeneration() == generation) {
+            ++quiet;
+        } else {
+            generation = browser.pageGeneration();
+            quiet = 0;
+        }
+    }
+    const double contentY = list->property("contentY").toDouble();
+
+    browser.setCursor(track);
+    QCoreApplication::processEvents();
+    panel->setProperty("lastAction", QString());
+    QVariant returned;
+    QMetaObject::invokeMethod(panel, "loadInto", Q_RETURN_ARG(QVariant, returned),
+                              Q_ARG(QVariant, QStringLiteral("A")));
+
+    // The measurement is a decode of the file: a few seconds, and the deck reports it when it is done.
+    QElapsedTimer wait;
+    wait.start();
+    while (wait.elapsed() < 90000 && !client.rowPatches().contains(fingerprint)) {
+        pump(50);
+    }
+    const QVariantMap patch = client.rowPatches().value(fingerprint).toMap();
+    if (patch.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the row was never patched after the load (%s)\n",
+                     qPrintable(client.rowPatches().keys().join(QStringLiteral(", "))));
+        return 1;
+    }
+    const double bpm = patch.value(QStringLiteral("bpm")).toDouble();
+    const QString key = patch.value(QStringLiteral("key")).toString();
+    if (bpm <= 0.0 || key.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the patch carries no tempo or no key (bpm %.2f, key '%s')\n", bpm,
+                     qPrintable(key));
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the row was patched: %.2f BPM, key %s\n", bpm, qPrintable(key));
+
+    // And the cell the DJ reads is the patched number, not the empty one the page carried.
+    QVariant shown;
+    QMetaObject::invokeMethod(panel, "columnText", Q_RETURN_ARG(QVariant, shown),
+                              Q_ARG(QVariant, entry), Q_ARG(QVariant, QStringLiteral("bpm")));
+    const QString text = shown.toString();
+    if (!text.startsWith(QString::number(bpm, 'f', 2))) {
+        std::fprintf(stderr, "dj-ui: the BPM cell reads \"%s\" while the patch says %.2f\n",
+                     qPrintable(text), bpm);
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the BPM cell reads \"%s\"\n", qPrintable(text));
+
+    // The point of the whole exercise: nothing was replaced and nothing moved.
+    if (browser.pageGeneration() != generation) {
+        std::fprintf(stderr, "dj-ui: the list was replaced for one row (%d -> %d)\n", generation,
+                     browser.pageGeneration());
+        return 1;
+    }
+    const double afterY = list->property("contentY").toDouble();
+    if (std::abs(afterY - contentY) > 1.0) {
+        std::fprintf(stderr, "dj-ui: the list moved for one row (%.1f -> %.1f)\n", contentY, afterY);
+        return 1;
+    }
+    std::fprintf(stderr,
+                 "dj-ui: one row took the tempo and the key while the list stood still (page %d, contentY "
+                 "%.1f)\n",
+                 generation, afterY);
     return 0;
 }
 

@@ -1125,7 +1125,9 @@ Pane {
         if (reference === "") {
             return "";
         }
-        const rule = Browser.keyRelation(String(entry.key !== undefined ? entry.key : ""), reference);
+        // The key the engine last measured, not only the one the page carried: a track analysed on load has
+        // a key the row it came from never had, and its colour must follow it.
+        const rule = Browser.keyRelation(String(browser.rowField(entry, "key", "")), reference);
         if (rule === "") {
             return "";
         }
@@ -1192,25 +1194,54 @@ Pane {
     function columnAlign(id) {
         return (id === "time" || id === "bpm" || id === "key") ? Text.AlignRight : Text.AlignLeft;
     }
+    /// The numbers the engine patched into this row after the page was drawn.
+    ///
+    /// A track loaded from the collection is analysed on its way into a deck: the deck shows the tempo and the
+    /// key, and the page the list was built from knows nothing about them. Asking the page again would replace
+    /// every row and move the DJ's window; instead the engine hands the row over, and the cells read it. The
+    /// patch is keyed by fingerprint, so a row that is not in the list costs nothing.
+    function rowPatch(entry) {
+        if (entry === undefined || entry === null || entry.fingerprint === undefined) {
+            return null;
+        }
+        // The client that receives the snapshots holds the patch: the engine sends it, the browser draws it.
+        const patches = Bridge.rowPatches;
+        if (patches === undefined || patches === null) {
+            return null;
+        }
+        const patch = patches[String(entry.fingerprint)];
+        return patch === undefined ? null : patch;
+    }
+
+    /// A field of a row as the engine last knew it: the patch first, the page second.
+    function rowField(entry, name, fallback) {
+        const patch = browser.rowPatch(entry);
+        if (patch !== null && patch[name] !== undefined && patch[name] !== null) {
+            return patch[name];
+        }
+        return entry[name] !== undefined ? entry[name] : fallback;
+    }
+
     function columnText(entry, id) {
         switch (id) {
         case "artist": return entry.artist !== undefined ? entry.artist : "";
         case "album": return entry.album !== undefined ? entry.album : "";
         case "title": return entry.title !== undefined ? entry.title : "";
-        case "time": return browser.clock(entry.duration_ms);
+        case "time": return browser.clock(browser.rowField(entry, "duration_ms", 0));
         // A hundredth, always: the index keeps the tempo to two places, and a column of whole numbers
         // is a column of rounded guesses — 128,00 and 128,004 must not read the same.
         case "bpm": {
-            if (entry.bpm === undefined || !(entry.bpm > 0)) {
+            const bpm = browser.rowField(entry, "bpm", 0);
+            if (bpm === undefined || !(bpm > 0)) {
                 return "";
             }
             // The suffix says the number is not the whole track: an arrow for a tempo that only moves one way, a tilde
             // for one that wanders. It arrives with its own spacing, so a list appends it and copies nothing (owner's
             // request, 26.11).
-            const trend = entry.bpm_trend !== undefined && entry.bpm_trend !== null ? String(entry.bpm_trend) : "";
-            return Number(entry.bpm).toFixed(2) + trend;
+            const trend = String(browser.rowField(entry, "bpm_trend", ""));
+            return Number(bpm).toFixed(2) + trend;
         }
-        case "key": return entry.key !== undefined ? entry.key : "";
+        case "key": return browser.rowField(entry, "key", "");
         case "recent": return browser.playedRecently(entry) ? "\u2713" : "";
         }
         return "";

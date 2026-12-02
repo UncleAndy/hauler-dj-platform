@@ -2220,6 +2220,15 @@ pub struct Snapshot {
     /// showing the old tempo and the old colour).
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub library_revision: u64,
+    /// Rows whose numbers changed since the last snapshot: an analysis that finished on load, a key measured
+    /// on the way into a deck.
+    ///
+    /// These are handed over, not repeated, and the client patches the row where it stands. Asking the page
+    /// again would redraw the whole list and move the DJ's window under his hands; the row is one row, and a
+    /// tempo that appeared is not a reason to rebuild thirty thousand of them (owner's request, 02.12: a
+    /// track loaded from the collection got its tempo and key on the deck, and the list kept the empty cells).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows_changed: Vec<CollectionRow>,
     /// The key the room is dancing to, as a key name (`8d`, `8m`): the master's while a master plays, otherwise the
     /// first deck that does.
     ///

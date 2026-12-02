@@ -624,8 +624,45 @@ pub fn write_names(
 pub static GRIDS_WRITTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn refresh_row(path: &Path, meta: &TrackMeta) {
+    let row = row_of(meta, path);
     if let Ok(mut index) = dj_library::Index::open_default() {
-        let _ = index.upsert(&row_of(meta, path));
+        let _ = index.upsert(&row);
+    }
+    // The index is a cache the list reads through a page; the screen needs the row itself, and it needs it
+    // now — a track analysed on its way into a deck shows its tempo on the deck and, without this, nowhere
+    // else until the page is asked again.
+    announce_row(row);
+}
+
+/// Where a refreshed row goes so the screen hears about it. The engine sets this once, at start.
+///
+/// A global, like the log: the writers are the loader thread, the measurement batch and the edits, and
+/// threading a handle through every one of them to reach one queue is a lot of plumbing for one line.
+type RowSink = Box<dyn Fn(dj_library::TrackRow) + Send + Sync>;
+
+static ROW_SINK: std::sync::OnceLock<std::sync::Mutex<Option<RowSink>>> =
+    std::sync::OnceLock::new();
+
+/// Say where refreshed rows go. Called once, by the engine, with the cells that publish snapshots.
+pub fn set_row_sink(sink: RowSink) {
+    let slot = ROW_SINK.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut held) = slot.lock() {
+        *held = Some(sink);
+    }
+}
+
+/// Hand a refreshed row over, if anybody is listening.
+///
+/// Public because it is the seam the sink is measured at: a test installs a sink and hands a row over
+/// without an index on disk.
+pub fn announce_row(row: dj_library::TrackRow) {
+    let Some(slot) = ROW_SINK.get() else {
+        return;
+    };
+    if let Ok(held) = slot.lock()
+        && let Some(sink) = held.as_ref()
+    {
+        sink(row);
     }
 }
 

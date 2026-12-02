@@ -2357,6 +2357,50 @@ void BridgeClient::handleMessage(const QJsonObject &message)
             }
         }
         m_snapshot = arriving;
+        // The rows that moved since the page was drawn: a tempo measured on load, a key measured on the way
+        // into a deck. They are merged into one map by fingerprint and the cells read it, so the list is not
+        // replaced and the DJ's window does not move.
+        const QVariant changed = m_snapshot.value(QStringLiteral("rows_changed"));
+        if (changed.isValid() && changed.canConvert<QVariantList>()) {
+            bool moved = false;
+            for (const QVariant &entry : changed.toList()) {
+                const QVariantMap row = entry.toMap();
+                const QString fingerprint = row.value(QStringLiteral("fingerprint")).toString();
+                if (fingerprint.isEmpty()) {
+                    continue;
+                }
+                QVariantMap patch;
+                const double bpm = row.value(QStringLiteral("bpm")).toDouble();
+                if (bpm > 0.0) {
+                    patch.insert(QStringLiteral("bpm"), bpm);
+                    patch.insert(QStringLiteral("bpm_trend"),
+                                 row.value(QStringLiteral("bpm_trend")).toString());
+                }
+                const QString musicalKey = row.value(QStringLiteral("musical_key")).toString();
+                if (!musicalKey.isEmpty()) {
+                    patch.insert(QStringLiteral("key"), musicalKey);
+                }
+                const double frames = row.value(QStringLiteral("duration_frames")).toDouble();
+                const double rate = row.value(QStringLiteral("sample_rate")).toDouble();
+                if (frames > 0.0 && rate > 0.0) {
+                    patch.insert(QStringLiteral("duration_ms"),
+                                 static_cast<qint64>(frames * 1000.0 / rate + 0.5));
+                }
+                if (patch.isEmpty()) {
+                    continue;
+                }
+                m_rowPatches.insert(fingerprint, patch);
+                moved = true;
+            }
+            if (moved) {
+                // A map that only grows is a leak: the collection is browsed for hours, and a track that was
+                // analysed once keeps its numbers in the page that comes next anyway.
+                while (m_rowPatches.size() > 2000) {
+                    m_rowPatches.erase(m_rowPatches.begin());
+                }
+                emit rowPatchesChanged();
+            }
+        }
         // The browser's place, said only when it moves: a signal on every snapshot would redraw the list forty times a
         // second and fight the DJ's own scrolling.
         const QVariantMap browser = m_snapshot.value(QStringLiteral("browser")).toMap();
