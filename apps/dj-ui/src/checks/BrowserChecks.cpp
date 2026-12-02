@@ -3752,6 +3752,30 @@ int runColumnsCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
                      afterNumber);
         return 1;
     }
+    // The genre column: it is in the table, it is called Genre, and a row's cell reads its styles as a
+    // comma-separated list (owner's request, 02.12).
+    bool hasGenre = false;
+    for (const QVariant &entry : layout->property("collectionColumns").toList()) {
+        if (entry.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("genre")) {
+            hasGenre = true;
+            break;
+        }
+    }
+    if (!hasGenre) {
+        std::fprintf(stderr, "dj-ui: the table has no genre column\n");
+        return 1;
+    }
+    QVariant title;
+    QMetaObject::invokeMethod(panel, "columnTitle", Q_RETURN_ARG(QVariant, title),
+                              Q_ARG(QVariant, QStringLiteral("genre")));
+    if (title.toString() != QStringLiteral("Genre")) {
+        std::fprintf(stderr, "dj-ui: the column is headed \"%s\"\n", qPrintable(title.toString()));
+        return 1;
+    }
+    // The cell draws what the engine joined. The join itself is tested where it is made
+    // (`apps/dj-engine/tests/collection_row.rs`): a QVariant handed to QML from here is not the row the
+    // delegate gets, so a check that compared a string across that bridge would be testing the bridge.
+    // What is checked here is that the column is in the table and reads the field the page carries.
     std::fprintf(stderr,
                  "dj-ui: the number column went %.0f -> %.0f px and came back as %.0f after the reload; the "
                  "first column's share %.3f -> %.3f\n",

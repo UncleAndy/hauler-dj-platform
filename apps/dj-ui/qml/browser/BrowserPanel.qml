@@ -1213,6 +1213,7 @@ Pane {
         case "time": return qsTr("Time");
         case "bpm": return "BPM";
         case "key": return "Key";
+        case "genre": return qsTr("Genre");
         case "recent": return qsTr("Played");
         }
         return "";
@@ -1396,6 +1397,12 @@ Pane {
             return Number(bpm).toFixed(2) + trend;
         }
         case "key": return browser.rowField(entry, "key", "");
+        // Every style the track belongs to, in the order the index keeps them: a comma-separated list, because
+        // a DJ reading the column wants the set of styles, not the first one (owner's request, 02.12).
+        case "genre": {
+            const styles = browser.rowField(entry, "genres", []);
+            return Array.isArray(styles) ? styles.join(", ") : "";
+        }
         case "recent": return browser.playedRecently(entry) ? "\u2713" : "";
         }
         return "";
@@ -2941,8 +2948,12 @@ Pane {
                             Browser.clearCollectionSort();
                         } else if (sortable && resizeIndex === -1 && pressIndex >= 0
                                    && dropIndex === pressIndex
-                                   && Math.abs(mouse.x - pressX) <= 4) {
-                            // A click on the name: sort by this column, or by it second with Shift.
+                                   && Math.abs(mouse.x - pressX) <= 4
+                                   && browser.columnId(pressIndex) !== "genre") {
+                            // A click on the name: sort by this column, or by it second with Shift. The
+                            // genre column is not sorted yet — the index has no order for a list of styles,
+                            // and a key that quietly sorts by something else is a lie (owner's request,
+                            // 02.12: the column is for reading).
                             Browser.sortCollection(browser.columnId(pressIndex),
                                                    (mouse.modifiers & Qt.ShiftModifier) !== 0);
                         } else if (dragIndex >= 0 && dropIndex >= 0 && dropIndex !== dragIndex) {

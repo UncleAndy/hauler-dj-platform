@@ -405,9 +405,11 @@ struct ColumnDefault {
     double width;
 };
 constexpr ColumnDefault kColumnDefaults[] = {
-    {"artist", 0.22}, {"album", 0.20}, {"title", 0.30},
-    {"time", 0.08},   {"bpm", 0.07},   {"key", 0.05},
-    {"recent", 0.05},
+    // The styles a track belongs to sit beside its title: that is what a DJ browses by after the name
+    // (owner's request, 02.12). The shares still add up to less than one, so the last column keeps its place
+    // in a narrow window.
+    {"artist", 0.19}, {"album", 0.15}, {"title", 0.24}, {"genre", 0.17},
+    {"time", 0.07},   {"bpm", 0.06},   {"key", 0.05},   {"recent", 0.05},
 };
 } // namespace
 
@@ -448,6 +450,19 @@ void LayoutSettings::normaliseColumns()
         }
         if (!present) {
             kept.append({id, entry.width});
+        }
+    }
+    // A column the file did not know joins the table, and the table has to keep fitting the window: shares
+    // that add up to more than one push the last columns off the edge, so they are scaled to fit. A DJ who
+    // widened one column by hand keeps its proportion to the others (owner's report about the genre column
+    // arriving into an arrangement saved before it, 02.12).
+    double total = 0.0;
+    for (const auto &column : kept) {
+        total += column.second;
+    }
+    if (total > 1.0) {
+        for (auto &column : kept) {
+            column.second = column.second / total;
         }
     }
     m_columns = kept;

@@ -520,6 +520,9 @@ QVariantList FileBrowser::rowsOf(const QVariantList &rows) const
             genres.append(genre.trimmed());
         }
         made.insert(QStringLiteral("genres"), genres);
+        // The cell's own text, joined here: a QStringList reaches QML as a list-like object, not as a JS array,
+        // and a `join` written in the delegate would have to guess at the type (measured, 02.12).
+        made.insert(QStringLiteral("genres_text"), genres.join(QStringLiteral(", ")));
         tracks.append(made);
     }
     return tracks;
