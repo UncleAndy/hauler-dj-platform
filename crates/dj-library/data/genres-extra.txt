@@ -1,0 +1,857 @@
+# Жанры: каноническое имя в строке, одна запись на строку.
+# Ключ (тождество) считается кодом: нижний регистр, разделители - – _ & + → пробел.
+# Добавка владельца: `tmp/musical_genres_multiword.md` (консолидированный перечень), без
+# повторов того, что уже есть в списке MusicBrainz.
+# Строки `псевдоним = Каноническое Имя` — то, как жанр пишут в тегах на самом деле
+# (dnb, r&b, hip-hop, synthpop): они ведут к каноническому имени, а не создают новое.
+
+2-Step Garage
+Aboriginal Music
+Acid Electro
+Acid House
+Acid Jazz
+Acid Techno
+Acousmatic Music
+Adult Contemporary
+Adult Oriented Pop
+African Dancehall
+African Disco
+African Electronic
+African Folk
+African Folk Music
+African Funk
+African Gospel
+African Gospel Music
+African Hip Hop
+African Jazz
+African Reggae
+African Rock
+African Soul
+African Traditional Music
+Afro Brazilian
+Afro Brazilian Jazz
+Afro Brazilian Music
+Afro Caribbean Music
+Afro Cuban
+Afro Cuban Funk
+Afro Cuban Music
+Afro Deep House
+Afro Fusion
+Afro House
+Afro Latin Jazz
+Afro Piano
+Afro Pop
+Afro Soul
+Afro Swing
+Afro Tech
+Afro Techno
+Afro Tribal House
+Afrobeat
+Afrobeat Jazz
+Afrobeat Music
+Afrobeats
+Afrobeats Music
+Aleatoric Music
+Algerian Rai
+Algorave Music
+Alternative Americana
+Alternative Blues
+Alternative R&b
+Alternative Rap
+Alternative Soul
+Amapiano
+Ambient House
+Ambient Industrial
+American Folk
+American Roots Music
+Americana Music
+Anatolian Pop
+Andalusian Classical Music
+Andean Music
+Andean Rock
+Angolan Kuduro
+Angolan Semba
+Anime Music
+Appalachian Music
+Arabic Classical
+Arabic Electronic
+Arabic Folk Music
+Arabic Hip Hop
+Arabic Pop
+Arabic Trap
+Argentine Folk
+Argentine Rock
+Argentine Tango
+Armenian Folk
+Armenian Pop
+Art Music
+Artcore Music
+Asian Classical
+Asian Electronic
+Asian Folk
+Asian Hip Hop
+Asian Jazz
+Asian Pop
+Asian Underground
+Atmospheric House
+Atmospheric Jungle
+Atonal Music
+Australian Aboriginal Music
+Australian Country
+Avant Garde Black Metal
+Avant Garde Hip Hop
+Avant Garde Music
+Axé Music
+Azerbaijani Folk
+Azerbaijani Mugham
+Bachata Music
+Background Music
+Balkan Beat
+Balkan Brass
+Balkan Electronic
+Balkan Folk
+Balkan Hip Hop
+Balkan Jazz
+Balkan Metal
+Balkan Pop
+Balkan Punk
+Balkan Rock
+Ballet Music
+Baroque Music
+Basque Music
+Bass Music
+Bassline Garage
+Bebop Jazz
+Bedroom Soul
+Belarusian Folk
+Belarusian Rock
+Bengali Folk
+Bengali Music
+Bengali Rock
+Berlin Techno
+Bhajan Music
+Bhangra Music
+Big Band Jazz
+Big Band Swing
+Big Beat
+Birmingham Techno
+Bitpop Music
+Black Gospel
+Blackened Doom Metal
+Blackened Hardcore
+Blackened Thrash Metal
+Bluegrass Music
+Blues Funk
+Blues Jazz
+Blues Soul
+Bollywood Dance
+Bollywood Music
+Bollywood Pop
+Boogie Funk
+Boogie Woogie Blues
+Bosnian Sevdalinka
+Bounce Music
+Bouyon Music
+Brazilian Disco
+Brazilian Funk
+Brazilian Hip Hop
+Brazilian Jazz
+Brazilian Pop
+Brazilian Rap
+Brazilian Rock
+Brazilian Samba
+Brazilian Soul
+Brazilian Techno
+Breakbeat Garage
+Breakbeat Techno
+Breakcore Music
+Breaks Fusion
+Breton Folk
+Breton Folk Music
+Briddim Dubstep
+British Folk
+British Hip Hop
+British Jazz
+British Pop
+British Punk
+British Rap
+British Rhythm and Blues
+British Rock
+British Soul
+Broken Beat
+Broken Beat Jazz
+Broken Techno
+Brooklyn Drill
+Brown Eyed Soul
+Buddhist Chant
+Bulgarian Folk
+Calypso Music
+Canadian Blues
+Cantonese Pop
+Caribbean Jazz
+Carnatic Music
+Catalan Rumba
+Celtic Country
+Celtic Folk
+Celtic Fusion
+Celtic Music
+Chamber Jazz
+Chamber Music
+Chamber Opera
+Chicago Jazz
+Chicago Juke
+Chicha Music
+Chilean Folk
+Chilean Rock
+Chillout
+Chinese Folk
+Chinese Hip Hop
+Chinese Pop
+Chinese Rock
+Chiptune Music
+Choral Music
+Christian Contemporary
+Christian Country
+Christian Electronic
+Christian Pop
+Christian Punk
+Christian R&b
+Christian Rap
+Christian Worship
+Chutney Music
+Cinematic Ambient
+Cinematic Music
+Cinematic Soul
+Classic Dubstep
+Classic House
+Classic R&b
+Classic Trance
+Classical Music
+Classical Pop
+Colombian Salsa
+Colombian Vallenato
+Comic Opera
+Computer Music
+Concrete Music
+Congolese Ndombolo
+Congolese Soukous
+Contemporary Blues
+Contemporary Christian Music
+Contemporary R&b
+Contemporary Worship
+Corrido Music
+Corridos Tumbados
+Cosmic American Music
+Cosmic Disco
+Country Jazz
+Country Swing
+Country Western
+Cowpunk Music
+Croatian Pop
+Croatian Rock
+Crossbreed Drum and Bass
+Crunk Music
+Cuban Bolero
+Cuban Jazz
+Cuban Rumba
+Cuban Son
+Cumbia Digital
+Cumbia Music
+Czech Folk
+Czech Rock
+Dance Music
+Dance-Pop
+Dancehall
+Dancehall Pop
+Dancehall Reggae
+Dark Ambient
+Dark Blues
+Dark Breaks
+Dark Jungle
+Dark Pop
+Dark Space Ambient
+Dark Synthwave
+Darkcore Drum and Bass
+Darkstep Drum and Bass
+Darkwave Music
+Death Punk
+Deathcore Metal
+Deep Ambient
+Deep Dubstep
+Deep House
+Desert Country
+Detroit Blues
+Devotional Music
+Digital Dancehall
+Dirty South Rap
+Disco Funk
+Disco House
+Dixieland Jazz
+Djent Metal
+Dominican Bachata
+Dominican Merengue
+Doom Blues
+Doom Jazz
+Downtempo
+Dream House
+Dreamy Pop
+Drill Music
+Drill Rap
+Drone Ambient
+Drone Music
+Drum & Bass
+Drumstep
+Drumstep Music
+Dub Garage
+Dub Reggae
+Dubstep
+Dubstep Garage
+EDM
+Early Music
+Electro Breaks
+Electro Drum and Bass
+Electro Hip Hop
+Electro House
+Electro-Pop
+Electroacoustic Improvisation
+Electroacoustic Music
+Electronic Body Music
+Electronic Classical
+Electronic Folk
+Electronic Metalcore
+Electronic Pop
+Electronic R&b
+Electronicore Music
+Emotional Hardcore
+English Folk Music
+Ethiopian Folk
+Ethiopian Jazz
+Ethno Jazz
+Euro House
+European Jazz
+Experimental Drum and Bass
+Experimental Folk
+Experimental Fusion
+Experimental Jazz
+Experimental Jazz Fusion
+Experimental Music
+Experimental Pop
+Experimental Punk
+Experimental Techno
+Extratone Music
+Extreme Metal
+Filipino Pop
+Filipino Rock
+Film Music
+Filter House
+Finnish Folk
+Finnish Metal
+Flamenco Music
+Flashcore Music
+Folk Blues
+Folk Country
+Folk Dance
+Folk Jazz
+Folk Song
+Forest Trance
+Forró Music
+Freestyle Music
+Freestyle Rap
+French Chanson
+French Disco
+French Electronic
+French Hip Hop
+French Pop
+French Rap
+French Rock
+French Touch
+Frenchcore Music
+Frevo Music
+Full on Trance
+Future Bass
+Future House
+Future Jazz
+Future R&b
+Gabber Music
+Garage House
+Garage Music
+Georgian Folk
+Georgian Polyphonic Music
+German Electronic
+German Hip Hop
+German Rock
+German Schlager
+Ghanaian Gospel
+Ghanaian Highlife
+Ghanaian Hiplife
+Ghetto House
+Ghetto Tech
+Glitch Music
+Glitchcore Music
+Go Go Music
+Goa Trance
+Gospel Blues
+Gospel Blues Rock
+Gospel Funk
+Gospel Jazz
+Gospel Soul
+Gothic Americana
+Gothic Doom Metal
+Greek Folk
+Greek Pop
+Greek Rebetiko
+Greek Rock
+Gregorian Polyphony
+Gypsy Folk Music
+Gypsy Swing
+Haitian Music
+Hard Dance
+Hard Groove
+Hard House
+Hardcore Electronic
+Hardcore Techno
+Hardstep Drum and Bass
+Hardstyle
+Hardstyle Music
+Harmonica Blues
+Healing Music
+Heavy Rock
+Hebrew Music
+Hindu Devotional Music
+Hip Hop
+Hokum Blues
+Hong Kong Pop
+Horror Rap
+Horrorcore Rap
+House Phonk
+Hungarian Rock
+Hyperpop Music
+Hypnotic Techno
+Icelandic Folk
+Icelandic Music
+Icelandic Pop
+Idm Music
+Incidental Music
+Indian Classical Music
+Indian Electronic
+Indian Folk Music
+Indian Hip Hop
+Indian Metal
+Indian Rock
+Indie Country
+Indie Dance Pop
+Indonesian Folk
+Indonesian Pop
+Indonesian Rock
+Industrial Ambient
+Industrial Dance
+Industrial Folk
+Industrial Plugg
+Industrial Pop
+Instrumental Music
+Intelligent Dance Music
+Intelligent Drum and Bass
+Inuit Music
+Irish Traditional Music
+Islamic Nasheed
+Isolationism
+Italian Disco
+Italian Folk
+Italian House
+Italian Pop
+Italian Progressive Rock
+Jamaican Dancehall
+Jamaican Rocksteady
+Japanese Ambient
+Japanese Electronic
+Japanese Folk
+Japanese Hip Hop
+Japanese Jazz
+Japanese Metal
+Japanese Noise
+Japanese Pop
+Japanese Rock
+Jazz Hop
+Jazz Waltz
+Jazzstep Drum and Bass
+Jazztronica Music
+Jewish Folk Music
+Jewish Liturgical Music
+Jump Up Drum and Bass
+Jumpstyle Music
+Jungle Breaks
+Kansas City Blues
+Kansas City Jazz
+Kirtan Music
+Klezmer Music
+Kompa Music
+Korean Court Music
+Korean Folk
+Korean Hip Hop
+Korean Indie
+Korean Pop
+Korean R&b
+Korean Rock
+Kurdish Classical
+Kurdish Folk
+Lambada Music
+Latin Alternative
+Latin Christian
+Latin Dance
+Latin Electronic
+Latin Gospel
+Latin Hip Hop
+Latin House
+Latin Metal
+Latin R&b
+Latin Tech
+Latin Trap
+Latin Urban
+Library Music
+Liquid Drum and Bass
+Liquid Funk
+Live Coding Music
+Lo Fi Pop
+Lo-Fi
+Lounge Jazz
+Lounge Music
+Lowercase Music
+Makina Music
+Malaysian Pop
+Malaysian Rock
+Malian Blues
+Mambo Jazz
+Mandarin Pop
+Mantra Music
+Mariachi Music
+Maritime Music
+Medieval Folk
+Medieval Music
+Meditation Music
+Melodic Doom Metal
+Melodic House
+Melodic Punk
+Melodic Techno
+Memphis Blues
+Memphis Phonk
+Mento Music
+Merengue Music
+Mexican Pop
+Mexican Regional Music
+Mexican Rock
+Microsound Music
+Microtonal Music
+Minimal Electronic
+Minimal House
+Minimal Music
+Minimal Techno
+Minimalist Music
+Modern Jazz
+Modern Soul
+Mongolian Folk
+Mongolian Folk Music
+Mongolian Metal
+Mongolian Rock
+Moroccan Gnawa
+Motown Sound
+Mumble Rap
+Musical Improvisation
+Musical Theatre
+Música Popular Brasileira
+Música Sertaneja
+Native American Music
+Neo Classical
+Neo Folk
+Neo Medieval Music
+Neo Renaissance Music
+Neo Swing
+Neo Techno
+Neo-Soul
+Neoclassical Darkwave
+Neoclassical Music
+Neofolk Music
+Nepalese Folk
+Nerdcore Hip Hop
+New Age Music
+New Orleans Jazz
+New Romanticism
+New Simplicity
+New Wave Pop
+New Weird America
+New York Blues
+New York Jazz
+Nigerian Afrobeats
+Nigerian Fuji
+Nigerian Gospel
+Nigerian Highlife
+Nigerian Juju
+Nitzhonot Trance
+Noise Music
+Nordic Ambient
+Nordic Folk
+Nordic Jazz
+Nordic Metal
+Nordic Music
+Norteño Music
+Norwegian Black Metal
+Nu-Disco
+Nyabinghi Music
+Old School Jungle
+Old Time Music
+Opera Music
+Orchestral Hip Hop
+Orchestral Music
+Orchestral Pop
+Outrun Music
+Outsider Music
+Pagan Metal
+Pagode Music
+Pakistani Folk
+Pakistani Pop
+Pakistani Rock
+Persian Classical Music
+Persian Folk Music
+Persian Rock
+Peruvian Cumbia
+Phonk Music
+Piano House
+Pinoy Hip Hop
+Pinoy Pop
+Pirate Metal
+Polish Folk
+Polish Jazz
+Polish Punk
+Polish Rock
+Portuguese Fado
+Portuguese Folk
+Post Disco
+Postminimalist Music
+Postmodern Classical
+Praise Music
+Praise and Worship
+Progressive Death Metal
+Progressive House
+Progressive Jazz
+Progressive Rap
+Progressive Techno
+Protest Song
+Psy-Trance
+Psychedelic Ambient
+Psychedelic Breakbeat
+Psychedelic Country
+Psychedelic Dub
+Psychedelic Funk
+Psychedelic Progressive
+Psychedelic Techno
+Psychedelic Trance
+Psycore Music
+Psydub
+Psytrance
+Puerto Rican Reggaeton
+Puerto Rican Salsa
+Punjabi Folk
+Punjabi Hip Hop
+Punjabi Pop
+Punk Jazz
+Qawwali Music
+Ragga Music
+Ragtime Blues
+Ranchera Music
+Raw Black Metal
+Raw Techno
+Rawstyle Music
+Red Dirt Country
+Reggae Fusion
+Reggae Gospel
+Reggae Soul
+Reggaestep
+Reggaeton Rap
+Renaissance Music
+Retro Soul
+Retrowave
+Rhythmic Noise
+Ritual Industrial
+Rockabilly Music
+Rocksteady Music
+Roma Music
+Romanian Folk
+Romanian Pop
+Romanian Rock
+Romantic Music
+Russian Folk
+Russian Hip Hop
+Russian Pop
+Russian Rap
+Russian Rock
+Sacred Choral Music
+Sacred Music
+Salsa Music
+Scandinavian Folk
+Schranz Techno
+Scottish Folk
+Scottish Traditional Music
+Senegalese Mbalax
+Sephardic Music
+Serbian Folk
+Serbian Pop
+Serbian Turbo Folk
+Serial Music
+Shock Rock
+Signalwave
+Ska Jazz
+Ska Music
+Skate Rock
+Slavic Folk
+Slovak Folk
+Slovak Pop
+Slovenian Folk
+Soca Music
+Soul Funk
+Soulful House
+South African Amapiano
+South African Gospel
+South African Gqom
+South African Hip Hop
+South African House
+South African Jazz
+South African Kwaito
+South African Maskandi
+Southern Blues
+Southern Country
+Southern R&b
+Southern Rockabilly
+Soviet Estrada
+Space Funk
+Space Music
+Spanish Folk
+Spanish Pop
+Spanish Rock
+Spectral Music
+Speed Garage
+Speedcore Music
+Spiritual Free Jazz
+Spiritual Music
+St. Louis Blues
+Steppers Reggae
+Storytelling Rap
+Stride Jazz
+Sufi Music
+Sung Poetry
+Swedish Death Metal
+Swedish Pop
+Sweet Soul
+Swing Jazz
+Symphonic Death Metal
+Symphonic Music
+Synth Disco
+Synth-Pop
+Synthwave Music
+Taiwanese Pop
+Tamil Film Music
+Tamil Pop
+Tearout Dubstep
+Tech House
+Techstep Drum and Bass
+Television Music
+Telugu Film Music
+Terrorcore Music
+Texas Swing
+Thai Hip Hop
+Thai Pop
+Thai Rock
+Third Stream Jazz
+Tibetan Folk Music
+Tibetan Music
+Timba Music
+Township Jazz
+Traditional Folk
+Traditional Gospel
+Traditional Jazz
+Traditional Ska
+Trailer Music
+Tribal House
+Tribal Techno
+Trip Hop
+Trip Rock
+Tropical Bass
+Tropicália Music
+Tuareg Music
+Turkish Folk Music
+Turkish Psychedelic
+Turkish Rock
+Twilight Psytrance
+Two Tone Ska
+UK Bass
+UK Garage
+Uk Dubstep
+Uk Techno
+Ukrainian Electronic
+Ukrainian Folk
+Ukrainian Hip Hop
+Ukrainian Pop
+Ukrainian Rock
+Uplifting Trance
+Urban Blues
+Urban Contemporary
+Urban Folk
+Urban Gospel
+Uruguayan Candombe
+Venezuelan Joropo
+Video Game Music
+Vietnamese Folk
+Vietnamese Pop
+Vocal House
+Vocal Music
+Vocal Pop
+Wave Music
+Welsh Folk
+West Coast Blues
+West Coast Jazz
+Western Music
+Western Swing Jazz
+Witch Pop
+Wonky Bass
+Wonky House
+Wonky Pop
+World Folk
+Worship Music
+Yiddish Music
+Zeuhl Rock
+Zimbabwean Chimurenga
+Zimbabwean Sungura
+Zouk Music
+Zulu Music
+
+[aliases]
+bassline house = Bassline
+chill out = Chillout
+d n b = Drum & Bass
+d&b = Drum & Bass
+dancepop = Dance-Pop
+darkside = Darkstep
+deep house music = Deep House
+deephouse = Deep House
+dnb = Drum & Bass
+drum and base = Drum & Bass
+drum and bass = Drum & Bass
+drum and bass jungle = Drum & Bass
+drum n bass = Drum & Bass
+drum'n'bass = Drum & Bass
+electronic dance music = EDM
+electropop = Electro-Pop
+hip-hop rap = Hip Hop
+hiphop = Hip Hop
+house music = House
+lofi = Lo-Fi
+lofi hip hop = Lo-Fi Hip Hop
+nudisco = Nu-Disco
+r and b = R&B
+rhythm and blues = R&B
+rhythm blues = R&B
+rnb = R&B
+rythm and blues = R&B
+synthpop = Synth-Pop
+techhouse = Tech House
+techno music = Techno
+trap music = Trap
+triphop = Trip Hop
