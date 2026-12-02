@@ -29,7 +29,13 @@
 namespace {
 
 // Mirrors MAX_FRAME_BYTES in crates/dj-bridge: refuse a liar's length before allocating.
-constexpr quint32 kMaxFrameBytes = 1u << 20;
+//
+// It is the size of an ANSWER. A page of a thirty-thousand-track collection is 8.1 MB of JSON (measured), and at the
+// old megabyte this shell refused the frame and *aborted the socket* — the engine saw a broken pipe, the shell
+// reconnected, asked the same question and refused the same answer, for ever: a genre filter on a big collection could
+// not be shown at all (owner's report, 02.12). `the_shell_and_the_engine_agree_on_the_largest_frame` in
+// crates/dj-bridge keeps the two numbers equal, because two copies of one limit drift apart in silence.
+constexpr quint32 kMaxFrameBytes = 64u << 20;
 
 // A frame is a little-endian 32-bit length followed by that many bytes of JSON.
 void appendFrame(QByteArray &out, const QByteArray &payload)
@@ -2281,7 +2287,14 @@ void BridgeClient::onReadyRead()
     while (m_buffer.size() >= 4) {
         const quint32 length = readLength(m_buffer.constData());
         if (length > kMaxFrameBytes) {
-            setStatus(QStringLiteral("error: frame of %1 bytes refused").arg(length));
+            // The message names both numbers: a limit that is too small is a defect in this shell, and the line has to
+            // say so rather than blame the engine for a plausible answer (owner's report, 02.12).
+            setStatus(QStringLiteral("error: the engine sent a %1-byte message; this shell accepts %2")
+                          .arg(length)
+                          .arg(kMaxFrameBytes));
+            uiLog(QStringLiteral("refused a frame of %1 bytes: the shell accepts %2")
+                      .arg(length)
+                      .arg(kMaxFrameBytes));
             emit failed(QStringLiteral("the engine announced an implausible frame"));
             m_socket.abort();
             return;

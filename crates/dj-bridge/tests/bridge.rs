@@ -2,7 +2,7 @@
 //! about its length, a socket left behind by a crashed engine.
 
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dj_bridge::{
@@ -380,4 +380,52 @@ fn a_split_connection_writes_while_its_reader_is_blocked() {
     // Close the client so the blocked reader can finish instead of leaking a thread.
     drop(client);
     let _ = reader_handle.join();
+}
+
+/// The shell keeps its own copy of the frame limit — it is Qt, the crate is Rust, and there is no shared header. Two
+/// copies of one number drift apart in silence: this one did, and the shell refused every page of a large collection
+/// while the engine happily sent it (owner's report, 02.12). The test reads the other side and compares.
+#[test]
+fn the_shell_and_the_engine_agree_on_the_largest_frame() {
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dj-ui/src/BridgeClient.cpp");
+    let text = std::fs::read_to_string(&source)
+        .unwrap_or_else(|error| panic!("{} cannot be read: {error}", source.display()));
+    let line = text
+        .lines()
+        .find(|line| line.contains("constexpr quint32 kMaxFrameBytes"))
+        .unwrap_or_else(|| panic!("the shell no longer declares kMaxFrameBytes"));
+    // `constexpr quint32 kMaxFrameBytes = 64u << 20;` — a literal or a shift of one, which is all the number has ever
+    // been. Anything more clever than that should stop this test rather than be guessed at.
+    let value = line
+        .split_once('=')
+        .map(|(_, rest)| rest.trim().trim_end_matches(';'))
+        .unwrap_or_else(|| panic!("the declaration is not an assignment: {line}"));
+    let expanded: u64 = if let Some((base, shift)) = value.split_once("<<") {
+        let base: u64 = base
+            .trim()
+            .trim_end_matches('u')
+            .trim_end_matches('U')
+            .parse()
+            .unwrap_or_else(|_| panic!("{base} is not a number"));
+        let shift: u32 = shift
+            .trim()
+            .trim_end_matches('u')
+            .trim_end_matches('U')
+            .parse()
+            .unwrap_or_else(|_| panic!("{shift} is not a shift"));
+        base << shift
+    } else {
+        value
+            .trim_end_matches('u')
+            .trim_end_matches('U')
+            .parse()
+            .unwrap_or_else(|_| panic!("{value} is not a number"))
+    };
+    assert_eq!(
+        expanded,
+        dj_bridge::MAX_FRAME_BYTES as u64,
+        "the shell accepts {expanded} bytes and the engine sends up to {}: one of the two is wrong",
+        dj_bridge::MAX_FRAME_BYTES
+    );
 }
