@@ -519,6 +519,14 @@ public:
     /// Start or stop writing the master to a file (DJP-MIX-005). The engine holds the flag, so one
     /// word covers both the button and a bound controller button.
     Q_INVOKABLE int recordToggle();
+    /// Preview: hear one track in the monitor bus before loading it (owner's request, 02.12).
+    ///
+    /// The preview is not a deck: these four are the whole of its control, and they say what the player does
+    /// rather than what a deck does. The bar under the list draws itself from `snapshot.preview`.
+    Q_INVOKABLE int previewPlay(const QString &path);
+    Q_INVOKABLE int previewStop();
+    Q_INVOKABLE int previewSeek(double position_frames);
+    Q_INVOKABLE int previewGain(double gain_db);
     /// Answer the duplicate question: `skip`, `replace`, `add` or `add_marked`.
     Q_INVOKABLE int answerImport(const QString &answer);
     /// Measure tempo and key of files already in the collection (DJP-MEDIA-004). One command each:

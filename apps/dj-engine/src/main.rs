@@ -1019,6 +1019,38 @@ fn run(argv: &[String]) -> Result<(), String> {
         Arc::new(Mutex::new(vec![None; dj_domain::DeckId::COUNT]));
     // Loads never enter the audio callback: clients hand them to a loader thread, which hands a
     // prepared source back to the graph and a new description to the publisher.
+    // The preview player: one source of its own, heard in the headphones when the settings name a monitor and
+    // in the master when they do not (owner's rule, 02.12). The window draws its bar from the shared state, and
+    // the audio callback is the only writer of the playhead.
+    let preview_shared = Arc::new(dj_engine::PreviewShared::default());
+    cells.attach_preview(Arc::clone(&preview_shared));
+    // One queue for the preview: the worker that opens the files is started once the graph's own channel
+    // exists, and the clients speak to this queue from the first command.
+    let (preview_requests, preview_rx) = std::sync::mpsc::channel::<dj_domain::PreviewAction>();
+    let preview_in_monitor = {
+        let phones = &defaults.audio.headphones;
+        let named = phones
+            .device
+            .as_deref()
+            .is_some_and(|device| !device.trim().is_empty());
+        phones.enabled
+            && match phones.mode {
+                dj_config::HeadphoneMode::Device => named,
+                _ => true,
+            }
+    };
+    dj_engine::log::info(format!(
+        "preview: {}, {:.1} dB",
+        if preview_in_monitor {
+            "the monitor bus"
+        } else {
+            "the master (no monitor is set up)"
+        },
+        defaults.preview.gain_db
+    ));
+    preview_shared.set_gain_db(defaults.preview.gain_db as f32);
+    preview_shared.set_keep_after_stop(!defaults.preview.hide_when_stopped);
+
     // A row the loader refreshed (a tempo, a key, a grid) goes to the screen through the snapshot, not
     // through a page asked again: the list patches the row where it stands and does not move.
     {
@@ -1355,6 +1387,7 @@ fn run(argv: &[String]) -> Result<(), String> {
             locks: Arc::clone(&locks),
             paths: Arc::clone(&paths),
             published: deck_updates.clone(),
+            preview: preview_requests.clone(),
         };
         let stop_handle = Arc::clone(&stop);
         let accept_seen = Arc::clone(&seen_client);
@@ -1607,6 +1640,60 @@ fn run(argv: &[String]) -> Result<(), String> {
                     deck,
                     grid: Box::new(edited),
                 });
+            }
+        });
+    }
+
+    // The preview player: one thread of its own, like the loader. Opening a file is a decode window and a
+    // probe of the container, and the command thread answers every key of the desk.
+    {
+        let preview_shared = Arc::clone(&preview_shared);
+        let preview_loads = graph_loads.clone();
+        std::thread::spawn(move || {
+            while let Ok(action) = preview_rx.recv() {
+                match action {
+                    dj_domain::PreviewAction::Stop => {
+                        let _ = preview_loads.send(GraphLoad::PreviewStop);
+                    }
+                    dj_domain::PreviewAction::Seek { position_frames } => {
+                        let _ = preview_loads.send(GraphLoad::PreviewSeek(position_frames));
+                    }
+                    dj_domain::PreviewAction::Gain { gain_db } => {
+                        preview_shared.set_gain_db(gain_db);
+                    }
+                    // Resolved before it reaches this queue: a button's press becomes a file in the
+                    // command arm, where the browser is.
+                    dj_domain::PreviewAction::StartCursor => {}
+                    dj_domain::PreviewAction::Start { path } => {
+                        let file = std::path::PathBuf::from(&path);
+                        match dj_engine::open_preview(&file, rate) {
+                            Ok(track) => {
+                                let title = file
+                                    .file_stem()
+                                    .and_then(|stem| stem.to_str())
+                                    .unwrap_or("preview")
+                                    .to_owned();
+                                dj_engine::log::info(format!(
+                                    "preview: {path} ({} frames)",
+                                    track.duration_frames
+                                ));
+                                // The name goes up before the audio starts, so the bar is drawn with the
+                                // track it belongs to.
+                                preview_shared.start(
+                                    path,
+                                    title,
+                                    track.duration_frames,
+                                    preview_in_monitor,
+                                );
+                                let _ = preview_loads.send(GraphLoad::Preview(Box::new(track)));
+                            }
+                            Err(message) => {
+                                dj_engine::log::info(format!("preview refused {path}: {message}"));
+                                preview_shared.stop();
+                            }
+                        }
+                    }
+                }
             }
         });
     }
@@ -1905,7 +1992,8 @@ fn run(argv: &[String]) -> Result<(), String> {
     .with_meta_sink(meta_edits)
     .with_reverse_worker(reverse_requests)
     .with_cache_budget(cache_mb.saturating_mul(1024 * 1024))
-    .with_recorder(recorder.clone());
+    .with_recorder(recorder.clone())
+    .with_preview_shared(Arc::clone(&preview_shared));
 
     // One bag of run parameters for both paths.
     let options = RunOptions {
@@ -2392,6 +2480,8 @@ struct Workers {
     paths: Arc<Mutex<Vec<Option<String>>>>,
     /// The channel the decks publish on: a lock written here reaches the snapshot through it.
     published: Sender<dj_engine::Published>,
+    /// What the window asks the preview player to do: play a file, stop, seek, change the volume.
+    preview: Sender<dj_domain::PreviewAction>,
 }
 
 /// Files to measure off the deck: a batch, and whether to spread it over threads.
@@ -2610,6 +2700,34 @@ fn serve_client(
                                     dj_domain::RejectReason::InvalidValue,
                                 )
                             }
+                        };
+                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                    dj_engine::Routed::Preview(request) => {
+                        // One worker, one queue: a preview that opened a second file while the first was still
+                        // opening would be two players with one bar.
+                        // A button names no path: it means the row the browser stands on, and the engine is
+                        // the one that knows where that is.
+                        let action = match request.action {
+                            dj_domain::PreviewAction::StartCursor => {
+                                let cursor = cells.browser_cursor();
+                                if cursor.trim().is_empty() {
+                                    dj_domain::PreviewAction::Stop
+                                } else {
+                                    dj_domain::PreviewAction::Start { path: cursor }
+                                }
+                            }
+                            other => other,
+                        };
+                        let ack = match work.preview.send(action) {
+                            Ok(()) => dj_domain::Ack::accepted(command.id),
+                            Err(_) => dj_domain::Ack::rejected(
+                                command.id,
+                                dj_domain::RejectReason::InvalidValue,
+                            ),
                         };
                         if alerts.send(ServerMessage::Ack(ack)).is_err() {
                             return;

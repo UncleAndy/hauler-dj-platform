@@ -2917,4 +2917,161 @@ int runRowPatchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bridge
     return 0;
 }
 
+/// `--preview-check --import-fixture <трек> --collection-root <каталог>`: полоска превью внизу списка.
+///
+/// Владелец (02.12): превью в наушники, строка состояния снизу списка с остановкой, полосой и громкостью.
+/// Здесь меряется то, что видно: строка появляется, когда движок играет, и уходит, когда превью
+/// остановлено; громкость и место едут в движок и возвращаются в подпись.
+int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                    const QString& fixture, const QString& collectionRoot) {
+    if (fixture.isEmpty() || collectionRoot.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --preview-check needs a fixture and a collection root\n");
+        return 1;
+    }
+    QDir dir;
+    if (!dir.mkpath(collectionRoot + QStringLiteral("/.djmeta"))) {
+        std::fprintf(stderr, "dj-ui: cannot make the metadata folder under %s\n",
+                     qPrintable(collectionRoot));
+        return 1;
+    }
+    const QString name = QStringLiteral("Preview Me");
+    const QString track = QDir(collectionRoot).filePath(name + QStringLiteral(".wav"));
+    QFile::remove(track);
+    if (!QFile::copy(fixture, track)) {
+        std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(track));
+        return 1;
+    }
+    QFile record(collectionRoot + QStringLiteral("/.djmeta/") + name + QStringLiteral(".wav.json"));
+    if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+        return 1;
+    }
+    const QJsonObject meta{
+        {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+        {QStringLiteral("revision"), 1},
+        {QStringLiteral("updated_at_ms"), 0},
+        {QStringLiteral("fingerprint"),
+         QJsonObject{
+             {QStringLiteral("size"), static_cast<double>(QFileInfo(track).size())},
+             {QStringLiteral("head"), QString::number(qHash(name), 16)},
+             {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+        {QStringLiteral("tags"),
+         QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                     {QStringLiteral("title"), name},
+                     {QStringLiteral("genres"), QJsonArray{QStringLiteral("Techno")}}}}};
+    record.write(QJsonDocument(meta).toJson());
+    record.close();
+
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no window for the preview check\n");
+        return 1;
+    }
+    const auto pump = [](int ms) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+    };
+    window->resize(1200, 800);
+    QCoreApplication::processEvents();
+    QQuickItem* panel = nullptr;
+    for (int tick = 0; tick < 300; ++tick) {
+        panel = findItem(window->contentItem(), QStringLiteral("browserPanel"));
+        if (panel != nullptr && panel->width() > 0.0) {
+            break;
+        }
+        pump(5);
+    }
+    if (panel == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no browser panel\n");
+        return 1;
+    }
+    QQuickItem* bar = findItem(window->contentItem(), QStringLiteral("previewBar"));
+    if (bar == nullptr) {
+        std::fprintf(stderr, "dj-ui: the shell has no preview bar\n");
+        return 1;
+    }
+    if (bar->isVisible()) {
+        std::fprintf(stderr, "dj-ui: the preview bar is on screen with nothing playing\n");
+        return 1;
+    }
+
+    browser.openCollection({collectionRoot});
+    for (int tick = 0; tick < 400 && browser.rowOf(track) < 0; ++tick) {
+        pump(20);
+    }
+    if (browser.rowOf(track) < 0) {
+        std::fprintf(stderr, "dj-ui: the collection never listed %s\n", qPrintable(track));
+        return 1;
+    }
+    browser.setCursor(track);
+    QCoreApplication::processEvents();
+
+    // Enter is the owner's default key for a preview: the check presses the key the DJ would.
+    QVariant previewed;
+    QMetaObject::invokeMethod(panel, "previewCursor", Q_RETURN_ARG(QVariant, previewed));
+    QElapsedTimer wait;
+    wait.start();
+    while (wait.elapsed() < 15000 && !bar->isVisible()) {
+        pump(50);
+    }
+    if (!bar->isVisible()) {
+        std::fprintf(stderr, "dj-ui: the preview bar never appeared (snapshot preview %s)\n",
+                     client.snapshot().contains(QStringLiteral("preview")) ? "present" : "absent");
+        return 1;
+    }
+    QQuickItem* title = findItem(window->contentItem(), QStringLiteral("previewTitle"));
+    const QString shown = title != nullptr ? title->property("text").toString() : QString();
+    if (!shown.startsWith(name)) {
+        std::fprintf(stderr, "dj-ui: the bar names \"%s\", not the track\n", qPrintable(shown));
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the preview bar is up and names \"%s\"\n", qPrintable(shown));
+
+    // The volume wheel goes to the engine and comes back: the bar reads the engine, never its own idea.
+    const double before = client.snapshot()
+                              .value(QStringLiteral("preview"))
+                              .toMap()
+                              .value(QStringLiteral("gain_db"))
+                              .toDouble();
+    client.previewGain(-24.0);
+    wait.restart();
+    while (wait.elapsed() < 8000) {
+        const double now = client.snapshot()
+                               .value(QStringLiteral("preview"))
+                               .toMap()
+                               .value(QStringLiteral("gain_db"))
+                               .toDouble();
+        if (std::abs(now + 24.0) < 0.01) {
+            break;
+        }
+        pump(50);
+    }
+    const double after = client.snapshot()
+                             .value(QStringLiteral("preview"))
+                             .toMap()
+                             .value(QStringLiteral("gain_db"))
+                             .toDouble();
+    if (std::abs(after + 24.0) > 0.01) {
+        std::fprintf(stderr, "dj-ui: the preview volume stayed at %.1f dB (was %.1f)\n", after, before);
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the preview volume went from %.1f to %.1f dB\n", before, after);
+
+    // And the stop button: the bar goes, because the settings hide it on stop by default.
+    client.previewStop();
+    wait.restart();
+    while (wait.elapsed() < 10000 && bar->isVisible()) {
+        pump(50);
+    }
+    if (bar->isVisible()) {
+        std::fprintf(stderr, "dj-ui: the preview bar stayed after a stop\n");
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the bar is gone after the stop\n");
+    return 0;
+}
+
 } // namespace checks

@@ -45,6 +45,8 @@ pub struct Config {
     pub controller: ControllerSettings,
     /// Where a recording of the master goes and what shape it takes (DJP-MIX-005).
     pub record: RecordSettings,
+    /// What the DJ hears before he loads a track (owner's request, 02.12).
+    pub preview: PreviewSettings,
 }
 
 impl Default for Config {
@@ -62,6 +64,7 @@ impl Default for Config {
             library: LibrarySettings::default(),
             controller: ControllerSettings::default(),
             record: RecordSettings::default(),
+            preview: PreviewSettings::default(),
         }
     }
 }
@@ -734,6 +737,42 @@ where
     match Numberish::deserialize(deserializer)? {
         Numberish::Number(value) => T::try_from(value).map_err(serde::de::Error::custom),
         Numberish::Text(text) => text.trim().parse::<T>().map_err(serde::de::Error::custom),
+    }
+}
+
+/// The preview player: what the DJ hears before he loads a track (owner's request, 02.12).
+///
+/// Nothing here is about sound quality: the preview is played as it is, with one volume. The volume is
+/// remembered because a DJ who turned it down once does not want to turn it down in every session, and the
+/// bar's behaviour is a setting because one DJ wants the player gone when it stops and another wants it
+/// there to press play again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PreviewSettings {
+    /// Volume of the preview, in decibels. `0` is the file as it is.
+    pub gain_db: f64,
+    /// Hide the player's bar when the preview stops. Off keeps it, with the playhead where it stopped.
+    pub hide_when_stopped: bool,
+}
+
+impl Default for PreviewSettings {
+    fn default() -> Self {
+        Self {
+            // Twelve decibels down: a preview is heard over a room, not instead of it.
+            gain_db: -12.0,
+            hide_when_stopped: true,
+        }
+    }
+}
+
+impl PreviewSettings {
+    /// The settings the engine may run: a volume a preview can live with.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        Self {
+            gain_db: self.gain_db.clamp(-60.0, 12.0),
+            hide_when_stopped: self.hide_when_stopped,
+        }
     }
 }
 

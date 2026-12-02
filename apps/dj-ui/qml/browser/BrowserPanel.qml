@@ -1194,6 +1194,86 @@ Pane {
     function columnAlign(id) {
         return (id === "time" || id === "bpm" || id === "key") ? Text.AlignRight : Text.AlignLeft;
     }
+    /// The preview the engine is playing, or null: the bar is drawn from it and nothing else.
+    readonly property var preview: Bridge.snapshot !== undefined && Bridge.snapshot.preview !== undefined
+                                   && Bridge.snapshot.preview !== null ? Bridge.snapshot.preview : null
+
+    /// Preview a row: hear it in the monitor before loading it (owner's request, 02.12).
+    ///
+    /// One gesture on the row that is going to be loaded, never on the decks: a preview that cut what the room
+    /// is dancing to would be the one mistake a DJ does not forgive. Pressing the same track again stops it.
+    function previewRow(index) {
+        if (index < 0 || index >= browser.showingRows.length) {
+            return;
+        }
+        const entry = browser.showingRows[index];
+        if (entry === undefined || entry === null || entry.dir === true || entry.parent === true) {
+            return;
+        }
+        const path = String(entry.path !== undefined ? entry.path : "");
+        if (path === "") {
+            return;
+        }
+        const playing = browser.preview;
+        if (playing !== null && String(playing.path) === path && playing.playing === true) {
+            Bridge.previewStop();
+            return;
+        }
+        Bridge.previewPlay(path);
+    }
+
+    /// Move the preview to a share of the file: the bar's playhead is clicked, not dragged by hand.
+    function seekPreview(share) {
+        const playing = browser.preview;
+        if (playing === null) {
+            return;
+        }
+        const frames = Math.round(Math.max(0, Math.min(1, Number(share))) * Number(playing.duration_frames));
+        Bridge.previewSeek(frames);
+    }
+
+    /// Where the volume slider stands: the strip runs from silence to the file as it is.
+    function previewGainShare() {
+        const db = browser.preview !== null ? Number(browser.preview.gain_db) : -12;
+        return Math.max(0, Math.min(1, (db + 60) / 60));
+    }
+
+    /// A share of the strip as decibels.
+    function previewGainAt(share) {
+        const clamped = Math.max(0, Math.min(1, Number(share)));
+        return Math.round((-60 + clamped * 60) * 10) / 10;
+    }
+
+    /// Ask the engine for a new preview volume: the bar follows the snapshot, so nothing is guessed here.
+    function setPreviewGain(db) {
+        Bridge.previewGain(db);
+    }
+
+    /// Preview the row under the cursor: what Enter does.
+    function previewCursor() {
+        browser.previewRow(Browser.rowOf(Browser.cursor));
+    }
+
+    /// The playhead as a share of the file, for the bar's own geometry.
+    function previewShare() {
+        const playing = browser.preview;
+        if (playing === null || Number(playing.duration_frames) <= 0) {
+            return 0;
+        }
+        return Math.max(0, Math.min(1, Number(playing.position_frames) / Number(playing.duration_frames)));
+    }
+
+    /// «1:23»: the bar says where it is, and how long the file is.
+    ///
+    /// The frames are the file's, and the rate is the engine's: a bar is not a clock that has to be right to the
+    /// millisecond, and a preview at 44.1 kHz on a 48 kHz engine is off by a twelfth of a second at most.
+    function previewClock(frames) {
+        const rate = Bridge.snapshot !== undefined && Bridge.snapshot.sample_rate !== undefined
+                     ? Number(Bridge.snapshot.sample_rate) : 48000;
+        return Number(frames) > 0 ? browser.clock(Math.round(Number(frames) * 1000 / Math.max(1, rate)))
+                                  : "0:00";
+    }
+
     /// The numbers the engine patched into this row after the page was drawn.
     ///
     /// A track loaded from the collection is analysed on its way into a deck: the deck shows the tempo and the
@@ -3160,6 +3240,146 @@ Pane {
                     }
                 }
             }
+
+    // The preview player: a bar along the bottom of the list, drawn from the engine's own preview state
+    // (owner's request, 02.12). It appears when a preview starts, and it goes when the preview stops unless the
+    // settings keep it — the hiding is the engine's decision, so the window only draws what it is given.
+    Rectangle {
+        objectName: "previewBar"
+        // The bar is a row of the panel's own layout, under the list: an anchored item inside a layout is
+        // undefined behaviour, and Qt says so once per frame.
+        Layout.fillWidth: true
+        Layout.preferredHeight: 36
+        visible: browser.preview !== null
+        color: UiSettings.themePanel
+        border.width: 1
+        border.color: UiSettings.themeBorder
+
+        Row {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 8
+
+            // Stop: the one control a preview must have. A player that can only be stopped by loading a deck is
+            // not a player.
+            Rectangle {
+                objectName: "previewStop"
+                width: 26
+                height: 26
+                anchors.verticalCenter: parent.verticalCenter
+                radius: 3
+                color: previewStopArea.containsMouse ? UiSettings.themeAccentDim : UiSettings.themeBackground
+                border.width: 1
+                border.color: UiSettings.themeBorder
+                Label {
+                    anchors.centerIn: parent
+                    text: "\u25A0"
+                    color: UiSettings.themeText
+                    font.pixelSize: 12
+                }
+                MouseArea {
+                    id: previewStopArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Bridge.previewStop()
+                }
+            }
+
+            // Where the preview is: the title, and the clock beside the playhead.
+            Label {
+                objectName: "previewTitle"
+                width: Math.max(80, parent.width - 26 - 12 - 220 - 120 - 6 * 8)
+                height: parent.height
+                anchors.verticalCenter: parent.verticalCenter
+                text: browser.preview !== null ? String(browser.preview.title) : ""
+                color: UiSettings.themeText
+                font: browser.listFace
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            // The playhead: a line the DJ clicks to move the preview to that place.
+            Item {
+                objectName: "previewSeek"
+                width: Math.max(80, parent.width - 26 - 12 - 220 - 120 - 6 * 8 - 6 * 8)
+                height: 20
+                anchors.verticalCenter: parent.verticalCenter
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
+                    height: 3
+                    color: UiSettings.themeBorder
+                }
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width * browser.previewShare()
+                    height: 3
+                    color: UiSettings.themeAccent
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onPressed: function (mouse) {
+                        browser.seekPreview(mouse.x / Math.max(1, parent.width));
+                    }
+                    onPositionChanged: function (mouse) {
+                        if (mouse.buttons & Qt.LeftButton) {
+                            browser.seekPreview(mouse.x / Math.max(1, parent.width));
+                        }
+                    }
+                }
+            }
+
+            Label {
+                objectName: "previewClock"
+                width: 96
+                height: parent.height
+                anchors.verticalCenter: parent.verticalCenter
+                text: browser.preview !== null
+                      ? browser.previewClock(browser.preview.position_frames) + " / "
+                        + browser.previewClock(browser.preview.duration_frames)
+                      : ""
+                color: UiSettings.themeTextDim
+                font: browser.listFace
+                horizontalAlignment: Text.AlignRight
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            // The preview's own volume: the only processing a preview gets.
+            Item {
+                objectName: "previewVolume"
+                width: 120
+                height: 20
+                anchors.verticalCenter: parent.verticalCenter
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
+                    height: 3
+                    color: UiSettings.themeBorder
+                }
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width * browser.previewGainShare()
+                    height: 3
+                    color: UiSettings.themeTextDim
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.SizeHorCursor
+                    onPressed: function (mouse) {
+                        Browser.setPreviewGain(browser.previewGainAt(mouse.x / Math.max(1, parent.width)));
+                    }
+                    onPositionChanged: function (mouse) {
+                        if (mouse.buttons & Qt.LeftButton) {
+                            Browser.setPreviewGain(browser.previewGainAt(mouse.x / Math.max(1, parent.width)));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
             Label {
                 visible: Browser.entries.length === 0

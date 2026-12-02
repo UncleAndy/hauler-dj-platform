@@ -50,6 +50,8 @@ pub enum Intent {
     ChannelCue,
     /// Start or stop writing the master to a file (DJP-MIX-005). One button, one toggle.
     Record,
+    /// Hear the row under the browser's cursor in the monitor (owner's request, 02.12).
+    Preview,
     /// One band of the channel's equaliser.
     Eq(EqBand),
     /// A hotcue pad: jump to its slot, or store the cue there when the slot is empty.
@@ -258,6 +260,12 @@ impl Intent {
             // commands, and this door stays about buttons.
             Self::Record if pressed => Some(DjCommand::RecordToggle),
             Self::Record => None,
+            // A preview is a press, not a switch: a second press on the same row stops it, and the browser
+            // knows which row that is.
+            Self::Preview if pressed => {
+                Some(DjCommand::Preview(dj_domain::PreviewAction::StartCursor))
+            }
+            Self::Preview => None,
             Self::Tempo
             | Self::ChannelFader
             | Self::Crossfader
@@ -395,6 +403,8 @@ pub fn mixer_intent_for(control: &str) -> Option<Intent> {
         "mixer.crossfader" => Some(Intent::Crossfader),
         "mixer.master" => Some(Intent::MasterGain),
         "mixer.record" => Some(Intent::Record),
+        // The browser's own control: a preview is about the list, not about a channel.
+        "browser.preview" => Some(Intent::Preview),
         _ => None,
     }
 }

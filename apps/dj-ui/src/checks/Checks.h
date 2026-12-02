@@ -99,6 +99,9 @@ int runCollectionProbe(FileBrowser& browser, const QString& root);
 bool holdsName(const QVariant& value, const QString& name);
 /// A track loaded out of the collection takes its tempo and key into the row it came from, and the list
 /// is not replaced for it (owner's report, 02.12).
+/// The preview bar: it appears when the engine plays a preview, follows the volume and goes on a stop.
+int runPreviewCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                    const QString& fixture, const QString& collectionRoot);
 int runRowPatchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
                      const QString& fixture, const QString& collectionRoot);
 int runCollectionLoadCheck(QQmlApplicationEngine& engine, FileBrowser& browser,

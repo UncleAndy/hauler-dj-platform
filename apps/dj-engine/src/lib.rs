@@ -482,6 +482,7 @@ pub fn snapshot(
         frame_hz: 0,
         library_revision: crate::meta::GRIDS_WRITTEN.load(std::sync::atomic::Ordering::Relaxed),
         rows_changed: Vec::new(),
+        preview: None,
         // A snapshot built from the mixer alone has no decks to read a key from.
         key_reference: None,
         import: None,
@@ -1093,6 +1094,132 @@ fn curve_at(index: u8) -> CrossfaderCurve {
     }
 }
 
+/// Open a file for the preview: the same streaming source a deck gets, and nothing measured.
+///
+/// The preview is not a deck: no tempo, no key, no waveform, no gain correction. The DJ wants to hear the
+/// track, and every measurement here would be a decode he did not ask for.
+pub fn open_preview(path: &std::path::Path, rate: u32) -> Result<PreviewTrack, String> {
+    let config = PrefetchConfig::for_sample_rate(rate, 2.0);
+    let mut prefetcher = Prefetcher::open(path, config).map_err(|error| error.to_string())?;
+    let info = prefetcher.info().clone();
+    prefetcher
+        .wait_ready(config.window_frames, std::time::Duration::from_secs(30))
+        .map_err(|error| error.to_string())?;
+    Ok(PreviewTrack {
+        source: Box::new(prefetcher),
+        duration_frames: info.frames.unwrap_or(0),
+    })
+}
+
+/// One preview on its way into the audio callback.
+pub struct PreviewTrack {
+    /// The stream, already warmed: the callback only reads it.
+    pub source: Box<dyn DeckSource>,
+    /// Frames in the file, for the bar's end.
+    pub duration_frames: u64,
+}
+
+/// The preview player's state, shared between the audio callback and the publisher.
+///
+/// The position moves every block, so it is an atomic and not a lock: a mutex in the callback is a
+/// deadline miss waiting to happen. The name and the title change twice per preview — on start and on
+/// stop — and they live behind a mutex the callback never touches.
+#[derive(Debug, Default)]
+pub struct PreviewShared {
+    playing: std::sync::atomic::AtomicBool,
+    position: std::sync::atomic::AtomicU64,
+    duration: std::sync::atomic::AtomicU64,
+    gain_bits: std::sync::atomic::AtomicU32,
+    in_monitor: std::sync::atomic::AtomicBool,
+    /// Keep the bar after a stop (`preview.hide_when_stopped = false`): the DJ pressed stop, not "forget".
+    keep_after_stop: std::sync::atomic::AtomicBool,
+    names: std::sync::Mutex<(String, String)>,
+}
+
+impl PreviewShared {
+    /// Say what plays and where: the callback only moves the playhead after this.
+    pub fn start(&self, path: String, title: String, duration_frames: u64, in_monitor: bool) {
+        if let Ok(mut names) = self.names.lock() {
+            *names = (path, title);
+        }
+        self.duration
+            .store(duration_frames, std::sync::atomic::Ordering::Relaxed);
+        self.in_monitor
+            .store(in_monitor, std::sync::atomic::Ordering::Relaxed);
+        self.position.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.playing
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Say whether the bar survives a stop: the settings own this, and the window only draws what it gets.
+    pub fn set_keep_after_stop(&self, keep: bool) {
+        self.keep_after_stop
+            .store(keep, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Stop: the player goes away, and the bar goes with it unless the settings keep it.
+    pub fn stop(&self) {
+        self.playing
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        if self
+            .keep_after_stop
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            // The playhead stays where the DJ stopped it: the bar is a player, and a player that forgets its
+            // place when paused is a player nobody presses twice.
+            return;
+        }
+        self.position.store(0, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut names) = self.names.lock() {
+            *names = (String::new(), String::new());
+        }
+    }
+
+    /// True when the preview goes to the headphones, false when it falls back to the master.
+    pub fn in_monitor(&self) -> bool {
+        self.in_monitor.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// True while it sounds.
+    pub fn is_playing(&self) -> bool {
+        self.playing.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Where the playhead is, in source frames. The callback is the only writer.
+    pub fn set_position(&self, frames: u64) {
+        self.position
+            .store(frames, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The preview's volume, linear: the callback reads it every block, so it is an atomic of bits.
+    pub fn set_gain_db(&self, gain_db: f32) {
+        self.gain_bits
+            .store(gain_db.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The preview's volume in decibels.
+    pub fn gain_db(&self) -> f32 {
+        f32::from_bits(self.gain_bits.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// What the window draws, or nothing when no preview was ever asked for in this run.
+    pub fn state(&self) -> Option<dj_domain::PreviewState> {
+        let (path, title) = self.names.lock().ok().map(|names| names.clone())?;
+        if path.is_empty() {
+            return None;
+        }
+        Some(dj_domain::PreviewState {
+            path,
+            title,
+            playing: self.is_playing(),
+            position_frames: self.position.load(std::sync::atomic::Ordering::Relaxed),
+            duration_frames: self.duration.load(std::sync::atomic::Ordering::Relaxed),
+            gain_db: self.gain_db(),
+            in_monitor: self.in_monitor.load(std::sync::atomic::Ordering::Relaxed),
+        })
+    }
+}
+
 /// The render thread's only way out: plain atomic stores.
 ///
 /// A snapshot allocates (it carries track metadata and a hotcue vector), so building one in the
@@ -1158,6 +1285,8 @@ pub struct StateCells {
     /// Rows that moved and no snapshot has carried yet: a tempo measured on load, a key written on the way
     /// into a deck. A queue like the pages, and for the same reason — two decks loaded together are two rows.
     rows_changed: std::sync::Mutex<Vec<dj_library::TrackRow>>,
+    /// The preview player, when this engine has one: the bar under the list is drawn from it.
+    preview: std::sync::Mutex<Option<std::sync::Arc<PreviewShared>>>,
     /// Which deck each side of the panel drives: written by the command thread, read by the publisher.
     panel: std::sync::Mutex<dj_domain::PanelDecks>,
     /// Where the browser stands: on screen or folded away, what its cursor points at, the last nudge.
@@ -1272,6 +1401,16 @@ impl StateCells {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         guard.cursor = path;
+    }
+
+    /// Where the browser's cursor stands: the row a preview button means.
+    pub fn browser_cursor(&self) -> String {
+        self.browser
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .cursor
+            .clone()
+            .unwrap_or_default()
     }
 
     /// Count a move of the left block, where the publisher will find it.
@@ -1483,6 +1622,7 @@ impl StateCells {
             playlists: std::sync::Mutex::new(None),
             playlist_page: std::sync::Mutex::new(Vec::new()),
             rows_changed: std::sync::Mutex::new(Vec::new()),
+            preview: std::sync::Mutex::new(None),
             panel: std::sync::Mutex::new(dj_domain::PanelDecks::default()),
             browser: std::sync::Mutex::new(dj_domain::BrowserState::default()),
             genres: std::sync::Mutex::new(Vec::new()),
@@ -1503,6 +1643,13 @@ impl StateCells {
     pub fn set_genres(&self, genres: Vec<dj_domain::GenreCount>) {
         if let Ok(mut slot) = self.genres.lock() {
             *slot = genres;
+        }
+    }
+
+    /// Give the cells the preview the audio callback moves: the window reads it from the snapshot.
+    pub fn attach_preview(&self, preview: std::sync::Arc<PreviewShared>) {
+        if let Ok(mut held) = self.preview.lock() {
+            *held = Some(preview);
         }
     }
 
@@ -1970,6 +2117,12 @@ impl StateCells {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone(),
+            preview: self
+                .preview
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .as_ref()
+                .and_then(|preview| preview.state()),
             // Handed over once each: a row is small, but the same row twenty times a second is a redraw the
             // client does not need.
             rows_changed: {
@@ -2049,10 +2202,23 @@ pub struct LoadRequest {
 }
 
 /// What the loader asks the graph to do at its next block boundary.
+/// What the command thread asks the preview player to do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewRequest {
+    /// What to do.
+    pub action: dj_domain::PreviewAction,
+}
+
 pub enum GraphLoad {
     /// A prepared track is ready to be streamed. Boxed because the alternative is a 100-byte enum
     /// where every clear carries the payload of an attach.
     Attach(Box<PreparedTrack>),
+    /// A preview is ready to play: the source was opened and warmed on the loader thread.
+    Preview(Box<PreviewTrack>),
+    /// Stop the preview; the graph gives the file back.
+    PreviewStop,
+    /// Move the preview's playhead, in source frames.
+    PreviewSeek(u64),
     /// Empty the deck; the loader owned the decision, the graph owns the source.
     Clear {
         /// Target deck.
@@ -2335,6 +2501,8 @@ pub enum Routed {
     Render,
     /// Handed to the loader; the state reports `Ready` when the deck is playable.
     Load(LoadRequest),
+    /// Handed to a worker of its own: the preview opens a file and stops when told.
+    Preview(PreviewRequest),
     /// Applied here, on the command thread: which deck a side drives is a choice, not a sound.
     PanelDeck {
         /// Which side of the panel.
@@ -2531,6 +2699,9 @@ pub enum BrowserChange {
 /// Decide where a command goes without applying it.
 pub fn route(command: &ScheduledCommand) -> Routed {
     match &command.command {
+        DjCommand::Preview(action) => Routed::Preview(PreviewRequest {
+            action: action.clone(),
+        }),
         DjCommand::Load { deck, path } => Routed::Load(LoadRequest {
             command_id: command.id,
             deck: *deck,
@@ -2934,6 +3105,16 @@ pub struct EngineGraph {
     sync_memory: SyncMemory,
     /// Where the master goes when the DJ records it. The callback only hands it blocks (DJP-MIX-005).
     recorder: Option<Arc<dj_recording::Recorder>>,
+    /// The preview's stream, when one plays: a source of its own, not a deck.
+    preview: Option<Box<dyn DeckSource>>,
+    /// How far the preview has read, in source frames: the bar's playhead.
+    preview_position: u64,
+    /// How long the preview's file is, in frames.
+    preview_duration: u64,
+    /// The preview's own volume, linear. Read the shared state for it: the UI owns the number.
+    preview_shared: Option<Arc<PreviewShared>>,
+    /// One block of preview material, so the bus is touched once and the source read once.
+    preview_block: Vec<f32>,
 }
 
 impl EngineGraph {
@@ -2970,6 +3151,11 @@ impl EngineGraph {
             sync_blocks: 0,
             sync_memory: SyncMemory::default(),
             recorder: None,
+            preview: None,
+            preview_position: 0,
+            preview_duration: 0,
+            preview_shared: None,
+            preview_block: vec![0.0f32; block * 2],
         }
     }
 
@@ -3172,6 +3358,29 @@ impl EngineGraph {
         // the loader thread, so this costs a pointer swap and the release of the old decoder.
         while let Ok(load) = self.loads.try_recv() {
             match load {
+                GraphLoad::Preview(track) => {
+                    // The file is already open and warm: the callback only takes the pointer.
+                    self.preview = Some(track.source);
+                    self.preview_position = 0;
+                    self.preview_duration = track.duration_frames;
+                }
+                GraphLoad::PreviewStop => {
+                    self.preview = None;
+                    self.preview_position = 0;
+                    if let Some(shared) = self.preview_shared.as_ref() {
+                        shared.stop();
+                    }
+                }
+                GraphLoad::PreviewSeek(frame) => {
+                    if let Some(source) = self.preview.as_mut()
+                        && let Ok(landed) = source.request_seek(frame)
+                    {
+                        self.preview_position = landed;
+                        if let Some(shared) = self.preview_shared.as_ref() {
+                            shared.set_position(landed);
+                        }
+                    }
+                }
                 GraphLoad::Attach(prepared) => {
                     if let Some(index) = self
                         .decks
@@ -3456,12 +3665,71 @@ impl EngineGraph {
         cue[..cue_frames * 2].copy_from_slice(&self.mixer.cue()[..cue_frames * 2]);
         cue[cue_frames * 2..].fill(0.0);
 
+        self.render_preview(master, cue, frames);
+
         self.clock += frames as u64;
         self.cells.publish(&self.decks, &self.mixer, self.clock);
     }
 }
 
 impl EngineGraph {
+    /// Give the graph the preview state the window reads: the callback moves its playhead and stores it there.
+    pub fn with_preview_shared(mut self, preview: Arc<PreviewShared>) -> Self {
+        self.preview_shared = Some(preview);
+        self
+    }
+
+    /// The preview: one source, a volume, and no processing at all.
+    ///
+    /// It goes to the monitor bus — the headphones — and to the master when the settings name no monitor,
+    /// which is the owner's rule (02.12): the DJ must hear the track somewhere, and the room is the fallback,
+    /// not the first choice. Nothing of the master processing touches it: the limiter, the maximizer and the
+    /// level are for the mix, and a track being auditioned is not part of the mix.
+    fn render_preview(&mut self, master: &mut [f32], cue: &mut [f32], frames: usize) {
+        let Some(source) = self.preview.as_mut() else {
+            return;
+        };
+        let wanted = frames.min(self.preview_block.len() / 2);
+        let mut got = 0;
+        while got < wanted {
+            match source.read(&mut self.preview_block[got * 2..wanted * 2]) {
+                Ok(0) | Err(_) => break,
+                Ok(written) => got += written,
+            }
+        }
+        self.preview_block[got * 2..wanted * 2].fill(0.0);
+        let gain_db = self
+            .preview_shared
+            .as_ref()
+            .map(|shared| shared.gain_db())
+            .unwrap_or(0.0);
+        let gain = 10f32.powf(gain_db / 20.0);
+        let in_monitor = self
+            .preview_shared
+            .as_ref()
+            .map(|shared| shared.in_monitor())
+            .unwrap_or(true);
+        let bus: &mut [f32] = if in_monitor { cue } else { master };
+        for (out, sample) in bus.iter_mut().zip(&self.preview_block[..wanted * 2]) {
+            // A sum of two full-scale signals does not have to clip: the preview is heard over the mix, so it
+            // is added and clamped, and nothing else happens to it.
+            *out = (*out + sample * gain).clamp(-1.0, 1.0);
+        }
+        self.preview_position +=
+            (got as u64).min(self.preview_duration.saturating_sub(self.preview_position));
+        if let Some(shared) = self.preview_shared.as_ref() {
+            shared.set_position(self.preview_position);
+        }
+        // The end of the file stops the preview: a player that sits at the last frame is a player the DJ has
+        // to stop by hand, and the bar would sit there for ever.
+        if got < wanted || self.preview_position >= self.preview_duration {
+            self.preview = None;
+            if let Some(shared) = self.preview_shared.as_ref() {
+                shared.stop();
+            }
+        }
+    }
+
     /// Move the deck's source into the park, where it is freed after the run rather than inside a
     /// callback. Beyond the preallocated capacity the source is dropped instead, which is the
     /// lesser evil for an engine that ejects dozens of tracks in a session, not thousands.

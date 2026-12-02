@@ -2537,6 +2537,47 @@ int BridgeClient::recordToggle()
     return id;
 }
 
+int BridgeClient::previewPlay(const QString &path)
+{
+    QJsonObject options;
+    options.insert(QStringLiteral("path"), path);
+    QJsonObject action;
+    action.insert(QStringLiteral("Start"), options);
+    QJsonObject command;
+    command.insert(QStringLiteral("Preview"), action);
+    uiLog(QStringLiteral("preview: %1").arg(path));
+    return sendCommand(QString(), command);
+}
+
+int BridgeClient::previewStop()
+{
+    QJsonObject command;
+    command.insert(QStringLiteral("Preview"), QStringLiteral("Stop"));
+    return sendCommand(QString(), command);
+}
+
+int BridgeClient::previewSeek(double position_frames)
+{
+    QJsonObject options;
+    options.insert(QStringLiteral("position_frames"), position_frames);
+    QJsonObject action;
+    action.insert(QStringLiteral("Seek"), options);
+    QJsonObject command;
+    command.insert(QStringLiteral("Preview"), action);
+    return sendCommand(QString(), command);
+}
+
+int BridgeClient::previewGain(double gain_db)
+{
+    QJsonObject options;
+    options.insert(QStringLiteral("gain_db"), gain_db);
+    QJsonObject action;
+    action.insert(QStringLiteral("Gain"), options);
+    QJsonObject command;
+    command.insert(QStringLiteral("Preview"), action);
+    return sendCommand(QString(), command);
+}
+
 int BridgeClient::sendUnit(const QString &name)
 {
     const int id = m_nextCommandId++;

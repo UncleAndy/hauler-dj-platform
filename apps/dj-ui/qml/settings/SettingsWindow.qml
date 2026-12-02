@@ -358,6 +358,19 @@ Popup {
             ],
         },
         {
+            key: "preview",
+            title: qsTr("Preview"),
+            about: qsTr("Hearing a track before it is loaded: the band under the list, and the volume it plays at."),
+            rows: [
+                { label: qsTr("Hide the player"),
+                  hint: qsTr("Hide the preview bar when playback stops. Off leaves the bar in place with the playhead where it was, so the same track can be heard again with one press."),
+                  path: "engine:preview.hide_when_stopped", kind: "switch" },
+                { label: qsTr("Volume"),
+                  hint: qsTr("Volume of a preview, in decibels. A preview is heard over a room, not instead of it; the bar's own slider changes it without coming here."),
+                  path: "engine:preview.gain_db", kind: "number" },
+            ],
+        },
+        {
             key: "library",
             title: qsTr("Library"),
             about: qsTr("Where the music is, and how much of it the engine remembers."),

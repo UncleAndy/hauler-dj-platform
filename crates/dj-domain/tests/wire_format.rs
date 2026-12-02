@@ -165,6 +165,7 @@ fn a_snapshot_is_self_describing_enough_to_be_refused() {
         frame_hz: 0,
         library_revision: 0,
         rows_changed: Vec::new(),
+        preview: None,
         key_reference: None,
         epoch: 1,
         audio_clock_samples: 4_800,

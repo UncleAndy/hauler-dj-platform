@@ -209,10 +209,12 @@ impl Engine {
             | DjCommand::Model { .. } => {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
-            // The A01 renderer has no mixer and one tone: there is nothing to monitor.
+            // The A01 renderer has no mixer and one tone: there is nothing to monitor, and a preview
+            // player is a second source this renderer does not have.
             DjCommand::SetChannelCue { .. }
             | DjCommand::SetCueGain { .. }
-            | DjCommand::SetCueMix { .. } => {
+            | DjCommand::SetCueMix { .. }
+            | DjCommand::Preview { .. } => {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
             DjCommand::Sync { .. } | DjCommand::Master { .. } | DjCommand::MasterOff => Some(Ack {
@@ -326,6 +328,7 @@ impl Engine {
             frame_hz: 0,
             library_revision: 0,
             rows_changed: Vec::new(),
+            preview: None,
             key_reference: None,
             epoch: self.epoch,
             audio_clock_samples: self.clock,

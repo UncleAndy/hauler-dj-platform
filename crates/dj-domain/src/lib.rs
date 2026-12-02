@@ -883,6 +883,12 @@ pub enum DjCommand {
         /// Target deck.
         deck: DeckId,
     },
+    /// Preview: one track played into the monitor bus, apart from the decks (owner's request, 02.12).
+    ///
+    /// The DJ listens to a track before he loads it. The preview goes to the headphones when the settings
+    /// name a monitor, and to the master when they do not; nothing of the master processing touches it and
+    /// nothing of it reaches the room. It is a playhead and a volume, and that is all it is.
+    Preview(PreviewAction),
     /// Ask for a page of the collection (DJP-MEDIA-007).
     ///
     /// Not a deck command: it never reaches the audio path. The answer arrives in the snapshot's
@@ -946,6 +952,8 @@ impl DjCommand {
             | DjCommand::BrowserToggle
             // A press of Rec is one of a handful in a set: losing it loses the recording.
             | DjCommand::RecordToggle
+            // A preview is one press on a track: dropping it loses the track the DJ wanted to hear.
+            | DjCommand::Preview { .. }
             | DjCommand::BrowserCursor { .. }
             | DjCommand::AnalyzeTempo { .. }
             | DjCommand::EditGrid { .. }
@@ -2107,6 +2115,52 @@ impl Default for PanelDecks {
     }
 }
 
+/// What the preview player is asked to do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum PreviewAction {
+    /// Start the file from its beginning, in the monitor bus when there is one.
+    Start {
+        /// The file to play.
+        path: String,
+    },
+    /// Start the row the browser has under its cursor: what a preview button on the panel means.
+    ///
+    /// A controller does not know paths — it knows the row the DJ turned to — and the engine holds the cursor,
+    /// so the resolution happens there and the button stays one button.
+    StartCursor,
+    /// Stop playing and give the file back.
+    Stop,
+    /// Move the playhead, in source frames.
+    Seek {
+        /// Where to move it.
+        position_frames: u64,
+    },
+    /// Set the preview's own volume, in decibels. `0` is the file as it is.
+    Gain {
+        /// The volume, in decibels.
+        gain_db: f32,
+    },
+}
+
+/// What the window needs to draw the preview player: where the playhead is and what it costs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PreviewState {
+    /// The file playing.
+    pub path: String,
+    /// The name the list shows: the file's stem, as the row said.
+    pub title: String,
+    /// True while it sounds: the player hides itself on stop when the settings say so.
+    pub playing: bool,
+    /// Where the playhead is, in source frames.
+    pub position_frames: u64,
+    /// How long the file is, in frames: the bar needs its end.
+    pub duration_frames: u64,
+    /// The preview's own volume, in decibels.
+    pub gain_db: f32,
+    /// True when it goes to the headphones, false when it falls back to the master.
+    pub in_monitor: bool,
+}
+
 /// Which side of the panel a deck switch belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PanelSide {
@@ -2229,6 +2283,9 @@ pub struct Snapshot {
     /// track loaded from the collection got its tempo and key on the deck, and the list kept the empty cells).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows_changed: Vec<CollectionRow>,
+    /// The preview player, when there is one: the window draws a bar for it under the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<PreviewState>,
     /// The key the room is dancing to, as a key name (`8d`, `8m`): the master's while a master plays, otherwise the
     /// first deck that does.
     ///
