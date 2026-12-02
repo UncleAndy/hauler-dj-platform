@@ -1,12 +1,16 @@
-//! Жанры: строка тега разбирается на список, и одинаковые жанры не двоятся.
+//! Жанры: строка тега разбирается на список по словарю составных названий.
 //!
-//! Тег жанра — одна строка («House, Techno»), а списку коллекции нужен список. Правила разбора
-//! консервативные: неразобранное остаётся одним жанром как есть, потерять жанр хуже, чем показать
-//! его странно.
+//! Тег жанра — одна строка («House, Techno»), а списку коллекции нужен список. Внутри строки
+//! встречаются и наборы («Electro Dance Pop International Pop Disco»), и многословные названия
+//! («Melodic House», «Drum & Bass»), поэтому слово словаря длиннее одного побеждает, а неизвестное
+//! слово склеивается со стилем за ним. Стиль трека, у которого не осталось ни одного, — `<Unknown>`:
+//! иначе композиция пропадает из фильтрации.
 
 #![allow(clippy::expect_used)]
 
-use dj_library::genres::{GenreName, MAX_GENRES, MAX_NAME_CHARS, split};
+use dj_library::genres::{
+    GenreName, MAX_GENRES, MAX_NAME_CHARS, UNKNOWN_STYLE, dictionary_len, split,
+};
 
 fn names(raw: &str) -> Vec<String> {
     split(raw).into_iter().map(|genre| genre.name).collect()
@@ -20,14 +24,18 @@ fn a_comma_separated_tag_becomes_two_genres() {
 #[test]
 fn an_ampersand_does_not_split_a_genre() {
     // «Drum & Bass» — один жанр: `&` соединяет слова, а не перечисляет жанры.
-    assert_eq!(names("Drum & Bass"), vec!["Drum & Bass"]);
+    let genres = split("Drum & Bass");
+    assert_eq!(genres.len(), 1);
+    assert_eq!(genres[0].name, "Drum & Bass");
+    assert_eq!(genres[0].key, "drum bass", "ключ не зависит от разделителя");
 }
 
 #[test]
 fn the_same_genre_in_another_case_is_one_genre() {
+    // Побеждает не первое написание из тега, а имя словаря: иначе один жанр живёт в списке трижды.
     let genres = split("house; House ;HOUSE");
     assert_eq!(genres.len(), 1, "три написания — один жанр");
-    assert_eq!(genres[0].name, "house", "побеждает первое написание");
+    assert_eq!(genres[0].name, "House");
     assert_eq!(genres[0].key, "house");
 }
 
@@ -37,10 +45,11 @@ fn a_slash_separates_and_the_second_name_keeps_its_space() {
 }
 
 #[test]
-fn an_empty_tag_holds_no_genres() {
-    assert!(split("").is_empty());
-    assert!(split("   ").is_empty());
-    assert!(split(" , ; / ").is_empty());
+fn an_empty_tag_still_names_a_style() {
+    // Пустота в теге — не пустота в коллекции: трек должен находиться фильтром по стилю.
+    for raw in ["", "   ", " , ; / "] {
+        assert_eq!(names(raw), vec![UNKNOWN_STYLE], "тег {raw:?}");
+    }
 }
 
 #[test]
@@ -71,7 +80,11 @@ fn a_tag_with_forty_genres_keeps_the_first_sixteen() {
 #[test]
 fn a_name_longer_than_the_limit_is_not_a_genre() {
     let long = "x".repeat(MAX_NAME_CHARS + 1);
-    assert!(split(&long).is_empty(), "абзац в теге жанра — не жанр");
+    assert_eq!(
+        names(&long),
+        vec![UNKNOWN_STYLE],
+        "абзац в теге жанра — не жанр, но и не потерянный трек"
+    );
 }
 
 #[test]
@@ -86,6 +99,162 @@ fn the_structured_form_is_public() {
     let genres: Vec<GenreName> = split("Techno");
     assert_eq!(genres[0].name, "Techno");
     assert_eq!(genres[0].key, "techno");
+}
+
+// ---- словарь: составные названия, псевдонимы, склейка, стоп-слова, метка ------------------------
+
+#[test]
+fn the_owner_tag_splits_into_four_styles() {
+    // Тег владельца (02.12): один набор из пяти слов, два из которых — части составных названий.
+    assert_eq!(
+        names("Electro Dance Pop International Pop Disco"),
+        vec!["Electro", "Dance-Pop", "International Pop", "Disco"]
+    );
+}
+
+#[test]
+fn a_compound_name_from_the_dictionary_does_not_fall_apart() {
+    for (raw, expected) in [
+        ("Melodic House & Techno", vec!["Melodic House", "Techno"]),
+        ("Tech House / Deep House", vec!["Tech House", "Deep House"]),
+        ("Nu Skool Breaks", vec!["Nu Skool Breaks"]),
+        ("Hip Hop; Trap", vec!["Hip Hop", "Trap"]),
+        ("Russian Folk", vec!["Russian Folk"]),
+    ] {
+        assert_eq!(names(raw), expected, "тег {raw:?}");
+    }
+}
+
+#[test]
+fn a_spelling_the_tags_use_finds_the_canonical_name() {
+    // Псевдонимы из `genres-extra.txt`: `dnb` в самом MusicBrainz есть, но это синоним, а не стиль.
+    assert_eq!(names("DnB"), vec!["Drum & Bass"]);
+    assert_eq!(names("d&b"), vec!["Drum & Bass"]);
+    assert_eq!(names("Electro Pop"), vec!["Electro-Pop"]);
+    assert_eq!(names("synthpop"), vec!["Synth-Pop"]);
+    assert_eq!(names("R&B/Soul"), vec!["R&B", "Soul"]);
+    assert_eq!(names("rnb"), vec!["R&B"]);
+}
+
+#[test]
+fn an_unknown_word_takes_the_style_that_follows_it() {
+    // Решение владельца: «International Pop» — один стиль, а не мусорное слово рядом с «Pop».
+    assert_eq!(
+        names("Electro Dance Pop International Pop Disco"),
+        vec!["Electro", "Dance-Pop", "International Pop", "Disco"]
+    );
+    assert_eq!(
+        names("Deep House International Techno"),
+        vec!["Deep House", "International Techno"]
+    );
+}
+
+#[test]
+fn an_unknown_word_with_nothing_after_it_is_a_style() {
+    assert_eq!(names("House International"), vec!["House", "International"]);
+    assert_eq!(names("International"), vec!["International"]);
+}
+
+#[test]
+fn a_run_of_unknown_words_is_one_name() {
+    // Слова, которых нет в словаре, не рассыпаются на буквы: «Zorblax Krell» — одно имя.
+    assert_eq!(names("Zorblax Krell"), vec!["Zorblax Krell"]);
+}
+
+#[test]
+fn a_stop_word_is_not_a_style() {
+    for raw in ["Various Artists", "misc", "UNKNOWN", "various-artists"] {
+        assert_eq!(names(raw), vec![UNKNOWN_STYLE], "тег {raw:?}");
+    }
+    assert_eq!(
+        names("House, Various Artists"),
+        vec!["House"],
+        "стоп-слово рядом с настоящим стилем не мешает"
+    );
+}
+
+#[test]
+fn a_track_without_a_style_gets_the_marker() {
+    assert_eq!(names(""), vec![UNKNOWN_STYLE]);
+    assert_eq!(names("Various Artists"), vec![UNKNOWN_STYLE]);
+}
+
+#[test]
+fn the_marker_survives_another_split() {
+    // Метка — не жанр и её ключ совпадает со стоп-словом, поэтому правило стоит после стоп-фильтра:
+    // разбор метки приводит туда же, иначе переобработка меняла бы файлы при каждом прогоне.
+    assert_eq!(names(UNKNOWN_STYLE), vec![UNKNOWN_STYLE]);
+}
+
+#[test]
+fn splitting_does_not_change_the_dictionary() {
+    let before = dictionary_len();
+    for raw in [
+        "Electro Dance Pop International Pop Disco",
+        "Vendor Label Style",
+        "DnB",
+    ] {
+        let _ = split(raw);
+    }
+    assert_eq!(
+        dictionary_len(),
+        before,
+        "словарь — справочник для чтения; комбинированные имена в него не дописываются"
+    );
+    assert!(before > 2_900, "словарь загрузился: {before} имён");
+}
+
+#[test]
+fn the_rules_hold_on_every_row_of_the_plan() {
+    let rows: [(&str, &[&str]); 15] = [
+        (
+            "Electro Dance Pop International Pop Disco",
+            &["Electro", "Dance-Pop", "International Pop", "Disco"],
+        ),
+        ("International", &["International"]),
+        ("House International", &["House", "International"]),
+        ("Nu Skool Breaks", &["Nu Skool Breaks"]),
+        ("Melodic House & Techno", &["Melodic House", "Techno"]),
+        ("Drum & Bass", &["Drum & Bass"]),
+        ("R&B/Soul", &["R&B", "Soul"]),
+        ("DnB", &["Drum & Bass"]),
+        ("Electro Pop", &["Electro-Pop"]),
+        ("Russian Folk", &["Russian Folk"]),
+        ("Tech House / Deep House", &["Tech House", "Deep House"]),
+        (
+            "Pop / International / Disco",
+            &["Pop", "International", "Disco"],
+        ),
+        ("Various Artists", &[UNKNOWN_STYLE]),
+        ("", &[UNKNOWN_STYLE]),
+        ("misc", &[UNKNOWN_STYLE]),
+    ];
+    for (raw, expected) in rows {
+        assert_eq!(names(raw), expected, "тег {raw:?}");
+    }
+}
+
+#[test]
+fn splitting_twice_gives_the_same_list() {
+    // Переобработка коллекции пишет `.djmeta` только при изменении: без этого свойства она писала бы
+    // каждый файл при каждом прогоне.
+    for raw in [
+        "Electro Dance Pop International Pop Disco",
+        "Melodic House & Techno",
+        "Drum & Bass",
+        "R&B/Soul",
+        "DnB",
+        "Electro Pop",
+        "Russian Folk",
+        "House International",
+        "Zorblax Krell",
+        "Various Artists",
+        "",
+    ] {
+        let once = names(raw);
+        let twice = names(&once.join(", "));
+        assert_eq!(twice, once, "тег {raw:?} разобран дважды");
+    }
 }
 
 // ---- индекс: жанры трека, список жанров, фильтр по ним -------------------------------------------
@@ -370,9 +539,10 @@ fn an_imported_track_writes_an_empty_genre_list_when_the_tag_has_none() {
     let imported = dj_library::import(&source, &collection, 1_000).expect("import");
     let meta = sidecar::read(&imported.meta).expect("sidecar");
     let written = meta.tags.expect("tags in the sidecar");
-    assert!(
-        written.genres.is_empty(),
-        "a track without a genre tag carries no genres, not a missing field"
+    assert_eq!(
+        written.genres,
+        vec![UNKNOWN_STYLE],
+        "a track without a genre tag is still found by style, under the marker"
     );
     std::fs::remove_dir_all(&dir).ok();
 }
