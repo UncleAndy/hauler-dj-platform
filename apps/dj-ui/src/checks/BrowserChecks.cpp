@@ -3362,4 +3362,114 @@ int runAppendCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeCl
     return 0;
 }
 
+/// `--search-check --collection-root <каталог> --import-fixture <трек>`: отмена поиска не ходит в индекс.
+///
+/// Владелец (02.12): «После поиска и его отмены полный список опять начинает подгружаться заново». Здесь
+/// меряется именно это: список, снятый поиском, возвращается из того, что окно уже держит, и ни одного
+/// нового вопроса движку не уходит.
+int runSearchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                   const QString& fixture, const QString& collectionRoot) {
+    Q_UNUSED(client);
+    if (fixture.isEmpty() || collectionRoot.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --search-check needs a fixture and a collection root\n");
+        return 1;
+    }
+    QDir dir;
+    if (!dir.mkpath(collectionRoot + QStringLiteral("/.djmeta"))) {
+        std::fprintf(stderr, "dj-ui: cannot make the metadata folder under %s\n", qPrintable(collectionRoot));
+        return 1;
+    }
+    constexpr int kTracks = 260;
+    for (int at = 0; at < kTracks; ++at) {
+        const QString name = QStringLiteral("Track %1").arg(at, 3, 10, QLatin1Char('0'));
+        const QString target = QDir(collectionRoot).filePath(name + QStringLiteral(".wav"));
+        if (!QFile::exists(target) && !QFile::copy(fixture, target)) {
+            std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(target));
+            return 1;
+        }
+        QFile record(collectionRoot + QStringLiteral("/.djmeta/") + name + QStringLiteral(".wav.json"));
+        if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+            return 1;
+        }
+        const QJsonObject meta{
+            {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+            {QStringLiteral("revision"), 1},
+            {QStringLiteral("updated_at_ms"), 0},
+            {QStringLiteral("fingerprint"),
+             QJsonObject{
+                 {QStringLiteral("size"), static_cast<double>(QFileInfo(target).size())},
+                 {QStringLiteral("head"), QString::number(qHash(name), 16)},
+                 {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+            {QStringLiteral("tags"),
+             QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                         {QStringLiteral("title"), name},
+                         {QStringLiteral("genres"), QJsonArray{QStringLiteral("Techno")}}}}};
+        record.write(QJsonDocument(meta).toJson());
+        record.close();
+    }
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no window for the search check\n");
+        return 1;
+    }
+    const auto pump = [](int ms) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+    };
+    window->resize(1200, 800);
+    QCoreApplication::processEvents();
+    browser.openCollection({collectionRoot});
+    for (int tick = 0; tick < 400 && browser.entries().isEmpty(); ++tick) {
+        pump(25);
+    }
+    // The rest of the list: what the DJ gets by scrolling to the end of the first page. The first answer is
+    // followed by the shell asking for the whole list once, and a question in flight makes the next one a
+    // no-op — so the pages are asked patiently, and a list that stops growing is the list.
+    int quiet = 0;
+    for (int page = 0; page < 12 && browser.entries().size() < kTracks && quiet < 3; ++page) {
+        const int before = browser.entries().size();
+        QMetaObject::invokeMethod(&browser, "loadMore");
+        for (int tick = 0; tick < 40 && browser.entries().size() <= before; ++tick) {
+            pump(25);
+        }
+        quiet = browser.entries().size() <= before ? quiet + 1 : 0;
+    }
+    const int whole = browser.entries().size();
+    if (whole < kTracks) {
+        std::fprintf(stderr, "dj-ui: the collection listed %d rows of %d\n", whole, kTracks);
+        return 1;
+    }
+
+    // The DJ types: the list narrows.
+    browser.setFilter(QStringLiteral("Track 00"));
+    pump(600);
+    const int narrowed = browser.entries().size();
+    if (narrowed >= whole) {
+        std::fprintf(stderr, "dj-ui: the search did not narrow the list (%d rows)\n", narrowed);
+        return 1;
+    }
+    // The DJ clears it: the list comes back from what the window holds, and the engine is not asked again.
+    const int asked = browser.questionsAsked();
+    browser.setFilter(QString());
+    pump(600);
+    const int back = browser.entries().size();
+    const int askedAgain = browser.questionsAsked();
+    if (back != whole) {
+        std::fprintf(stderr, "dj-ui: the list came back with %d rows of %d\n", back, whole);
+        return 1;
+    }
+    if (askedAgain != asked) {
+        std::fprintf(stderr, "dj-ui: clearing the search asked the engine again (%d questions, was %d)\n",
+                     askedAgain, asked);
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: %d rows, %d under the search, and back to %d with no question to the engine\n",
+                 whole, narrowed, back);
+    return 0;
+}
+
 } // namespace checks

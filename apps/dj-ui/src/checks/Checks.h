@@ -99,6 +99,10 @@ int runCollectionProbe(FileBrowser& browser, const QString& root);
 bool holdsName(const QVariant& value, const QString& name);
 /// A track loaded out of the collection takes its tempo and key into the row it came from, and the list
 /// is not replaced for it (owner's report, 02.12).
+/// A cancelled search comes back from the kept list, with no question to the engine.
+int runSearchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
+                   const QString& fixture, const QString& collectionRoot);
+
 /// A page appended under the DJ's scroll must not move the list.
 int runAppendCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,
                    const QString& fixture, const QString& collectionRoot);

@@ -129,6 +129,8 @@ public:
     Q_INVOKABLE void openCollection(const QStringList &roots);
     /// The list reached its end: append the next batch of the index, a page at a time.
     Q_INVOKABLE void loadMore();
+    /// How many page questions have left the shell: a cancelled search must not add one.
+    Q_INVOKABLE int questionsAsked() const { return m_pageQuery; }
     /// Read the collection again from the files: what the Rescan command does, for the DJ's menu.
     Q_INVOKABLE void rescanCollection();
     /// Where the collection lives until the DJ names another root: `$XDG_DATA_HOME/hauler-dj/collection`,
@@ -209,6 +211,17 @@ public:
     Q_INVOKABLE void showPlaylists();
     /// Open one playlist: `0` is `All`, which shows every track the playlists hold, in one flat list.
     Q_INVOKABLE void openPlaylist(qint64 id, const QString &name);
+    /// Drop the kept list: the collection is about to be asked again for a reason of its own.
+    void forgetKeptList();
+
+    /// The whole collection as it stood with no search in it. A search narrows the list; cancelling it puts
+    /// the list back, and walking the index again for rows the shell already has is a wait the DJ did not
+    /// ask for (owner's report, 02.12).
+    QVariantList m_unfiltered;
+    int m_unfilteredTotal = 0;
+    QString m_unfilteredSignature;
+    bool m_unfilteredValid = false;
+
     /// Ask for the open playlist again, keeping the search.
     Q_INVOKABLE void refreshPlaylist();
     /// Open or close a node of the tree: `All` and a folder hold the playlists under them, and a tree

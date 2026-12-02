@@ -312,6 +312,10 @@ int main(int argc, char *argv[])
         QStringLiteral("collection-load-check"),
         QStringLiteral("From a real collection, read only: choose a row and load it into deck A — the "
                        "engine must report the track in the deck, not only the panel its message."));
+    const QCommandLineOption searchCheckOption(
+        QStringLiteral("search-check"),
+        QStringLiteral("From a long collection: search, then clear, and require the list to come back with "
+                       "no new question to the engine."));
     const QCommandLineOption appendCheckOption(
         QStringLiteral("append-check"),
         QStringLiteral("From a long collection: scroll, let the next page arrive, require the list to stay "
@@ -665,6 +669,7 @@ int main(int argc, char *argv[])
     parser.addOption(rowPatchCheckOption);
     parser.addOption(previewCheckOption);
     parser.addOption(appendCheckOption);
+    parser.addOption(searchCheckOption);
     parser.addOption(collectionProbeOption);
     parser.addOption(importFixtureOption);
     parser.addOption(gridReconnectOption);
@@ -2768,6 +2773,12 @@ int main(int argc, char *argv[])
     if (parser.isSet(collectionLoadCheckOption)) {
         bridge->connectToEngine(parser.value(connectOption));
         return runCollectionLoadCheck(engine, browser, *bridge,
+                                      parser.values(collectionRootOption).value(0));
+    }
+
+    if (parser.isSet(searchCheckOption)) {
+        bridge->connectToEngine(parser.value(connectOption));
+        return checks::runSearchCheck(engine, browser, *bridge, parser.value(importFixtureOption),
                                       parser.values(collectionRootOption).value(0));
     }
 

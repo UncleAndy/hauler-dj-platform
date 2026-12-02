@@ -377,8 +377,19 @@ void FileBrowser::askAgainAfterEmpty()
     QTimer::singleShot(delay, this, [this]() { askPage(0); });
 }
 
+/// The kept list is dropped whenever the collection is asked again for a reason of its own: an import, a
+/// rescan, a folder that changed. A search is not such a reason — it narrows the list it stands on.
+void FileBrowser::forgetKeptList()
+{
+    m_unfiltered.clear();
+    m_unfilteredTotal = 0;
+    m_unfilteredSignature.clear();
+    m_unfilteredValid = false;
+}
+
 void FileBrowser::refreshCollection()
 {
+    forgetKeptList();
     if (m_mode != QLatin1String("collection")) {
         return;
     }
@@ -949,6 +960,14 @@ void FileBrowser::takePage()
         m_all += tracks;
         m_pageOffset += tracks.size();
         m_pageTotal = total;
+    }
+    // The list under no search is the one a cancelled search has to come back to: keep it, and keep the
+    // signature it belongs to, so a list that changed under the DJ is told apart from one that did not.
+    if (m_filter.isEmpty()) {
+        m_unfiltered = m_all;
+        m_unfilteredTotal = m_pageTotal;
+        m_unfilteredSignature = pageSignature();
+        m_unfilteredValid = true;
     }
     // The census taken from rows in hand is only good while nothing is filtered: the rows in hand are the
     // rows the filter kept, and a genre missing from it is a box the DJ cannot untick.
@@ -1540,6 +1559,24 @@ void FileBrowser::setFilter(const QString &text)
         return;
     }
     m_filter = text;
+    // The search is over. The list that stood here before it never stopped being the list, and the engine has
+    // nothing new to say about it: it goes back as it was, without a question (owner's report, 02.12).
+    if (m_paged && text.isEmpty() && m_unfilteredValid && m_unfilteredSignature == pageSignature()) {
+        const QString at = cursor();
+        m_all = m_unfiltered;
+        m_pageOffset = m_all.size();
+        m_pageTotal = m_unfilteredTotal;
+        m_total = m_unfilteredTotal;
+        // A replaced list: the shell puts the DJ's place back, the same way it does for any page that
+        // replaced the rows under him.
+        ++m_pageGeneration;
+        applyFilter();
+        if (!at.isEmpty() && rowOf(at) >= 0) {
+            setCursor(at);
+        }
+        publishGenres();
+        return;
+    }
     applyFilter();
     // The list is a window over the index now: a narrower question is a new question.
     if (m_paged) {
@@ -2699,6 +2736,7 @@ int BridgeClient::removeModel(const QString &variant)
 
 void FileBrowser::rescanCollection()
 {
+    forgetKeptList();
     if (m_bridge == nullptr) {
         return;
     }
