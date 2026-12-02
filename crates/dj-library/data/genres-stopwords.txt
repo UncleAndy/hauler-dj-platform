@@ -1,0 +1,15 @@
+# Стоп-слова тега жанра: это не стили, а заполнители поля.
+#
+# Ключ считается так же, как у словаря (нижний регистр, разделители → пробел), поэтому строка
+# `Various Artists` ловит и `VARIOUS ARTISTS`, и `various-artists`.
+# Стиль из одного стоп-слова не ставится: тег `Various Artists` даёт пустой список стилей.
+
+various
+various artists
+misc
+miscellaneous
+unknown
+other
+others
+none
+va
