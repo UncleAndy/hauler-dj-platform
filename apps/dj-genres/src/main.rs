@@ -10,6 +10,7 @@
 //! nothing — that is what makes it safe to run on a collection somebody is working on.
 
 use std::collections::BTreeMap;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
@@ -137,6 +138,61 @@ fn workers_default() -> usize {
         .max(1)
 }
 
+/// A line that rewrites itself on a terminal and falls back to plain lines in a log.
+///
+/// A pass over a real collection is minutes of file work with nothing to show: without a moving line there
+/// is no telling a working run from a hung one. The text goes to stderr, so the report on stdout stays
+/// exactly what it was.
+struct Line {
+    interactive: bool,
+    drawn: bool,
+    last: std::time::Instant,
+    started: std::time::Instant,
+}
+
+impl Line {
+    fn new() -> Self {
+        Self {
+            interactive: std::io::stderr().is_terminal(),
+            drawn: false,
+            last: std::time::Instant::now(),
+            started: std::time::Instant::now(),
+        }
+    }
+
+    /// Draw, unless the last draw was a moment ago: a line per record would cost more than the record.
+    /// `force` is the percent tick — the pass says something at least a hundred times, however fast it is.
+    fn draw(&mut self, text: &str, force: bool) {
+        // A log is not a terminal: percent ticks would be a hundred lines nobody asked for, so there the
+        // throttle is time only and a long run still says something every few seconds.
+        let force = force && self.interactive;
+        let every = if self.interactive {
+            std::time::Duration::from_millis(100)
+        } else {
+            std::time::Duration::from_secs(5)
+        };
+        if !force && self.drawn && self.last.elapsed() < every {
+            return;
+        }
+        self.last = std::time::Instant::now();
+        self.drawn = true;
+        let seconds = self.started.elapsed().as_secs();
+        if self.interactive {
+            eprint!("\r  {text}, {seconds} s\u{1b}[K");
+        } else {
+            eprintln!("  {text}, {seconds} s");
+        }
+        let _ = std::io::stderr().flush();
+    }
+
+    /// Close the line so the next output starts on a fresh row.
+    fn finish(&mut self) {
+        if self.interactive && self.drawn {
+            eprintln!();
+        }
+    }
+}
+
 /// What one record turned out to be.
 struct Outcome {
     before: Vec<String>,
@@ -172,7 +228,18 @@ fn run(options: &Options) -> Result<String, String> {
             .join(", ");
         return Ok(format!("dj-genres: no records under {roots}\n"));
     }
+    eprintln!(
+        "dj-genres: {} records under {}",
+        records.len(),
+        options
+            .roots
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     let stats = Mutex::new(Stats::default());
+    let line = Mutex::new(Line::new());
     let cursor = AtomicUsize::new(0);
     let workers = options.workers.min(records.len()).max(1);
     std::thread::scope(|scope| {
@@ -226,6 +293,17 @@ fn run(options: &Options) -> Result<String, String> {
                             eprintln!("dj-genres: {}: {error}", record.display());
                         }
                     }
+                    let step = (records.len() / 100).max(1);
+                    let mut line = line.lock().unwrap_or_else(|error| error.into_inner());
+                    line.draw(
+                        &format!(
+                            "{} records of {}, {} changed",
+                            stats.records,
+                            records.len(),
+                            stats.changed
+                        ),
+                        stats.records.is_multiple_of(step),
+                    );
                 }
             });
         }
@@ -233,6 +311,7 @@ fn run(options: &Options) -> Result<String, String> {
     let stats = stats
         .into_inner()
         .unwrap_or_else(|error| error.into_inner());
+    let mut line = line.into_inner().unwrap_or_else(|error| error.into_inner());
 
     let mut report = String::new();
     report.push_str(&format!(
@@ -291,8 +370,15 @@ fn run(options: &Options) -> Result<String, String> {
             .count()
             .map_err(|error| format!("the index: {error}"))?;
         let rebuild = index
-            .rebuild_from(&options.roots)
+            .rebuild_from_with(&options.roots, &mut |state| {
+                let step = (state.total / 100).max(1);
+                line.draw(
+                    &format!("index: {} records of {}", state.done, state.total),
+                    state.done.is_multiple_of(step),
+                );
+            })
             .map_err(|error| format!("the index was not rebuilt: {error}"))?;
+        line.finish();
         report.push_str(&format!(
             "  index: {} tracks, {} genre links, {} records skipped\n",
             rebuild.tracks, rebuild.genres, rebuild.skipped

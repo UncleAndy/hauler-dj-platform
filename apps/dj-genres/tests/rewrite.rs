@@ -262,3 +262,44 @@ fn a_run_that_names_one_root_of_two_says_the_index_shrank() {
     );
     assert_eq!(genres_of(&one), vec!["House"]);
 }
+
+#[test]
+fn progress_goes_to_the_error_stream_and_the_report_stays_clean() {
+    // The point of the line is a person watching a terminal: it must not end up inside the report somebody
+    // pipes into a file, or the numbers stop being the first thing on the screen.
+    let root = scratch("progress");
+    let collection = root.join("collection");
+    for (name, tag) in [
+        ("One.wav", "Хаус"),
+        ("Two.wav", "Транс"),
+        ("Three.wav", "Техно"),
+    ] {
+        record(&collection, name, &[tag], Some(tag));
+    }
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dj-genres"))
+        .arg("--roots")
+        .arg(&collection)
+        .arg("--database")
+        .arg(root.join("library.db"))
+        .output()
+        .expect("dj-genres runs");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(
+        stderr.contains("3 records under"),
+        "the start of the run is said out loud: {stderr}"
+    );
+    assert!(
+        !stdout.contains("records of"),
+        "progress is not part of the report: {stdout}"
+    );
+    assert!(
+        !stdout.contains('\r'),
+        "the report carries no carriage returns: {stdout:?}"
+    );
+    assert!(
+        stdout.starts_with("dj-genres: 3 records"),
+        "report: {stdout}"
+    );
+}
