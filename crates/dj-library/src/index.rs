@@ -226,6 +226,7 @@ impl Index {
             std::fs::create_dir_all(parent)?;
         }
         let connection = Connection::open(path)?;
+        Self::teach_lowering(&connection)?;
         // WAL keeps a reader from blocking the writer; the schema is versioned so a migration can
         // rebuild rather than guess.
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -288,6 +289,40 @@ impl Index {
         Self::open_in(&folder)
     }
 
+    /// `dj_lower(text)`: the same case folding Rust does, for both sides of a search.
+    ///
+    /// SQLite's own `lower()` folds ASCII only: `lower('Дорога')` is `'Дорога'`, so a needle lowered in Rust
+    /// never matched a Cyrillic tag and the search looked broken in Russian while working in English. The
+    /// function is registered on every connection that can run a search, writer and reader alike.
+    fn teach_lowering(connection: &Connection) -> Result<(), IndexError> {
+        connection.create_scalar_function(
+            "dj_lower",
+            1,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8
+                | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+            |context| {
+                let text: String = context.get(0)?;
+                Ok(text.to_lowercase())
+            },
+        )?;
+        Ok(())
+    }
+
+    /// A needle for `LIKE`, with the wildcards in it taken literally: a search for `100%` looks for the
+    /// text, not for every row. The escape character is the one the queries name.
+    fn like_needle(needle: &str) -> String {
+        let mut out = String::with_capacity(needle.len() + 2);
+        out.push('%');
+        for character in needle.to_lowercase().chars() {
+            if matches!(character, '%' | '_' | '\\') {
+                out.push('\\');
+            }
+            out.push(character);
+        }
+        out.push('%');
+        out
+    }
+
     /// The index for a reader: opened read-only, with no schema and no migrations.
     ///
     /// `open` runs the schema and the older-column migration, which is a write. A reader that does this
@@ -313,6 +348,7 @@ impl Index {
         let connection =
             Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.pragma_update(None, "busy_timeout", 3000)?;
+        Self::teach_lowering(&connection)?;
         Ok(Self { connection })
     }
 
@@ -641,9 +677,11 @@ impl Index {
             .as_ref()
             .filter(|needle| !needle.trim().is_empty())
         {
-            let needle = format!("%{}%", search.to_lowercase());
-            let clause = " AND (LOWER(COALESCE(r.artist, '')) LIKE ?2 OR LOWER(COALESCE(r.album, '')) LIKE ?2 \
-                           OR LOWER(COALESCE(r.title, '')) LIKE ?2 OR LOWER(COALESCE(t.path, '')) LIKE ?2)";
+            let needle = Self::like_needle(search);
+            let clause = " AND (dj_lower(COALESCE(r.artist, '')) LIKE ?2 ESCAPE '\\' \
+                           OR dj_lower(COALESCE(r.album, '')) LIKE ?2 ESCAPE '\\' \
+                           OR dj_lower(COALESCE(r.title, '')) LIKE ?2 ESCAPE '\\' \
+                           OR dj_lower(COALESCE(t.path, '')) LIKE ?2 ESCAPE '\\')";
             count.push_str(clause);
             sql.push_str(clause);
             args.push(Value::Text(needle));
@@ -1001,12 +1039,13 @@ impl Index {
 
     /// Search titles, artists and albums.
     pub fn search(&self, needle: &str) -> Result<Vec<TrackRow>, IndexError> {
-        let pattern = format!("%{needle}%");
+        let pattern = Self::like_needle(needle);
         let mut statement = self.connection.prepare(
             "SELECT fingerprint, path, artist, title, album, genre, year, bpm, musical_key,
                     rating, duration_frames, sample_rate, gain, play_count, last_played_ms, analysis_lock, bpm_trend
              FROM tracks
-             WHERE title LIKE ?1 OR artist LIKE ?1 OR album LIKE ?1
+             WHERE dj_lower(title) LIKE ?1 ESCAPE '\\' OR dj_lower(artist) LIKE ?1 ESCAPE '\\'
+                OR dj_lower(album) LIKE ?1 ESCAPE '\\'
              ORDER BY artist, album, title",
         )?;
         let rows = statement
@@ -1054,10 +1093,11 @@ impl Index {
             .map(str::trim)
             .filter(|text| !text.is_empty())
         {
-            args.push(Value::Text(format!("%{}%", search.to_lowercase())));
+            args.push(Value::Text(Self::like_needle(search)));
             let at = args.len();
             filters.push(format!(
-                "(lower(artist) LIKE ?{at} OR lower(album) LIKE ?{at} OR lower(title) LIKE ?{at})"
+                "(dj_lower(artist) LIKE ?{at} ESCAPE '\\' OR dj_lower(album) LIKE ?{at} ESCAPE '\\' \
+                 OR dj_lower(title) LIKE ?{at} ESCAPE '\\')"
             ));
         }
 
