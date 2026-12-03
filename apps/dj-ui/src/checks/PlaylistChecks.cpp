@@ -1069,6 +1069,7 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
 
 
 int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
+                    SettingsModel& settings,
                     const QString& fixture, const QString& collectionRoot) {
     if (fixture.isEmpty() || collectionRoot.isEmpty()) {
         std::fprintf(stderr, "dj-ui: --automix-check needs a fixture and a collection root\n");
@@ -1405,6 +1406,48 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         std::fprintf(stderr, "dj-ui: the player did not stop\n");
         return 1;
     }
+    // The limit is the DJ's number: the same two tracks, at five percent, are not a joint at all. A setting that
+    // no code reads is a setting nobody has; this presses the button again with a narrower limit and listens for
+    // the silence.
+    if (!settings.set(QStringLiteral("engine:automix.beat_match_percent"), 5.0)) {
+        std::fprintf(stderr, "dj-ui: the settings model refused to narrow the limit\n");
+        return 1;
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        QMouseEvent release(QEvent::MouseButtonRelease, play->mapToScene(play->boundingRect().center()),
+                            window->mapToGlobal(play->mapToScene(play->boundingRect().center())),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QMouseEvent press(QEvent::MouseButtonPress, play->mapToScene(play->boundingRect().center()),
+                          window->mapToGlobal(play->mapToScene(play->boundingRect().center())),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &release);
+        QCoreApplication::sendEvent(window, &press);
+        QCoreApplication::processEvents();
+        QThread::msleep(40);
+    }
+    if (!waitFor([&]() { return !state().isEmpty(); }, 8000)) {
+        std::fprintf(stderr, "dj-ui: the engine did not start the playlist again at five percent\n");
+        return 1;
+    }
+    if (!waitFor([&]() {
+            return state().value(QStringLiteral("phase")).toString() == QStringLiteral("fading")
+                   || state().value(QStringLiteral("position")).toInt() == 1;
+        },
+                  25000)) {
+        std::fprintf(stderr, "dj-ui: the second joint never began\n");
+        return 1;
+    }
+    if (bridge.autoMixLabel().contains(QStringLiteral("beat matched"))) {
+        std::fprintf(stderr, "dj-ui: the header reads \"%s\" with the limit at five percent, and these tracks "
+                             "are eight apart\n",
+                     qPrintable(bridge.autoMixLabel()));
+        return 1;
+    }
+    std::printf("dj-ui: at a limit of five percent the same two tracks are a plain fade: \"%s\"\n",
+                qPrintable(bridge.autoMixLabel()));
+    bridge.automixStop();
+    settings.set(QStringLiteral("engine:automix.beat_match_percent"), 10.0);
+
     std::printf("dj-ui: the playlist played itself: the second track came in and the player stood on row 2 of "
                 "%d, then stopped\n",
                 state().isEmpty() ? 2 : state().value(QStringLiteral("of")).toInt());

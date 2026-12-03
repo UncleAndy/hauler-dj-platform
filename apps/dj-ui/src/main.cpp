@@ -2840,7 +2840,7 @@ int main(int argc, char *argv[])
     }
     if (parser.isSet(automixCheckOption)) {
         bridge->connectToEngine(parser.value(connectOption));
-        return checks::runAutoMixCheck(engine, browser, *bridge, parser.value(importFixtureOption),
+        return checks::runAutoMixCheck(engine, browser, *bridge, settingsModel, parser.value(importFixtureOption),
                                        parser.values(collectionRootOption).value(0));
     }
 

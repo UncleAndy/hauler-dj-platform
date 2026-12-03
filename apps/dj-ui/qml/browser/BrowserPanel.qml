@@ -619,8 +619,10 @@ Pane {
         const fade = stored === undefined || stored === null || stored === ""
                      ? 4.0 : Number(stored);
         const match = Settings.value("engine:automix.beat_match");
+        const limit = Settings.value("engine:automix.beat_match_percent");
         Bridge.automixStart(Browser.playlistId, from, fade,
-                            match === undefined || match === null ? true : Boolean(match));
+                            match === undefined || match === null ? true : Boolean(match),
+                            limit === undefined || limit === null || limit === "" ? 10.0 : Number(limit));
     }
 
     /// True while a playlist plays itself: the header's button then offers the stop (owner's request, 03.12).

@@ -464,6 +464,9 @@ case "${1:-}" in
       [ -S "$socket" ] && break
       sleep 0.05
     done
+    # The check turns a setting of the engine's own file, and the shell finds that file's binary only if it is
+    # told where it is: without this the setting write fails and the check measures nothing.
+    export HAULER_ENGINE="$engine_bin"
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
         --collection-root "$run_dir/collection" --automix-check \
         --import-fixture "$fixture" --layout-file "$run_dir/layout.json"

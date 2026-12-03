@@ -521,6 +521,7 @@ fn the_payload_of_an_auto_mix_is_a_command_the_engine_knows() {
                     from,
                     fade_seconds,
                     beat_match,
+                    beat_match_percent,
                 },
         } => {
             assert_eq!(playlist, 3);
@@ -530,9 +531,27 @@ fn the_payload_of_an_auto_mix_is_a_command_the_engine_knows() {
                 beat_match,
                 "a start that names no switch asks for the beat to be matched"
             );
+            assert_eq!(
+                beat_match_percent, 10.0,
+                "a start that names no limit asks for the ten the engine was built with"
+            );
         }
         other => panic!("expected a start, got {other:?}"),
     }
+    let strict: DjCommand = serde_json::from_str(
+        r#"{"AutoMix":{"op":{"Start":{"playlist":3,"fade_seconds":4.0,"beat_match":true,
+            "beat_match_percent":2.5}}}}"#,
+    )
+    .expect("a start with a limit of its own");
+    assert!(matches!(
+        strict,
+        DjCommand::AutoMix {
+            op: dj_domain::AutoMixOp::Start {
+                beat_match_percent: 2.5,
+                ..
+            }
+        }
+    ));
     let free: DjCommand = serde_json::from_str(
         r#"{"AutoMix":{"op":{"Start":{"playlist":3,"fade_seconds":4.0,"beat_match":false}}}}"#,
     )

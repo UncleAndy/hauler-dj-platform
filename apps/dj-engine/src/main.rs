@@ -2869,6 +2869,7 @@ fn serve_client(
                                 from,
                                 fade_seconds,
                                 beat_match,
+                                beat_match_percent,
                             } => {
                                 let paths: Vec<String> = dj_library::Index::reader_default()
                                     .and_then(|index| index.playlist_tracks(playlist))
@@ -2953,6 +2954,7 @@ fn serve_client(
                                     next_deck.index(),
                                     samples,
                                     beat_match,
+                                    beat_match_percent,
                                 );
                                 cells.set_automix(Some(AutoMixState {
                                     playlist,
@@ -2972,7 +2974,7 @@ fn serve_client(
                                     plan.of()
                                 ));
                                 dj_engine::log::info(format!(
-                                    "automix: the joints match the beat: {}",
+                                    "automix: the joints match the beat: {}, within {beat_match_percent} %",
                                     if beat_match { "yes" } else { "no" }
                                 ));
                                 let thread_slot = Arc::clone(&work.automix);

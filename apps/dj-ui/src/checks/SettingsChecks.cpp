@@ -2779,9 +2779,45 @@ int runAutomixRangeCheck(QQmlApplicationEngine &engine, SettingsModel &settings)
     }
     // And back, so the check leaves the file the way it found it.
     settings.set(QStringLiteral("engine:automix.beat_match"), true);
+
+    // The limit in percent, under the switch: a number the DJ turns, in the range the engine accepts.
+    QQuickItem *limitRow = named(content, QStringLiteral("settingRow_engine_automix_beat_match_percent"));
+    if (limitRow == nullptr) {
+        std::fprintf(stderr, "dj-ui: the auto-mix section has no limit between tempos\n");
+        return 1;
+    }
+    QObject *limitSpin = nullptr;
+    for (QObject *child : limitRow->findChildren<QObject *>()) {
+        if (child->inherits("QQuickSpinBox")) {
+            limitSpin = child;
+            break;
+        }
+    }
+    if (limitSpin == nullptr) {
+        std::fprintf(stderr, "dj-ui: the limit row has no field to turn\n");
+        return 1;
+    }
+    const double limitFrom = limitSpin->property("from").toDouble();
+    const double limitTo = limitSpin->property("to").toDouble();
+    if (limitFrom > 1.0 || limitTo < 50.0) {
+        std::fprintf(stderr, "dj-ui: the limit field offers %g to %g percent, not 1 to 50\n", limitFrom,
+                     limitTo);
+        return 1;
+    }
+    if (!settings.set(QStringLiteral("engine:automix.beat_match_percent"), 25.0)) {
+        std::fprintf(stderr, "dj-ui: the settings model refused to write the limit\n");
+        return 1;
+    }
+    const QVariant limitStored = settings.value(QStringLiteral("engine:automix.beat_match_percent"));
+    if (limitStored.toDouble() != 25.0) {
+        std::fprintf(stderr, "dj-ui: the limit was written as 25 but reads back as \"%s\"\n",
+                     qPrintable(limitStored.toString()));
+        return 1;
+    }
+    settings.set(QStringLiteral("engine:automix.beat_match_percent"), 10.0);
     std::printf("dj-ui: the overlap field offers %g to %g seconds and wrote 8 to the settings file; the beat "
-                "match switch sits beside it and turns off\n",
-                from, to);
+                "match switch sits beside it and turns off; the limit offers %g to %g percent and wrote 25\n",
+                from, to, limitFrom, limitTo);
     return 0;
 }
 

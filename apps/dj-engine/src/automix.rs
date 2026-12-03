@@ -15,18 +15,19 @@ use dj_sync::{DeckClock, PitchLimits, Reading, SyncMode, plan as plan_sync};
 /// Seconds of head start a load gets before the joint: a decode that starts at the joint starts the joint late.
 pub const PRELOAD_LEAD_SECONDS: u32 = 5;
 
-/// How far apart two tempos may stand before a joint stops trying to match them (owner's decision, 03.12).
+/// The limit a joint starts with, in percent, until the DJ names another in Settings (owner's decision, 03.12).
 ///
 /// Ten percent is about where a match stops being inaudible: past it the incoming track is a different record,
 /// and stretching it onto the beat costs more than the joint gains.
-pub const BEAT_MATCH_LIMIT: f64 = 0.10;
+pub const DEFAULT_BEAT_MATCH_PERCENT: f64 = 10.0;
 
 /// The ratio that brings a track to another's tempo, or nothing when the two are too far apart.
 ///
 /// `from_heard_bpm` is the tempo of the track that plays, as heard — the file's tempo times whatever the pitch
 /// fader does; `to_file_bpm` is the incoming file's own tempo, whose deck is about to run at ratio one.
+/// `percent` is the limit the DJ set: how far apart the two may stand, in percent.
 #[must_use]
-pub fn match_ratio(from_heard_bpm: f64, to_file_bpm: f64) -> Option<f64> {
+pub fn match_ratio(from_heard_bpm: f64, to_file_bpm: f64, percent: f64) -> Option<f64> {
     if !(from_heard_bpm.is_finite() && from_heard_bpm > 0.0) {
         return None;
     }
@@ -34,9 +35,15 @@ pub fn match_ratio(from_heard_bpm: f64, to_file_bpm: f64) -> Option<f64> {
         return None;
     }
     let ratio = from_heard_bpm / to_file_bpm;
-    // Ten percent exactly is the edge the owner named, and one tenth does not survive a division without a
-    // last bit of noise: the comparison is opened by an epsilon so the edge means the edge.
-    ((ratio - 1.0).abs() <= BEAT_MATCH_LIMIT + f64::EPSILON * 8.0).then_some(ratio)
+    // A limit the file does not hold, or one a hand typed past the scale, is not a limit: the default stands.
+    let limit = if percent.is_finite() {
+        percent.clamp(0.0, 50.0) / 100.0
+    } else {
+        DEFAULT_BEAT_MATCH_PERCENT / 100.0
+    };
+    // The edge the DJ named is the edge: one tenth does not survive a division without a last bit of noise, so
+    // the comparison is opened by an epsilon.
+    ((ratio - 1.0).abs() <= limit + f64::EPSILON * 8.0).then_some(ratio)
 }
 
 /// What a beat-matched joint does: the speed the incoming track runs at, and the frame it starts from.
@@ -51,14 +58,20 @@ pub struct Joint {
 /// The joint between a track that plays and one that is about to, or nothing when there is no match to make.
 ///
 /// Both halves come from the sync planner, so a joint and a hand's sync agree about what "on the beat" means.
-/// `enabled` is the switch the DJ turned in Settings: off is an honest fade with nothing moved.
+/// `enabled` is the switch the DJ turned in Settings: off is an honest fade with nothing moved. `percent` is the
+/// limit beside that switch: how far apart the two tempos may stand.
 #[must_use]
-pub fn beat_joint(master: &Reading, follower: &DeckClock<'_>, enabled: bool) -> Option<Joint> {
+pub fn beat_joint(
+    master: &Reading,
+    follower: &DeckClock<'_>,
+    enabled: bool,
+    percent: f64,
+) -> Option<Joint> {
     if !enabled {
         return None;
     }
     let file_bpm = follower.grid.bpm_at(follower.frame);
-    let ratio = match_ratio(master.tempo_bpm, file_bpm)?;
+    let ratio = match_ratio(master.tempo_bpm, file_bpm, percent)?;
     // The follower stands where the joint will begin: its first frame, at the ratio it is about to be put to.
     let matched = DeckClock {
         grid: follower.grid,
@@ -252,6 +265,8 @@ pub struct Slot {
     owned: AtomicU32,
     /// Whether the joint matches the beat (owner's request, 03.12).
     beat_match: AtomicBool,
+    /// How far apart two tempos may stand and still be matched, in percent.
+    beat_match_percent: AtomicU64,
     /// The ratio the incoming track was put to, in bits; one means no match was made.
     matched_ratio: AtomicU64,
     /// Whether *any* joint of this playthrough has been matched, which is what the window reports: the joint's own
@@ -284,14 +299,31 @@ impl Slot {
             start_pending: AtomicBool::new(false),
             owned: AtomicU32::new(0),
             beat_match: AtomicBool::new(true),
+            beat_match_percent: AtomicU64::new(DEFAULT_BEAT_MATCH_PERCENT.to_bits()),
             matched_ratio: AtomicU64::new(1.0f64.to_bits()),
             joint_matched: AtomicBool::new(false),
         }
     }
 
     /// Begin a playthrough over these two channels.
-    pub fn begin(&self, from: usize, to: usize, fade_frames: u64, beat_match: bool) {
+    pub fn begin(
+        &self,
+        from: usize,
+        to: usize,
+        fade_frames: u64,
+        beat_match: bool,
+        beat_match_percent: f64,
+    ) {
         self.beat_match.store(beat_match, Ordering::Relaxed);
+        self.beat_match_percent.store(
+            if beat_match_percent.is_finite() {
+                beat_match_percent
+            } else {
+                DEFAULT_BEAT_MATCH_PERCENT
+            }
+            .to_bits(),
+            Ordering::Relaxed,
+        );
         self.matched_ratio
             .store(1.0f64.to_bits(), Ordering::Relaxed);
         self.from.store(from, Ordering::Relaxed);
@@ -343,6 +375,12 @@ impl Slot {
     #[must_use]
     pub fn beat_match(&self) -> bool {
         self.beat_match.load(Ordering::Relaxed)
+    }
+
+    /// How far apart this playthrough's joints may stand, in percent.
+    #[must_use]
+    pub fn beat_match_percent(&self) -> f64 {
+        f64::from_bits(self.beat_match_percent.load(Ordering::Relaxed))
     }
 
     /// Remember the ratio the incoming track was put to, so the fade can walk it back to its own speed.
@@ -484,6 +522,7 @@ pub fn run(
                 channels.1.index(),
                 plan.fade_frames,
                 slot.beat_match(),
+                slot.beat_match_percent(),
             );
             // The track that just came in is playing already: nothing to start.
             slot.clear_start_pending();

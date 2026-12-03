@@ -795,6 +795,12 @@ pub struct AutoMixSettings {
     /// Bring the incoming track's beat onto the outgoing one's, and let it drift back to its own tempo over
     /// the joint (owner's request, 03.12). Off is a plain fade, and the tracks run at their own speed.
     pub beat_match: bool,
+    /// How far apart two tempos may stand and still be matched, in percent (owner's request, 03.12).
+    ///
+    /// Ten percent is the default: past it the incoming track is a different record, and stretching it onto the
+    /// beat costs more than the joint gains. A DJ who mixes wider sets the number higher, one who wants only
+    /// twins sets it low — zero matches nothing but a tempo that is already the same.
+    pub beat_match_percent: f64,
 }
 
 impl Default for AutoMixSettings {
@@ -804,6 +810,7 @@ impl Default for AutoMixSettings {
             // On by default: a playlist played by itself is a mix, and a mix of two tracks at their own
             // speeds is a train wreck whenever the tempos are close enough to match (owner's decision, 03.12).
             beat_match: true,
+            beat_match_percent: 10.0,
         }
     }
 }
@@ -819,6 +826,11 @@ impl AutoMixSettings {
                 Self::default().fade_seconds
             },
             beat_match: self.beat_match,
+            beat_match_percent: if self.beat_match_percent.is_finite() {
+                self.beat_match_percent.clamp(0.0, 50.0)
+            } else {
+                Self::default().beat_match_percent
+            },
         }
     }
 }
@@ -1779,10 +1791,38 @@ mod automix_tests {
             AutoMixSettings::default().beat_match,
             "a playlist that plays itself is a mix, so the beat is matched by default"
         );
+        assert_eq!(
+            AutoMixSettings::default().beat_match_percent,
+            10.0,
+            "ten percent of the beat, until the DJ says otherwise"
+        );
+        assert_eq!(
+            AutoMixSettings {
+                fade_seconds: 4.0,
+                beat_match: true,
+                beat_match_percent: 90.0
+            }
+            .clamped()
+            .beat_match_percent,
+            50.0,
+            "a limit past half is not a beat match any more"
+        );
+        assert_eq!(
+            AutoMixSettings {
+                fade_seconds: 4.0,
+                beat_match: true,
+                beat_match_percent: f64::NAN
+            }
+            .clamped()
+            .beat_match_percent,
+            10.0,
+            "a number that is not a number falls back to the default"
+        );
         assert!(
             !AutoMixSettings {
                 fade_seconds: 4.0,
-                beat_match: false
+                beat_match: false,
+                beat_match_percent: 10.0
             }
             .clamped()
             .beat_match,
@@ -1791,7 +1831,8 @@ mod automix_tests {
         assert_eq!(
             AutoMixSettings {
                 fade_seconds: 0.0,
-                beat_match: true
+                beat_match: true,
+                beat_match_percent: 10.0
             }
             .clamped()
             .fade_seconds,
@@ -1801,7 +1842,8 @@ mod automix_tests {
         assert_eq!(
             AutoMixSettings {
                 fade_seconds: 300.0,
-                beat_match: true
+                beat_match: true,
+                beat_match_percent: 10.0
             }
             .clamped()
             .fade_seconds,
@@ -1811,7 +1853,8 @@ mod automix_tests {
         assert_eq!(
             AutoMixSettings {
                 fade_seconds: f64::NAN,
-                beat_match: true
+                beat_match: true,
+                beat_match_percent: 10.0
             }
             .clamped()
             .fade_seconds,

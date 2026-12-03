@@ -1326,6 +1326,11 @@ fn yes() -> bool {
     true
 }
 
+/// The ten percent of beat match the engine was built with, for a client that names no limit.
+fn ten() -> f64 {
+    10.0
+}
+
 fn is_true(value: &bool) -> bool {
     *value
 }
@@ -1963,6 +1968,10 @@ pub enum AutoMixOp {
         /// the behaviour it already knew.
         #[serde(default = "yes")]
         beat_match: bool,
+        /// How far apart the two tempos may stand and still be matched, in percent. Defaulted, so a client
+        /// from before the number still asks for the ten percent the engine was built with.
+        #[serde(default = "ten")]
+        beat_match_percent: f64,
     },
     /// Stop making joints. The track that is playing goes on playing.
     Stop,

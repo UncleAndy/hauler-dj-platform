@@ -3748,7 +3748,12 @@ impl EngineGraph {
             frame: 0,
             ratio: 1.0,
         };
-        let Some(joint) = automix::beat_joint(&master, &follower, slot.beat_match()) else {
+        let Some(joint) = automix::beat_joint(
+            &master,
+            &follower,
+            slot.beat_match(),
+            slot.beat_match_percent(),
+        ) else {
             return;
         };
         self.decks[to].set_tempo_ratio(joint.ratio);

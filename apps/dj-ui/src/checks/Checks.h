@@ -155,6 +155,7 @@ int runLockCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClie
 int runEndCheck(QQmlApplicationEngine& engine, BridgeClient& bridge, const QString& fixture);
 /// A playlist played by itself: the second track comes in, the row moves, and a stop ends the mode.
 int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
+                    SettingsModel& settings,
                     const QString& fixture, const QString& collectionRoot);
 int runGenreCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSettings& layout,
                   const QString& fixture, const QString& collectionRoot);

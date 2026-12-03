@@ -1771,13 +1771,15 @@ QString BridgeClient::autoMixLabel() const
     return label;
 }
 
-int BridgeClient::automixStart(qint64 playlist, int from, double fadeSeconds, bool beatMatch)
+int BridgeClient::automixStart(qint64 playlist, int from, double fadeSeconds, bool beatMatch,
+                               double beatMatchPercent)
 {
     QJsonObject start;
     start.insert(QStringLiteral("playlist"), static_cast<qlonglong>(playlist));
     start.insert(QStringLiteral("from"), from);
     start.insert(QStringLiteral("fade_seconds"), fadeSeconds);
     start.insert(QStringLiteral("beat_match"), beatMatch);
+    start.insert(QStringLiteral("beat_match_percent"), beatMatchPercent);
     QJsonObject op;
     op.insert(QStringLiteral("Start"), start);
     // The protocol spells it `{"AutoMix": {"op": …}}`, like every other op of the playlists: without the
@@ -1787,11 +1789,12 @@ int BridgeClient::automixStart(qint64 playlist, int from, double fadeSeconds, bo
     body.insert(QStringLiteral("op"), op);
     QJsonObject command;
     command.insert(QStringLiteral("AutoMix"), body);
-    uiLog(QStringLiteral("automix: start playlist %1 from row %2, %3 s of overlap, beat %4")
+    uiLog(QStringLiteral("automix: start playlist %1 from row %2, %3 s of overlap, beat %4 within %5 %")
               .arg(playlist)
               .arg(from)
               .arg(fadeSeconds)
-              .arg(beatMatch ? QStringLiteral("matched") : QStringLiteral("free")));
+              .arg(beatMatch ? QStringLiteral("matched") : QStringLiteral("free"))
+              .arg(beatMatchPercent));
     return sendCommand(QStringLiteral("AutoMix"), command);
 }
 

@@ -88,16 +88,17 @@ fn a_row_past_the_end_starts_at_the_last_one() {
 /// The tempo of a joint: the incoming track runs at the outgoing one's speed, and leaves at its own.
 #[test]
 fn a_joint_matches_a_tempo_it_can_reach() {
-    use dj_engine::automix::{BEAT_MATCH_LIMIT, match_ratio};
+    use dj_engine::automix::{DEFAULT_BEAT_MATCH_PERCENT, match_ratio};
 
     // One hundred and twenty onto one hundred and twenty-eight: the incoming file runs nine percent slow,
     // which is inside the ten the owner allowed.
-    let ratio = match_ratio(120.0, 128.0).expect("a nine percent match");
+    let ratio =
+        match_ratio(120.0, 128.0, DEFAULT_BEAT_MATCH_PERCENT).expect("a nine percent match");
     assert!((ratio - 0.9375).abs() < 1e-9, "the ratio was {ratio}");
     assert!(((ratio - 1.0).abs() - 0.0625).abs() < 1e-9);
 
     // The same two tracks the other way round: a faster file runs slow enough to meet.
-    let up = match_ratio(128.0, 120.0).expect("a seven percent match");
+    let up = match_ratio(128.0, 120.0, DEFAULT_BEAT_MATCH_PERCENT).expect("a seven percent match");
     assert!(
         (up - 1.066_666_666_666_666_7).abs() < 1e-9,
         "the ratio was {up}"
@@ -105,16 +106,42 @@ fn a_joint_matches_a_tempo_it_can_reach() {
 
     // Exactly at the limit is still a match; past it the tracks are different records.
     assert!(
-        match_ratio(110.0, 100.0).is_some(),
+        match_ratio(110.0, 100.0, 10.0).is_some(),
         "ten percent is the edge of the match"
     );
     assert!(
-        match_ratio(100.0 * (1.0 + BEAT_MATCH_LIMIT) + 0.5, 100.0).is_none(),
-        "a tenth past the edge is not a joint any more"
+        match_ratio(110.5, 100.0, 10.0).is_none(),
+        "a half percent past the edge is not a joint any more"
+    );
+    // The limit is the DJ's number, not the engine's: one pair, two limits, two answers.
+    assert!(
+        match_ratio(112.0, 100.0, 10.0).is_none(),
+        "twelve percent is past a ten percent limit"
+    );
+    assert!(
+        match_ratio(112.0, 100.0, 15.0).is_some(),
+        "and inside a fifteen percent one"
+    );
+    assert!(
+        match_ratio(112.0, 100.0, 0.0).is_none(),
+        "a limit of zero matches nothing but a tempo that is already the same"
+    );
+    assert!(
+        match_ratio(100.0, 100.0, 0.0).is_some(),
+        "the same tempo is still the same tempo"
+    );
+    // A limit nobody could have meant: the default for a broken number, the top of the scale for a wild one.
+    assert!(
+        match_ratio(112.0, 100.0, f64::NAN).is_none(),
+        "a limit that is not a number falls back to the default's ten"
+    );
+    assert!(
+        match_ratio(140.0, 100.0, 900.0).is_some(),
+        "a limit past half is half"
     );
     // A tempo nobody measured is not a tempo to match.
-    assert!(match_ratio(0.0, 120.0).is_none());
-    assert!(match_ratio(120.0, f64::NAN).is_none());
+    assert!(match_ratio(0.0, 120.0, 10.0).is_none());
+    assert!(match_ratio(120.0, f64::NAN, 10.0).is_none());
 }
 
 /// The walk back: the joint begins at the matched ratio and ends at the file's own.
@@ -169,8 +196,8 @@ fn a_joint_starts_on_the_beat_of_the_track_that_plays() {
         frame: 0,
         ratio: 1.0,
     };
-    let joint =
-        beat_joint(&master_at(120.0, 0.25), &follower, true).expect("a match of eight percent");
+    let joint = beat_joint(&master_at(120.0, 0.25), &follower, true, 10.0)
+        .expect("a match of eight percent");
     assert!(
         (joint.ratio - 0.9375).abs() < 1e-9,
         "the ratio was {}",
@@ -193,7 +220,7 @@ fn a_joint_starts_on_the_beat_of_the_track_that_plays() {
         joint.start_frame
     );
 
-    // Ten percent apart is still a joint; a fifth apart is not, and neither is a track nobody measured.
+    // A fifth apart is no joint at ten percent, and a joint at twenty-five: the number decides.
     let far = BeatGrid::single(100.0, 0).expect("a grid");
     let far_follower = DeckClock {
         grid: &far,
@@ -202,11 +229,15 @@ fn a_joint_starts_on_the_beat_of_the_track_that_plays() {
         ratio: 1.0,
     };
     assert!(
-        beat_joint(&master_at(120.0, 0.0), &far_follower, true).is_none(),
-        "a fifth apart"
+        beat_joint(&master_at(120.0, 0.0), &far_follower, true, 10.0).is_none(),
+        "a fifth apart at ten percent"
     );
     assert!(
-        beat_joint(&master_at(120.0, 0.25), &follower, false).is_none(),
+        beat_joint(&master_at(120.0, 0.0), &far_follower, true, 25.0).is_some(),
+        "and a joint when the DJ allows a quarter"
+    );
+    assert!(
+        beat_joint(&master_at(120.0, 0.25), &follower, false, 10.0).is_none(),
         "the switch is off, so nothing is moved"
     );
 }

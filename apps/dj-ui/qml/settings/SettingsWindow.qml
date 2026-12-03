@@ -383,9 +383,14 @@ Popup {
                   path: "engine:automix.fade_seconds", kind: "number", from: 1, to: 30 },
                 { label: qsTr("Match the beat"),
                   hint: qsTr("Bring the incoming track onto the beat of the one playing — its tempo and its "
-                             + "phase — and let it drift back to its own speed over the joint. Tracks more "
-                             + "than ten percent apart are left alone."),
+                             + "phase — and let it drift back to its own speed over the joint. Tracks further "
+                             + "apart than the limit below are left alone."),
                   path: "engine:automix.beat_match", kind: "switch", fallback: "true" },
+                { label: qsTr("Match within"),
+                  hint: qsTr("How far apart two tempos may stand and still be matched, in percent. Ten is a "
+                             + "mix of neighbours; twenty-five will stretch a record onto a beat it was not "
+                             + "made for. Read when a playthrough starts."),
+                  path: "engine:automix.beat_match_percent", kind: "number", from: 1, to: 50 },
             ],
         },
         {
