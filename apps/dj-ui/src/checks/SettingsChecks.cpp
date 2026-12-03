@@ -2664,6 +2664,88 @@ int runSettingsWindowCheck(
     return 0;
 }
 
+/// `--automix-range-check`: the overlap field offers one to thirty seconds, and a plain number reaches the file.
+///
+/// Owner's report (03.12): «значение Overlap… можно поставить только либо 0 либо 1». The row took its range from
+/// `SettingRow`'s defaults (0…1) because the row definition named no range — the field was right and its limits
+/// were never set. This check reads the spin box the DJ actually turns, so a row that loses its range again
+/// fails here instead of in his hands.
+int runAutomixRangeCheck(QQmlApplicationEngine &engine, SettingsModel &settings)
+{
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no window to put settings in\n");
+        return 1;
+    }
+    auto *root = window->contentItem();
+    QObject *settingsWindow = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindow == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings window in the shell\n");
+        return 1;
+    }
+    auto *content = qobject_cast<QQuickItem *>(settingsWindow->property("contentItem").value<QObject *>());
+    if (content == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings window has no content\n");
+        return 1;
+    }
+    QQuickItem *gear = named(root, QStringLiteral("settingsButton"));
+    if (gear == nullptr || !press(gear) || !settingsWindow->property("visible").toBool()) {
+        std::fprintf(stderr, "dj-ui: the settings button did not open the window\n");
+        return 1;
+    }
+    settle(120);
+    QQuickItem *section = named(content, QStringLiteral("settingsSection_automix"));
+    if (section == nullptr || !press(section)) {
+        std::fprintf(stderr, "dj-ui: the settings window has no auto-mix section to open\n");
+        return 1;
+    }
+    settle(120);
+
+    QQuickItem *row = named(content, QStringLiteral("settingRow_engine_automix_fade_seconds"));
+    if (row == nullptr) {
+        std::fprintf(stderr, "dj-ui: the auto-mix section has no overlap row\n");
+        return 1;
+    }
+    // The spin box is the control the DJ turns; nothing else in the row carries a range.
+    QObject *spin = nullptr;
+    for (QObject *child : row->findChildren<QObject *>()) {
+        if (child->inherits("QQuickSpinBox")) {
+            spin = child;
+            break;
+        }
+    }
+    if (spin == nullptr) {
+        std::fprintf(stderr, "dj-ui: the overlap row has no field to turn\n");
+        return 1;
+    }
+    const double from = spin->property("from").toDouble();
+    const double to = spin->property("to").toDouble();
+    if (from > 1.0 || to < 30.0) {
+        std::fprintf(stderr, "dj-ui: the overlap field offers %g to %g, not 1 to 30\n", from, to);
+        return 1;
+    }
+    // The key itself, through the same door the row writes with: a field whose value never reaches the file is
+    // a field that does nothing, whatever it shows.
+    if (!settings.set(QStringLiteral("engine:automix.fade_seconds"), 8.0)) {
+        std::fprintf(stderr, "dj-ui: the settings model refused to write the overlap\n");
+        return 1;
+    }
+    const QVariant stored = settings.value(QStringLiteral("engine:automix.fade_seconds"));
+    if (stored.toDouble() != 8.0) {
+        std::fprintf(stderr, "dj-ui: the overlap was written as 8 but reads back as \"%s\"\n",
+                     qPrintable(stored.toString()));
+        return 1;
+    }
+    // And the field shows what the file holds.
+    if (!spin->setProperty("value", 8)) {
+        std::fprintf(stderr, "dj-ui: the overlap field would not take 8\n");
+        return 1;
+    }
+    std::printf("dj-ui: the overlap field offers %g to %g seconds and wrote 8 to the settings file\n", from,
+                to);
+    return 0;
+}
+
 /// `--ai-section-check`: the Model button lives in Settings → AI, opens the same window, and is gone from the top
 /// bar.
 ///

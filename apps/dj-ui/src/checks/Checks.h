@@ -12,6 +12,7 @@
 #include "UiSettings.h"
 #include "LayoutSettings.h"
 #include "SessionState.h"
+#include "SettingsModel.h"
 #include "Waveform.h"
 #include "WaveformItem.h"
 #include "WaveformPainter.h"
@@ -105,6 +106,8 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
 
 /// The Model button lives in Settings → AI and opens the panel it always opened.
 int runAiSectionCheck(QQmlApplicationEngine &engine);
+/// The auto-mix overlap field offers 1…30 seconds and writes what it is turned to.
+int runAutomixRangeCheck(QQmlApplicationEngine &engine, SettingsModel &settings);
 
 /// The genre cell, by its own pixels: the window is grabbed and the cell is counted.
 int runGenreVisualCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,

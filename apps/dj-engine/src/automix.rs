@@ -87,7 +87,11 @@ impl Plan {
             return None;
         }
         let rate = f64::from(rate.max(1));
-        let fade_seconds = fade_seconds.clamp(0.5, 30.0);
+        let fade_seconds = if fade_seconds.is_finite() {
+            fade_seconds.clamp(1.0, 30.0)
+        } else {
+            4.0
+        };
         let fade_frames = (fade_seconds * rate).round() as u64;
         let lead_frames = fade_frames + u64::from(PRELOAD_LEAD_SECONDS) * u64::from(rate as u32);
         Some(Self {

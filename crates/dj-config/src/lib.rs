@@ -789,7 +789,8 @@ impl PreviewSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AutoMixSettings {
-    /// Seconds of overlap at the joint: half a second is a cut, half a minute is not a mix any more.
+    /// Seconds of overlap at the joint, one to thirty: below a second the joint is a cut, and half a minute
+    /// is not a mix any more.
     pub fade_seconds: f64,
 }
 
@@ -805,7 +806,7 @@ impl AutoMixSettings {
     pub fn clamped(&self) -> Self {
         Self {
             fade_seconds: if self.fade_seconds.is_finite() {
-                self.fade_seconds.clamp(0.5, 30.0)
+                self.fade_seconds.clamp(1.0, 30.0)
             } else {
                 Self::default().fade_seconds
             },
@@ -1767,8 +1768,8 @@ mod automix_tests {
         assert_eq!(AutoMixSettings::default().fade_seconds, 4.0);
         assert_eq!(
             AutoMixSettings { fade_seconds: 0.0 }.clamped().fade_seconds,
-            0.5,
-            "a fade shorter than half a second is a cut"
+            1.0,
+            "a joint shorter than a second is a cut"
         );
         assert_eq!(
             AutoMixSettings {

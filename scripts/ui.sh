@@ -184,6 +184,21 @@ case "${1:-}" in
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --ai-section-check
     ;;
 
+  --automix-range-check)
+    # The overlap field in Settings → Auto-mix: one to thirty seconds, and the number turned reaches the file.
+    # The settings file is edited through the engine's own binary, which the shell finds only if it is told
+    # where it is: a check without HAULER_ENGINE measures nothing but its own environment.
+    if [ -z "${DJ_ENGINE_BIN:-}" ]; then
+      if ! command -v cargo >/dev/null 2>&1; then
+        echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
+        exit 1
+      fi
+      cargo build --quiet -p dj-engine || exit 1
+    fi
+    engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
+    HAULER_ENGINE="$engine_bin" QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --automix-range-check
+    ;;
+
   --genre-visual-check)
     # The styles in the column, by their own pixels: the window is grabbed and the cell is counted.
     fixture="${2:-crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav}"

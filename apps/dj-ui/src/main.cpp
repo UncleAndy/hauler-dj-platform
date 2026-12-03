@@ -300,6 +300,10 @@ int main(int argc, char *argv[])
         QStringLiteral("playlist-add-check"),
         QStringLiteral("Across two runs: fill a playlist, then add one more track from the collection and "
                        "require every row to stay."));
+    const QCommandLineOption automixRangeCheckOption(
+        QStringLiteral("automix-range-check"),
+        QStringLiteral("Open Settings → Auto-mix and require the overlap field to offer one to thirty "
+                       "seconds, and to write the number it is turned to."));
     const QCommandLineOption aiSectionCheckOption(
         QStringLiteral("ai-section-check"),
         QStringLiteral("Open Settings → AI, press the model button and require the same panel, with the same "
@@ -691,6 +695,7 @@ int main(int argc, char *argv[])
     parser.addOption(automixCheckOption);
     parser.addOption(columnsCheckOption);
     parser.addOption(genreVisualCheckOption);
+    parser.addOption(automixRangeCheckOption);
     parser.addOption(aiSectionCheckOption);
     parser.addOption(playlistAddCheckOption);
     parser.addOption(genreCheckOption);
@@ -2813,6 +2818,9 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(aiSectionCheckOption)) {
         return checks::runAiSectionCheck(engine);
+    }
+    if (parser.isSet(automixRangeCheckOption)) {
+        return checks::runAutomixRangeCheck(engine, settingsModel);
     }
 
     if (parser.isSet(genreVisualCheckOption)) {
