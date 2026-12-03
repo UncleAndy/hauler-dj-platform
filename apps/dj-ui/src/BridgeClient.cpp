@@ -1744,6 +1744,52 @@ int BridgeClient::queryPlaylist(const QVariantMap &query)
     return sendCommand(QString(), command);
 }
 
+QVariantMap BridgeClient::autoMix() const
+{
+    const QVariant value = m_snapshot.value(QStringLiteral("automix"));
+    if (!value.isValid() || value.isNull()) {
+        return QVariantMap();
+    }
+    return value.toMap();
+}
+
+int BridgeClient::automixStart(qint64 playlist, int from, double fadeSeconds)
+{
+    QJsonObject start;
+    start.insert(QStringLiteral("playlist"), static_cast<qlonglong>(playlist));
+    start.insert(QStringLiteral("from"), from);
+    start.insert(QStringLiteral("fade_seconds"), fadeSeconds);
+    QJsonObject op;
+    op.insert(QStringLiteral("Start"), start);
+    // The protocol spells it `{"AutoMix": {"op": …}}`, like every other op of the playlists: without the
+    // inner key the engine cannot parse the command at all, and a command it cannot parse closes the link
+    // in silence (found by the check, 03.12).
+    QJsonObject body;
+    body.insert(QStringLiteral("op"), op);
+    QJsonObject command;
+    command.insert(QStringLiteral("AutoMix"), body);
+    uiLog(QStringLiteral("automix: start playlist %1 from row %2, %3 s of overlap")
+              .arg(playlist)
+              .arg(from)
+              .arg(fadeSeconds));
+    return sendCommand(QStringLiteral("AutoMix"), command);
+}
+
+int BridgeClient::automixStop()
+{
+    QJsonObject command;
+    command.insert(QStringLiteral("AutoMix"), QJsonObject{{QStringLiteral("op"), QStringLiteral("Stop")}});
+    uiLog(QStringLiteral("automix: stop"));
+    return sendCommand(QStringLiteral("AutoMix"), command);
+}
+
+int BridgeClient::automixNext()
+{
+    QJsonObject command;
+    command.insert(QStringLiteral("AutoMix"), QJsonObject{{QStringLiteral("op"), QStringLiteral("Next")}});
+    return sendCommand(QStringLiteral("AutoMix"), command);
+}
+
 int BridgeClient::editPlaylists(const QVariantMap &op)
 {
     QJsonObject body;

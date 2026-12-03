@@ -304,6 +304,10 @@ int main(int argc, char *argv[])
         QStringLiteral("ai-section-check"),
         QStringLiteral("Open Settings → AI, press the model button and require the same panel, with the same "
                        "buttons, to appear."));
+    const QCommandLineOption automixCheckOption(
+        QStringLiteral("automix-check"),
+        QStringLiteral("Two tracks in a playlist, played by themselves: require the player to move to the "
+                       "second row and to stop when told."));
     const QCommandLineOption genreVisualCheckOption(
         QStringLiteral("genre-visual-check"),
         QStringLiteral("Open a collection whose track has styles and count the pixels the genre cell draws."));
@@ -684,6 +688,7 @@ int main(int argc, char *argv[])
     parser.addOption(lockCheckOption);
     parser.addOption(endCheckOption);
     parser.addOption(ctrlEndCheckOption);
+    parser.addOption(automixCheckOption);
     parser.addOption(columnsCheckOption);
     parser.addOption(genreVisualCheckOption);
     parser.addOption(aiSectionCheckOption);
@@ -2823,6 +2828,11 @@ int main(int argc, char *argv[])
     if (parser.isSet(columnsCheckOption)) {
         bridge->connectToEngine(parser.value(connectOption));
         return checks::runColumnsCheck(engine, browser, *bridge, parser.value(importFixtureOption),
+                                       parser.values(collectionRootOption).value(0));
+    }
+    if (parser.isSet(automixCheckOption)) {
+        bridge->connectToEngine(parser.value(connectOption));
+        return checks::runAutoMixCheck(engine, browser, *bridge, parser.value(importFixtureOption),
                                        parser.values(collectionRootOption).value(0));
     }
 

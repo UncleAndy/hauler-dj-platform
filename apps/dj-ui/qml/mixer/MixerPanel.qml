@@ -605,6 +605,13 @@ Pane {
             // (owner's report, 24.11).
             readonly property real fader: strip.deck !== null && strip.deck.fader !== undefined
                                           ? strip.deck.fader : 0.0
+            /// Where the hand stands when it is not driving: the mark under the fader.
+            readonly property real handFader:
+                strip.deck !== null && strip.deck.hardware_fader !== undefined
+                    ? strip.deck.hardware_fader : -1
+            readonly property bool handAttached:
+                strip.deck === null || strip.deck.fader_attached === undefined
+                    ? true : strip.deck.fader_attached
             // What the last wheel step sent, so a check can see the wheel working.
             property real lastWheelFader: -1
             // One notch is five percent of the throw: fine enough to ride, coarse enough to move.
@@ -837,6 +844,8 @@ Pane {
                     anchors.fill: parent
                     deckId: strip.modelData
                     position: strip.fader
+                    handPosition: strip.handFader
+                    handAttached: strip.handAttached
                     onScrolled: function (notches) { strip.stepFader(notches) }
                 }
             }

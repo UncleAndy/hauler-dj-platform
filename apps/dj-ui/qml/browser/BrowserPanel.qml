@@ -1697,6 +1697,26 @@ Pane {
         }
         MenuSeparator {}
         MenuItem {
+            objectName: "playlistAutoMix"
+            text: qsTr("Play with auto-mix")
+            enabled: Browser.inPlaylists && Browser.playlistId !== 0
+            onTriggered: {
+                const positions = Browser.playlistPositions();
+                const from = positions.length === 1 ? positions[0] : 0;
+                const stored = Settings.value("engine:automix.fade_seconds");
+                const fade = stored === undefined || stored === null || stored === "" ? 4.0
+                                                                                     : Number(stored);
+                Bridge.automixStart(Browser.playlistId, from, fade);
+            }
+        }
+        MenuItem {
+            objectName: "playlistAutoMixStop"
+            text: qsTr("Stop auto-mix")
+            enabled: Bridge.autoMix().length > 0
+            onTriggered: Bridge.automixStop()
+        }
+        MenuSeparator {}
+        MenuItem {
             objectName: "playlistAnalyze"
             text: qsTr("Analyze…")
             // Tempo and key are the track's, not the list's: the measurement is the collection's own entry,
@@ -2625,6 +2645,46 @@ Pane {
                           ? Browser.playlistName
                           : (browser.section === "collection" ? qsTr("Collection") : qsTr("Files"))
                     color: UiSettings.themeTextDim
+                    font.pixelSize: browser.headerFont
+                }
+                // The playlist player (owner's request, 03.12): one press plays the list by itself, a second
+                // stops making joints and leaves the track running. The overlap comes from the settings.
+                Button {
+                    objectName: "playlistPlay"
+                    visible: browser.section === "playlists" && Browser.playlistId !== 0
+                    readonly property var playing: Bridge.autoMix()
+                    text: playing.length > 0 ? qsTr("\u25A0 Auto-mix") : qsTr("\u25B6 Auto-mix")
+                    font.pixelSize: browser.headerButtonFont
+                    implicitHeight: browser.headerButtonHeight
+                    padding: 4
+                    ToolTip.visible: hovered
+                    ToolTip.text: playing.length > 0
+                                  ? qsTr("Stop making joints: the track that plays goes on")
+                                  : qsTr("Play this playlist by itself, with a joint between the tracks")
+                    onClicked: {
+                        if (Bridge.autoMix().length > 0) {
+                            Bridge.automixStop();
+                            return;
+                        }
+                        const positions = Browser.playlistPositions();
+                        const from = positions.length === 1 ? positions[0] : 0;
+                        const stored = Settings.value("engine:automix.fade_seconds");
+                        const fade = stored === undefined || stored === null || stored === ""
+                                     ? 4.0 : Number(stored);
+                        Bridge.automixStart(Browser.playlistId, from, fade);
+                    }
+                }
+                // What the player is doing: which row of how many plays now.
+                Label {
+                    objectName: "playlistAutoMixState"
+                    visible: Bridge.autoMix().length > 0
+                    text: {
+                        const state = Bridge.autoMix();
+                        return state.length > 0
+                               ? qsTr("Auto-mix · %1 of %2").arg(Number(state.position) + 1).arg(Number(state.of))
+                               : "";
+                    }
+                    color: UiSettings.themeAccent
                     font.pixelSize: browser.headerFont
                 }
                 // The rows are a window over the index, not a walk over the disks: the header says

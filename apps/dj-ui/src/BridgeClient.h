@@ -522,6 +522,15 @@ public:
     /// One edit of the playlists (DJP-MEDIA-004): the op travels as the protocol spells it — `{"Create":
     /// {...}}`, `{"AddTracks": {...}}` and so on.
     Q_INVOKABLE int editPlaylists(const QVariantMap &op);
+    /// Play a playlist by itself: the engine's own player, with this much overlap at each joint
+    /// (owner's request, 03.12).
+    Q_INVOKABLE int automixStart(qint64 playlist, int from, double fadeSeconds);
+    /// Stop the joints. The track that plays goes on playing.
+    Q_INVOKABLE int automixStop();
+    /// Cut to the next track now.
+    Q_INVOKABLE int automixNext();
+    /// What the player is doing, or an empty map when no playlist plays itself.
+    Q_INVOKABLE QVariantMap autoMix() const;
     /// The folders and playlists the engine last published, as it wrote them.
     QVariantMap playlistTree() const;
     /// The last playlist page the engine published.

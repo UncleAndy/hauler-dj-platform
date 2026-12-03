@@ -371,6 +371,19 @@ Popup {
             ],
         },
         {
+            key: "automix",
+            title: qsTr("Auto-mix"),
+            about: qsTr("A playlist that plays itself: the next track comes in over the one before it, both by "
+                        + "their own channel faders. The crossfader is not touched, and the hardware faders are "
+                        + "ignored until the mode ends."),
+            rows: [
+                { label: qsTr("Overlap"),
+                  hint: qsTr("Seconds of overlap at each joint, from half a second to thirty. Read when a "
+                             + "playthrough starts, so a change reaches the next press without a restart."),
+                  path: "engine:automix.fade_seconds", kind: "number" },
+            ],
+        },
+        {
             key: "ai",
             title: qsTr("AI"),
             about: qsTr("The models the engine can use. Nothing here is required: without a model the built-in "

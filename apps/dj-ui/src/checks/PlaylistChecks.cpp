@@ -1064,6 +1064,144 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
     return 0;
 }
 
+
+int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
+                    const QString& fixture, const QString& collectionRoot) {
+    Q_UNUSED(engine);
+    if (fixture.isEmpty() || collectionRoot.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --automix-check needs a fixture and a collection root\n");
+        return 1;
+    }
+    QDir root(collectionRoot);
+    root.mkpath(QStringLiteral(".djmeta"));
+    // Two tracks of eight seconds each: an eight-second file is long enough for a joint to be heard and short
+    // enough for a check to wait for it.
+    for (int at = 0; at < 2; ++at) {
+        const QString name = QStringLiteral("Mix %1").arg(at);
+        const QString path = root.filePath(name + QStringLiteral(".wav"));
+        if (!QFile::exists(path) && !QFile::copy(fixture, path)) {
+            std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(path));
+            return 1;
+        }
+        QFile record(root.filePath(QStringLiteral(".djmeta/") + name + QStringLiteral(".wav.json")));
+        if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+            return 1;
+        }
+        const QJsonObject meta{
+            {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+            {QStringLiteral("revision"), 1},
+            {QStringLiteral("updated_at_ms"), 0},
+            {QStringLiteral("fingerprint"),
+             QJsonObject{
+                 {QStringLiteral("size"), static_cast<double>(QFileInfo(path).size())},
+                 {QStringLiteral("head"), QString::number(qHash(name), 16)},
+                 {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)},
+                 {QStringLiteral("duration_frames"), 8.0 * 48'000.0},
+                 {QStringLiteral("sample_rate"), 48'000.0}}},
+            {QStringLiteral("tags"),
+             QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                         {QStringLiteral("title"), name}}}};
+        record.write(QJsonDocument(meta).toJson());
+        record.close();
+    }
+
+    const auto pump = [](int ms) {
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+    };
+    const auto waitFor = [&](const std::function<bool()>& ready, int budget) {
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < budget) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (ready()) {
+                return true;
+            }
+            pump(20);
+        }
+        return ready();
+    };
+
+    browser.openCollection({collectionRoot});
+    if (!waitFor([&]() {
+            return browser.entries().size() >= 2
+                   && browser
+                          .trackRows({browser.entries().at(0).toMap().value(QStringLiteral("path")).toString()})
+                          .size()
+                          == 1;
+        },
+                  15000)) {
+        std::fprintf(stderr, "dj-ui: the collection gave no fingerprints: %d rows\n",
+                     static_cast<int>(browser.entries().size()));
+        return 1;
+    }
+
+    qint64 id = 0;
+    for (const QVariant& entry : browser.playlistTree()) {
+        const QVariantMap row = entry.toMap();
+        if (row.value(QStringLiteral("kind")).toString() == QStringLiteral("playlist")
+            && row.value(QStringLiteral("name")).toString() == QStringLiteral("Auto")) {
+            id = row.value(QStringLiteral("id")).toLongLong();
+        }
+    }
+    if (id == 0) {
+        browser.playlistCreate(QStringLiteral("Auto"), QString());
+        if (!waitFor(
+                [&]() {
+                    for (const QVariant& entry : browser.playlistTree()) {
+                        const QVariantMap row = entry.toMap();
+                        if (row.value(QStringLiteral("name")).toString() == QStringLiteral("Auto")) {
+                            id = row.value(QStringLiteral("id")).toLongLong();
+                            return true;
+                        }
+                    }
+                    return false;
+                },
+                8000)) {
+            std::fprintf(stderr, "dj-ui: the playlist was not created\n");
+            return 1;
+        }
+        QStringList both;
+        both << browser.entries().at(0).toMap().value(QStringLiteral("path")).toString();
+        both << browser.entries().at(1).toMap().value(QStringLiteral("path")).toString();
+        browser.playlistAddTracks(id, browser.trackRows(both));
+    }
+    browser.showPlaylists();
+    browser.openPlaylist(id, QStringLiteral("Auto"));
+    if (!waitFor([&]() { return browser.playlistRows().size() >= 2; }, 10000)) {
+        std::fprintf(stderr, "dj-ui: the playlist opened with %d rows of 2\n",
+                     static_cast<int>(browser.playlistRows().size()));
+        return 1;
+    }
+
+    // One second of overlap: the second track begins while the first still has a second to run.
+    bridge.automixStart(id, 0, 1.0);
+    const auto state = [&]() { return bridge.autoMix(); };
+    if (!waitFor([&]() { return !state().isEmpty(); }, 8000)) {
+        std::fprintf(stderr, "dj-ui: the engine did not start the playlist\n");
+        return 1;
+    }
+    if (!waitFor([&]() { return state().value(QStringLiteral("position")).toInt() == 1; }, 20000)) {
+        std::fprintf(stderr, "dj-ui: after the joint the player stands on row %d of %d\n",
+                     state().value(QStringLiteral("position")).toInt(),
+                     state().value(QStringLiteral("of")).toInt());
+        return 1;
+    }
+    bridge.automixStop();
+    if (!waitFor([&]() { return state().isEmpty(); }, 5000)) {
+        std::fprintf(stderr, "dj-ui: the player did not stop\n");
+        return 1;
+    }
+    std::printf("dj-ui: the playlist played itself: the second track came in and the player stood on row 2 of "
+                "%d, then stopped\n",
+                state().isEmpty() ? 2 : state().value(QStringLiteral("of")).toInt());
+    return 0;
+}
+
 int runGenreCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSettings& layout,
                   const QString& fixture, const QString& collectionRoot) {
     if (fixture.isEmpty() || collectionRoot.isEmpty()) {

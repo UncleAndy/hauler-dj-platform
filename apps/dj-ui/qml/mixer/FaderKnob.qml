@@ -20,6 +20,17 @@ Item {
     required property string deckId
     // The channel's fader as the engine reports it, 0.0 … 1.0.
     required property real position
+    // Where the hand stands, when it is not the one driving, and whether it drives at all. The mark under the
+    // handle is what a pickup is steered by: without it the rule «come within one percent» is invisible and a
+    // fader that does not answer reads as broken (owner's decision, 03.12).
+    property real handPosition: -1
+    property bool handAttached: true
+    readonly property real handFraction: handPosition < 0.0
+                                       ? -1.0
+                                       : Math.max(0.0, Math.min(1.0, handPosition))
+    readonly property real handY: knob.inset
+                                  + (height - 2 * knob.inset)
+                                    * (1.0 - UiSettings.faderCurvePosition(knob.handFraction))
 
     objectName: "fader_" + deckId
 
@@ -82,6 +93,17 @@ Item {
         y: knob.inset
         height: 1
         color: UiSettings.themeBorder
+    }
+
+    // The hand's place, while it is not the one driving: a thin mark the DJ brings his fader to.
+    Rectangle {
+        objectName: "faderHand_" + knob.deckId
+        visible: !knob.handAttached && knob.handFraction >= 0.0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        y: Math.max(0, Math.min(knob.height - height, knob.handY))
+        height: 1
+        color: UiSettings.themeAccent
     }
 
     // The fader line: a clean cut across the meter, so the level below it and the headroom above it
