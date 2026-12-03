@@ -1753,6 +1753,18 @@ QVariantMap BridgeClient::autoMix() const
     return value.toMap();
 }
 
+QString BridgeClient::autoMixLabel() const
+{
+    const QVariantMap state = autoMix();
+    if (state.isEmpty()) {
+        return QString();
+    }
+    return QStringLiteral("%1 \u00b7 %2 of %3")
+        .arg(QStringLiteral("Auto-mix"))
+        .arg(state.value(QStringLiteral("position")).toInt() + 1)
+        .arg(state.value(QStringLiteral("of")).toInt());
+}
+
 int BridgeClient::automixStart(qint64 playlist, int from, double fadeSeconds)
 {
     QJsonObject start;

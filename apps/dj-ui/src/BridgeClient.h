@@ -531,6 +531,14 @@ public:
     Q_INVOKABLE int automixNext();
     /// What the player is doing, or an empty map when no playlist plays itself.
     Q_INVOKABLE QVariantMap autoMix() const;
+    /// True while a playlist plays itself. A property of its own, not a call: a QML binding over a function
+    /// has nothing to depend on, so the button's face never changed while the player ran (found by the check,
+    /// 03.12).
+    Q_PROPERTY(bool autoMixRunning READ autoMixRunning NOTIFY snapshotChanged)
+    /// «Auto-mix · 2 of 12», or empty when nothing plays itself.
+    Q_PROPERTY(QString autoMixLabel READ autoMixLabel NOTIFY snapshotChanged)
+    bool autoMixRunning() const { return !autoMix().isEmpty(); }
+    QString autoMixLabel() const;
     /// The folders and playlists the engine last published, as it wrote them.
     QVariantMap playlistTree() const;
     /// The last playlist page the engine published.

@@ -1067,7 +1067,6 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
 
 int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
                     const QString& fixture, const QString& collectionRoot) {
-    Q_UNUSED(engine);
     if (fixture.isEmpty() || collectionRoot.isEmpty()) {
         std::fprintf(stderr, "dj-ui: --automix-check needs a fixture and a collection root\n");
         return 1;
@@ -1178,11 +1177,44 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         return 1;
     }
 
-    // One second of overlap: the second track begins while the first still has a second to run.
-    bridge.automixStart(id, 0, 1.0);
+    // The DJ's own gesture: the button in the header, clicked where it is drawn. A check that called the
+    // engine directly proved the engine and left the window's own wiring untested — and the button did
+    // nothing at all (owner's report, 03.12).
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no shell window\n");
+        return 1;
+    }
+    auto* play = window->findChild<QQuickItem*>(QStringLiteral("playlistPlay"));
+    if (play == nullptr) {
+        std::fprintf(stderr, "dj-ui: the header has no auto-mix button\n");
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: auto-mix button: visible %d, %.0fx%.0f, text \"%s\"\n",
+                 play->isVisible() ? 1 : 0, play->width(), play->height(),
+                 qPrintable(play->property("text").toString()));
+    if (!play->isVisible() || play->width() < 1.0) {
+        std::fprintf(stderr, "dj-ui: the auto-mix button is not on the screen\n");
+        return 1;
+    }
+    const QPointF at = play->mapToScene(QPointF(play->width() / 2.0, play->height() / 2.0));
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent event(type, at, window->mapToGlobal(at.toPoint()), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &event);
+        QCoreApplication::processEvents();
+        QThread::msleep(40);
+    }
+    // One second of overlap is the settings' own default only if the file says so: the button reads it.
     const auto state = [&]() { return bridge.autoMix(); };
     if (!waitFor([&]() { return !state().isEmpty(); }, 8000)) {
         std::fprintf(stderr, "dj-ui: the engine did not start the playlist\n");
+        return 1;
+    }
+    if (!waitFor([&]() { return play->property("text").toString().contains(QStringLiteral("\u25A0")); },
+                 5000)) {
+        std::fprintf(stderr, "dj-ui: the button still says \"%s\" while the playlist plays\n",
+                     qPrintable(play->property("text").toString()));
         return 1;
     }
     if (!waitFor([&]() { return state().value(QStringLiteral("position")).toInt() == 1; }, 20000)) {
@@ -1192,6 +1224,16 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         return 1;
     }
     bridge.automixStop();
+    if (!waitFor(
+            [&]() {
+                return state().isEmpty()
+                       && play->property("text").toString().contains(QStringLiteral("\u25B6"));
+            },
+            5000)) {
+        std::fprintf(stderr, "dj-ui: the button says \"%s\" after the stop\n",
+                     qPrintable(play->property("text").toString()));
+        return 1;
+    }
     if (!waitFor([&]() { return state().isEmpty(); }, 5000)) {
         std::fprintf(stderr, "dj-ui: the player did not stop\n");
         return 1;

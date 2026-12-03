@@ -608,6 +608,22 @@ Pane {
         return true;
     }
 
+    /// Play the open playlist by itself, from the chosen row when exactly one is chosen.
+    function startAutoMix() {
+        if (Browser.playlistId === 0) {
+            return;
+        }
+        const positions = browser.playlistPositions();
+        const from = positions.length === 1 ? positions[0] : 0;
+        const stored = Settings.value("engine:automix.fade_seconds");
+        const fade = stored === undefined || stored === null || stored === ""
+                     ? 4.0 : Number(stored);
+        Bridge.automixStart(Browser.playlistId, from, fade);
+    }
+
+    /// True while a playlist plays itself: the header's button then offers the stop (owner's request, 03.12).
+    readonly property bool autoMixRunning: Bridge.autoMixRunning
+
     /// Measure the chosen tracks: one batch, with a window that says how far it has come. A single
     /// track asks nothing — there is nothing to decide — and goes straight to the progress.
     function analyzeSelection() {
@@ -1700,19 +1716,12 @@ Pane {
             objectName: "playlistAutoMix"
             text: qsTr("Play with auto-mix")
             enabled: Browser.inPlaylists && Browser.playlistId !== 0
-            onTriggered: {
-                const positions = Browser.playlistPositions();
-                const from = positions.length === 1 ? positions[0] : 0;
-                const stored = Settings.value("engine:automix.fade_seconds");
-                const fade = stored === undefined || stored === null || stored === "" ? 4.0
-                                                                                     : Number(stored);
-                Bridge.automixStart(Browser.playlistId, from, fade);
-            }
+            onTriggered: browser.startAutoMix()
         }
         MenuItem {
             objectName: "playlistAutoMixStop"
             text: qsTr("Stop auto-mix")
-            enabled: Bridge.autoMix().length > 0
+            enabled: browser.autoMixRunning
             onTriggered: Bridge.automixStop()
         }
         MenuSeparator {}
@@ -2652,38 +2661,27 @@ Pane {
                 Button {
                     objectName: "playlistPlay"
                     visible: browser.section === "playlists" && Browser.playlistId !== 0
-                    readonly property var playing: Bridge.autoMix()
-                    text: playing.length > 0 ? qsTr("\u25A0 Auto-mix") : qsTr("\u25B6 Auto-mix")
+                    text: browser.autoMixRunning ? qsTr("\u25A0 Auto-mix") : qsTr("\u25B6 Auto-mix")
                     font.pixelSize: browser.headerButtonFont
                     implicitHeight: browser.headerButtonHeight
                     padding: 4
                     ToolTip.visible: hovered
-                    ToolTip.text: playing.length > 0
+                    ToolTip.text: browser.autoMixRunning
                                   ? qsTr("Stop making joints: the track that plays goes on")
                                   : qsTr("Play this playlist by itself, with a joint between the tracks")
                     onClicked: {
-                        if (Bridge.autoMix().length > 0) {
+                        if (browser.autoMixRunning) {
                             Bridge.automixStop();
                             return;
                         }
-                        const positions = Browser.playlistPositions();
-                        const from = positions.length === 1 ? positions[0] : 0;
-                        const stored = Settings.value("engine:automix.fade_seconds");
-                        const fade = stored === undefined || stored === null || stored === ""
-                                     ? 4.0 : Number(stored);
-                        Bridge.automixStart(Browser.playlistId, from, fade);
+                        browser.startAutoMix();
                     }
                 }
                 // What the player is doing: which row of how many plays now.
                 Label {
                     objectName: "playlistAutoMixState"
-                    visible: Bridge.autoMix().length > 0
-                    text: {
-                        const state = Bridge.autoMix();
-                        return state.length > 0
-                               ? qsTr("Auto-mix · %1 of %2").arg(Number(state.position) + 1).arg(Number(state.of))
-                               : "";
-                    }
+                    visible: Bridge.autoMixRunning
+                    text: Bridge.autoMixLabel
                     color: UiSettings.themeAccent
                     font.pixelSize: browser.headerFont
                 }
