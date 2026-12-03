@@ -1478,6 +1478,9 @@ fn a_fader_moves_the_channel_and_leaves_the_gain_alone() {
         },
     };
     let _ = apply(&mut decks, &mut mixer, &full, 0);
+    // The fader rides the block it was moved in (owner's request, 03.12: a fade is a slope, not a step), so
+    // the first block after the move is still on its way up; the measurement belongs to the one after it.
+    let _ = quiet(&mut decks, &mut mixer);
     let without_fader = quiet(&mut decks, &mut mixer);
     assert!(without_fader > 0.0, "the channel is silent at full fader");
     assert!(

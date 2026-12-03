@@ -394,25 +394,23 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
                     status: AckStatus::Rejected(RejectReason::InvalidValue),
                 };
             };
-            let Some(current) = mixer.channel(index).copied() else {
+            // The strip must exist: a fader for a channel nobody has is a bad command, not a pick-up.
+            if mixer.channel(index).is_none() {
                 return Ack {
                     command_id: id,
                     status: AckStatus::Rejected(RejectReason::InvalidValue),
                 };
-            };
+            }
             if !position.is_finite() {
                 return Ack {
                     command_id: id,
                     status: AckStatus::Rejected(RejectReason::InvalidValue),
                 };
             }
-            mixer.set_channel(
-                index,
-                ChannelSettings {
-                    fader: *position,
-                    ..current
-                },
-            );
+            // The hand reports where it stands; the fader follows only when it has come close (owner's
+            // decision, 03.12). Applied either way: the controller's position was taken, which is what the
+            // mark under the slider needs.
+            mixer.fader_hand_moved(index, *position, clock);
             Ack::applied(id, at)
         }
         DjCommand::SetChannelEq {

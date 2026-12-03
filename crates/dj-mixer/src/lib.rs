@@ -13,6 +13,8 @@
 
 mod fx;
 
+pub mod faders;
+
 use dj_domain::FxPatch;
 use fx::FxRack;
 
@@ -139,6 +141,13 @@ pub struct Mixer {
     /// The crossfader gain each channel finished its last block at: the next block starts there and ramps to
     /// the new value, so a fader that jumps between blocks does not jump in the sound.
     cross_applied: Vec<f32>,
+    /// Where each channel fader stood at the end of the last block, for the same reason: a fade that arrives
+    /// once per block — a hundred and ninety of them a second at 48 kHz — would otherwise step the gain at
+    /// every boundary, and a step in gain is a click (owner's request, 03.12: the playlist's own fade).
+    fader_applied: Vec<f32>,
+    /// The hand's side of each fader: where it stands, and whether it drives the strip (owner's decision,
+    /// 03.12 — a hand that arrives from far away must not throw the sound to where it stands).
+    faders: faders::FaderBank,
     /// Whether the crossfader is reversed (hamster switch).
     hamster: bool,
     curve: CrossfaderCurve,
@@ -197,6 +206,8 @@ impl Mixer {
             hamster: false,
             // One slot per strip, at the gain the fader starts at: the first block must not ramp from zero.
             cross_applied: vec![f32::NAN; channels.max(1)],
+            fader_applied: vec![f32::NAN; channels.max(1)],
+            faders: faders::FaderBank::new(channels.max(1), 48_000),
             master_gain: 1.0,
             cue_gain: 1.0,
             cue_mix: 1.0,
@@ -229,6 +240,7 @@ impl Mixer {
     /// DJP-ARCH-009 node contract: allocate for this rate and block size, reset state.
     pub fn prepare(&mut self, sample_rate: u32, max_block_frames: usize) {
         self.sample_rate = sample_rate.max(1);
+        self.faders.set_rate(self.sample_rate);
         self.block_frames = 0;
         // Every effect of every strip is allocated here and only here: switching between them on the render path
         // moves an index and cannot fail (DJP-NFR-001).
@@ -359,6 +371,45 @@ impl Mixer {
         }
         slot.assign = settings.assign;
         slot.cue = settings.cue;
+        let fader = slot.fader;
+        self.faders.adopt(index, fader);
+    }
+
+    /// The hand moved a channel fader. True when the software fader followed it.
+    ///
+    /// The fader follows only when the hand has come within a step of where the strip stands (1 %, or 5 % right
+    /// after the hand was driving): the rest of the time the hand is only watched, so the mark under the slider
+    /// can show where it is.
+    pub fn fader_hand_moved(&mut self, index: usize, position: f32, clock: u64) -> bool {
+        if !self.faders.hardware_moved(index, position, clock) {
+            return false;
+        }
+        let value = self.faders.software(index);
+        if let Some(slot) = self.channels.get_mut(index) {
+            slot.fader = value;
+        }
+        true
+    }
+
+    /// Move a channel fader from the mix itself — the playlist player's fade — and let the hand go.
+    pub fn set_fader_software(&mut self, index: usize, position: f32) {
+        self.faders.set_software(index, position);
+        let value = self.faders.software(index);
+        if let Some(slot) = self.channels.get_mut(index) {
+            slot.fader = value;
+        }
+    }
+
+    /// Where the hand stands, for the mark the window draws.
+    #[must_use]
+    pub fn fader_hardware(&self, index: usize) -> f32 {
+        self.faders.hardware(index)
+    }
+
+    /// True while the hand drives the fader.
+    #[must_use]
+    pub fn fader_attached(&self, index: usize) -> bool {
+        self.faders.attached(index)
     }
 
     /// Crossfader position, 0.0 = A, 1.0 = B. Non-finite values are ignored.
@@ -484,7 +535,20 @@ impl Mixer {
 
         let trim = db_to_gain(settings.trim_db);
         let cross_target = self.crossfader_gain(settings.assign);
-        let channel_gain = trim * settings.fader;
+        // The fader rides the block the same way the crossfader does: from where it stood to where it is now,
+        // one small step per frame. A strip's first block has nothing to ride from and starts at its value.
+        if self.fader_applied.len() < self.channels.len() {
+            self.fader_applied.resize(self.channels.len(), f32::NAN);
+        }
+        let fader_target = settings.fader.clamp(0.0, 1.0);
+        let fader_stored = self.fader_applied.get(index).copied().unwrap_or(f32::NAN);
+        let fader_from = if fader_stored.is_finite() {
+            fader_stored
+        } else {
+            fader_target
+        };
+        let fader_step = (fader_target - fader_from) / frames as f32;
+        let fader_rides = (fader_target - fader_from).abs() > f32::EPSILON;
         // A fader that moves between two blocks would otherwise step the gain at the block boundary, and a
         // step in gain is a click in the sound. The applied gain rides from where the last block left it to
         // the new value across this block, which costs one multiply and one add per frame.
@@ -514,6 +578,12 @@ impl Mixer {
                     self.meters.non_finite_samples += 1;
                     0.0
                 };
+                let fader = if fader_rides {
+                    fader_from + fader_step * (frame as f32 + 1.0)
+                } else {
+                    fader_target
+                };
+                let channel_gain = trim * fader;
                 let scaled = sample * channel_gain;
                 let cross = if ramped {
                     cross_from + cross_step * (frame as f32 + 1.0)
@@ -540,6 +610,9 @@ impl Mixer {
 
         if let Some(slot) = self.cross_applied.get_mut(index) {
             *slot = cross_target;
+        }
+        if let Some(slot) = self.fader_applied.get_mut(index) {
+            *slot = fader_target;
         }
 
         meter.rms = (sum_squares / (frames * 2) as f64).sqrt() as f32;
