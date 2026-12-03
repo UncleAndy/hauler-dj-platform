@@ -1455,6 +1455,7 @@ void FileBrowser::playlistAddTracks(qint64 playlist, const QVariantList &tracks)
     add.insert(QStringLiteral("tracks"), tracks);
     QVariantMap op;
     op.insert(QStringLiteral("AddTracks"), add);
+    uiLog(QStringLiteral("playlist %1: adding %2 track(s)").arg(playlist).arg(tracks.size()));
     m_bridge->editPlaylists(op);
 }
 

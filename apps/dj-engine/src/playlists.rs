@@ -275,7 +275,25 @@ pub fn startup_pass(index: &mut Index, mirror: &Path) -> Result<PlaylistTree, St
                     file.name, file.revision
                 );
             }
-            Some(_) => {}
+            Some(row) => {
+                let held = index
+                    .playlist_tracks(row.id)
+                    .map_err(|error| format!("held {}: {error}", file.name))?;
+                if held.is_empty() && !rows.is_empty() {
+                    // The playlist is known by name, and the index holds no rows of it: a rebuild of the
+                    // collection does that, and the file is the only copy of the DJ's order left. It goes
+                    // back before the sync below, or the sync writes the empty index over it.
+                    index
+                        .playlist_set_tracks(row.id, &rows, file.updated_at_ms)
+                        .map_err(|error| format!("refill {}: {error}", file.name))?;
+                    eprintln!(
+                        "dj-engine: playlist {:?} was empty in the index and came back from {} ({} rows)",
+                        file.name,
+                        path.display(),
+                        rows.len()
+                    );
+                }
+            }
         }
     }
     let _ = sync(index, mirror)?;
