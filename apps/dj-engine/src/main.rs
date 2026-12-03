@@ -2809,6 +2809,11 @@ fn serve_client(
                             };
                             let _ = playlist_alerts.send(ServerMessage::Ack(ack));
                         });
+                        // The answer comes from its own thread: the command must not also reach the audio
+                        // graph, which knows no playlists and refuses it with `NotSupported` — and that
+                        // refusal is what the shell read, so an edit looked refused while the index took it
+                        // (owner's report, 03.12: the add went in and the panel said no).
+                        continue;
                     }
                     dj_engine::Routed::PlaylistQuery { command_id, query } => {
                         let playlist_cells = Arc::clone(&cells);
@@ -2839,6 +2844,11 @@ fn serve_client(
                             };
                             let _ = playlist_alerts.send(ServerMessage::Ack(ack));
                         });
+                        // The answer comes from its own thread: the command must not also reach the audio
+                        // graph, which knows no playlists and refuses it with `NotSupported` — and that
+                        // refusal is what the shell read, so an edit looked refused while the index took it
+                        // (owner's report, 03.12: the add went in and the panel said no).
+                        continue;
                     }
                     dj_engine::Routed::Query { command_id, query } => {
                         // The index lives on disk: opening it runs the schema and its migrations, which is
@@ -3415,7 +3425,19 @@ fn serve_client(
                         }
                         continue;
                     }
-                    dj_engine::Routed::Render => {}
+                    dj_engine::Routed::Render => {
+                        // A command the router does not know reaches the renderer, which refuses it with a word
+                        // that says nothing about which command it was. The name is written here, so a refusal
+                        // in the client's log can be matched to the variant that caused it (owner's report, 03.12).
+                        if let Some(name) = dj_engine::log::command_name(&command.command) {
+                            // A named command that reaches the renderer is one the router does not handle:
+                            // the renderer answers `NotSupported`, which names nothing at all.
+                            dj_engine::log::warn(format!(
+                                "command {} ({name}) went to the renderer",
+                                command.id
+                            ));
+                        }
+                    }
                 }
                 let (reply, answer) = std::sync::mpsc::channel();
                 // Read before the command is handed over: after the send it belongs to the graph.

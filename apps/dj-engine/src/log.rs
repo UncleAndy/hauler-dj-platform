@@ -265,6 +265,8 @@ pub fn command_name(command: &dj_domain::DjCommand) -> Option<&'static str> {
         DjCommand::AnalyzeTrack { .. } => Some("AnalyzeTrack"),
         DjCommand::AnalyzeTracks { .. } => Some("AnalyzeTracks"),
         DjCommand::AnalyzeCancel => Some("AnalyzeCancel"),
+        DjCommand::Playlists { .. } => Some("Playlists"),
+        DjCommand::QueryPlaylist { .. } => Some("QueryPlaylist"),
         DjCommand::AnalyzeTempo { .. } => Some("AnalyzeTempo"),
         DjCommand::SetAnalysisLock { .. } => Some("SetAnalysisLock"),
         DjCommand::EditGrid { .. } => Some("EditGrid"),

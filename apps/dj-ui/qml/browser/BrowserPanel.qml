@@ -2640,10 +2640,7 @@ Pane {
                     objectName: "collectionCount"
                     visible: browser.tabular
                     text: Browser.inPlaylists
-                          ? (Browser.filter.length > 0
-                             ? qsTr("%1 of %2").arg(Browser.playlistRows.length)
-                                                .arg(Browser.playlistTotal)
-                             : qsTr("%1 tracks").arg(Browser.playlistTotal))
+                          ? qsTr("%1 tracks").arg(Browser.playlistTotal)
                           : (Browser.filter.length > 0
                              ? qsTr("%1 of %2").arg(Browser.entries.length).arg(Browser.total)
                              : qsTr("%1 tracks").arg(Browser.total))
@@ -2724,7 +2721,10 @@ Pane {
             // list does not get, and a row holding one button is the most expensive row there is.
             RowLayout {
                 objectName: "collectionFilterRow"
-                visible: browser.tabular
+                // The collection is the place with a search and with genres: a playlist is worked on whole,
+                // and a search box left over from the collection under a playlist's name is a lie about
+                // what the list holds (owner's report, 03.12).
+                visible: browser.tabular && browser.section === "collection"
                 Layout.fillWidth: true
                 Layout.preferredHeight: browser.headerButtonHeight
                 spacing: 6

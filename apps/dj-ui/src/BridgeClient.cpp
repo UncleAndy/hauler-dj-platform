@@ -1227,7 +1227,9 @@ void FileBrowser::takePlaylists()
     // rows and sees the old list (owner's report, 02.12: «вижу в нём только одну последнюю добавленную»).
     // The tree's own count is the engine's answer, so a page that disagrees with it is asked for once more,
     // slowly enough not to spin when a search keeps the two apart.
-    if (m_playlistId != 0 && m_filter.trimmed().isEmpty()) {
+    // The filter is the collection's: a playlist is never narrowed, so its count and its page cannot
+    // disagree because of a search the DJ left behind (owner's report, 03.12).
+    if (m_playlistId != 0) {
         int counted = -1;
         for (const QVariant &entry : engineTree.value(QStringLiteral("playlists")).toList()) {
             const QVariantMap row = entry.toMap();
@@ -1276,9 +1278,8 @@ void FileBrowser::askPlaylistPage()
     QVariantMap query;
     query.insert(QStringLiteral("id"), static_cast<qulonglong>(m_playlistQuestion));
     query.insert(QStringLiteral("playlist"), static_cast<qlonglong>(m_playlistId));
-    if (!m_filter.trimmed().isEmpty()) {
-        query.insert(QStringLiteral("search"), m_filter.trimmed());
-    }
+    // No search: a playlist is worked on whole (owner's decision, 03.12). The collection's search stays in
+    // its own field and comes back with the collection.
     // One wide page: a set is a few dozen rows, and a list that pages under the DJ's hands mid-set is
     // worse than a long one.
     query.insert(QStringLiteral("limit"), 5000);
@@ -1455,6 +1456,13 @@ void FileBrowser::playlistAddTracks(qint64 playlist, const QVariantList &tracks)
     add.insert(QStringLiteral("tracks"), tracks);
     QVariantMap op;
     op.insert(QStringLiteral("AddTracks"), add);
+    if (tracks.isEmpty()) {
+        // A row from a listing has no fingerprint yet, and skipping it silently made «the track was added»
+        // and «nothing was added» look the same on the screen (owner's report, 03.12).
+        uiLog(QStringLiteral("playlist %1: nothing to add — the chosen rows carry no fingerprint yet")
+                  .arg(playlist));
+        return;
+    }
     uiLog(QStringLiteral("playlist %1: adding %2 track(s)").arg(playlist).arg(tracks.size()));
     m_bridge->editPlaylists(op);
 }
@@ -1685,11 +1693,8 @@ void FileBrowser::setFilter(const QString &text)
     if (m_paged) {
         askPage(0);
     }
-    // A playlist is narrowed in the index too: the search never grows the list it came from, and a
-    // playlist the DJ filtered is not the whole playlist.
-    if (m_mode == QLatin1String("playlists") && m_playlistId != 0) {
-        askPlaylistPage();
-    }
+    // A playlist is not narrowed at all: the field is not on the screen there, and a write that arrives
+    // anyway (a shortcut, a stale binding) must not turn the DJ's set into a handful of rows.
 }
 
 int BridgeClient::queryCollection(const QVariantMap &query)
@@ -1727,7 +1732,11 @@ int BridgeClient::editPlaylists(const QVariantMap &op)
     body.insert(QStringLiteral("op"), QJsonObject::fromVariantMap(op));
     QJsonObject command;
     command.insert(QStringLiteral("Playlists"), body);
-    return sendCommand(QString(), command);
+    // The bytes as they go: an op the engine refuses without a word is only answerable with the payload in
+    // hand (owner's report, 03.12: adding a track was refused with NotSupported and neither side said why).
+    uiLog(QStringLiteral("playlists: %1")
+              .arg(QString::fromUtf8(QJsonDocument(command).toJson(QJsonDocument::Compact))));
+    return sendCommand(QStringLiteral("Playlists"), command);
 }
 
 QVariantMap BridgeClient::playlistTree() const
@@ -2631,7 +2640,11 @@ void BridgeClient::handleMessage(const QJsonObject &message)
         }
         if (rejected) {
             const QString kind = m_commandKinds.value(id, QStringLiteral("?"));
-            uiLog(QStringLiteral("command %1 (%2) refused: %3").arg(id).arg(kind).arg(reason));
+            uiLog(QStringLiteral("command %1 (%2) refused: %3, as sent: %4")
+                      .arg(id)
+                      .arg(kind)
+                      .arg(reason)
+                      .arg(QString::fromUtf8(QJsonDocument(ack).toJson(QJsonDocument::Compact))));
             // A refusal of the playlist commands is not a bad argument: it is an engine that does not know
             // them, and the shell then shows a list the engine never edited — the DJ adds a track and sees the
             // old rows, or one row, until a restart picks up another engine (owner's report, 02.12; the log

@@ -895,6 +895,24 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
     for (int tick = 0; tick < 400 && browser.entries().isEmpty(); ++tick) {
         pump(25);
     }
+    // The rows of a listing carry no fingerprint, and a row without one cannot go into a playlist: the
+    // check waits for the page the index answers with, not for the first non-empty list.
+    const auto readyToAdd = [&](int count) {
+        return waitFor(
+            [&]() {
+                return browser.entries().size() >= count
+                       && browser.trackRows({browser.entries().at(0).toMap().value(QStringLiteral("path"))
+                                                 .toString()})
+                                  .size()
+                              == 1;
+            },
+            15000);
+    };
+    if (!readyToAdd(4)) {
+        std::fprintf(stderr, "dj-ui: the collection's page carries no fingerprints: %d rows\n",
+                     static_cast<int>(browser.entries().size()));
+        return 1;
+    }
     if (browser.entries().size() < 4) {
         std::fprintf(stderr, "dj-ui: the collection listed %d rows of 4\n",
                      static_cast<int>(browser.entries().size()));
@@ -931,10 +949,10 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
             firstThree << browser.entries().at(at).toMap().value(QStringLiteral("path")).toString();
         }
         browser.playlistAddTracks(id, browser.trackRows(firstThree));
-        if (!waitFor([&]() {
-                browser.openPlaylist(id, QStringLiteral("Across runs"));
-                return rows().size() == 3;
-            }, 10000)) {
+        // Opened once: every call asks the engine with a new marker, and a page answered for a marker that
+        // is already behind is dropped — a loop that re-opens on every tick never lets one land.
+        browser.openPlaylist(id, QStringLiteral("Across runs"));
+        if (!waitFor([&]() { return rows().size() == 3; }, 10000)) {
             std::fprintf(stderr, "dj-ui: the first run left %d rows of 3\n",
                          static_cast<int>(rows().size()));
             return 1;
@@ -951,14 +969,38 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
         return 1;
     }
     const int before = rows().size();
-    const QString last = browser.entries().at(3).toMap().value(QStringLiteral("path")).toString();
+
+    // The owner's order (03.12): a search in the collection, the track it finds added from the result, and
+    // then the playlist — which used to open narrowed by that same search and show a single row.
+    browser.openCollection({collectionRoot});
+    if (!readyToAdd(4)) {
+        std::fprintf(stderr, "dj-ui: the collection's page carries no fingerprints: %d rows\n",
+                     static_cast<int>(browser.entries().size()));
+        return 1;
+    }
+    const QString wanted = QStringLiteral("Across 3");
+    browser.setFilter(wanted);
+    if (!waitFor([&]() { return browser.entries().size() == 1; }, 8000)) {
+        std::fprintf(stderr, "dj-ui: the search left %d rows, not the one track it names\n",
+                     static_cast<int>(browser.entries().size()));
+        return 1;
+    }
+    const QString last = browser.entries().at(0).toMap().value(QStringLiteral("path")).toString();
     browser.playlistAddTracks(id, browser.trackRows({last}));
-    if (!waitFor([&]() { return rows().size() == before + 1; }, 10000)) {
+    if (!waitFor([&]() { return rows().size() >= before + 1; }, 10000)) {
         std::fprintf(stderr, "dj-ui: after the add the playlist shows %d rows, not %d\n",
                      static_cast<int>(rows().size()), before + 1);
         return 1;
     }
-    std::printf("dj-ui: the add in the second run left %d rows in the playlist\n",
+    // The playlist is worked on whole, whatever the collection's field still says.
+    browser.openPlaylist(id, QStringLiteral("Across runs"));
+    if (!waitFor([&]() { return rows().size() == before + 1; }, 10000)) {
+        std::fprintf(stderr,
+                     "dj-ui: the playlist opened with %d rows of %d: the collection's search came with it\n",
+                     static_cast<int>(rows().size()), before + 1);
+        return 1;
+    }
+    std::printf("dj-ui: the search stayed in the collection and the playlist kept all %d rows\n",
                 static_cast<int>(rows().size()));
     return 0;
 }

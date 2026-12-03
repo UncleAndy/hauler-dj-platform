@@ -46,8 +46,11 @@ pub fn tree(index: &Index) -> Result<PlaylistTree, String> {
 
 /// The rows of one playlist, in the shape the collection's table already draws.
 pub fn page(index: &Index, playlist: i64, query: &PlaylistQuery) -> Result<CollectionPage, String> {
+    // A playlist is the DJ's own list, and it is never narrowed: the search belongs to the collection
+    // (owner's decision, 03.12). A shell that still sends one is answered with the whole set, because a
+    // playlist that shows one row is not a playlist.
     let asked = PageQuery {
-        search: query.search.clone(),
+        search: None,
         offset: query.offset,
         limit: query.limit,
         ..PageQuery::default()

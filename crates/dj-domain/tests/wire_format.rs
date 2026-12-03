@@ -471,3 +471,31 @@ fn the_shells_model_command_reads_as_the_protocol_spells_it() {
         }
     );
 }
+
+/// The bytes the shell puts on the wire for an add. The engine answered one of them with `NotSupported`,
+/// which is what a command the engine does not recognise looks like — so the shape is checked here, where
+/// a disagreement is a failing test instead of a silent refusal (owner's report, 03.12).
+#[test]
+fn the_payload_of_an_add_is_a_command_the_engine_knows() {
+    let payload = r#"{"Playlists":{"op":{"AddTracks":{"playlist":1,"tracks":[{"fingerprint":"4844:h3:t3","path":"/tmp/playlistacross/collection/Across 3.wav"}]}}}}"#;
+    let command: DjCommand =
+        serde_json::from_str(payload).unwrap_or_else(|error| panic!("add: {error}"));
+    match command {
+        DjCommand::Playlists { op } => match op {
+            dj_domain::PlaylistOp::AddTracks { playlist, tracks } => {
+                assert_eq!(playlist, 1);
+                assert_eq!(tracks.len(), 1);
+                assert_eq!(tracks[0].fingerprint, "4844:h3:t3");
+            }
+            other => panic!("expected AddTracks, got {other:?}"),
+        },
+        other => panic!("expected Playlists, got {other:?}"),
+    }
+    let create = r#"{"Playlists":{"op":{"Create":{"name":"Across runs","folder":""}}}}"#;
+    let command: DjCommand =
+        serde_json::from_str(create).unwrap_or_else(|error| panic!("create: {error}"));
+    assert!(
+        matches!(command, DjCommand::Playlists { .. }),
+        "create: {command:?}"
+    );
+}

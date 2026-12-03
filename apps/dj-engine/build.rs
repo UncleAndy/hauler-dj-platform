@@ -16,10 +16,12 @@ use std::process::Command;
 /// able to name its build (owner's report, 02.12).
 fn build_stamp() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    println!(
-        "cargo:rerun-if-changed={}",
-        root.join(".git/HEAD").display()
-    );
+    // A commit rewrites the index and the branch's own file; `.git/HEAD` alone holds the branch name and
+    // never changes, so the stamp froze at the commit the binary was first built from (owner's report,
+    // 03.12: two binaries of different code both said b129a295).
+    for watched in [".git/HEAD", ".git/index", ".git/packed-refs"] {
+        println!("cargo:rerun-if-changed={}", root.join(watched).display());
+    }
     println!("cargo:rerun-if-changed=build.rs");
     let run = |args: &[&str]| {
         Command::new("git")
