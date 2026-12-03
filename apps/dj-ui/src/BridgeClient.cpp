@@ -1299,19 +1299,23 @@ void FileBrowser::showPlaylists()
 
 void FileBrowser::openPlaylist(qint64 id, const QString &name)
 {
-    if (m_playlistId == id && m_playlistName == name) {
-        return;
-    }
+    // The same playlist asked for twice is not "nothing to do": the DJ comes back to it after adding a track
+    // somewhere else, and the store of rows he left with may be older than the index (owner's report, 02.12:
+    // the added track did not show until a restart). The rows are asked for every time; if the answer says
+    // what is already on the screen, nothing changes on it.
+    const bool same = m_playlistId == id && m_playlistName == name;
     m_playlistId = id;
     m_playlistName = name;
     // A cursor from another playlist is not a row of this one.
-    m_playlistsCursor.clear();
-    m_playlistRows.clear();
-    m_playlistTotal = 0;
-    emit playlistPageChanged();
+    if (!same) {
+        m_playlistsCursor.clear();
+        m_playlistRows.clear();
+        m_playlistTotal = 0;
+        emit playlistPageChanged();
+    }
     emit playlistChanged();
     // `All` and a folder are places in the tree, not playlists: the right side is for tracks, and there
-    // are none until the DJ picks a playlist.
+    // are none until the DJ picks a playlist. A playlist is always asked for, even the one already open.
     if (id != 0) {
         askPlaylistPage();
     }
