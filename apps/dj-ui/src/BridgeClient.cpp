@@ -2616,10 +2616,22 @@ void BridgeClient::handleMessage(const QJsonObject &message)
             setStatus(QStringLiteral("connected"));
         }
         if (rejected) {
-            uiLog(QStringLiteral("command %1 (%2) refused: %3")
-                      .arg(id)
-                      .arg(m_commandKinds.value(id, QStringLiteral("?")))
-                      .arg(reason));
+            const QString kind = m_commandKinds.value(id, QStringLiteral("?"));
+            uiLog(QStringLiteral("command %1 (%2) refused: %3").arg(id).arg(kind).arg(reason));
+            // A refusal of the playlist commands is not a bad argument: it is an engine that does not know
+            // them, and the shell then shows a list the engine never edited — the DJ adds a track and sees the
+            // old rows, or one row, until a restart picks up another engine (owner's report, 02.12; the log
+            // showed «command 18 (Playlists) refused: NotSupported» next to a release engine eight days older
+            // than the shell).
+            if (reason == QLatin1String("NotSupported")
+                && (kind == QLatin1String("Playlists") || kind == QLatin1String("QueryPlaylist"))) {
+                const QString advice =
+                    QStringLiteral("the engine does not know %1: it is older than the shell — build it from "
+                                   "the same tree (cargo build --release -p dj-engine) and start it again")
+                        .arg(kind);
+                uiLog(advice);
+                setStatus(advice);
+            }
         }
         m_commandKinds.remove(id);
         emit acked(id, applied, rejected, reason);
