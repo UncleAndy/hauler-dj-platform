@@ -47,6 +47,8 @@ pub struct Config {
     pub record: RecordSettings,
     /// What the DJ hears before he loads a track (owner's request, 02.12).
     pub preview: PreviewSettings,
+    /// How a playlist plays itself: the overlap of two tracks at the joint (owner's request, 03.12).
+    pub automix: AutoMixSettings,
 }
 
 impl Default for Config {
@@ -65,6 +67,7 @@ impl Default for Config {
             controller: ControllerSettings::default(),
             record: RecordSettings::default(),
             preview: PreviewSettings::default(),
+            automix: AutoMixSettings::default(),
         }
     }
 }
@@ -774,6 +777,38 @@ impl PreviewSettings {
         Self {
             gain_db: self.gain_db.clamp(-60.0, 12.0),
             hide_when_stopped: self.hide_when_stopped,
+        }
+    }
+}
+
+/// How a playlist plays itself: the overlap of two tracks at the joint (owner's request, 03.12).
+///
+/// One number for now, and only the simple blend: the next track fades in while the one before it fades out,
+/// both by their own channel faders. The value travels with the start of a playthrough as well, so a change
+/// reaches the next start without restarting the engine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutoMixSettings {
+    /// Seconds of overlap at the joint: half a second is a cut, half a minute is not a mix any more.
+    pub fade_seconds: f64,
+}
+
+impl Default for AutoMixSettings {
+    fn default() -> Self {
+        Self { fade_seconds: 4.0 }
+    }
+}
+
+impl AutoMixSettings {
+    /// The settings the engine may run: a fade a DJ could actually use.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        Self {
+            fade_seconds: if self.fade_seconds.is_finite() {
+                self.fade_seconds.clamp(0.5, 30.0)
+            } else {
+                Self::default().fade_seconds
+            },
         }
     }
 }
@@ -1720,6 +1755,31 @@ pub fn chosen_output_device(cli: Option<&str>, configured: Option<&str>) -> Opti
         Some(configured.unwrap_or_default())
     } else {
         Some(requested.to_string())
+    }
+}
+
+#[cfg(test)]
+mod automix_tests {
+    use super::AutoMixSettings;
+
+    #[test]
+    fn the_fade_is_a_length_a_dj_could_use() {
+        assert_eq!(AutoMixSettings::default().fade_seconds, 4.0);
+        assert_eq!(
+            AutoMixSettings { fade_seconds: 0.0 }.clamped().fade_seconds,
+            0.5,
+            "a fade shorter than half a second is a cut"
+        );
+        assert_eq!(
+            AutoMixSettings { fade_seconds: 300.0 }.clamped().fade_seconds,
+            30.0,
+            "half a minute is not a mix any more"
+        );
+        assert_eq!(
+            AutoMixSettings { fade_seconds: f64::NAN }.clamped().fade_seconds,
+            4.0,
+            "a number that is not a number falls back to the default, not to a panic"
+        );
     }
 }
 
