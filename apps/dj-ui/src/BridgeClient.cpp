@@ -1759,10 +1759,16 @@ QString BridgeClient::autoMixLabel() const
     if (state.isEmpty()) {
         return QString();
     }
-    return QStringLiteral("%1 \u00b7 %2 of %3")
-        .arg(QStringLiteral("Auto-mix"))
-        .arg(state.value(QStringLiteral("position")).toInt() + 1)
-        .arg(state.value(QStringLiteral("of")).toInt());
+    QString label = QStringLiteral("%1 \u00b7 %2 of %3")
+                        .arg(QStringLiteral("Auto-mix"))
+                        .arg(state.value(QStringLiteral("position")).toInt() + 1)
+                        .arg(state.value(QStringLiteral("of")).toInt());
+    // Whether the joint was put on the beat is not something the ear settles in three seconds, and the owner's
+    // first question about the match was "I see nothing" — so the window says it (03.12).
+    if (state.value(QStringLiteral("beat_matched")).toBool()) {
+        label += QStringLiteral(" \u00b7 beat matched");
+    }
+    return label;
 }
 
 int BridgeClient::automixStart(qint64 playlist, int from, double fadeSeconds, bool beatMatch)

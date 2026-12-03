@@ -624,6 +624,7 @@ fn a_snapshot_without_the_player_still_reads() {
         current_path: "/music/b.wav".to_string(),
         next_path: "/music/c.wav".to_string(),
         fade_seconds: 4.0,
+        beat_matched: false,
         phase: "playing".to_string(),
     });
     let text = serde_json::to_string(&snapshot).expect("a snapshot with the player");

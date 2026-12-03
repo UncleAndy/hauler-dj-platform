@@ -3756,6 +3756,7 @@ impl EngineGraph {
             self.decks[to].seek(joint.start_frame);
         }
         slot.set_matched_ratio(joint.ratio);
+        slot.note_joint_matched();
     }
 
     /// One block of the playlist player: where the faders stand, and when the joint begins.

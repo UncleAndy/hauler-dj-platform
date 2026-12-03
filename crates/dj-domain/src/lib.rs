@@ -1985,6 +1985,10 @@ pub struct AutoMixState {
     pub next_path: String,
     /// Seconds of overlap, as the engine took them.
     pub fade_seconds: f64,
+    /// Whether the joint that is running was put on the beat: the incoming track came in at the other one's
+    /// tempo and phase. Defaulted, so a snapshot from a build without the match still parses.
+    #[serde(default)]
+    pub beat_matched: bool,
     /// `playing` while a track runs on, `fading` in the overlap, `stopped` while the joints are off.
     pub phase: String,
 }

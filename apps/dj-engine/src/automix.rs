@@ -254,6 +254,10 @@ pub struct Slot {
     beat_match: AtomicBool,
     /// The ratio the incoming track was put to, in bits; one means no match was made.
     matched_ratio: AtomicU64,
+    /// Whether *any* joint of this playthrough has been matched, which is what the window reports: the joint's own
+    /// ratio is cleared when the next one begins, and a label that went quiet the moment the joint ended would be
+    /// a label nobody could read.
+    joint_matched: AtomicBool,
 }
 
 impl Default for Slot {
@@ -281,6 +285,7 @@ impl Slot {
             owned: AtomicU32::new(0),
             beat_match: AtomicBool::new(true),
             matched_ratio: AtomicU64::new(1.0f64.to_bits()),
+            joint_matched: AtomicBool::new(false),
         }
     }
 
@@ -303,6 +308,7 @@ impl Slot {
     /// End the playthrough. The track that plays goes on playing.
     pub fn stop(&self) {
         self.phase.store(Phase::Off.code(), Ordering::Relaxed);
+        self.joint_matched.store(false, Ordering::Relaxed);
         self.next_ready.store(false, Ordering::Relaxed);
         self.finished.store(false, Ordering::Relaxed);
         self.cut.store(false, Ordering::Relaxed);
@@ -342,6 +348,18 @@ impl Slot {
     /// Remember the ratio the incoming track was put to, so the fade can walk it back to its own speed.
     pub fn set_matched_ratio(&self, ratio: f64) {
         self.matched_ratio.store(ratio.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Say that a joint was made: the window reports the match, and a joint of two tracks at one tempo is a match
+    /// too — the phase was put right, only the ratio stayed at one.
+    pub fn note_joint_matched(&self) {
+        self.joint_matched.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a joint of this playthrough was put on the beat.
+    #[must_use]
+    pub fn joint_matched(&self) -> bool {
+        self.joint_matched.load(Ordering::Relaxed)
     }
 
     /// The ratio a beat-matched joint began at; one when the joint was not matched.
@@ -500,6 +518,8 @@ pub fn run(
                 current_path: plan.current().unwrap_or_default().to_string(),
                 next_path: plan.next().unwrap_or_default().to_string(),
                 fade_seconds: plan.fade_frames as f64 / f64::from(rate.max(1)),
+                // What the joint is doing, not what it meant to do: the ratio the deck was actually put to.
+                beat_matched: slot.joint_matched(),
                 phase,
             }));
         }

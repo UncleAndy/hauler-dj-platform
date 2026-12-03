@@ -1250,12 +1250,118 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
                      qPrintable(play->property("text").toString()));
         return 1;
     }
+    // The tempo a deck really runs at: how fast its file goes by, in frames per second of wall clock. A matched
+    // joint moves 48 000 frames a second faster by the ratio; a deck back at its own speed moves 48 000. This is
+    // the half a log line cannot show — the log says what the engine meant, this says what it did.
+    const auto deckNow = [&](const QString& id) {
+        for (const QVariant& entry : bridge.snapshot().value(QStringLiteral("decks")).toList()) {
+            const QVariantMap deck = entry.toMap();
+            if (deck.value(QStringLiteral("deck")).toString() == id) {
+                return deck;
+            }
+        }
+        return QVariantMap();
+    };
+    // The tempo a deck really runs at: how fast its file goes by, against the rate of the file itself. A deck at
+    // its own speed eats its own rate in frames a second; a matched deck eats ratio times that. This is the half
+    // a log line cannot show — the log says what the engine meant, this says what it did.
+    const auto framesPerSecond = [&](const QString& id, int milliseconds) {
+        const double startFrame = deckNow(id).value(QStringLiteral("source_frame")).toDouble();
+        QElapsedTimer clock;
+        clock.start();
+        pump(milliseconds);
+        const double seconds = static_cast<double>(clock.elapsed()) / 1000.0;
+        const double endFrame = deckNow(id).value(QStringLiteral("source_frame")).toDouble();
+        if (seconds < 0.05) {
+            return 0.0;
+        }
+        return (endFrame - startFrame) / seconds;
+    };
+    if (!waitFor([&]() {
+            return state().value(QStringLiteral("phase")).toString() == QStringLiteral("fading")
+                   || state().value(QStringLiteral("position")).toInt() == 1;
+        },
+                  25000)) {
+        std::fprintf(stderr, "dj-ui: the joint never began (phase \"%s\")\n",
+                     qPrintable(state().value(QStringLiteral("phase")).toString()));
+        return 1;
+    }
+    double duringJoint = 0.0;
+    if (state().value(QStringLiteral("phase")).toString() == QStringLiteral("fading")) {
+        // The phase, from the two decks as one snapshot reads them: the incoming track's beat stands where the
+        // outgoing one's stands, or the joint is a tempo match with a flam over it.
+        const auto beatOf = [&](const QString& id) {
+            return deckNow(id).value(QStringLiteral("beat")).toDouble();
+        };
+        const auto phaseOf = [](double beat) {
+            const double fraction = beat - std::floor(beat);
+            return fraction < 0.0 ? fraction + 1.0 : fraction;
+        };
+        const double master = phaseOf(beatOf(QStringLiteral("A")));
+        const double broughtIn = phaseOf(beatOf(QStringLiteral("B")));
+        double distance = std::abs(master - broughtIn);
+        if (distance > 0.5) {
+            distance = 1.0 - distance;
+        }
+        if (distance > 0.10) {
+            std::fprintf(stderr,
+                         "dj-ui: at the joint the decks stand %.3f of a beat apart (%.3f against %.3f)\n",
+                         distance, master, broughtIn);
+            return 1;
+        }
+        std::printf("dj-ui: at the joint the decks stand %.3f of a beat apart\n", distance);
+        const QVariantMap incoming = deckNow(QStringLiteral("B"));
+        const double ownRate = incoming.value(QStringLiteral("source_rate")).toDouble();
+        const double ratio = incoming.value(QStringLiteral("tempo_ratio")).toDouble();
+        duringJoint = framesPerSecond(QStringLiteral("B"), 300);
+        if (ownRate < 1.0 || ratio < 1.0 || (ratio - 1.0) < 0.03) {
+            std::fprintf(stderr,
+                         "dj-ui: the incoming deck stands at ratio %.4f of a %s file, and the joint should have "
+                         "moved it onto the other track's tempo\n",
+                         ratio, qPrintable(QString::number(ownRate)));
+            return 1;
+        }
+        // Ten percent of slack: the fade is already sliding the ratio back while the sample is taken.
+        if (duringJoint < ownRate * ratio * 0.90) {
+            std::fprintf(stderr,
+                         "dj-ui: the incoming track runs at %.0f frames a second during the joint; its own rate is "
+                         "%.0f and the matched one %.0f\n",
+                         duringJoint, ownRate, ownRate * ratio);
+            return 1;
+        }
+        std::printf("dj-ui: during the joint the incoming track runs at %.0f frames a second of its own %.0f, "
+                    "matched to %.0f (ratio %.4f)\n",
+                    duringJoint, ownRate, ownRate * ratio, ratio);
+    }
     if (!waitFor([&]() { return state().value(QStringLiteral("position")).toInt() == 1; }, 20000)) {
         std::fprintf(stderr, "dj-ui: after the joint the player stands on row %d of %d\n",
                      state().value(QStringLiteral("position")).toInt(),
                      state().value(QStringLiteral("of")).toInt());
         return 1;
     }
+    // The window says so, where the DJ looks: the header line of the playlist panel.
+    if (!bridge.autoMixLabel().contains(QStringLiteral("beat matched"))) {
+        std::fprintf(stderr, "dj-ui: the player header reads \"%s\" after a matched joint\n",
+                     qPrintable(bridge.autoMixLabel()));
+        return 1;
+    }
+    std::printf("dj-ui: the header reads \"%s\"\n", qPrintable(bridge.autoMixLabel()));
+    // And it leaves the joint at its own speed: the slide back is the second half of the request.
+    const double ownRate = deckNow(QStringLiteral("B")).value(QStringLiteral("source_rate")).toDouble();
+    double afterJoint = 0.0;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        afterJoint = framesPerSecond(QStringLiteral("B"), 400);
+        if (ownRate > 1.0 && afterJoint >= ownRate * 0.95 && afterJoint <= ownRate * 1.05) {
+            break;
+        }
+    }
+    if (ownRate < 1.0 || afterJoint < ownRate * 0.95 || afterJoint > ownRate * 1.05) {
+        std::fprintf(stderr, "dj-ui: after the joint the track runs at %.0f frames a second, not its own %.0f\n",
+                     afterJoint, ownRate);
+        return 1;
+    }
+    std::printf("dj-ui: after the joint it runs at %.0f frames a second, its own %.0f again\n", afterJoint,
+                ownRate);
     // The joint itself, from the engine's own log: the two files are eight percent apart, so a joint that says
     // nothing about its ratio is a joint that did not match, and the slide back to the track's own speed is the
     // half of the request a fade cannot show.

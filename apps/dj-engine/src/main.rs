@@ -2961,6 +2961,8 @@ fn serve_client(
                                     current_path: first_path.clone(),
                                     next_path,
                                     fade_seconds: samples as f64 / f64::from(work.rate.max(1)),
+                                    // The first row starts plain: no joint has been made yet.
+                                    beat_matched: false,
                                     phase: dj_engine::automix::Phase::Playing.word().to_string(),
                                 }));
                                 dj_engine::log::info(format!(
