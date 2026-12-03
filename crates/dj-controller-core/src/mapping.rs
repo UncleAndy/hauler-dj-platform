@@ -50,6 +50,8 @@ pub enum Intent {
     ChannelCue,
     /// Start or stop writing the master to a file (DJP-MIX-005). One button, one toggle.
     Record,
+    /// Stop the playlist that plays itself (owner's request, 03.12). A switch: it lights while the mode runs.
+    AutoMixStop,
     /// Hear the row under the browser's cursor in the monitor (owner's request, 02.12).
     Preview,
     /// One band of the channel's equaliser.
@@ -260,6 +262,11 @@ impl Intent {
             // commands, and this door stays about buttons.
             Self::Record if pressed => Some(DjCommand::RecordToggle),
             Self::Record => None,
+            // The player's switch: one press ends the mode and leaves the track playing.
+            Self::AutoMixStop if pressed => Some(DjCommand::AutoMix {
+                op: dj_domain::AutoMixOp::Stop,
+            }),
+            Self::AutoMixStop => None,
             // A preview is a press, not a switch: a second press on the same row stops it, and the browser
             // knows which row that is.
             Self::Preview if pressed => {
@@ -403,6 +410,9 @@ pub fn mixer_intent_for(control: &str) -> Option<Intent> {
         "mixer.crossfader" => Some(Intent::Crossfader),
         "mixer.master" => Some(Intent::MasterGain),
         "mixer.record" => Some(Intent::Record),
+        // The player's own switch: the DJ's hands are on the decks during a playthrough, so leaving the mode
+        // must be reachable from the panel (owner's decision, 03.12).
+        "playlists.automix" => Some(Intent::AutoMixStop),
         // The browser's own control: a preview is about the list, not about a channel.
         "browser.preview" => Some(Intent::Preview),
         _ => None,
@@ -489,6 +499,15 @@ impl Mapping {
                 deck: deck?,
                 on: pressed,
             }),
+            // A press, not a hold: the mode ends on the press that arrives.
+            Intent::AutoMixStop => {
+                if !pressed {
+                    return None;
+                }
+                Some(DjCommand::AutoMix {
+                    op: dj_domain::AutoMixOp::Stop,
+                })
+            }
             Intent::Eq(band) => Some(DjCommand::SetChannelEq {
                 deck: deck?,
                 band: band.as_domain(),
