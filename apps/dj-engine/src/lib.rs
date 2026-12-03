@@ -477,6 +477,7 @@ pub fn snapshot(
         model: Default::default(),
         playlists: None,
         playlist_page: None,
+        automix: None,
         plays: Vec::new(),
         recent_window_ms: 0,
         frame_hz: 0,
@@ -1940,6 +1941,9 @@ impl StateCells {
                 _ => (None, None),
             };
             decks.push(DeckSnapshot {
+                // Where the hand stands and whether it drives: the mixer's bank knows, not the deck.
+                hardware_fader: None,
+                fader_attached: true,
                 // The effect as the strip has it: the patch is the mixer's, and it is published with the deck so the
                 // shell reads the engine's state rather than its own last click.
                 fx: dj_domain::FxPatch {
@@ -2069,6 +2073,7 @@ impl StateCells {
             )
         }));
         Snapshot {
+            automix: None,
             plays: Vec::new(),
             recent_window_ms: 0,
             frame_hz: 0,

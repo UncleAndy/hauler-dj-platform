@@ -180,6 +180,8 @@ impl Engine {
             DjCommand::QueryCollection { .. } => {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
+            // The playlist player is the engine's, not the renderer's: this path has no index and no mixer.
+            DjCommand::AutoMix { .. } => Some(Ack::rejected(command_id, RejectReason::NotSupported)),
             // The playlists are the index's business too, not the audio path's.
             // The browser's place in a list is the window's, carried by the engine: not the audio path's business.
             DjCommand::PanelDeck { .. } | DjCommand::PanelPresent { .. } => {
@@ -318,6 +320,7 @@ impl Engine {
             collection: None,
             playlists: None,
             playlist_page: None,
+            automix: None,
             genres: Vec::new(),
             protocol: STATE_PROTOCOL.to_string(),
             // The A01 renderer has no cache: nothing is allowed and nothing is spent.
@@ -352,6 +355,8 @@ impl Engine {
                 deck: DeckId::A,
                 // No mixer, no monitoring switch: this renderer plays one tone into one output.
                 cue: false,
+                hardware_fader: None,
+                fader_attached: true,
                 underruns: 0,
                 // The A01 engine plays a generated tone, not a file: it is ready by construction
                 // and has no track, loop or hotcues. Decks arrive in A03 (`dj-deck`).

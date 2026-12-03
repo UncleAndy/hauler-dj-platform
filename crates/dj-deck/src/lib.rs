@@ -2993,6 +2993,10 @@ impl Deck {
         let local_bpm = self.grid.as_ref().map(|grid| grid.bpm_at(heard));
         DeckSnapshot {
             end_warning: false,
+            // The hand's fader is the mixer's, not the deck's: whoever publishes with a mixer behind it fills
+            // these in, and a deck alone describes a fader the hand owns.
+            hardware_fader: None,
+            fader_attached: true,
             auto_gain_correction_db: None,
             // The deck renders the material; the effect sits in its channel strip, so this field is only carried
             // through by whoever publishes the deck snapshot with a mixer behind it.

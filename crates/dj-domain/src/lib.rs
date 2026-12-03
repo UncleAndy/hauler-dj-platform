@@ -898,6 +898,15 @@ pub enum DjCommand {
         /// What to show: the order, the genres, the search and the page.
         query: CollectionQuery,
     },
+    /// Play a playlist by itself: one track after another, joined by a fade of the channel faders
+    /// (owner's request, 03.12).
+    ///
+    /// The crossfader is not part of it: the joint is two channel faders, and in this mode the engine drives
+    /// them itself, ignoring the hardware ones until the mode ends.
+    AutoMix {
+        /// The gesture.
+        op: AutoMixOp,
+    },
     /// Ask for a page of one playlist (DJP-MEDIA-004).
     ///
     /// Not a deck command, like the collection's page: it never reaches the audio path, and the answer
@@ -969,6 +978,8 @@ impl DjCommand {
             | DjCommand::QueryCollection { .. }
             | DjCommand::QueryPlaylist { .. }
             | DjCommand::Playlists { .. }
+            // A start, a stop and a next are presses: dropping one loses the row the DJ asked for.
+            | DjCommand::AutoMix { .. }
             | DjCommand::Eject { .. } => true,
             DjCommand::SetTempoRatio { .. }
             | DjCommand::Nudge { .. }
@@ -1310,6 +1321,15 @@ fn is_no_bend(value: &f32) -> bool {
 }
 
 /// Whether a flag is false, so a switch that is off stays off the wire.
+/// A flag that is true unless a snapshot says otherwise.
+fn yes() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -1633,6 +1653,18 @@ pub struct DeckSnapshot {
     /// closed: unity here would open a track into the room on its own (owner's decision, 24.11).
     #[serde(default)]
     pub fader: f32,
+    /// Where the hand stands when it is not the one driving: the window draws it as a mark under the slider.
+    ///
+    /// A pickup needs two positions on the screen — the software value the mix uses and the hardware value the
+    /// hand is at — or the DJ has nothing to steer by (owner's decision, 03.12). Absent while the hand drives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_fader: Option<f32>,
+    /// True while the hand drives the fader; false while a pickup is in progress or the player owns it.
+    ///
+    /// Defaulted true and left off the wire when true: a snapshot from a build without the rule describes a
+    /// fader the hand owns, which is what every client before this one assumed.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub fader_attached: bool,
     /// True when this channel feeds the headphones (monitoring). Left off the wire when it does not.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cue: bool,
@@ -1912,6 +1944,44 @@ pub struct PlaylistAdd {
     /// Where the file is now, so a row can be drawn before the index has seen the track.
     #[serde(default)]
     pub path: String,
+}
+
+/// One gesture of the playlist player (owner's request, 03.12).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum AutoMixOp {
+    /// Play this playlist from `from`, with this overlap at every joint.
+    Start {
+        /// Which playlist.
+        playlist: i64,
+        /// The row it begins at, counting from zero.
+        #[serde(default)]
+        from: usize,
+        /// Seconds of overlap at each joint; the engine clamps it.
+        fade_seconds: f64,
+    },
+    /// Stop making joints. The track that is playing goes on playing.
+    Stop,
+    /// Begin the joint with the next track now, without waiting for the end.
+    Next,
+}
+
+/// What the playlist player is doing, as the window draws it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutoMixState {
+    /// The playlist that plays.
+    pub playlist: i64,
+    /// Which row of the fixed queue plays now, counting from zero.
+    pub position: usize,
+    /// How many rows the queue holds.
+    pub of: usize,
+    /// The file of the row that plays.
+    pub current_path: String,
+    /// The file the joint will bring in, empty on the last row.
+    pub next_path: String,
+    /// Seconds of overlap, as the engine took them.
+    pub fade_seconds: f64,
+    /// `playing` while a track runs on, `fading` in the overlap, `stopped` while the joints are off.
+    pub phase: String,
 }
 
 /// One edit of the playlists. One command on the wire, many shapes of edit: a playlist app answers
@@ -2379,6 +2449,11 @@ pub struct Snapshot {
     /// must not overwrite each other's answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist_page: Option<CollectionPage>,
+    /// The playlist player, when a playlist is playing itself (owner's request, 03.12).
+    ///
+    /// Absent when no playthrough runs, so a snapshot from a build without the player reads the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automix: Option<AutoMixState>,
     /// The genres the collection carries, with how many tracks carry each.
     ///
     /// A separate answer on purpose: the page and the count are different questions, and one slot for

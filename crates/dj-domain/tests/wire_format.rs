@@ -154,6 +154,7 @@ fn a_snapshot_is_self_describing_enough_to_be_refused() {
         model: Default::default(),
         playlists: None,
         playlist_page: None,
+        automix: None,
         import: None,
         analysis: None,
         collection: None,
@@ -190,6 +191,8 @@ fn a_snapshot_is_self_describing_enough_to_be_refused() {
             waveform: None,
             deck: DeckId::A,
             cue: false,
+            hardware_fader: None,
+            fader_attached: true,
             load: DeckLoad::Ready,
             playing: true,
             analyzing: false,
@@ -498,4 +501,90 @@ fn the_payload_of_an_add_is_a_command_the_engine_knows() {
         matches!(command, DjCommand::Playlists { .. }),
         "create: {command:?}"
     );
+}
+
+/// The playlist player as the shell will spell it. A command the engine does not recognise looks exactly like
+/// `NotSupported` at the far end, so the shape is checked here (the lesson of 03.12: a whole afternoon on a
+/// message that was never parsed).
+#[test]
+fn the_payload_of_an_auto_mix_is_a_command_the_engine_knows() {
+    let start = r#"{"AutoMix":{"op":{"Start":{"playlist":3,"from":1,"fade_seconds":4.0}}}}"#;
+    let command: DjCommand = serde_json::from_str(start).unwrap_or_else(|error| panic!("start: {error}"));
+    match command {
+        DjCommand::AutoMix { op: dj_domain::AutoMixOp::Start { playlist, from, fade_seconds } } => {
+            assert_eq!(playlist, 3);
+            assert_eq!(from, 1);
+            assert_eq!(fade_seconds, 4.0);
+        }
+        other => panic!("expected a start, got {other:?}"),
+    }
+    let stop: DjCommand =
+        serde_json::from_str(r#"{"AutoMix":{"op":"Stop"}}"#).expect("stop is one word");
+    assert!(matches!(stop, DjCommand::AutoMix { op: dj_domain::AutoMixOp::Stop }));
+    let next: DjCommand = serde_json::from_str(r#"{"AutoMix":{"op":"Next"}}"#).expect("next");
+    assert!(matches!(next, DjCommand::AutoMix { op: dj_domain::AutoMixOp::Next }));
+    // A start that names no row begins at the top.
+    let plain: DjCommand =
+        serde_json::from_str(r#"{"AutoMix":{"op":{"Start":{"playlist":2,"fade_seconds":2.5}}}}"#)
+            .expect("a start without a row");
+    assert!(matches!(
+        plain,
+        DjCommand::AutoMix { op: dj_domain::AutoMixOp::Start { from: 0, .. } }
+    ));
+}
+
+/// A snapshot from a build without the player still reads, and a deck's fader is the hand's by default.
+#[test]
+fn a_snapshot_without_the_player_still_reads() {
+    let mut snapshot = Snapshot {
+        panel: dj_domain::PanelDecks::default(),
+        browser: dj_domain::BrowserState::default(),
+        model: Default::default(),
+        playlists: None,
+        playlist_page: None,
+        automix: None,
+        import: None,
+        analysis: None,
+        collection: None,
+        genres: Vec::new(),
+        plays: Vec::new(),
+        recent_window_ms: 0,
+        frame_hz: 0,
+        library_revision: 0,
+        rows_changed: Vec::new(),
+        preview: None,
+        key_reference: None,
+        crossfader: 0.5,
+        crossfader_curve: dj_domain::CrossfaderCurve::default(),
+        hamster: false,
+        master: dj_domain::Levels::default(),
+        master_gain: 1.0,
+        cue: dj_domain::Levels::default(),
+        headphones: dj_domain::HeadphoneLevels::default(),
+        master_latency_frames: 0,
+        master_gain_reduction_db: 0.0,
+        recording: None,
+        cache_budget_bytes: 0,
+        decks: Vec::new(),
+        protocol: dj_domain::STATE_PROTOCOL.to_string(),
+        revision: 1,
+        epoch: 1,
+        audio_clock_samples: 0,
+        sample_rate: 48_000,
+    };
+    let text = serde_json::to_string(&snapshot).expect("a snapshot without the player");
+    assert!(!text.contains("automix"), "nothing plays itself, so nothing is said about it");
+    snapshot.automix = Some(dj_domain::AutoMixState {
+        playlist: 3,
+        position: 1,
+        of: 4,
+        current_path: "/music/b.wav".to_string(),
+        next_path: "/music/c.wav".to_string(),
+        fade_seconds: 4.0,
+        phase: "playing".to_string(),
+    });
+    let text = serde_json::to_string(&snapshot).expect("a snapshot with the player");
+    assert!(text.contains("\"automix\""));
+    let back: Snapshot = serde_json::from_str(&text).expect("read back");
+    assert_eq!(back.automix.expect("the player").phase, "playing");
 }
