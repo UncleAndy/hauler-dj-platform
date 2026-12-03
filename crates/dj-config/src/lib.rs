@@ -1771,12 +1771,20 @@ mod automix_tests {
             "a fade shorter than half a second is a cut"
         );
         assert_eq!(
-            AutoMixSettings { fade_seconds: 300.0 }.clamped().fade_seconds,
+            AutoMixSettings {
+                fade_seconds: 300.0
+            }
+            .clamped()
+            .fade_seconds,
             30.0,
             "half a minute is not a mix any more"
         );
         assert_eq!(
-            AutoMixSettings { fade_seconds: f64::NAN }.clamped().fade_seconds,
+            AutoMixSettings {
+                fade_seconds: f64::NAN
+            }
+            .clamped()
+            .fade_seconds,
             4.0,
             "a number that is not a number falls back to the default, not to a panic"
         );

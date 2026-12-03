@@ -56,7 +56,8 @@ impl FaderBank {
             self.software.extend(std::iter::repeat_n(0.0, missing));
             self.hardware.extend(std::iter::repeat_n(0.0, missing));
             self.attached.extend(std::iter::repeat_n(true, missing));
-            self.last_attached.extend(std::iter::repeat_n(None, missing));
+            self.last_attached
+                .extend(std::iter::repeat_n(None, missing));
         }
     }
 
@@ -110,8 +111,8 @@ impl FaderBank {
         self.hardware[index] = position;
         if !self.attached[index] {
             let window = u64::from(self.rate).saturating_mul(u64::from(RECENT_SECONDS));
-            let recent = self.last_attached[index]
-                .is_some_and(|when| clock.saturating_sub(when) <= window);
+            let recent =
+                self.last_attached[index].is_some_and(|when| clock.saturating_sub(when) <= window);
             let radius = if recent {
                 PICKUP_RADIUS_RECENT
             } else {

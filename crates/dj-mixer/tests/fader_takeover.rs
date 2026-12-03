@@ -23,11 +23,21 @@ fn bank(software: f32) -> FaderBank {
 fn a_hand_that_is_far_away_does_not_take_the_fader() {
     let mut faders = bank(1.0);
     assert!(!faders.attached(0));
-    assert!(!faders.hardware_moved(0, 0.5, 0), "halfway down is not a grab");
+    assert!(
+        !faders.hardware_moved(0, 0.5, 0),
+        "halfway down is not a grab"
+    );
     assert_eq!(faders.software(0), 1.0, "the mix keeps the level it had");
-    assert_eq!(faders.hardware(0), 0.5, "but the hand's position is remembered for the mark");
+    assert_eq!(
+        faders.hardware(0),
+        0.5,
+        "but the hand's position is remembered for the mark"
+    );
 
-    assert!(faders.hardware_moved(0, 0.995, 1), "within one step it grabs");
+    assert!(
+        faders.hardware_moved(0, 0.995, 1),
+        "within one step it grabs"
+    );
     assert_eq!(faders.software(0), 0.995);
     assert!(faders.attached(0));
 
@@ -40,17 +50,26 @@ fn a_hand_that_is_far_away_does_not_take_the_fader() {
 fn a_fader_that_was_just_under_the_hand_takes_a_fast_move() {
     let mut faders = FaderBank::new(1, RATE);
     faders.adopt(0, 0.5);
-    assert!(faders.hardware_moved(0, 0.505, 0), "the hand takes the fader it already had");
+    assert!(
+        faders.hardware_moved(0, 0.505, 0),
+        "the hand takes the fader it already had"
+    );
     faders.set_software(0, 0.5);
     assert!(!faders.attached(0));
 
     // A second later the hand comes back four percent away: the wider radius remembers who was here.
-    assert!(faders.hardware_moved(0, 0.54, RATE as u64), "within five percent after recent control");
+    assert!(
+        faders.hardware_moved(0, 0.54, RATE as u64),
+        "within five percent after recent control"
+    );
     assert_eq!(faders.software(0), 0.54);
     faders.set_software(0, 0.54);
 
     // Three seconds later the window has passed and the radius is a percent again.
-    assert!(!faders.hardware_moved(0, 0.70, 3 * RATE as u64), "fifteen percent away is not a grab");
+    assert!(
+        !faders.hardware_moved(0, 0.70, 3 * RATE as u64),
+        "fifteen percent away is not a grab"
+    );
     assert_eq!(faders.software(0), 0.54);
 }
 
@@ -61,7 +80,10 @@ fn a_non_hand_writer_releases_the_fader() {
     assert!(faders.hardware_moved(0, 1.0, 0), "the hand took it");
     faders.set_software(0, 0.3);
     assert!(!faders.attached(0), "the mix moved it, so the hand let go");
-    assert!(!faders.hardware_moved(0, 0.9, 10), "the hand must not pull it back");
+    assert!(
+        !faders.hardware_moved(0, 0.9, 10),
+        "the hand must not pull it back"
+    );
     assert_eq!(faders.software(0), 0.3);
 }
 
@@ -80,10 +102,16 @@ fn the_strip_follows_only_when_the_hand_has_taken_it() {
     );
     // Something takes the fader away from the hand — the player's fade, in the end.
     mixer.set_fader_software(0, 1.0);
-    assert!(!mixer.fader_hand_moved(0, 0.3, 0), "a hand arriving from far away does not take it");
+    assert!(
+        !mixer.fader_hand_moved(0, 0.3, 0),
+        "a hand arriving from far away does not take it"
+    );
     assert_eq!(mixer.channel(0).map(|strip| strip.fader), Some(1.0));
     assert!(!mixer.fader_attached(0));
-    assert!((mixer.fader_hardware(0) - 0.3).abs() < 1e-6, "the mark knows where the hand is");
+    assert!(
+        (mixer.fader_hardware(0) - 0.3).abs() < 1e-6,
+        "the mark knows where the hand is"
+    );
 
     assert!(mixer.fader_hand_moved(0, 0.995, 1));
     assert_eq!(mixer.channel(0).map(|strip| strip.fader), Some(0.995));

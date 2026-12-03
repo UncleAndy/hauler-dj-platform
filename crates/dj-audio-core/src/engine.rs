@@ -181,7 +181,9 @@ impl Engine {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
             // The playlist player is the engine's, not the renderer's: this path has no index and no mixer.
-            DjCommand::AutoMix { .. } => Some(Ack::rejected(command_id, RejectReason::NotSupported)),
+            DjCommand::AutoMix { .. } => {
+                Some(Ack::rejected(command_id, RejectReason::NotSupported))
+            }
             // The playlists are the index's business too, not the audio path's.
             // The browser's place in a list is the window's, carried by the engine: not the audio path's business.
             DjCommand::PanelDeck { .. } | DjCommand::PanelPresent { .. } => {

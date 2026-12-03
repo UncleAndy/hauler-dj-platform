@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
 //! The wire format, pinned byte for byte.
 //!
 //! `command-v1`/`state-v1` are consumed by a separate process (ADR-003), so field names, the
@@ -509,9 +511,17 @@ fn the_payload_of_an_add_is_a_command_the_engine_knows() {
 #[test]
 fn the_payload_of_an_auto_mix_is_a_command_the_engine_knows() {
     let start = r#"{"AutoMix":{"op":{"Start":{"playlist":3,"from":1,"fade_seconds":4.0}}}}"#;
-    let command: DjCommand = serde_json::from_str(start).unwrap_or_else(|error| panic!("start: {error}"));
+    let command: DjCommand =
+        serde_json::from_str(start).unwrap_or_else(|error| panic!("start: {error}"));
     match command {
-        DjCommand::AutoMix { op: dj_domain::AutoMixOp::Start { playlist, from, fade_seconds } } => {
+        DjCommand::AutoMix {
+            op:
+                dj_domain::AutoMixOp::Start {
+                    playlist,
+                    from,
+                    fade_seconds,
+                },
+        } => {
             assert_eq!(playlist, 3);
             assert_eq!(from, 1);
             assert_eq!(fade_seconds, 4.0);
@@ -520,16 +530,28 @@ fn the_payload_of_an_auto_mix_is_a_command_the_engine_knows() {
     }
     let stop: DjCommand =
         serde_json::from_str(r#"{"AutoMix":{"op":"Stop"}}"#).expect("stop is one word");
-    assert!(matches!(stop, DjCommand::AutoMix { op: dj_domain::AutoMixOp::Stop }));
+    assert!(matches!(
+        stop,
+        DjCommand::AutoMix {
+            op: dj_domain::AutoMixOp::Stop
+        }
+    ));
     let next: DjCommand = serde_json::from_str(r#"{"AutoMix":{"op":"Next"}}"#).expect("next");
-    assert!(matches!(next, DjCommand::AutoMix { op: dj_domain::AutoMixOp::Next }));
+    assert!(matches!(
+        next,
+        DjCommand::AutoMix {
+            op: dj_domain::AutoMixOp::Next
+        }
+    ));
     // A start that names no row begins at the top.
     let plain: DjCommand =
         serde_json::from_str(r#"{"AutoMix":{"op":{"Start":{"playlist":2,"fade_seconds":2.5}}}}"#)
             .expect("a start without a row");
     assert!(matches!(
         plain,
-        DjCommand::AutoMix { op: dj_domain::AutoMixOp::Start { from: 0, .. } }
+        DjCommand::AutoMix {
+            op: dj_domain::AutoMixOp::Start { from: 0, .. }
+        }
     ));
 }
 
@@ -573,7 +595,10 @@ fn a_snapshot_without_the_player_still_reads() {
         sample_rate: 48_000,
     };
     let text = serde_json::to_string(&snapshot).expect("a snapshot without the player");
-    assert!(!text.contains("automix"), "nothing plays itself, so nothing is said about it");
+    assert!(
+        !text.contains("automix"),
+        "nothing plays itself, so nothing is said about it"
+    );
     snapshot.automix = Some(dj_domain::AutoMixState {
         playlist: 3,
         position: 1,
