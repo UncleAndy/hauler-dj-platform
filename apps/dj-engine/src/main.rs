@@ -1371,6 +1371,9 @@ fn run(argv: &[String]) -> Result<(), String> {
         });
     }
 
+    // The playlist player's slot: the callback reads it every block, the player's own thread keeps the queue.
+    let automix_slot = Arc::new(dj_engine::automix::Slot::new());
+
     // Client threads: they never touch a deck, only the channel.
     {
         let subscribers = Arc::clone(&subscribers);
@@ -1388,6 +1391,8 @@ fn run(argv: &[String]) -> Result<(), String> {
             paths: Arc::clone(&paths),
             published: deck_updates.clone(),
             preview: preview_requests.clone(),
+            automix: Arc::clone(&automix_slot),
+            rate,
         };
         let stop_handle = Arc::clone(&stop);
         let accept_seen = Arc::clone(&seen_client);
@@ -2026,7 +2031,8 @@ fn run(argv: &[String]) -> Result<(), String> {
     .with_reverse_worker(reverse_requests)
     .with_cache_budget(cache_mb.saturating_mul(1024 * 1024))
     .with_recorder(recorder.clone())
-    .with_preview_shared(Arc::clone(&preview_shared));
+    .with_preview_shared(Arc::clone(&preview_shared))
+    .with_automix(Arc::clone(&automix_slot));
 
     // One bag of run parameters for both paths.
     let options = RunOptions {
@@ -2506,6 +2512,10 @@ struct Workers {
     analyses: Sender<AnalysisRequest>,
     /// Edits the grid of what a deck plays (DJP-SYNC-003).
     grids: Sender<GridEditRequest>,
+    /// The playlist player's slot: the callback reads it, the player's thread keeps the queue (03.12).
+    automix: Arc<dj_engine::automix::Slot>,
+    /// Device rate, for turning the joint's seconds into frames.
+    rate: u32,
     /// Which decks hold a locked grid: the command handler reads it, the grid worker keeps it current.
     locks: Arc<Mutex<Vec<bool>>>,
     /// The file each deck holds: a command that names no path is answered with this one, because the
@@ -2848,6 +2858,149 @@ fn serve_client(
                         // graph, which knows no playlists and refuses it with `NotSupported` — and that
                         // refusal is what the shell read, so an edit looked refused while the index took it
                         // (owner's report, 03.12: the add went in and the panel said no).
+                        continue;
+                    }
+                    dj_engine::Routed::AutoMix { command_id, op } => {
+                        use dj_domain::{AutoMixOp, AutoMixState};
+                        let slot = Arc::clone(&work.automix);
+                        match op {
+                            AutoMixOp::Start {
+                                playlist,
+                                from,
+                                fade_seconds,
+                            } => {
+                                let paths: Vec<String> = dj_library::Index::reader_default()
+                                    .and_then(|index| index.playlist_tracks(playlist))
+                                    .map(|tracks| {
+                                        tracks.into_iter().map(|track| track.path).collect()
+                                    })
+                                    .unwrap_or_default();
+                                let Some(plan) = dj_engine::automix::Plan::new(
+                                    playlist,
+                                    paths,
+                                    from,
+                                    fade_seconds,
+                                    work.rate,
+                                ) else {
+                                    dj_engine::log::warn(format!(
+                                        "automix: playlist {playlist} holds nothing to play"
+                                    ));
+                                    let ack = dj_domain::Ack::rejected(
+                                        command_id,
+                                        dj_domain::RejectReason::InvalidValue,
+                                    );
+                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                        return;
+                                    }
+                                    continue;
+                                };
+                                // Two decks that are not playing: the mode never cuts what the room dances
+                                // to, and a track a hand put in a deck is the hand's (owner's decision, 03.12).
+                                let idle: Vec<dj_domain::DeckId> = [
+                                    dj_domain::DeckId::A,
+                                    dj_domain::DeckId::B,
+                                    dj_domain::DeckId::C,
+                                    dj_domain::DeckId::D,
+                                ]
+                                .into_iter()
+                                .filter(|deck| {
+                                    !flags
+                                        .playing
+                                        .get(deck.index())
+                                        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                                })
+                                .collect();
+                                if idle.len() < 2 {
+                                    dj_engine::log::warn(
+                                        "automix: fewer than two decks are free; the playthrough waits",
+                                    );
+                                    let ack = dj_domain::Ack::rejected(
+                                        command_id,
+                                        dj_domain::RejectReason::Busy,
+                                    );
+                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                        return;
+                                    }
+                                    continue;
+                                }
+                                let (first_deck, next_deck) = (idle[0], idle[1]);
+                                let Some(first_path) = plan.current().map(str::to_string) else {
+                                    continue;
+                                };
+                                let next_path = plan.next().unwrap_or_default().to_string();
+                                let samples = plan.fade_frames;
+                                if work
+                                    .loads
+                                    .send(dj_engine::LoadRequest {
+                                        command_id,
+                                        deck: first_deck,
+                                        path: first_path.clone(),
+                                    })
+                                    .is_err()
+                                {
+                                    let ack = dj_domain::Ack::rejected(
+                                        command_id,
+                                        dj_domain::RejectReason::InvalidValue,
+                                    );
+                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                        return;
+                                    }
+                                    continue;
+                                }
+                                slot.begin(first_deck.index(), next_deck.index(), samples);
+                                cells.set_automix(Some(AutoMixState {
+                                    playlist,
+                                    position: plan.at,
+                                    of: plan.of(),
+                                    current_path: first_path.clone(),
+                                    next_path,
+                                    fade_seconds: samples as f64 / f64::from(work.rate.max(1)),
+                                    phase: dj_engine::automix::Phase::Playing.word().to_string(),
+                                }));
+                                dj_engine::log::info(format!(
+                                    "automix: playlist {playlist} plays on {first_deck:?} and {next_deck:?}, \
+                                     row {} of {}",
+                                    plan.at + 1,
+                                    plan.of()
+                                ));
+                                let thread_slot = Arc::clone(&work.automix);
+                                let thread_cells = Arc::clone(&cells);
+                                let loads = work.loads.clone();
+                                let decks = (first_deck, next_deck);
+                                let rate = work.rate;
+                                std::thread::spawn(move || {
+                                    dj_engine::automix::run(
+                                        plan,
+                                        thread_slot,
+                                        thread_cells,
+                                        loads,
+                                        decks,
+                                        rate,
+                                    );
+                                });
+                                let ack = dj_domain::Ack::applied(command_id, 0);
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                            }
+                            AutoMixOp::Stop => {
+                                slot.stop();
+                                cells.set_automix(None);
+                                dj_engine::log::info("automix: stopped");
+                                let ack = dj_domain::Ack::applied(command_id, 0);
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                            }
+                            AutoMixOp::Next => {
+                                slot.request_cut();
+                                let ack = dj_domain::Ack::applied(command_id, 0);
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                        // The player answers for itself: the audio graph must not hear this command.
                         continue;
                     }
                     dj_engine::Routed::Query { command_id, query } => {

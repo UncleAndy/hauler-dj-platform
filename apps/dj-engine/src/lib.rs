@@ -21,6 +21,7 @@ use dj_domain::{
 use dj_mixer::{ChannelSettings, CrossAssign, CrossfaderCurve, Mixer};
 use dj_sync::{DeckClock, Phase, PitchLimits, RateTrim, Reading, SyncMode, plan as plan_sync};
 
+pub mod automix;
 pub mod beatmodel;
 pub mod history;
 pub mod log;
@@ -525,6 +526,8 @@ pub fn snapshot(
                 // The fader is the mixer's, keyed by the strip the deck feeds; so is the monitoring switch.
                 published.fader = mixer.channel(index).map_or(1.0, |settings| settings.fader);
                 published.cue = mixer.channel(index).is_some_and(|settings| settings.cue);
+                published.hardware_fader = Some(mixer.fader_hardware(index));
+                published.fader_attached = mixer.fader_attached(index);
                 published
             })
             .collect(),
@@ -686,6 +689,11 @@ struct DeckCells {
     eq_high: AtomicU32,
     // The channel fader as applied by the mixer strip.
     fader: AtomicU32,
+    /// Where the hand stands, when it is not the one driving: two positions on the screen are what a pickup
+    /// is steered by (owner's decision, 03.12).
+    hand: AtomicU32,
+    /// True while the hand drives the fader.
+    hand_attached: AtomicBool,
     /// True when this channel feeds the headphones (monitoring).
     cue: AtomicBool,
     // The nudge in force, `-1 … 1`, so the state can say the hand is still on the platter.
@@ -720,6 +728,9 @@ impl DeckCells {
             sent: AtomicU64::new(0),
             attached_loads: AtomicU64::new(0),
             frame: AtomicU64::new(0),
+            hand: AtomicU32::new(0.0f32.to_bits()),
+            // A strip the hand has never lost: the snapshot says so too.
+            hand_attached: AtomicBool::new(true),
             gain: AtomicU32::new(1.0f32.to_bits()),
             tempo: AtomicU64::new(1.0f64.to_bits()),
             peak_left: AtomicU32::new(0),
@@ -1281,6 +1292,8 @@ pub struct StateCells {
     playlists: std::sync::Mutex<Option<dj_domain::PlaylistTree>>,
     /// The playlist pages no snapshot has carried yet, oldest first: the same queue for the same reason.
     playlist_page: std::sync::Mutex<Vec<dj_domain::CollectionPage>>,
+    /// What the playlist player is doing, and on which row (owner's request, 03.12).
+    automix: std::sync::Mutex<Option<dj_domain::AutoMixState>>,
     /// Rows that moved and no snapshot has carried yet: a tempo measured on load, a key written on the way
     /// into a deck. A queue like the pages, and for the same reason — two decks loaded together are two rows.
     rows_changed: std::sync::Mutex<Vec<dj_library::TrackRow>>,
@@ -1620,6 +1633,7 @@ impl StateCells {
             collection: std::sync::Mutex::new(Vec::new()),
             playlists: std::sync::Mutex::new(None),
             playlist_page: std::sync::Mutex::new(Vec::new()),
+            automix: std::sync::Mutex::new(None),
             rows_changed: std::sync::Mutex::new(Vec::new()),
             preview: std::sync::Mutex::new(None),
             panel: std::sync::Mutex::new(dj_domain::PanelDecks::default()),
@@ -1671,6 +1685,13 @@ impl StateCells {
             while queue.len() > 64 {
                 queue.remove(0);
             }
+        }
+    }
+
+    /// Say what the playlist player is doing, or nothing when it is off.
+    pub fn set_automix(&self, state: Option<dj_domain::AutoMixState>) {
+        if let Ok(mut held) = self.automix.lock() {
+            *held = state;
         }
     }
 
@@ -1773,6 +1794,12 @@ impl StateCells {
                 .store(deck.stats().underruns, Ordering::Relaxed);
             cells.attached.store(deck.has_source(), Ordering::Relaxed);
             cells.frame.store(deck.position(), Ordering::Relaxed);
+            cells
+                .hand
+                .store(mixer.fader_hardware(index).to_bits(), Ordering::Relaxed);
+            cells
+                .hand_attached
+                .store(mixer.fader_attached(index), Ordering::Relaxed);
             cells.gain.store(deck.gain().to_bits(), Ordering::Relaxed);
             cells
                 .tempo
@@ -1939,9 +1966,9 @@ impl StateCells {
                 _ => (None, None),
             };
             decks.push(DeckSnapshot {
-                // Where the hand stands and whether it drives: the mixer's bank knows, not the deck.
-                hardware_fader: None,
-                fader_attached: true,
+                // Where the hand stands and whether it drives: the mixer's bank wrote these cells.
+                hardware_fader: Some(f32::from_bits(cells.hand.load(Ordering::Relaxed))),
+                fader_attached: cells.hand_attached.load(Ordering::Relaxed),
                 // The effect as the strip has it: the patch is the mixer's, and it is published with the deck so the
                 // shell reads the engine's state rather than its own last click.
                 fx: dj_domain::FxPatch {
@@ -2071,7 +2098,7 @@ impl StateCells {
             )
         }));
         Snapshot {
-            automix: None,
+            automix: self.automix.lock().ok().and_then(|held| held.clone()),
             plays: Vec::new(),
             recent_window_ms: 0,
             frame_hz: 0,
@@ -2598,6 +2625,13 @@ pub enum Routed {
         /// Which playlist, and what of it.
         query: dj_domain::PlaylistQuery,
     },
+    /// The playlist player's gesture (owner's request, 03.12): the queue is read here, off the callback.
+    AutoMix {
+        /// The command being answered.
+        command_id: u64,
+        /// What to do.
+        op: dj_domain::AutoMixOp,
+    },
     /// Read the collection again from the files: the walk lives here, not in the browser.
     Rescan {
         /// The command being answered.
@@ -2761,6 +2795,10 @@ pub fn route(command: &ScheduledCommand) -> Routed {
             query: query.clone(),
         },
         DjCommand::Playlists { op } => Routed::Playlists {
+            command_id: command.id,
+            op: op.clone(),
+        },
+        DjCommand::AutoMix { op } => Routed::AutoMix {
             command_id: command.id,
             op: op.clone(),
         },
@@ -3122,6 +3160,8 @@ pub struct EngineGraph {
     preview_duration: u64,
     /// The preview's own volume, linear. Read the shared state for it: the UI owns the number.
     preview_shared: Option<Arc<PreviewShared>>,
+    /// The playlist player's slot, when the engine has one: the joint is its business.
+    automix: Option<Arc<automix::Slot>>,
     /// One block of preview material, so the bus is touched once and the source read once.
     preview_block: Vec<f32>,
 }
@@ -3164,6 +3204,7 @@ impl EngineGraph {
             preview_position: 0,
             preview_duration: 0,
             preview_shared: None,
+            automix: None,
             preview_block: vec![0.0f32; block * 2],
         }
     }
@@ -3643,6 +3684,7 @@ impl EngineGraph {
             sync_step(&mut self.decks, &mut self.sync_memory, seconds);
         }
 
+        self.automix_step(frames);
         self.mixer.begin_block(frames);
         // Where each deck stood when the block began: the metronome is placed by the beat the deck
         // crossed inside this block, and the crossing is only known from both ends of it.
@@ -3682,6 +3724,84 @@ impl EngineGraph {
 }
 
 impl EngineGraph {
+    /// Give the graph the playlist player's slot: the joint is decided in the callback, from its own clock.
+    pub fn with_automix(mut self, slot: std::sync::Arc<automix::Slot>) -> Self {
+        self.automix = Some(slot);
+        self
+    }
+
+    /// One block of the playlist player: where the faders stand, and when the joint begins.
+    ///
+    /// The start is decided here, from the sample clock, because it must land on an exact frame — a decision
+    /// from the player's own thread would land somewhere within a hundred milliseconds (owner's request,
+    /// 03.12: two tracks overlap by a chosen number of seconds, not by about that).
+    fn automix_step(&mut self, frames: usize) {
+        let Some(slot) = self.automix.clone() else {
+            return;
+        };
+        if !slot.is_on() {
+            return;
+        }
+        let (from, to) = (slot.from(), slot.to());
+        if from >= self.decks.len() || to >= self.decks.len() || from == to {
+            slot.stop();
+            return;
+        }
+        let ready = matches!(self.decks[to].load_state(), dj_domain::DeckLoad::Ready)
+            && !self.decks[to].is_playing();
+        slot.mark_next_ready(ready);
+        let remaining = self.decks[from].remaining_frames().unwrap_or(u64::MAX);
+        slot.publish(from, remaining, self.clock);
+        match slot.phase() {
+            automix::Phase::Playing => {
+                // Until the joint the outgoing channel stands open and the incoming one shut: the mode owns
+                // both faders, and a hand left at 30 % must not decide how loud the fade begins.
+                if slot.owns(from) {
+                    self.mixer.set_fader_software(from, 1.0);
+                }
+                if slot.owns(to) {
+                    self.mixer.set_fader_software(to, 0.0);
+                }
+                // The track a playthrough begins with is started here too: the loader has it ready a moment
+                // after the start, and a start from the player's own thread would land off the frame grid.
+                if slot.start_pending()
+                    && matches!(self.decks[from].load_state(), dj_domain::DeckLoad::Ready)
+                    && self.decks[from].play()
+                {
+                    slot.clear_start_pending();
+                }
+                let cut = slot.take_cut();
+                let due = remaining <= slot.fade_frames() || cut;
+                if due && ready && self.decks[to].play() {
+                    slot.publish_start(self.clock);
+                    slot.set_phase(automix::Phase::Fading);
+                }
+            }
+            automix::Phase::Fading => {
+                let span = slot.fade_frames().max(1) as f32;
+                let elapsed = self.clock.saturating_sub(slot.fade_started()) as f32;
+                // The curve is read at the end of the block: the mixer walks the fader from where the last
+                // block left it to this value, so the equal-power curve is a straight line inside a block.
+                let t = ((elapsed + frames as f32) / span).clamp(0.0, 1.0);
+                let quarter = std::f32::consts::FRAC_PI_2;
+                if slot.owns(from) {
+                    self.mixer.set_fader_software(from, (t * quarter).cos());
+                }
+                if slot.owns(to) {
+                    self.mixer.set_fader_software(to, (t * quarter).sin());
+                }
+                if elapsed >= span {
+                    self.decks[from].pause();
+                    self.mixer.set_fader_software(from, 0.0);
+                    self.mixer.set_fader_software(to, 1.0);
+                    slot.set_phase(automix::Phase::Playing);
+                    slot.request_finish();
+                }
+            }
+            automix::Phase::Off => {}
+        }
+    }
+
     /// Give the graph the preview state the window reads: the callback moves its playhead and stores it there.
     pub fn with_preview_shared(mut self, preview: Arc<PreviewShared>) -> Self {
         self.preview_shared = Some(preview);

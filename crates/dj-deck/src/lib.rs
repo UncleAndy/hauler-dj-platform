@@ -2975,10 +2975,22 @@ impl Deck {
         self.grid = Some(grid);
     }
 
+    /// Frames left to the end of the track, when the duration is known.
+    ///
+    /// Cheap on purpose: the audio callback asks it every block while a playlist plays itself, and a snapshot
+    /// there would allocate (owner's request, 03.12).
+    #[must_use]
+    pub fn remaining_frames(&self) -> Option<u64> {
+        self.source
+            .as_ref()
+            .and_then(|source| source.frames())
+            .map(|total| total.saturating_sub(self.position()))
+    }
+
     pub fn snapshot(&self) -> DeckSnapshot {
         let total = self.source.as_ref().and_then(|source| source.frames());
         let heard = self.position();
-        let remaining = total.map(|total| total.saturating_sub(heard));
+        let remaining = self.remaining_frames();
         let ratio = total.and_then(|total| {
             if total == 0 {
                 None
