@@ -188,6 +188,7 @@ public:
     /// The rows of the open playlist, in the shape the collection's table already draws.
     Q_PROPERTY(QVariantList playlistRows READ playlistRows NOTIFY playlistPageChanged)
     Q_PROPERTY(int playlistTotal READ playlistTotal NOTIFY playlistPageChanged)
+    Q_PROPERTY(QString playlistLength READ playlistLength NOTIFY playlistPageChanged)
     /// Which playlist is open, and its name: the panel's header says it, the commands use it.
     Q_PROPERTY(qint64 playlistId READ playlistId NOTIFY playlistChanged)
     Q_PROPERTY(QString playlistName READ playlistName NOTIFY playlistChanged)
@@ -205,6 +206,9 @@ public:
     QVariantList playlistTree() const { return m_playlistTree; }
     QVariantList playlistMenu() const;
     QVariantList playlistRows() const { return m_playlistRows; }
+    /// How long the open playlist runs, as `h:mm:ss` or `m:ss` — empty while it holds nothing the index has
+    /// measured. A set is chosen by its length as much as by its tracks (owner's request, 03.12).
+    QString playlistLength() const;
     int playlistTotal() const { return m_playlistTotal; }
     qint64 playlistId() const { return m_playlistId; }
     QString playlistName() const { return m_playlistName; }

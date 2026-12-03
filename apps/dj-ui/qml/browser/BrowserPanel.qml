@@ -2640,7 +2640,10 @@ Pane {
                     objectName: "collectionCount"
                     visible: browser.tabular
                     text: Browser.inPlaylists
-                          ? qsTr("%1 tracks").arg(Browser.playlistTotal)
+                          ? (Browser.playlistLength.length > 0
+                             ? qsTr("%1 tracks · %2").arg(Browser.playlistTotal)
+                                                     .arg(Browser.playlistLength)
+                             : qsTr("%1 tracks").arg(Browser.playlistTotal))
                           : (Browser.filter.length > 0
                              ? qsTr("%1 of %2").arg(Browser.entries.length).arg(Browser.total)
                              : qsTr("%1 tracks").arg(Browser.total))

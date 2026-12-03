@@ -1269,6 +1269,24 @@ void FileBrowser::takePlaylists()
     }
 }
 
+QString FileBrowser::playlistLength() const
+{
+    qint64 total = 0;
+    for (const QVariant &entry : m_playlistRows) {
+        total += entry.toMap().value(QStringLiteral("duration_ms")).toLongLong();
+    }
+    if (total <= 0) {
+        return QString();
+    }
+    const qint64 seconds = total / 1000;
+    const qint64 hours = seconds / 3600;
+    const qint64 minutes = (seconds % 3600) / 60;
+    const qint64 rest = seconds % 60;
+    const auto two = [](qint64 value) { return QStringLiteral("%1").arg(value, 2, 10, QLatin1Char('0')); };
+    return hours > 0 ? QStringLiteral("%1:%2:%3").arg(hours).arg(two(minutes), two(rest))
+                     : QStringLiteral("%1:%2").arg(minutes).arg(two(rest));
+}
+
 void FileBrowser::askPlaylistPage()
 {
     if (m_bridge == nullptr) {

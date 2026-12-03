@@ -847,7 +847,11 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
                  QJsonObject{
                      {QStringLiteral("size"), static_cast<double>(QFileInfo(path).size())},
                      {QStringLiteral("head"), QString::number(qHash(name), 16)},
-                     {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+                     {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)},
+                     // Eight seconds at 48 kHz: the header's length is the sum of these, and a check
+                     // that left them out would be measuring a playlist of unknown length.
+                     {QStringLiteral("duration_frames"), 384000.0},
+                     {QStringLiteral("sample_rate"), 48000.0}}},
                 {QStringLiteral("tags"),
                  QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
                              {QStringLiteral("title"), name}}}};
@@ -951,6 +955,8 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
         browser.playlistAddTracks(id, browser.trackRows(firstThree));
         // Opened once: every call asks the engine with a new marker, and a page answered for a marker that
         // is already behind is dropped — a loop that re-opens on every tick never lets one land.
+        // The rail is what the DJ presses first, and the panel's own idea of where it is comes from it.
+        browser.showPlaylists();
         browser.openPlaylist(id, QStringLiteral("Across runs"));
         if (!waitFor([&]() { return rows().size() == 3; }, 10000)) {
             std::fprintf(stderr, "dj-ui: the first run left %d rows of 3\n",
@@ -993,6 +999,7 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
         return 1;
     }
     // The playlist is worked on whole, whatever the collection's field still says.
+    browser.showPlaylists();
     browser.openPlaylist(id, QStringLiteral("Across runs"));
     if (!waitFor([&]() { return rows().size() == before + 1; }, 10000)) {
         std::fprintf(stderr,
@@ -1000,8 +1007,26 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
                      static_cast<int>(rows().size()), before + 1);
         return 1;
     }
-    std::printf("dj-ui: the search stayed in the collection and the playlist kept all %d rows\n",
-                static_cast<int>(rows().size()));
+    // Four eight-second tracks: the header's length is the sum, not the first row's.
+    if (!waitFor([&]() { return browser.playlistLength() == QStringLiteral("0:32"); }, 5000)) {
+        std::fprintf(stderr, "dj-ui: the playlist's length says \"%s\", not 0:32\n",
+                     qPrintable(browser.playlistLength()));
+        return 1;
+    }
+    // The header line the DJ reads, not only the number behind it: a count that is right and a label that
+    // says nothing would pass a check of the property alone.
+    const auto labels = window->findChildren<QObject*>(QStringLiteral("collectionCount"));
+    QString drawn = QStringLiteral("(no label)");
+    for (const QObject* label : labels) {
+        drawn = label->property("text").toString();
+    }
+    if (!drawn.contains(QStringLiteral("0:32"))) {
+        std::fprintf(stderr, "dj-ui: the header says \"%s\", not «4 tracks · 0:32»\n", qPrintable(drawn));
+        return 1;
+    }
+    std::printf("dj-ui: the search stayed in the collection, the playlist kept all %d rows and the header "
+                "reads \"%s\"\n",
+                static_cast<int>(rows().size()), qPrintable(drawn));
     return 0;
 }
 
