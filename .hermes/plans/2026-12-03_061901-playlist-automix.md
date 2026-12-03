@@ -4,6 +4,10 @@
 > текущей композиции и одновременный фейд-ин следующей. Прочие алгоритмы (по темпу, по точкам входа, по
 > структуре) — позже, и план их не описывает.
 >
+> **Состояние на 03.12.2026, 08:20:** **сделано** (Tasks 1–10, коммиты `2a3d0122` … `c3067c6d`). Ниже — что
+> где лежит, чем проверено и чем реализация отличается от плана. Не проверено руками: живой контроллер (кнопка
+> на `playlists.automix` и «призрак» на реальных фейдерах) и `AutoMix::Next`.
+>
 > **Правка после ответа владельца (03.12, вечер):** фейд идёт **только программными фейдерами каналов**;
 > кроссфейдер не трогается; аппаратные фейдеры в авто-плее игнорируются; выход — отдельное действие под кнопку
 > контроллера; вводится общее правило взятия фейдера (1 % / 5 %). Пункты прежнего плана про `automix_gain` и
@@ -400,6 +404,39 @@ nix develop --command bash -c 'bash scripts/check.sh'
 - **Команда в графе.** Ветка `Routed::AutoMix` обязана заканчиваться `continue` — иначе повторится история с
   `NotSupported` (было 03.12).
 - **Призрак без захвата** — не косметика: без него правило 1 % невидимо и выглядит как «фейдер не работает».
+
+## 6a. Что сделано и где это лежит (03.12)
+
+| Что | Где |
+| --- | --- |
+| Настройка стыка | `crates/dj-config/src/lib.rs` (`AutoMixSettings`), `docs/operations/settings.md` |
+| Команда и состояние | `AutoMixOp`, `DjCommand::AutoMix`, `AutoMixState`, `Snapshot.automix`, `DeckSnapshot.hardware_fader/fader_attached` |
+| Правило взятия фейдера | `crates/dj-mixer/src/faders.rs` (`FaderBank`), `Mixer::fader_hand_moved` / `set_fader_software` |
+| Фейдер без ступенек | `crates/dj-mixer/src/lib.rs` (`fader_applied` в `mix_channel`) |
+| Очередь и предзагрузка | `apps/dj-engine/src/automix.rs` (`Plan`, `Slot`, `run`), ветка `Routed::AutoMix` в `main.rs` |
+| Стык | `EngineGraph::automix_step` в `apps/dj-engine/src/lib.rs` |
+| Состояние в снапшоте | `StateCells::set_automix`, ячейки `hand`/`hand_attached` у деки |
+| Кнопка контроллера | `Intent::AutoMixStop`, `"playlists.automix"` в `crates/dj-controller-core/src/mapping.rs` |
+| Окно | `Bridge.automixStart/Stop/Next/autoMix()`, `playlistPlay`, `playlistAutoMixState`, пункты меню, строка «Overlap», `faderHand_<deck>` |
+| Проверки | `--automix-check` (`scripts/ui.sh`), `crates/dj-mixer/tests/{fader_ramp,fader_takeover,automix_joint}.rs`, `apps/dj-engine/tests/automix_plan.rs`, `wire_format` |
+
+**Чем проверено:** гейт (`fmt`, `clippy -D warnings`, `cargo test --workspace`) — зелёный; `--automix-check`
+печатает «the playlist played itself: the second track came in and the player stood on row 2 of 2, then
+stopped»; `--preview-check`, `--search-check`, `--columns-check`, `--playlist-add-check` (4 строки, шапка
+`4 tracks · 0:32`, пункт Analyze) — зелёные.
+
+**Отклонения от плана, сделанные по ходу:**
+
+1. `FaderBank` живёт **в микшере**, а не в движке: фейдер — собственность полосы, и правило проверяется там же
+   тестами крейта, без сборки графа. `SetChannelFader` в `apply()` зовёт `mixer.fader_hand_moved(...)`.
+2. Найдена и исправлена ошибка сборки команды: без вложенного ключа `"op"` (`{"AutoMix":{"Start":…}}` вместо
+   `{"AutoMix":{"op":…}}`) движок не разбирает команду **и молча закрывает связь** — ни отказа, ни строки в
+   журнале. Проверка поймала это на первом прогоне.
+3. Проверка `--automix-check` поднята на два реальных восьмисекундных файла и настоящий движок с `--null-sink`:
+   стык слышен как смена строки в состоянии игрока, а не как число в тесте.
+
+**Осталось непроверенным:** живой контроллер (кнопка `playlists.automix` и метка руки на физических фейдерах),
+жест `Next`, и поведение на треке короче стыка (решение 13 — только код, без прогона).
 
 ## 7. Открытые вопросы
 
