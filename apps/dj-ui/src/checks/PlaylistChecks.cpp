@@ -1333,6 +1333,77 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         std::printf("dj-ui: during the joint the incoming track runs at %.0f frames a second of its own %.0f, "
                     "matched to %.0f (ratio %.4f)\n",
                     duringJoint, ownRate, ownRate * ratio, ratio);
+
+        // The whole fade, watched: the outgoing track has to come down onto the incoming one's own tempo, and the
+        // two have to stand on the same beat from the first frame to the last. A joint that only moved the new
+        // track slides a fifth of a beat apart over four seconds, which is what the owner heard (03.12).
+        double lastOutgoingRatio = 1.0;
+        double worstPhase = 0.0;
+        const auto phaseOfOne = [](double beat) {
+            const double fraction = beat - std::floor(beat);
+            return fraction < 0.0 ? fraction + 1.0 : fraction;
+        };
+        bool sawBothBeats = false;
+        for (int step = 0; step < 60; ++step) {
+            if (state().value(QStringLiteral("phase")).toString() != QStringLiteral("fading")) {
+                break;
+            }
+            const QVariant beatA = deckNow(QStringLiteral("A")).value(QStringLiteral("beat"));
+            const QVariant beatB = deckNow(QStringLiteral("B")).value(QStringLiteral("beat"));
+            // A deck that says nothing about its beat is not a deck in phase: two silent readings are not a match.
+            if (!beatA.isValid() || !beatB.isValid()) {
+                std::fprintf(stderr, "dj-ui: a deck said nothing about its beat during the joint\n");
+                return 1;
+            }
+            sawBothBeats = true;
+            const double a = phaseOfOne(beatA.toDouble());
+            const double b = phaseOfOne(beatB.toDouble());
+            const double distance = std::abs(a - b);
+            worstPhase = std::max(worstPhase, distance > 0.5 ? 1.0 - distance : distance);
+            lastOutgoingRatio = deckNow(QStringLiteral("A")).value(QStringLiteral("tempo_ratio")).toDouble();
+            pump(120);
+        }
+        if (!sawBothBeats) {
+            std::fprintf(stderr, "dj-ui: the joint was over before a single frame of it was seen\n");
+            return 1;
+        }
+        // Where the outgoing deck has to be: the incoming track's own tempo, written in the outgoing file's units.
+        const double outgoingOwn = deckNow(QStringLiteral("A")).value(QStringLiteral("source_rate")).toDouble();
+        const double outgoingTarget = ownRate / (ownRate * ratio) /* the incoming tempo, in the outgoing's units */;
+        (void)outgoingOwn;
+        if (lastOutgoingRatio > 0.97) {
+            std::fprintf(stderr,
+                         "dj-ui: the outgoing track ended the joint at ratio %.4f of its own: its speed never went "
+                         "over to the incoming tempo\n",
+                         lastOutgoingRatio);
+            return 1;
+        }
+        if (lastOutgoingRatio < outgoingTarget - 0.08) {
+            std::fprintf(stderr, "dj-ui: the outgoing track ended the joint at ratio %.4f, past the %.4f the joint "
+                                 "was aiming at\n",
+                         lastOutgoingRatio, outgoingTarget);
+            return 1;
+        }
+        if (worstPhase > 0.12) {
+            std::fprintf(stderr,
+                         "dj-ui: the two tracks drifted %.3f of a beat apart during the joint, and a joint that "
+                         "holds one tempo drifts none\n",
+                         worstPhase);
+            return 1;
+        }
+        std::printf("dj-ui: the outgoing track ended the joint at ratio %.4f, and the two stood at worst %.3f of "
+                    "a beat apart over the whole joint\n",
+                    lastOutgoingRatio, worstPhase);
+        // The deck that left goes back to its own speed once it is silent: a deck left at the joint's tempo would
+        // be the wrong record the next time a hand starts it.
+        const auto outgoingRatio = [&]() {
+            return deckNow(QStringLiteral("A")).value(QStringLiteral("tempo_ratio")).toDouble();
+        };
+        if (!waitFor([&]() { return std::abs(outgoingRatio() - 1.0) < 1e-6; }, 3000)) {
+            std::fprintf(stderr, "dj-ui: the outgoing deck was left at ratio %.4f instead of its own\n",
+                         deckNow(QStringLiteral("A")).value(QStringLiteral("tempo_ratio")).toDouble());
+            return 1;
+        }
     }
     if (!waitFor([&]() { return state().value(QStringLiteral("position")).toInt() == 1; }, 20000)) {
         std::fprintf(stderr, "dj-ui: after the joint the player stands on row %d of %d\n",

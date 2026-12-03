@@ -196,7 +196,7 @@ fn a_joint_starts_on_the_beat_of_the_track_that_plays() {
         frame: 0,
         ratio: 1.0,
     };
-    let joint = beat_joint(&master_at(120.0, 0.25), &follower, true, 10.0)
+    let joint = beat_joint(&master_at(120.0, 0.25), 1.0, &follower, true, 10.0)
         .expect("a match of eight percent");
     assert!(
         (joint.ratio - 0.9375).abs() < 1e-9,
@@ -229,15 +229,83 @@ fn a_joint_starts_on_the_beat_of_the_track_that_plays() {
         ratio: 1.0,
     };
     assert!(
-        beat_joint(&master_at(120.0, 0.0), &far_follower, true, 10.0).is_none(),
+        beat_joint(&master_at(120.0, 0.0), 1.0, &far_follower, true, 10.0).is_none(),
         "a fifth apart at ten percent"
     );
     assert!(
-        beat_joint(&master_at(120.0, 0.0), &far_follower, true, 25.0).is_some(),
+        beat_joint(&master_at(120.0, 0.0), 1.0, &far_follower, true, 25.0).is_some(),
         "and a joint when the DJ allows a quarter"
     );
     assert!(
-        beat_joint(&master_at(120.0, 0.25), &follower, false, 10.0).is_none(),
+        beat_joint(&master_at(120.0, 0.25), 1.0, &follower, false, 10.0).is_none(),
         "the switch is off, so nothing is moved"
+    );
+}
+
+/// Both decks walk one tempo: the owner's own example, a hundred and five against a hundred and twenty.
+///
+/// The incoming track is put on the outgoing one's speed, the outgoing one is walked towards the incoming
+/// track's own, and at every frame of the fade the two hear the same tempo — that is what "no desync" means in
+/// numbers, and it is the half the first version missed (owner's report, 03.12).
+#[test]
+fn both_decks_hold_one_tempo_through_the_joint() {
+    use dj_domain::BeatGrid;
+    use dj_engine::automix::{beat_joint, slide};
+    use dj_sync::{DeckClock, Phase, Reading};
+
+    const RATE: f64 = 48_000.0;
+    let master = Reading {
+        name: "the track that plays",
+        tempo_bpm: 120.0,
+        phase: Phase::of(0.0),
+        age_ms: 0.0,
+        running: true,
+    };
+    let grid = BeatGrid::single(105.0, 0).expect("a grid of one tempo");
+    let follower = DeckClock {
+        grid: &grid,
+        source_rate: RATE,
+        frame: 0,
+        ratio: 1.0,
+    };
+    // Fifteen percent apart: past the default ten, inside the limit the DJ can set.
+    let joint =
+        beat_joint(&master, 1.0, &follower, true, 15.0).expect("a match of fourteen percent");
+
+    // The incoming file runs fast enough to sound at a hundred and twenty; the outgoing one has to come down to
+    // a hundred and five by the end of the fade.
+    assert!(
+        (joint.ratio - 120.0 / 105.0).abs() < 1e-9,
+        "the incoming ratio was {}",
+        joint.ratio
+    );
+    assert!(
+        (joint.master_target_ratio - 105.0 / 120.0).abs() < 1e-9,
+        "the outgoing ratio was {}",
+        joint.master_target_ratio
+    );
+
+    // The invariant: at every frame of the fade the two decks hear one tempo.
+    for frame in 0..=20 {
+        let t = f64::from(frame) / 20.0;
+        let incoming_heard = 105.0 * slide(joint.ratio, 1.0, t);
+        let outgoing_heard = 120.0 * slide(1.0, joint.master_target_ratio, t);
+        assert!(
+            (incoming_heard - outgoing_heard).abs() < 1e-9,
+            "at {t} the decks heard {incoming_heard} and {outgoing_heard}"
+        );
+    }
+    // And they begin where they were and end on the incoming track's own tempo, both of them.
+    assert!(
+        (105.0 * slide(joint.ratio, 1.0, 0.0) - 120.0).abs() < 1e-9,
+        "the joint begins at the old tempo"
+    );
+    assert!(
+        (105.0 * slide(joint.ratio, 1.0, 1.0) - 105.0).abs() < 1e-9,
+        "and ends at the new one"
+    );
+    assert!(
+        (120.0 * slide(1.0, joint.master_target_ratio, 1.0) - 105.0).abs() < 1e-9,
+        "the outgoing track ends there too"
     );
 }

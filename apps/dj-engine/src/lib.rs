@@ -3748,8 +3748,10 @@ impl EngineGraph {
             frame: 0,
             ratio: 1.0,
         };
+        let master_ratio = self.decks[from].tempo_ratio();
         let Some(joint) = automix::beat_joint(
             &master,
+            master_ratio,
             &follower,
             slot.beat_match(),
             slot.beat_match_percent(),
@@ -3761,6 +3763,9 @@ impl EngineGraph {
             self.decks[to].seek(joint.start_frame);
         }
         slot.set_matched_ratio(joint.ratio);
+        // Both decks walk their own slide over the same frames: the outgoing one towards the incoming track's
+        // tempo, the incoming one back to its own. The same audible tempo at every frame, so no drift (03.12).
+        slot.set_master_slide(master_ratio, joint.master_target_ratio);
         slot.note_joint_matched();
     }
 
@@ -3832,6 +3837,17 @@ impl EngineGraph {
                 if (matched - 1.0).abs() > f64::EPSILON {
                     self.decks[to].set_tempo_ratio(automix::ratio_at(matched, f64::from(t)));
                 }
+                // And the outgoing deck walks the other end of the same road: it slows or hurries towards the
+                // incoming track's own tempo while that track goes back to it, so the two hear one tempo for the
+                // whole fade instead of sliding apart under it (owner's report, 03.12).
+                let (master_from, master_to) = slot.master_slide();
+                if (master_to - master_from).abs() > 1e-9 {
+                    self.decks[from].set_tempo_ratio(automix::slide(
+                        master_from,
+                        master_to,
+                        f64::from(t),
+                    ));
+                }
                 let quarter = std::f32::consts::FRAC_PI_2;
                 if slot.owns(from) {
                     self.mixer.set_fader_software(from, (t * quarter).cos());
@@ -3843,6 +3859,9 @@ impl EngineGraph {
                     if (slot.matched_ratio() - 1.0).abs() > f64::EPSILON {
                         self.decks[to].set_tempo_ratio(1.0);
                     }
+                    // The deck that faded out goes back to the speed its own fader asks for: it is silent now, and
+                    // a deck left at the joint's tempo would be the wrong record the next time a hand starts it.
+                    self.decks[from].set_tempo_ratio(slot.master_slide().0);
                     self.decks[from].pause();
                     self.mixer.set_fader_software(from, 0.0);
                     self.mixer.set_fader_software(to, 1.0);

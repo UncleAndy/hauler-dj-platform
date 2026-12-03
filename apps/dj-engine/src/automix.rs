@@ -46,11 +46,15 @@ pub fn match_ratio(from_heard_bpm: f64, to_file_bpm: f64, percent: f64) -> Optio
     ((ratio - 1.0).abs() <= limit + f64::EPSILON * 8.0).then_some(ratio)
 }
 
-/// What a beat-matched joint does: the speed the incoming track runs at, and the frame it starts from.
+/// What a beat-matched joint does: the speed each deck runs at, and the frame the incoming one starts from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Joint {
     /// The ratio the incoming deck is put to; the fade walks it back to one.
     pub ratio: f64,
+    /// The ratio the outgoing deck ends the fade at — the one that puts it on the incoming track's own tempo.
+    /// It starts the fade where it already stands, so the two decks walk the same road and never drift apart
+    /// (owner's request, 03.12).
+    pub master_target_ratio: f64,
     /// The frame of the incoming file the joint starts on — its first beat, placed where the master's beat is.
     pub start_frame: u64,
 }
@@ -59,10 +63,12 @@ pub struct Joint {
 ///
 /// Both halves come from the sync planner, so a joint and a hand's sync agree about what "on the beat" means.
 /// `enabled` is the switch the DJ turned in Settings: off is an honest fade with nothing moved. `percent` is the
-/// limit beside that switch: how far apart the two tempos may stand.
+/// limit beside that switch: how far apart the two tempos may stand. `master_ratio` is the outgoing deck's own
+/// speed, which is what turns its heard tempo back into the tempo its file was made at.
 #[must_use]
 pub fn beat_joint(
     master: &Reading,
+    master_ratio: f64,
     follower: &DeckClock<'_>,
     enabled: bool,
     percent: f64,
@@ -72,6 +78,15 @@ pub fn beat_joint(
     }
     let file_bpm = follower.grid.bpm_at(follower.frame);
     let ratio = match_ratio(master.tempo_bpm, file_bpm, percent)?;
+    // Where the outgoing deck has to end: its own file tempo times the ratio that hears the incoming track's
+    // tempo. Two decks walking opposite ends of the same road stay on the beat for the whole joint instead of
+    // sliding apart under the fade (owner's report, 03.12).
+    let master_file_bpm = if master_ratio.is_finite() && master_ratio > 0.0 {
+        master.tempo_bpm / master_ratio
+    } else {
+        master.tempo_bpm
+    };
+    let master_target_ratio = file_bpm / master_file_bpm.max(1e-9);
     // The follower stands where the joint will begin: its first frame, at the ratio it is about to be put to.
     let matched = DeckClock {
         grid: follower.grid,
@@ -96,18 +111,26 @@ pub fn beat_joint(
     }
     Some(Joint {
         ratio,
+        master_target_ratio,
         start_frame: start as u64,
     })
 }
 
-/// The ratio at a point of the joint: the matched one at its first frame, the track's own speed at its last.
+/// The ratio at a point of a slide: `from` at the joint's first frame, `to` at its last, straight between.
 ///
-/// Straight from one to the other: the joint is short, the ear hears a slide rather than a curve, and a track
-/// that left the fade still running at somebody else's tempo would drift out of the mix for good.
+/// Straight, because the joint is short and the ear hears a slide rather than a curve. Both decks of a joint walk
+/// their own slide over the same `progress`, and because the two slides are the same tempo written twice — one in
+/// each file's units — the decks hear the same tempo at every frame of the fade and the beat never drifts.
+#[must_use]
+pub fn slide(from: f64, to: f64, progress: f64) -> f64 {
+    let t = progress.clamp(0.0, 1.0);
+    from + (to - from) * t
+}
+
+/// The ratio at a point of the joint: the matched one at its first frame, the track's own speed at its last.
 #[must_use]
 pub fn ratio_at(matched: f64, progress: f64) -> f64 {
-    let t = progress.clamp(0.0, 1.0);
-    matched + (1.0 - matched) * t
+    slide(matched, 1.0, progress)
 }
 
 /// What the player is doing.
@@ -269,6 +292,9 @@ pub struct Slot {
     beat_match_percent: AtomicU64,
     /// The ratio the incoming track was put to, in bits; one means no match was made.
     matched_ratio: AtomicU64,
+    /// The outgoing deck's slide over the same joint: where it starts and where it has to end, in bits.
+    master_from: AtomicU64,
+    master_to: AtomicU64,
     /// Whether *any* joint of this playthrough has been matched, which is what the window reports: the joint's own
     /// ratio is cleared when the next one begins, and a label that went quiet the moment the joint ended would be
     /// a label nobody could read.
@@ -301,6 +327,8 @@ impl Slot {
             beat_match: AtomicBool::new(true),
             beat_match_percent: AtomicU64::new(DEFAULT_BEAT_MATCH_PERCENT.to_bits()),
             matched_ratio: AtomicU64::new(1.0f64.to_bits()),
+            master_from: AtomicU64::new(1.0f64.to_bits()),
+            master_to: AtomicU64::new(1.0f64.to_bits()),
             joint_matched: AtomicBool::new(false),
         }
     }
@@ -326,6 +354,8 @@ impl Slot {
         );
         self.matched_ratio
             .store(1.0f64.to_bits(), Ordering::Relaxed);
+        self.master_from.store(1.0f64.to_bits(), Ordering::Relaxed);
+        self.master_to.store(1.0f64.to_bits(), Ordering::Relaxed);
         self.from.store(from, Ordering::Relaxed);
         self.to.store(to, Ordering::Relaxed);
         self.fade_frames.store(fade_frames, Ordering::Relaxed);
@@ -392,6 +422,26 @@ impl Slot {
     /// too — the phase was put right, only the ratio stayed at one.
     pub fn note_joint_matched(&self) {
         self.joint_matched.store(true, Ordering::Relaxed);
+    }
+
+    /// Remember the road the outgoing deck walks while the incoming one walks its own: the two must hear the same
+    /// tempo at every frame, or the joint slides out of phase while it sounds.
+    pub fn set_master_slide(&self, from: f64, to: f64) {
+        if from.is_finite() && from > 0.0 {
+            self.master_from.store(from.to_bits(), Ordering::Relaxed);
+        }
+        if to.is_finite() && to > 0.0 {
+            self.master_to.store(to.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Where the outgoing deck's slide starts and ends.
+    #[must_use]
+    pub fn master_slide(&self) -> (f64, f64) {
+        (
+            f64::from_bits(self.master_from.load(Ordering::Relaxed)),
+            f64::from_bits(self.master_to.load(Ordering::Relaxed)),
+        )
     }
 
     /// Whether a joint of this playthrough was put on the beat.
