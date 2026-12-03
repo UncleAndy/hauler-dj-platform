@@ -2467,6 +2467,10 @@ void BridgeClient::handleMessage(const QJsonObject &message)
                   .arg(protocol, stateProtocol)
                   .arg(m_epoch)
                   .arg(build.isEmpty() ? QStringLiteral("(not reported)") : build));
+        if (m_engineBuild != build) {
+            m_engineBuild = build;
+            emit engineBuildChanged();
+        }
         if (build.isEmpty()) {
             // The field arrived after playlists did: an engine that greets without it is older than this
             // shell, and a list it never edited would look edited (owner's report, 02.12).

@@ -131,6 +131,17 @@ Pane {
                     color: Bridge.connected ? UiSettings.themeText : UiSettings.themeDanger
                 }
                 Label {
+                    objectName: "engineBuildLabel"
+                    // Which engine answers: the greeting carries its build (commit[-dirty]), and an engine that
+                    // greeted without one is older than this shell — the fact that answers «the engine does not
+                    // know playlists» without a single look into the logs (owner's report, 02.12).
+                    text: Bridge.engineBuild.length > 0
+                          ? qsTr("engine %1").arg(Bridge.engineBuild)
+                          : qsTr("engine build unknown")
+                    color: Bridge.engineBuild.length > 0 ? UiSettings.themeText : UiSettings.themeDanger
+                    font.pixelSize: 10
+                }
+                Label {
                     // The endpoint is part of the message: "no engine" alone leaves the DJ guessing which name was
                     // asked for, and the engine's own log answers with the name it bound.
                     text: Bridge.connected

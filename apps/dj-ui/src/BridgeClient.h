@@ -435,6 +435,10 @@ class BridgeClient : public QObject
     Q_PROPERTY(bool connected READ isConnected NOTIFY connectedChanged)
     // Human-readable state of the link, for the status line.
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    // The build of the engine that answered, or empty when it greeted without one. A property of its own, and not
+    // part of `status`: the status is replaced by «connected» as soon as a command finishes, and the one fact the
+    // owner asked for — which engine is answering — must not vanish with it (report 02.12).
+    Q_PROPERTY(QString engineBuild READ engineBuild NOTIFY engineBuildChanged)
     // Where this shell is asking for the engine, for the banner that says "no engine on …". Without the property QML
     // read `Bridge.endpoint` as `undefined`, so the one line meant to name the socket said "no engine on undefined" —
     // the report that came with a screenshot of exactly that (owner, 02.12).
@@ -472,6 +476,7 @@ public:
     /// Where this shell is trying to reach the engine: shown when the answer is "no engine".
     QString endpoint() const { return m_endpoint; }
     QString status() const { return m_status; }
+    QString engineBuild() const { return m_engineBuild; }
     QVariantMap snapshot() const { return m_snapshot; }
     qulonglong epoch() const { return m_epoch; }
     QString homeFolder() const;
@@ -679,6 +684,7 @@ public:
 signals:
     void connectedChanged();
     void statusChanged();
+    void engineBuildChanged();
     /// The endpoint moved: the shell is now asking another name for the engine.
     void endpointChanged();
     void snapshotChanged();
@@ -740,6 +746,7 @@ private:
     bool m_connected = false;
     bool m_handshakeSent = false;
     QString m_status;
+    QString m_engineBuild;
     // Called with the folder a track was loaded from, so the browser can open there next time.
     std::function<void(const QString &)> m_loadFolder;
     QVariantMap m_snapshot;
