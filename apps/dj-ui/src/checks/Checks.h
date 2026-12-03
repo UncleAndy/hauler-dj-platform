@@ -99,6 +99,10 @@ int runCollectionProbe(FileBrowser& browser, const QString& root);
 bool holdsName(const QVariant& value, const QString& name);
 /// A track loaded out of the collection takes its tempo and key into the row it came from, and the list
 /// is not replaced for it (owner's report, 02.12).
+/// Two sessions: a filled playlist, then one more track added to it from the collection.
+int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
+                        const QString& fixture, const QString& collectionRoot);
+
 /// The Model button lives in Settings → AI and opens the panel it always opened.
 int runAiSectionCheck(QQmlApplicationEngine &engine);
 

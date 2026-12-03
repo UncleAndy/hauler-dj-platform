@@ -296,6 +296,10 @@ int main(int argc, char *argv[])
     const QCommandLineOption endCheckOption(
         QStringLiteral("end-check"),
         QStringLiteral("Play a deck to its last frame and require it to stand still and take a track again."));
+    const QCommandLineOption playlistAddCheckOption(
+        QStringLiteral("playlist-add-check"),
+        QStringLiteral("Across two runs: fill a playlist, then add one more track from the collection and "
+                       "require every row to stay."));
     const QCommandLineOption aiSectionCheckOption(
         QStringLiteral("ai-section-check"),
         QStringLiteral("Open Settings → AI, press the model button and require the same panel, with the same "
@@ -683,6 +687,7 @@ int main(int argc, char *argv[])
     parser.addOption(columnsCheckOption);
     parser.addOption(genreVisualCheckOption);
     parser.addOption(aiSectionCheckOption);
+    parser.addOption(playlistAddCheckOption);
     parser.addOption(genreCheckOption);
     parser.addOption(collectionLoadCheckOption);
     parser.addOption(rowPatchCheckOption);
@@ -2793,6 +2798,12 @@ int main(int argc, char *argv[])
         bridge->connectToEngine(parser.value(connectOption));
         return runCollectionLoadCheck(engine, browser, *bridge,
                                       parser.values(collectionRootOption).value(0));
+    }
+
+    if (parser.isSet(playlistAddCheckOption)) {
+        bridge->connectToEngine(parser.value(connectOption));
+        return checks::runPlaylistAddCheck(engine, browser, *bridge, parser.value(importFixtureOption),
+                                           parser.values(collectionRootOption).value(0));
     }
 
     if (parser.isSet(aiSectionCheckOption)) {

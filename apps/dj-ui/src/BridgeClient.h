@@ -216,6 +216,10 @@ public:
     /// Drop the kept list: the collection is about to be asked again for a reason of its own.
     void forgetKeptList();
 
+    /// When the open playlist's page last disagreed with the engine's count: the re-ask is paced by this so a
+    /// list that keeps disagreeing (a search, a page in flight) does not flood the engine.
+    qint64 m_playlistAgreedAt = 0;
+
     /// Ctrl+End: stand on the last row of the whole list, reading the pages it takes to get there. The
     /// cursor of a list that is still arriving stands on the end of what arrived, which is not the end of
     /// the collection (owner's report, 02.12).

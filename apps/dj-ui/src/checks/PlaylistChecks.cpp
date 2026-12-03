@@ -377,6 +377,24 @@ int runPlaylistCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bridge
     require(fingerprints().at(0) == alphaPrint && fingerprints().at(2) == betaPrint,
             QStringLiteral("the playlist rows are not in the order they were added"));
 
+
+    // The owner's steps (02.12): «Добавляю композицию в плэйлист, в котором уже есть другие композиции.
+    // Перехожу в этот плэйлист, чтобы всё проверить. Вижу в нём только одну последнюю добавленную».
+    // The playlist is not open while the track goes in — the DJ adds it from the collection's menu — and the
+    // list he opens afterwards must hold every row.
+    browser.openPlaylist(0, QStringLiteral("All"));
+    const int beforeAdd = fingerprints().size();
+    browser.playlistAddTracks(id, browser.trackRows({beta}));
+    waitFor([&]() { return rows().size() != beforeAdd; }, 3000);
+    browser.openPlaylist(id, QStringLiteral("Warm up"));
+    const bool wholeSet = waitFor([&]() { return rows().size() == 4; }, 10000);
+    if (!wholeSet) {
+        std::fprintf(stderr, "dj-ui: the playlist holds %d rows after an add, not 4\n",
+                     static_cast<int>(rows().size()));
+    }
+    require(wholeSet, QStringLiteral("a track added to a playlist that already had rows hid the others"));
+    std::printf("dj-ui: a track added to a playlist of three left all four rows in it\n");
+
     // The playlist is drawn by the collection's table, not by a list of its own: the columns are
     // named above the rows, and the cells stand in them.
     auto* columnsHeader = findItem(window->contentItem(), QStringLiteral("collectionHeader"));
@@ -786,6 +804,7 @@ int runPlaylistCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bridge
     std::printf(
         "dj-ui: the playlists hold from the panel to the mirror — made in a folder, three rows "
         "added, dups removed, a row dragged, renamed, moved to the root and deleted\n");
+
     return 0;
 }
 
@@ -793,6 +812,156 @@ int runPlaylistCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bridge
 ///
 /// Written rather than copied: forty copies of one file are forty answers with the same
 /// fingerprint, and the import asks about duplicates. Forty lengths are forty tracks.
+
+
+/// `--playlist-add-check --connect --collection-root <каталог>`: две сессии, как у владельца.
+///
+/// Owner's report (02.12): «Добавляю композицию в плэйлист, в котором уже есть другие композиции. Перехожу
+/// в этот плэйлист… Вижу в нём только одну последнюю добавленную. Перезапускаю приложение — с плэйлистом всё
+/// в порядке». The first run fills a playlist with three tracks; the second finds it filled, adds a fourth
+/// from the collection and opens the playlist — the rows must be four, not one.
+int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
+                        const QString& fixture, const QString& collectionRoot) {
+    Q_UNUSED(bridge);
+    QDir root(collectionRoot);
+    // Four tracks with records of their own: the check makes them once, and the second run finds them.
+    if (!fixture.isEmpty()) {
+        root.mkpath(QStringLiteral(".djmeta"));
+        for (int at = 0; at < 4; ++at) {
+            const QString name = QStringLiteral("Across %1").arg(at);
+            const QString path = root.filePath(name + QStringLiteral(".wav"));
+            if (!QFile::exists(path) && !QFile::copy(fixture, path)) {
+                std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(path));
+                return 1;
+            }
+            QFile record(root.filePath(QStringLiteral(".djmeta/") + name + QStringLiteral(".wav.json")));
+            if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
+                return 1;
+            }
+            const QJsonObject meta{
+                {QStringLiteral("schema"), QStringLiteral("djp-track-v1")},
+                {QStringLiteral("revision"), 1},
+                {QStringLiteral("updated_at_ms"), 0},
+                {QStringLiteral("fingerprint"),
+                 QJsonObject{
+                     {QStringLiteral("size"), static_cast<double>(QFileInfo(path).size())},
+                     {QStringLiteral("head"), QString::number(qHash(name), 16)},
+                     {QStringLiteral("tail"), QString::number(qHash(name + QStringLiteral("tail")), 16)}}},
+                {QStringLiteral("tags"),
+                 QJsonObject{{QStringLiteral("artist"), QStringLiteral("Checks")},
+                             {QStringLiteral("title"), name}}}};
+            record.write(QJsonDocument(meta).toJson());
+            record.close();
+        }
+    }
+    QStringList listed;
+    for (const QFileInfo& info : root.entryInfoList({QStringLiteral("*.wav"), QStringLiteral("*.flac")},
+                                                    QDir::Files, QDir::Name)) {
+        listed << info.absoluteFilePath();
+    }
+    if (listed.size() < 4) {
+        std::fprintf(stderr, "dj-ui: --playlist-add-check wants four files in %s, found %d\n",
+                     qPrintable(collectionRoot), static_cast<int>(listed.size()));
+        return 1;
+    }
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: no shell window\n");
+        return 1;
+    }
+    const auto pump = [](int ms) {
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+    };
+    const auto rows = [&]() { return browser.playlistRows(); };
+    const auto waitFor = [&](const std::function<bool()>& ready, int budget) {
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < budget) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (ready()) {
+                return true;
+            }
+            pump(20);
+        }
+        return ready();
+    };
+
+    browser.openCollection({collectionRoot});
+    for (int tick = 0; tick < 400 && browser.entries().isEmpty(); ++tick) {
+        pump(25);
+    }
+    if (browser.entries().size() < 4) {
+        std::fprintf(stderr, "dj-ui: the collection listed %d rows of 4\n",
+                     static_cast<int>(browser.entries().size()));
+        return 1;
+    }
+
+    // The playlist, by its name: the first run makes it, the second finds it.
+    qint64 id = 0;
+    for (const QVariant& entry : browser.playlistTree()) {
+        const QVariantMap row = entry.toMap();
+        if (row.value(QStringLiteral("kind")).toString() == QStringLiteral("playlist")
+            && row.value(QStringLiteral("name")).toString() == QStringLiteral("Across runs")) {
+            id = row.value(QStringLiteral("id")).toLongLong();
+        }
+    }
+    QVariantList have;
+    if (id == 0) {
+        browser.playlistCreate(QStringLiteral("Across runs"), QString());
+        if (!waitFor([&]() {
+                for (const QVariant& entry : browser.playlistTree()) {
+                    const QVariantMap row = entry.toMap();
+                    if (row.value(QStringLiteral("name")).toString() == QStringLiteral("Across runs")) {
+                        id = row.value(QStringLiteral("id")).toLongLong();
+                        return true;
+                    }
+                }
+                return false;
+            }, 8000)) {
+            std::fprintf(stderr, "dj-ui: the playlist was not created\n");
+            return 1;
+        }
+        QStringList firstThree;
+        for (int at = 0; at < 3; ++at) {
+            firstThree << browser.entries().at(at).toMap().value(QStringLiteral("path")).toString();
+        }
+        browser.playlistAddTracks(id, browser.trackRows(firstThree));
+        if (!waitFor([&]() {
+                browser.openPlaylist(id, QStringLiteral("Across runs"));
+                return rows().size() == 3;
+            }, 10000)) {
+            std::fprintf(stderr, "dj-ui: the first run left %d rows of 3\n",
+                         static_cast<int>(rows().size()));
+            return 1;
+        }
+        std::printf("dj-ui: the first run left three rows in the playlist\n");
+        return 0;
+    }
+
+    // The second run: the playlist is there, filled — and one more track goes in from the collection.
+    browser.openPlaylist(id, QStringLiteral("Across runs"));
+    if (!waitFor([&]() { return rows().size() >= 3; }, 10000)) {
+        std::fprintf(stderr, "dj-ui: the playlist opened with %d rows, not three\n",
+                     static_cast<int>(rows().size()));
+        return 1;
+    }
+    const int before = rows().size();
+    const QString last = browser.entries().at(3).toMap().value(QStringLiteral("path")).toString();
+    browser.playlistAddTracks(id, browser.trackRows({last}));
+    if (!waitFor([&]() { return rows().size() == before + 1; }, 10000)) {
+        std::fprintf(stderr, "dj-ui: after the add the playlist shows %d rows, not %d\n",
+                     static_cast<int>(rows().size()), before + 1);
+        return 1;
+    }
+    std::printf("dj-ui: the add in the second run left %d rows in the playlist\n",
+                static_cast<int>(rows().size()));
+    return 0;
+}
 
 int runGenreCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSettings& layout,
                   const QString& fixture, const QString& collectionRoot) {

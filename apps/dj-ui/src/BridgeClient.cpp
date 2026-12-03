@@ -1222,6 +1222,30 @@ void FileBrowser::takePlaylists()
         askPlaylistPage();
     }
 
+    // The page can be read in the instant between an edit and its commit: the tree already counts four rows
+    // and the page still says three, and nothing asks again — the DJ adds a track to a playlist that has
+    // rows and sees the old list (owner's report, 02.12: «вижу в нём только одну последнюю добавленную»).
+    // The tree's own count is the engine's answer, so a page that disagrees with it is asked for once more,
+    // slowly enough not to spin when a search keeps the two apart.
+    if (m_playlistId != 0 && m_filter.trimmed().isEmpty()) {
+        int counted = -1;
+        for (const QVariant &entry : engineTree.value(QStringLiteral("playlists")).toList()) {
+            const QVariantMap row = entry.toMap();
+            if (row.value(QStringLiteral("id")).toLongLong() == m_playlistId) {
+                counted = row.value(QStringLiteral("tracks")).toInt();
+                break;
+            }
+        }
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (counted >= 0 && counted != m_playlistTotal
+            && (m_playlistAgreedAt == 0 || now - m_playlistAgreedAt > 300)) {
+            m_playlistAgreedAt = now;
+            askPlaylistPage();
+        } else if (counted >= 0 && counted == m_playlistTotal) {
+            m_playlistAgreedAt = 0;
+        }
+    }
+
     // The page of the playlist the DJ opened: its own cell, and its own marker — an answer to another
     // question is not this playlist's rows.
     const QVariantMap page = m_bridge->playlistPage();

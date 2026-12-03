@@ -179,6 +179,47 @@ case "${1:-}" in
         --collection-load-check --collection-root "$root"
     ;;
 
+  --playlist-add-check)
+    # Two sessions over one data folder: the first fills a playlist with three tracks, the second adds a
+    # fourth from the collection and requires all four to stay (owner's report, 02.12).
+    fixture="${2:-crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav}"
+    if [ ! -f "$fixture" ]; then
+      echo "ui.sh: --playlist-add-check needs an audio fixture" >&2
+      exit 1
+    fi
+    if [ -z "${DJ_ENGINE_BIN:-}" ]; then
+      if ! command -v cargo >/dev/null 2>&1; then
+        echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
+        exit 1
+      fi
+      cargo build --quiet -p dj-engine || exit 1
+    fi
+    engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
+    run_dir="$(mktemp -d)"
+    export XDG_DATA_HOME="$run_dir/data"
+    export XDG_CONFIG_HOME="$run_dir/config"
+    socket="$run_dir/engine.sock"
+    mkdir -p "$run_dir/collection"
+    "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
+    engine_pid=$!
+    started_engines+=("$engine_pid")
+    cleanup() {
+      kill "$engine_pid" 2>/dev/null || true
+      wait "$engine_pid" 2>/dev/null || true
+      rm -rf "$run_dir"
+    }
+    trap cleanup EXIT
+    for _ in $(seq 1 100); do
+      [ -S "$socket" ] && break
+      sleep 0.05
+    done
+    for pass in 1 2; do
+      QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+          --collection-root "$run_dir/collection" --playlist-add-check \
+          --import-fixture "$fixture" --layout-file "$run_dir/layout.json" || exit 1
+    done
+    ;;
+
   --ai-section-check)
     # The Model button lives in Settings → AI and opens the same window; the top bar has it no more.
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --ai-section-check
