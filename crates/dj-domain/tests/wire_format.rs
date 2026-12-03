@@ -520,14 +520,32 @@ fn the_payload_of_an_auto_mix_is_a_command_the_engine_knows() {
                     playlist,
                     from,
                     fade_seconds,
+                    beat_match,
                 },
         } => {
             assert_eq!(playlist, 3);
             assert_eq!(from, 1);
             assert_eq!(fade_seconds, 4.0);
+            assert!(
+                beat_match,
+                "a start that names no switch asks for the beat to be matched"
+            );
         }
         other => panic!("expected a start, got {other:?}"),
     }
+    let free: DjCommand = serde_json::from_str(
+        r#"{"AutoMix":{"op":{"Start":{"playlist":3,"fade_seconds":4.0,"beat_match":false}}}}"#,
+    )
+    .expect("a start that turns the match off");
+    assert!(matches!(
+        free,
+        DjCommand::AutoMix {
+            op: dj_domain::AutoMixOp::Start {
+                beat_match: false,
+                ..
+            }
+        }
+    ));
     let stop: DjCommand =
         serde_json::from_str(r#"{"AutoMix":{"op":"Stop"}}"#).expect("stop is one word");
     assert!(matches!(

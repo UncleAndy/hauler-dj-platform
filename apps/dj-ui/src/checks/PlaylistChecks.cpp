@@ -4,6 +4,9 @@
 
 #include "Checks.h"
 
+#include <QRegularExpression>
+#include <QStandardPaths>
+
 namespace checks {
 
 int runPlaylistCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
@@ -1082,6 +1085,36 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
             std::fprintf(stderr, "dj-ui: cannot place %s\n", qPrintable(path));
             return 1;
         }
+        if (at == 1) {
+            // The second track is the same recording at another rate: the header says 44.1 kHz while the samples
+            // are the ones of a 48 kHz file, so it plays 8.8 % fast and its beat comes round 8.8 % sooner. Two
+            // tempos inside the ten percent the owner allowed, and two files that are otherwise identical — a
+            // joint between them has something to match, and nothing else to blame it on.
+            QFile copy(path);
+            if (!copy.open(QIODevice::ReadWrite) || copy.size() < 40) {
+                std::fprintf(stderr, "dj-ui: cannot re-rate %s\n", qPrintable(path));
+                return 1;
+            }
+            const QByteArray head = copy.read(40);
+            if (!head.startsWith("RIFF") || head.mid(8, 4) != "WAVE") {
+                std::fprintf(stderr, "dj-ui: %s is not a WAV to re-rate\n", qPrintable(path));
+                return 1;
+            }
+            const auto channels = static_cast<quint16>(head.at(22)) | (head.at(23) << 8);
+            const auto bits = static_cast<quint16>(head.at(34)) | (head.at(35) << 8);
+            const auto writeRate = [&](qint64 at_byte, quint32 value) {
+                QByteArray four(4, '\0');
+                four[0] = static_cast<char>(value & 0xFF);
+                four[1] = static_cast<char>((value >> 8) & 0xFF);
+                four[2] = static_cast<char>((value >> 16) & 0xFF);
+                four[3] = static_cast<char>((value >> 24) & 0xFF);
+                copy.seek(at_byte);
+                copy.write(four);
+            };
+            writeRate(24, 44'100);
+            writeRate(28, 44'100u * channels * bits / 8u);
+            copy.close();
+        }
         QFile record(root.filePath(QStringLiteral(".djmeta/") + name + QStringLiteral(".wav.json")));
         if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             std::fprintf(stderr, "dj-ui: cannot write the record for %s\n", qPrintable(name));
@@ -1222,6 +1255,34 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
                      state().value(QStringLiteral("position")).toInt(),
                      state().value(QStringLiteral("of")).toInt());
         return 1;
+    }
+    // The joint itself, from the engine's own log: the two files are eight percent apart, so a joint that says
+    // nothing about its ratio is a joint that did not match, and the slide back to the track's own speed is the
+    // half of the request a fade cannot show.
+    {
+        const QString logPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                                + QStringLiteral("/hauler-dj/logs/dj-engine.log");
+        QFile log(logPath);
+        QString text;
+        if (log.open(QIODevice::ReadOnly)) {
+            text = QString::fromUtf8(log.readAll());
+        }
+        const QRegularExpression matched(
+            QStringLiteral("the joint is beat-matched at ratio ([0-9.]+)"));
+        const auto found = matched.match(text);
+        if (logPath.isEmpty() || !found.hasMatch()) {
+            std::fprintf(stderr,
+                         "dj-ui: the engine logged no beat-matched joint in %s (the file holds %d chars)\n",
+                         qPrintable(logPath), static_cast<int>(text.size()));
+            return 1;
+        }
+        const double ratio = found.captured(1).toDouble();
+        if (ratio <= 1.0001 && ratio >= 0.9999) {
+            std::fprintf(stderr, "dj-ui: the joint was matched at ratio %.4f, which is no match at all\n",
+                         ratio);
+            return 1;
+        }
+        std::printf("dj-ui: the engine put the joint at ratio %.4f for tracks eight percent apart\n", ratio);
     }
     bridge.automixStop();
     if (!waitFor(

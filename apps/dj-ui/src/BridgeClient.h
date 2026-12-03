@@ -524,7 +524,7 @@ public:
     Q_INVOKABLE int editPlaylists(const QVariantMap &op);
     /// Play a playlist by itself: the engine's own player, with this much overlap at each joint
     /// (owner's request, 03.12).
-    Q_INVOKABLE int automixStart(qint64 playlist, int from, double fadeSeconds);
+    Q_INVOKABLE int automixStart(qint64 playlist, int from, double fadeSeconds, bool beatMatch);
     /// Stop the joints. The track that plays goes on playing.
     Q_INVOKABLE int automixStop();
     /// Cut to the next track now.

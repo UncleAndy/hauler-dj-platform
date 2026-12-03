@@ -792,11 +792,19 @@ pub struct AutoMixSettings {
     /// Seconds of overlap at the joint, one to thirty: below a second the joint is a cut, and half a minute
     /// is not a mix any more.
     pub fade_seconds: f64,
+    /// Bring the incoming track's beat onto the outgoing one's, and let it drift back to its own tempo over
+    /// the joint (owner's request, 03.12). Off is a plain fade, and the tracks run at their own speed.
+    pub beat_match: bool,
 }
 
 impl Default for AutoMixSettings {
     fn default() -> Self {
-        Self { fade_seconds: 4.0 }
+        Self {
+            fade_seconds: 4.0,
+            // On by default: a playlist played by itself is a mix, and a mix of two tracks at their own
+            // speeds is a train wreck whenever the tempos are close enough to match (owner's decision, 03.12).
+            beat_match: true,
+        }
     }
 }
 
@@ -810,6 +818,7 @@ impl AutoMixSettings {
             } else {
                 Self::default().fade_seconds
             },
+            beat_match: self.beat_match,
         }
     }
 }
@@ -1766,14 +1775,33 @@ mod automix_tests {
     #[test]
     fn the_fade_is_a_length_a_dj_could_use() {
         assert_eq!(AutoMixSettings::default().fade_seconds, 4.0);
+        assert!(
+            AutoMixSettings::default().beat_match,
+            "a playlist that plays itself is a mix, so the beat is matched by default"
+        );
+        assert!(
+            !AutoMixSettings {
+                fade_seconds: 4.0,
+                beat_match: false
+            }
+            .clamped()
+            .beat_match,
+            "the switch the DJ turned off stays off"
+        );
         assert_eq!(
-            AutoMixSettings { fade_seconds: 0.0 }.clamped().fade_seconds,
+            AutoMixSettings {
+                fade_seconds: 0.0,
+                beat_match: true
+            }
+            .clamped()
+            .fade_seconds,
             1.0,
             "a joint shorter than a second is a cut"
         );
         assert_eq!(
             AutoMixSettings {
-                fade_seconds: 300.0
+                fade_seconds: 300.0,
+                beat_match: true
             }
             .clamped()
             .fade_seconds,
@@ -1782,7 +1810,8 @@ mod automix_tests {
         );
         assert_eq!(
             AutoMixSettings {
-                fade_seconds: f64::NAN
+                fade_seconds: f64::NAN,
+                beat_match: true
             }
             .clamped()
             .fade_seconds,

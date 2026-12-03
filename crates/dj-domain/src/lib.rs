@@ -1958,6 +1958,11 @@ pub enum AutoMixOp {
         from: usize,
         /// Seconds of overlap at each joint; the engine clamps it.
         fade_seconds: f64,
+        /// Match the beat of the incoming track to the one playing, and drift back to its own tempo over
+        /// the joint (owner's request, 03.12). Defaulted on, so a client from before the switch asks for
+        /// the behaviour it already knew.
+        #[serde(default = "yes")]
+        beat_match: bool,
     },
     /// Stop making joints. The track that is playing goes on playing.
     Stop,

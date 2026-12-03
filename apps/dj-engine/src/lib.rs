@@ -3730,6 +3730,34 @@ impl EngineGraph {
         self
     }
 
+    /// Put the incoming deck at the outgoing one's tempo and its next beat where that deck's beat is.
+    ///
+    /// The decision itself lives in `automix::beat_joint`, where it is tested without a sound card; this only
+    /// carries it to the deck. The ratio is remembered on the slot, and the fade walks it back to one, so the
+    /// track leaves the joint playing at the speed it was made at (owner's request, 03.12).
+    fn match_beat(&mut self, slot: &automix::Slot, from: usize, to: usize) {
+        let Some(master) = master_reading(&self.decks[from]) else {
+            return;
+        };
+        let Some(grid) = self.decks[to].beat_grid().cloned() else {
+            return;
+        };
+        let follower = DeckClock {
+            grid: &grid,
+            source_rate: f64::from(self.decks[to].source_rate()),
+            frame: 0,
+            ratio: 1.0,
+        };
+        let Some(joint) = automix::beat_joint(&master, &follower, slot.beat_match()) else {
+            return;
+        };
+        self.decks[to].set_tempo_ratio(joint.ratio);
+        if joint.start_frame > 0 {
+            self.decks[to].seek(joint.start_frame);
+        }
+        slot.set_matched_ratio(joint.ratio);
+    }
+
     /// One block of the playlist player: where the faders stand, and when the joint begins.
     ///
     /// The start is decided here, from the sample clock, because it must land on an exact frame — a decision
@@ -3772,9 +3800,18 @@ impl EngineGraph {
                 }
                 let cut = slot.take_cut();
                 let due = remaining <= slot.fade_frames() || cut;
-                if due && ready && self.decks[to].play() {
-                    slot.publish_start(self.clock);
-                    slot.set_phase(automix::Phase::Fading);
+                if due && ready {
+                    // The beat first, the sound after: the incoming deck is put at the outgoing one's tempo,
+                    // and its first beat is placed where the outgoing deck's beat already is. Both come from
+                    // the sync planner, so a joint and a hand's sync agree about what "on the beat" means
+                    // (owner's request, 03.12).
+                    if slot.beat_match() {
+                        self.match_beat(slot.as_ref(), from, to);
+                    }
+                    if self.decks[to].play() {
+                        slot.publish_start(self.clock);
+                        slot.set_phase(automix::Phase::Fading);
+                    }
                 }
             }
             automix::Phase::Fading => {
@@ -3783,6 +3820,12 @@ impl EngineGraph {
                 // The curve is read at the end of the block: the mixer walks the fader from where the last
                 // block left it to this value, so the equal-power curve is a straight line inside a block.
                 let t = ((elapsed + frames as f32) / span).clamp(0.0, 1.0);
+                // A matched track walks from the outgoing tempo back to its own across the whole joint: it
+                // leaves the fade playing at the speed it was made at, not at somebody else's.
+                let matched = slot.matched_ratio();
+                if (matched - 1.0).abs() > f64::EPSILON {
+                    self.decks[to].set_tempo_ratio(automix::ratio_at(matched, f64::from(t)));
+                }
                 let quarter = std::f32::consts::FRAC_PI_2;
                 if slot.owns(from) {
                     self.mixer.set_fader_software(from, (t * quarter).cos());
@@ -3791,6 +3834,9 @@ impl EngineGraph {
                     self.mixer.set_fader_software(to, (t * quarter).sin());
                 }
                 if elapsed >= span {
+                    if (slot.matched_ratio() - 1.0).abs() > f64::EPSILON {
+                        self.decks[to].set_tempo_ratio(1.0);
+                    }
                     self.decks[from].pause();
                     self.mixer.set_fader_software(from, 0.0);
                     self.mixer.set_fader_software(to, 1.0);

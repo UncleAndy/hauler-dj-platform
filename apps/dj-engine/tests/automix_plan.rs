@@ -84,3 +84,129 @@ fn a_row_past_the_end_starts_at_the_last_one() {
     );
     assert_eq!(plan.current(), Some("/b"));
 }
+
+/// The tempo of a joint: the incoming track runs at the outgoing one's speed, and leaves at its own.
+#[test]
+fn a_joint_matches_a_tempo_it_can_reach() {
+    use dj_engine::automix::{BEAT_MATCH_LIMIT, match_ratio};
+
+    // One hundred and twenty onto one hundred and twenty-eight: the incoming file runs nine percent slow,
+    // which is inside the ten the owner allowed.
+    let ratio = match_ratio(120.0, 128.0).expect("a nine percent match");
+    assert!((ratio - 0.9375).abs() < 1e-9, "the ratio was {ratio}");
+    assert!(((ratio - 1.0).abs() - 0.0625).abs() < 1e-9);
+
+    // The same two tracks the other way round: a faster file runs slow enough to meet.
+    let up = match_ratio(128.0, 120.0).expect("a seven percent match");
+    assert!(
+        (up - 1.066_666_666_666_666_7).abs() < 1e-9,
+        "the ratio was {up}"
+    );
+
+    // Exactly at the limit is still a match; past it the tracks are different records.
+    assert!(
+        match_ratio(110.0, 100.0).is_some(),
+        "ten percent is the edge of the match"
+    );
+    assert!(
+        match_ratio(100.0 * (1.0 + BEAT_MATCH_LIMIT) + 0.5, 100.0).is_none(),
+        "a tenth past the edge is not a joint any more"
+    );
+    // A tempo nobody measured is not a tempo to match.
+    assert!(match_ratio(0.0, 120.0).is_none());
+    assert!(match_ratio(120.0, f64::NAN).is_none());
+}
+
+/// The walk back: the joint begins at the matched ratio and ends at the file's own.
+#[test]
+fn the_match_walks_back_to_the_files_own_speed() {
+    use dj_engine::automix::ratio_at;
+
+    let matched = 0.9375;
+    assert!(
+        (ratio_at(matched, 0.0) - matched).abs() < 1e-12,
+        "the joint begins matched"
+    );
+    assert!(
+        (ratio_at(matched, 1.0) - 1.0).abs() < 1e-12,
+        "and ends at the file's own speed"
+    );
+    let middle = ratio_at(matched, 0.5);
+    assert!(
+        (middle - (matched + 1.0) / 2.0).abs() < 1e-12,
+        "the walk is straight: {middle}"
+    );
+    // Nothing outside the joint changes anything.
+    assert!((ratio_at(matched, -3.0) - matched).abs() < 1e-12);
+    assert!((ratio_at(matched, 7.0) - 1.0).abs() < 1e-12);
+}
+
+/// The joint itself: the incoming track is put on the outgoing one's beat, and starts where that beat is.
+///
+/// This is the half of the request a fade cannot show on its own — the tempo and the phase — so it is checked
+/// against the beat grid rather than through a sound card: the follower's beat at the frame the joint starts on
+/// must stand where the master's beat stands.
+#[test]
+fn a_joint_starts_on_the_beat_of_the_track_that_plays() {
+    use dj_domain::BeatGrid;
+    use dj_engine::automix::beat_joint;
+    use dj_sync::{DeckClock, Phase, Reading};
+
+    const RATE: f64 = 48_000.0;
+    let master_at = |bpm: f64, phase: f64| Reading {
+        name: "the track that plays",
+        tempo_bpm: bpm,
+        phase: Phase::of(phase),
+        age_ms: 0.0,
+        running: true,
+    };
+
+    // A hundred and twenty-eight onto a hundred and twenty: inside the ten percent, so a joint is made.
+    let grid = BeatGrid::single(128.0, 2_000).expect("a grid of one tempo");
+    let follower = DeckClock {
+        grid: &grid,
+        source_rate: RATE,
+        frame: 0,
+        ratio: 1.0,
+    };
+    let joint =
+        beat_joint(&master_at(120.0, 0.25), &follower, true).expect("a match of eight percent");
+    assert!(
+        (joint.ratio - 0.9375).abs() < 1e-9,
+        "the ratio was {}",
+        joint.ratio
+    );
+
+    // The invariant the ear hears: the follower's beat at the joint's first frame stands on the master's.
+    let beat = grid.beat_at(joint.start_frame, RATE);
+    let phase = Phase::of(beat);
+    assert!(
+        (phase.value() - 0.25).abs() < 0.02,
+        "the joint starts at phase {}, not on the master's 0.25",
+        phase.value()
+    );
+    // And it never runs away: a jump of a whole beat or more would be a different bar, not a joint.
+    let beat_frames = (60.0 / 128.0) * RATE;
+    assert!(
+        (joint.start_frame as f64) < beat_frames,
+        "the joint starts {} frames in, a beat is {beat_frames}",
+        joint.start_frame
+    );
+
+    // Ten percent apart is still a joint; a fifth apart is not, and neither is a track nobody measured.
+    let far = BeatGrid::single(100.0, 0).expect("a grid");
+    let far_follower = DeckClock {
+        grid: &far,
+        source_rate: RATE,
+        frame: 0,
+        ratio: 1.0,
+    };
+    assert!(
+        beat_joint(&master_at(120.0, 0.0), &far_follower, true).is_none(),
+        "a fifth apart"
+    );
+    assert!(
+        beat_joint(&master_at(120.0, 0.25), &follower, false).is_none(),
+        "the switch is off, so nothing is moved"
+    );
+}

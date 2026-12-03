@@ -2868,6 +2868,7 @@ fn serve_client(
                                 playlist,
                                 from,
                                 fade_seconds,
+                                beat_match,
                             } => {
                                 let paths: Vec<String> = dj_library::Index::reader_default()
                                     .and_then(|index| index.playlist_tracks(playlist))
@@ -2947,7 +2948,12 @@ fn serve_client(
                                     }
                                     continue;
                                 }
-                                slot.begin(first_deck.index(), next_deck.index(), samples);
+                                slot.begin(
+                                    first_deck.index(),
+                                    next_deck.index(),
+                                    samples,
+                                    beat_match,
+                                );
                                 cells.set_automix(Some(AutoMixState {
                                     playlist,
                                     position: plan.at,
@@ -2962,6 +2968,10 @@ fn serve_client(
                                      row {} of {}",
                                     plan.at + 1,
                                     plan.of()
+                                ));
+                                dj_engine::log::info(format!(
+                                    "automix: the joints match the beat: {}",
+                                    if beat_match { "yes" } else { "no" }
                                 ));
                                 let thread_slot = Arc::clone(&work.automix);
                                 let thread_cells = Arc::clone(&cells);

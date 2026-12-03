@@ -2741,8 +2741,47 @@ int runAutomixRangeCheck(QQmlApplicationEngine &engine, SettingsModel &settings)
         std::fprintf(stderr, "dj-ui: the overlap field would not take 8\n");
         return 1;
     }
-    std::printf("dj-ui: the overlap field offers %g to %g seconds and wrote 8 to the settings file\n", from,
-                to);
+
+    // The switch beside it: beat-matched joints can be turned off, and turning it off reaches the file.
+    QQuickItem *matchRow = named(content, QStringLiteral("settingRow_engine_automix_beat_match"));
+    if (matchRow == nullptr) {
+        std::fprintf(stderr, "dj-ui: the auto-mix section has no beat-match switch\n");
+        return 1;
+    }
+    if (!matchRow->isVisible()) {
+        std::fprintf(stderr, "dj-ui: the beat-match switch is in the section but not visible\n");
+        return 1;
+    }
+    QObject *toggle = nullptr;
+    for (QObject *child : matchRow->findChildren<QObject *>()) {
+        if (child->inherits("QQuickSwitch")) {
+            toggle = child;
+            break;
+        }
+    }
+    if (toggle == nullptr) {
+        std::fprintf(stderr, "dj-ui: the beat-match row has no switch to flip\n");
+        return 1;
+    }
+    if (!toggle->property("checked").toBool()) {
+        std::fprintf(stderr, "dj-ui: the beat-match switch starts off, and joints are matched by default\n");
+        return 1;
+    }
+    if (!settings.set(QStringLiteral("engine:automix.beat_match"), false)) {
+        std::fprintf(stderr, "dj-ui: the settings model refused to turn the beat match off\n");
+        return 1;
+    }
+    const QVariant off = settings.value(QStringLiteral("engine:automix.beat_match"));
+    if (off.toBool()) {
+        std::fprintf(stderr, "dj-ui: the beat match was turned off but reads back as \"%s\"\n",
+                     qPrintable(off.toString()));
+        return 1;
+    }
+    // And back, so the check leaves the file the way it found it.
+    settings.set(QStringLiteral("engine:automix.beat_match"), true);
+    std::printf("dj-ui: the overlap field offers %g to %g seconds and wrote 8 to the settings file; the beat "
+                "match switch sits beside it and turns off\n",
+                from, to);
     return 0;
 }
 

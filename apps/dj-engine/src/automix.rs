@@ -10,8 +10,92 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
+use dj_sync::{DeckClock, PitchLimits, Reading, SyncMode, plan as plan_sync};
+
 /// Seconds of head start a load gets before the joint: a decode that starts at the joint starts the joint late.
 pub const PRELOAD_LEAD_SECONDS: u32 = 5;
+
+/// How far apart two tempos may stand before a joint stops trying to match them (owner's decision, 03.12).
+///
+/// Ten percent is about where a match stops being inaudible: past it the incoming track is a different record,
+/// and stretching it onto the beat costs more than the joint gains.
+pub const BEAT_MATCH_LIMIT: f64 = 0.10;
+
+/// The ratio that brings a track to another's tempo, or nothing when the two are too far apart.
+///
+/// `from_heard_bpm` is the tempo of the track that plays, as heard — the file's tempo times whatever the pitch
+/// fader does; `to_file_bpm` is the incoming file's own tempo, whose deck is about to run at ratio one.
+#[must_use]
+pub fn match_ratio(from_heard_bpm: f64, to_file_bpm: f64) -> Option<f64> {
+    if !(from_heard_bpm.is_finite() && from_heard_bpm > 0.0) {
+        return None;
+    }
+    if !(to_file_bpm.is_finite() && to_file_bpm > 0.0) {
+        return None;
+    }
+    let ratio = from_heard_bpm / to_file_bpm;
+    // Ten percent exactly is the edge the owner named, and one tenth does not survive a division without a
+    // last bit of noise: the comparison is opened by an epsilon so the edge means the edge.
+    ((ratio - 1.0).abs() <= BEAT_MATCH_LIMIT + f64::EPSILON * 8.0).then_some(ratio)
+}
+
+/// What a beat-matched joint does: the speed the incoming track runs at, and the frame it starts from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Joint {
+    /// The ratio the incoming deck is put to; the fade walks it back to one.
+    pub ratio: f64,
+    /// The frame of the incoming file the joint starts on — its first beat, placed where the master's beat is.
+    pub start_frame: u64,
+}
+
+/// The joint between a track that plays and one that is about to, or nothing when there is no match to make.
+///
+/// Both halves come from the sync planner, so a joint and a hand's sync agree about what "on the beat" means.
+/// `enabled` is the switch the DJ turned in Settings: off is an honest fade with nothing moved.
+#[must_use]
+pub fn beat_joint(master: &Reading, follower: &DeckClock<'_>, enabled: bool) -> Option<Joint> {
+    if !enabled {
+        return None;
+    }
+    let file_bpm = follower.grid.bpm_at(follower.frame);
+    let ratio = match_ratio(master.tempo_bpm, file_bpm)?;
+    // The follower stands where the joint will begin: its first frame, at the ratio it is about to be put to.
+    let matched = DeckClock {
+        grid: follower.grid,
+        source_rate: follower.source_rate,
+        frame: follower.frame,
+        ratio,
+    };
+    let beat_frames = (60.0 / file_bpm.max(1e-9)) * follower.source_rate * ratio;
+    let planned = plan_sync(
+        master,
+        &matched,
+        SyncMode::Beat,
+        PitchLimits::beyond_the_fader(),
+    )
+    .ok()?;
+    // A deck cannot start before its first frame: a jump that would run off the head is moved a beat forward,
+    // and a beat forward is the same phase.
+    let mut start = planned.jump?.frames;
+    let step = beat_frames.round().max(1.0) as i64;
+    while start < 0 {
+        start += step;
+    }
+    Some(Joint {
+        ratio,
+        start_frame: start as u64,
+    })
+}
+
+/// The ratio at a point of the joint: the matched one at its first frame, the track's own speed at its last.
+///
+/// Straight from one to the other: the joint is short, the ear hears a slide rather than a curve, and a track
+/// that left the fade still running at somebody else's tempo would drift out of the mix for good.
+#[must_use]
+pub fn ratio_at(matched: f64, progress: f64) -> f64 {
+    let t = progress.clamp(0.0, 1.0);
+    matched + (1.0 - matched) * t
+}
 
 /// What the player is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +250,10 @@ pub struct Slot {
     start_pending: AtomicBool,
     /// Which channels the mode owns: the two the playthrough uses.
     owned: AtomicU32,
+    /// Whether the joint matches the beat (owner's request, 03.12).
+    beat_match: AtomicBool,
+    /// The ratio the incoming track was put to, in bits; one means no match was made.
+    matched_ratio: AtomicU64,
 }
 
 impl Default for Slot {
@@ -191,11 +279,16 @@ impl Slot {
             fade_started: AtomicU64::new(0),
             start_pending: AtomicBool::new(false),
             owned: AtomicU32::new(0),
+            beat_match: AtomicBool::new(true),
+            matched_ratio: AtomicU64::new(1.0f64.to_bits()),
         }
     }
 
     /// Begin a playthrough over these two channels.
-    pub fn begin(&self, from: usize, to: usize, fade_frames: u64) {
+    pub fn begin(&self, from: usize, to: usize, fade_frames: u64, beat_match: bool) {
+        self.beat_match.store(beat_match, Ordering::Relaxed);
+        self.matched_ratio
+            .store(1.0f64.to_bits(), Ordering::Relaxed);
         self.from.store(from, Ordering::Relaxed);
         self.to.store(to, Ordering::Relaxed);
         self.fade_frames.store(fade_frames, Ordering::Relaxed);
@@ -238,6 +331,23 @@ impl Slot {
     #[must_use]
     pub fn is_on(&self) -> bool {
         self.phase() != Phase::Off
+    }
+
+    /// Whether this playthrough's joints match the beat.
+    #[must_use]
+    pub fn beat_match(&self) -> bool {
+        self.beat_match.load(Ordering::Relaxed)
+    }
+
+    /// Remember the ratio the incoming track was put to, so the fade can walk it back to its own speed.
+    pub fn set_matched_ratio(&self, ratio: f64) {
+        self.matched_ratio.store(ratio.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The ratio a beat-matched joint began at; one when the joint was not matched.
+    #[must_use]
+    pub fn matched_ratio(&self) -> f64 {
+        f64::from_bits(self.matched_ratio.load(Ordering::Relaxed))
     }
 
     #[must_use]
@@ -351,7 +461,12 @@ pub fn run(
                 return;
             }
             channels = (channels.1, channels.0);
-            slot.begin(channels.0.index(), channels.1.index(), plan.fade_frames);
+            slot.begin(
+                channels.0.index(),
+                channels.1.index(),
+                plan.fade_frames,
+                slot.beat_match(),
+            );
             // The track that just came in is playing already: nothing to start.
             slot.clear_start_pending();
         }
@@ -369,6 +484,14 @@ pub fn run(
         // The window reads this: what plays, what follows, and which row of how many.
         let phase = slot.phase().word().to_string();
         if phase != advertised {
+            // Said once per joint, from the player's thread rather than the audio callback: a callback that
+            // allocates a line is a callback that drops a block.
+            if (slot.matched_ratio() - 1.0).abs() > f64::EPSILON {
+                crate::log::info(format!(
+                    "automix: the joint is beat-matched at ratio {:.4}, the incoming track's own speed is 1.0",
+                    slot.matched_ratio()
+                ));
+            }
             advertised.clone_from(&phase);
             cells.set_automix(Some(dj_domain::AutoMixState {
                 playlist: plan.playlist,

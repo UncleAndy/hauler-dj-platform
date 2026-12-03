@@ -381,6 +381,11 @@ Popup {
                   hint: qsTr("Seconds of overlap at each joint, one to thirty. Read when a playthrough "
                              + "starts, so a change reaches the next press without a restart."),
                   path: "engine:automix.fade_seconds", kind: "number", from: 1, to: 30 },
+                { label: qsTr("Match the beat"),
+                  hint: qsTr("Bring the incoming track onto the beat of the one playing — its tempo and its "
+                             + "phase — and let it drift back to its own speed over the joint. Tracks more "
+                             + "than ten percent apart are left alone."),
+                  path: "engine:automix.beat_match", kind: "switch", fallback: "true" },
             ],
         },
         {

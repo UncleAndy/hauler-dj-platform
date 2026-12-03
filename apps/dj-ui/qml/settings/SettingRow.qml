@@ -310,7 +310,10 @@ Item {
             visible: row.kind === "switch"
             enabled: row.open && !row.locked
             Layout.preferredWidth: 60
+            // A key the file does not have shows what the engine does without it: an absent switch is not
+            // "off", and a fresh config with the beat match on by default must not read as a joint without it.
             checked: row.current === true
+                     || (row.current === undefined && row.fallback === "true")
             onToggled: row.write(checked)
         }
 
