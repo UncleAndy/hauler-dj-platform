@@ -1024,9 +1024,43 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
         std::fprintf(stderr, "dj-ui: the header says \"%s\", not «4 tracks · 0:32»\n", qPrintable(drawn));
         return 1;
     }
-    std::printf("dj-ui: the search stayed in the collection, the playlist kept all %d rows and the header "
-                "reads \"%s\"\n",
-                static_cast<int>(rows().size()), qPrintable(drawn));
+    // The measurement in the playlist's own menu (owner's request, 03.12): the entry is there and it is
+    // enabled on a choice of rows, and the choice inside a playlist reaches the same window the
+    // collection's entry does.
+    QObject* analyze = window->findChild<QObject*>(QStringLiteral("playlistAnalyze"));
+    if (analyze == nullptr) {
+        std::fprintf(stderr, "dj-ui: the playlist menu has no Analyze entry\n");
+        return 1;
+    }
+    QObject* panel = window->findChild<QObject*>(QStringLiteral("browserPanel"));
+    if (panel == nullptr) {
+        std::fprintf(stderr, "dj-ui: no browser panel to choose rows in\n");
+        return 1;
+    }
+    QMetaObject::invokeMethod(panel, "choose", Q_ARG(QVariant, 0), Q_ARG(QVariant, Qt::NoModifier));
+    QMetaObject::invokeMethod(panel, "choose", Q_ARG(QVariant, 1), Q_ARG(QVariant, Qt::ShiftModifier));
+    pump(50);
+    if (!analyze->property("enabled").toBool()) {
+        std::fprintf(stderr, "dj-ui: the Analyze entry stands disabled with %d rows chosen\n",
+                     static_cast<int>(panel->property("selection").toList().size()));
+        return 1;
+    }
+    QMetaObject::invokeMethod(panel, "analyzeSelection");
+    const QObject* dialog = window->findChild<QObject*>(QStringLiteral("analyzeDialog"));
+    if (dialog == nullptr || !dialog->property("visible").toBool()) {
+        std::fprintf(stderr, "dj-ui: choosing two playlist rows opened no analysis window\n");
+        return 1;
+    }
+    const QObject* said = window->findChild<QObject*>(QStringLiteral("analyzeDialogText"));
+    const QString text = said != nullptr ? said->property("text").toString() : QString();
+    if (!text.contains(QStringLiteral("2 track"))) {
+        std::fprintf(stderr, "dj-ui: the analysis window says \"%s\", not two tracks\n", qPrintable(text));
+        return 1;
+    }
+    std::printf("dj-ui: the search stayed in the collection, the playlist kept all %d rows, the header "
+                "reads \"%s\" and its menu offers Analyze on %d chosen track(s)\n",
+                static_cast<int>(rows().size()), qPrintable(drawn),
+                static_cast<int>(panel->property("selection").toList().size()));
     return 0;
 }
 

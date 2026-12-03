@@ -519,10 +519,19 @@ Pane {
     // on each of those reopens the collection under the answer that is already on its way — the list then
     // never fills, because every answer is an answer to a question that has just been replaced.
     property bool analysisWasRunning: false
+    /// Read the open list again after a batch: the collection and a playlist are both lists of the same
+    /// rows, and a measurement that lands in one and not the other leaves the DJ looking at old numbers.
+    function refreshAfterAnalysis() {
+        if (Browser.inPlaylists) {
+            Browser.refreshPlaylist();
+            return;
+        }
+        Browser.refreshCollection();
+    }
     onAnalysisStateChanged: {
         const running = browser.analysisState !== null && browser.analysisState.running === true;
         if (analysisWasRunning && !running) {
-            Browser.refreshCollection();
+            refreshAfterAnalysis();
         }
         analysisWasRunning = running;
         // The window of a batch follows the same rule as the import window: it exists from the moment the batch is
@@ -544,9 +553,7 @@ Pane {
                                  && browser.analysisState.done >= browser.analysisState.total))) {
                 browser.analyzePending = false;
                 browser.analyzeSawRunning = false;
-                if (browser.section === "collection") {
-                    Browser.refreshCollection();
-                }
+                refreshAfterAnalysis();
             }
         }
     }
@@ -1687,6 +1694,20 @@ Pane {
             text: qsTr("Move to the root")
             enabled: playlistMenu.onPlaylist && playlistMenu.row.folder.length > 0
             onTriggered: Browser.playlistMove(playlistMenu.row.id, "")
+        }
+        MenuSeparator {}
+        MenuItem {
+            objectName: "playlistAnalyze"
+            text: qsTr("Analyze…")
+            // Tempo and key are the track's, not the list's: the measurement is the collection's own entry,
+            // on the rows chosen here. A locked track is left out — the same rule, and for the same reason:
+            // a batch that rewrote a locked grid would be the one thing the lock exists to prevent
+            // (owner's request, 03.12).
+            // The entry follows the choice, not the place the menu was opened from: the rows chosen in a
+            // playlist are the rows it measures, and a menu opened on the tree beside them says the same.
+            enabled: Browser.inPlaylists && browser.selection.length > 0
+                     && browser.lockedSelection.length < browser.selection.length
+            onTriggered: browser.analyzeSelection()
         }
     }
 
