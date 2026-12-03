@@ -3923,8 +3923,23 @@ int runGridCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLi
     // Инструменты переменной сетки: разбить участок, задать ему темп, убрать его. Команды те же,
     // что шлют кнопки ряда и диалог BPM; кадр берётся из сетки, а не из головы, — этой проверке
     // нужен участок, а не позиция транспорта.
+    // The whole-track strip says the same about the grid as the tall one: one tempo, no corners anywhere.
+    auto* overviewStrip = findItem(window->contentItem(), QStringLiteral("overviewStrip_A"));
+    auto* tallStrip = findItem(window->contentItem(), QStringLiteral("waveStrip_A"));
+    if (overviewStrip == nullptr || tallStrip == nullptr) {
+        std::fprintf(stderr, "dj-ui: the deck has no overview strip to mark\n");
+        return 1;
+    }
+    if (overviewStrip->property("drawnAnchors").toInt() != 0) {
+        std::fprintf(stderr, "dj-ui: the overview marked %d grid starts on a track with one tempo\n",
+                     overviewStrip->property("drawnAnchors").toInt());
+        return 1;
+    }
+
     const int segmentsBefore = int(gridOf().size());
-    const qint64 deeper = start + beat * 64;
+    // Four beats in, not sixty-four: the split has to land inside the track, or the corner it draws is a corner
+    // off the end of the strip and the check proves nothing. The fixture is eight seconds long.
+    const qint64 deeper = start + beat * 4;
     if (bridge->splitGrid(QStringLiteral("A"), deeper) < 0) {
         std::fprintf(stderr, "dj-ui: the split was refused\n");
         return 1;
@@ -3955,6 +3970,29 @@ int runGridCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLi
         std::fprintf(stderr, "dj-ui: the first stretch moved to %.2f BPM\n", stretchTempo(0));
         return 1;
     }
+    // The start of the additional grid is a corner on the whole-track strip, as it is on the tall one: a DJ who
+    // hears the tempo change under the hand has to be able to see where it changed without zooming in.
+    if (!waitFor(
+            [&]() {
+                return overviewStrip->property("drawnAnchors").toInt() >= 1
+                       && tallStrip->property("drawnAnchors").toInt() >= 1;
+            },
+            5000)) {
+        std::fprintf(stderr,
+                     "dj-ui: after the split the tall strip marked %d incoming grids and the overview %d "
+                     "(anchors on the wire: tall %d, overview %d; segments %d, first %lld, total %.0f)\n",
+                     tallStrip->property("drawnAnchors").toInt(),
+                     overviewStrip->property("drawnAnchors").toInt(),
+                     int(tallStrip->property("gridAnchors").toList().size()),
+                     int(overviewStrip->property("gridAnchors").toList().size()),
+                     int(gridOf().size()), static_cast<long long>(deeper),
+                     deckA().value(QStringLiteral("source_frame")).toDouble()
+                         + deckA().value(QStringLiteral("remaining_frames")).toDouble());
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the split is marked on both strips (tall %d, overview %d)\n",
+                 tallStrip->property("drawnAnchors").toInt(),
+                 overviewStrip->property("drawnAnchors").toInt());
     if (bridge->dropGridStretch(QStringLiteral("A"), deeper) < 0) {
         std::fprintf(stderr, "dj-ui: the drop was refused\n");
         return 1;
@@ -3962,6 +4000,12 @@ int runGridCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLi
     if (!waitFor([&]() { return int(gridOf().size()) == segmentsBefore; }, 5000)) {
         std::fprintf(stderr, "dj-ui: dropping the stretch left %d stretches instead of %d\n",
                      int(gridOf().size()), segmentsBefore);
+        return 1;
+    }
+    // And the corner goes with the grid it named.
+    if (!waitFor([&]() { return overviewStrip->property("drawnAnchors").toInt() == 0; }, 5000)) {
+        std::fprintf(stderr, "dj-ui: the overview kept %d corners after the grid came back to one tempo\n",
+                     overviewStrip->property("drawnAnchors").toInt());
         return 1;
     }
 

@@ -35,6 +35,38 @@ Item {
                      ? overview.deckState.remaining_frames : -1;
         return left >= 0 ? overview.deckState.source_frame + left : 0;
     }
+    /// The beat grid the deck publishes, as segments of one tempo each (DJP-SYNC-003): a track whose tempo
+    /// changes under the hand says so on the strip, so it says so here too, at the same fractions.
+    readonly property var gridSegments: {
+        const state = overview.deckState;
+        if (state === undefined || state === null || state.track === undefined || state.track === null
+                || state.track.grid === undefined || state.track.grid === null
+                || state.track.grid.segments === undefined) {
+            return [];
+        }
+        return state.track.grid.segments;
+    }
+    /// The start of every additional grid, as fractions of the whole track: the corners of the overview.
+    readonly property var anchorMarks: {
+        const marks = [];
+        const segments = overview.gridSegments;
+        const total = overview.totalFrames;
+        if (segments.length < 2 || total <= 0) {
+            return marks;
+        }
+        for (let index = 1; index < segments.length; ++index) {
+            const frame = segments[index].frame;
+            if (frame === undefined || frame === null) {
+                continue;
+            }
+            const ratio = frame / total;
+            if (ratio >= 0 && ratio <= 1) {
+                marks.push(ratio);
+            }
+        }
+        return marks;
+    }
+
     /// The virtual play head of slip, as a fraction of the whole track (DJP-DECK-007); negative when
     /// slip is off. The overview is the one strip where the audible head and the virtual one can be far
     /// apart, so it draws it too.
@@ -156,6 +188,7 @@ Item {
         loopActive: overview.loopActive
         pendingFrom: overview.pendingRatio
         padLoops: overview.padLoopMarks
+        gridAnchors: overview.anchorMarks
 
         coloured: UiSettings.waveformStyle === "coloured"
         barWidth: 1
