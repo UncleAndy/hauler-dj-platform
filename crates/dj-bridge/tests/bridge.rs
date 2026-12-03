@@ -175,7 +175,7 @@ fn a_client_and_a_server_talk_over_a_real_socket() {
         let mut connection = server
             .accept()
             .unwrap_or_else(|err| panic!("accept: {err}"));
-        BridgeServer::handshake(&mut connection, 7)
+        BridgeServer::handshake(&mut connection, 7, "test")
             .unwrap_or_else(|err| panic!("handshake: {err}"));
         if let Ok(ClientMessage::Command(command)) = connection.recv() {
             let _ = connection.send(&ServerMessage::Ack(Ack::applied(command.id, 1_024)));
@@ -193,10 +193,12 @@ fn a_client_and_a_server_talk_over_a_real_socket() {
             protocol,
             state_protocol,
             engine_epoch,
+            build,
         } => {
             assert_eq!(protocol, dj_bridge::BRIDGE_PROTOCOL);
             assert_eq!(state_protocol, dj_domain::STATE_PROTOCOL);
             assert_eq!(engine_epoch, 7, "the epoch lets a client notice a restart");
+            assert_eq!(build, "test", "the greeting names the build that answers");
         }
         other => panic!("expected Welcome, got {other:?}"),
     }
@@ -241,7 +243,7 @@ fn a_client_with_the_wrong_protocol_is_refused_with_a_reason() {
         let mut connection = server
             .accept()
             .unwrap_or_else(|err| panic!("accept: {err}"));
-        let outcome = BridgeServer::handshake(&mut connection, 7);
+        let outcome = BridgeServer::handshake(&mut connection, 7, "test");
         assert!(outcome.is_err(), "a wrong protocol must not be greeted");
         std::thread::sleep(Duration::from_millis(50));
     });

@@ -2462,9 +2462,17 @@ void BridgeClient::handleMessage(const QJsonObject &message)
         const QString protocol = welcome.value(QStringLiteral("protocol")).toString();
         const QString stateProtocol = welcome.value(QStringLiteral("state_protocol")).toString();
         m_epoch = static_cast<qulonglong>(welcome.value(QStringLiteral("engine_epoch")).toDouble());
-        uiLog(QStringLiteral("engine answered: protocol %1, state %2, epoch %3")
+        const QString build = welcome.value(QStringLiteral("build")).toString();
+        uiLog(QStringLiteral("engine answered: protocol %1, state %2, epoch %3, build %4")
                   .arg(protocol, stateProtocol)
-                  .arg(m_epoch));
+                  .arg(m_epoch)
+                  .arg(build.isEmpty() ? QStringLiteral("(not reported)") : build));
+        if (build.isEmpty()) {
+            // The field arrived after playlists did: an engine that greets without it is older than this
+            // shell, and a list it never edited would look edited (owner's report, 02.12).
+            uiLog(QStringLiteral("the engine does not report its build: it is older than the shell — build "
+                                 "it from the same tree (cargo build --release -p dj-engine)"));
+        }
         if (stateProtocol != QStringLiteral("state-v1")) {
             setStatus(QStringLiteral("error: engine speaks %1").arg(stateProtocol));
             emit failed(QStringLiteral("incompatible state protocol %1").arg(stateProtocol));
@@ -2472,7 +2480,9 @@ void BridgeClient::handleMessage(const QJsonObject &message)
             return;
         }
         setConnected(true);
-        setStatus(QStringLiteral("%1 · %2").arg(protocol, stateProtocol));
+        setStatus(build.isEmpty() ? QStringLiteral("%1 · %2 · engine older than the shell")
+                                        .arg(protocol, stateProtocol)
+                                  : QStringLiteral("%1 · %2 · %3").arg(protocol, stateProtocol, build));
         // The row the window placed before the link was up: the engine hears it now, once.
         if (!m_browserCursorWanted.isEmpty() && m_browserCursorWanted != m_browserCursor) {
             const QString wanted = m_browserCursorWanted;

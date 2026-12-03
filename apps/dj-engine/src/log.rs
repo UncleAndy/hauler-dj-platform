@@ -162,8 +162,9 @@ pub fn startup_report(args: &[String]) {
         .map(|since| since.as_millis().to_string())
         .unwrap_or_else(|| "unknown".to_string());
     info(format!(
-        "engine {} from {} (file time {built})",
+        "engine {} (build {}) from {} (file time {built})",
         env!("CARGO_PKG_VERSION"),
+        crate::BUILD,
         exe.display()
     ));
     info(format!(

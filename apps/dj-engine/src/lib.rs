@@ -2787,6 +2787,12 @@ pub fn route(command: &ScheduledCommand) -> Routed {
     }
 }
 
+/// The build this binary was made from (`commit[-dirty]`), for the greeting and the startup line.
+pub const BUILD: &str = match option_env!("DJ_BUILD") {
+    Some(stamp) => stamp,
+    None => "unknown",
+};
+
 /// Open a file, make it playable at `rate` and describe it for the display (ADR-0008).
 ///
 /// Runs on the loader thread. The PCM-cache decision is taken here, at load, from the file's

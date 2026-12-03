@@ -1422,7 +1422,8 @@ fn run(argv: &[String]) -> Result<(), String> {
                 // Who connected, in the order they came: a shell that never appears here never reached the
                 // engine, and that is the first thing to know when a window looks empty.
                 dj_engine::log::info(format!("client #{accepted} connected"));
-                if let Err(err) = BridgeServer::handshake(&mut connection, epoch) {
+                if let Err(err) = BridgeServer::handshake(&mut connection, epoch, dj_engine::BUILD)
+                {
                     dj_engine::log::info(format!("client #{accepted}: handshake refused: {err}"));
                     continue;
                 }

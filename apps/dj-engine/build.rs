@@ -9,8 +9,41 @@
 //! идёт как обычно, и движок просто остаётся без модели: она необязательна.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// `commit[-dirty]`, or `unknown` when git cannot be asked. It travels in the greeting, so the shell can say
+/// which engine answered — «build it from the same tree» was given as advice twice without either side being
+/// able to name its build (owner's report, 02.12).
+fn build_stamp() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join(".git/HEAD").display()
+    );
+    println!("cargo:rerun-if-changed=build.rs");
+    let run = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    };
+    let commit = run(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".to_string());
+    let dirty = run(&["status", "--porcelain"])
+        .map(|changed| !changed.is_empty())
+        .unwrap_or(false);
+    let stamp = if dirty {
+        format!("{commit}-dirty")
+    } else {
+        commit
+    };
+    println!("cargo:rustc-env=DJ_BUILD={stamp}");
+}
 
 fn main() {
+    build_stamp();
     println!("cargo:rerun-if-env-changed=DJ_ORT_LIBRARY");
     let Ok(library) = std::env::var("DJ_ORT_LIBRARY") else {
         return;

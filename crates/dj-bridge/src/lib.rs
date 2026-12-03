@@ -65,6 +65,11 @@ pub enum ServerMessage {
         state_protocol: String,
         /// Changes whenever the engine restarts.
         engine_epoch: u64,
+        /// The build that answers: a commit and a dirty mark, or empty on an engine older than this field.
+        /// A client that receives nothing here knows the engine is older than itself, and says so instead of
+        /// showing a list the engine never edited.
+        #[serde(default)]
+        build: String,
     },
     /// Outcome of a single command.
     Ack(Ack),
@@ -445,13 +450,18 @@ impl BridgeServer {
     /// Handshake a freshly accepted connection.
     ///
     /// Returns the epoch to greet the client with, or an error message to send before hanging up.
-    pub fn handshake(connection: &mut Connection, engine_epoch: u64) -> Result<(), String> {
+    pub fn handshake(
+        connection: &mut Connection,
+        engine_epoch: u64,
+        build: &str,
+    ) -> Result<(), String> {
         match connection.recv() {
             Ok(ClientMessage::Hello { protocol }) if protocol == COMMAND_PROTOCOL => connection
                 .send(&ServerMessage::Welcome {
                     protocol: BRIDGE_PROTOCOL.to_string(),
                     state_protocol: dj_domain::STATE_PROTOCOL.to_string(),
                     engine_epoch,
+                    build: build.to_string(),
                 })
                 .map_err(|err| err.to_string()),
             Ok(ClientMessage::Hello { protocol }) => {
