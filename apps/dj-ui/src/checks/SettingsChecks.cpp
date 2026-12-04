@@ -758,16 +758,29 @@ int runSettingsWindowCheck(
     // index in this list, so a section added to the window is added here too.
     // The pages in the order the window shows them: a page added between two others must not move this
     // list's meaning, so it is the window's own order that is read, and the names only name the buttons.
-    const QStringList sections = {
-        QStringLiteral("sound"),   QStringLiteral("analysis"),    QStringLiteral("master"),
-        QStringLiteral("record"),  QStringLiteral("ai"),          QStringLiteral("library"),
-        QStringLiteral("mixer"),
-        QStringLiteral("effects"), QStringLiteral("interface"),   QStringLiteral("controller"),
-        QStringLiteral("diagnostics"), QStringLiteral("about"),
+    // A section and the page it opens, by name on both sides. The list used to be an order — the button at index i had
+    // to raise page i — and every section added afterwards broke the whole gate: Preview and Auto-mix arrived, AI moved
+    // from page 5 to page 6, and the check failed with "page 6, wanted 4" about a window that was right. A name cannot
+    // go stale.
+    const QVector<QPair<QString, QString>> sections = {
+        {QStringLiteral("sound"), QStringLiteral("Sound")},
+        {QStringLiteral("analysis"), QStringLiteral("Analysis")},
+        {QStringLiteral("master"), QStringLiteral("Master")},
+        {QStringLiteral("record"), QStringLiteral("Recording")},
+        {QStringLiteral("preview"), QStringLiteral("Preview")},
+        {QStringLiteral("automix"), QStringLiteral("Auto-mix")},
+        {QStringLiteral("ai"), QStringLiteral("AI")},
+        {QStringLiteral("library"), QStringLiteral("Library")},
+        {QStringLiteral("mixer"), QStringLiteral("Mixer")},
+        {QStringLiteral("effects"), QStringLiteral("Effects")},
+        {QStringLiteral("interface"), QStringLiteral("Interface")},
+        {QStringLiteral("controller"), QStringLiteral("Controller")},
+        {QStringLiteral("diagnostics"), QStringLiteral("Diagnostics")},
+        {QStringLiteral("about"), QStringLiteral("About")},
     };
-    for (const QString &key : sections) {
-        if (findInWindow(QStringLiteral("settingsSection_") + key) == nullptr) {
-            std::fprintf(stderr, "dj-ui: the settings window has no %s section\n", qPrintable(key));
+    for (const auto &section : sections) {
+        if (findInWindow(QStringLiteral("settingsSection_") + section.first) == nullptr) {
+            std::fprintf(stderr, "dj-ui: the settings window has no %s section\n", qPrintable(section.first));
             return 1;
         }
     }
@@ -1045,22 +1058,38 @@ int runSettingsWindowCheck(
         walk(content);
     };
     collectHints();
-    for (int index = 1; index < sections.size(); ++index) {
-        QQuickItem *button = findInWindow(QStringLiteral("settingsSection_") + sections.at(index));
+    // The window's own list of sections is the truth: the button named after a section has to raise the page whose model
+    // entry is that section. Index arithmetic went stale twice — Preview and Auto-mix arrived and moved AI — and a check
+    // written as "page i for the i-th button of my own list" fails the moment the window grows a section.
+    const QVariantList sectionModel = settingsWindow->property("sections").toList();
+    QStringList modelKeys;
+    QStringList modelTitles;
+    for (const QVariant &entry : sectionModel) {
+        modelKeys.append(entry.toMap().value(QStringLiteral("key")).toString());
+        modelTitles.append(entry.toMap().value(QStringLiteral("title")).toString());
+    }
+    if (modelKeys.size() != sections.size()) {
+        std::fprintf(stderr, "dj-ui: the window lists %lld sections and the check knows %lld\n",
+                     static_cast<long long>(modelKeys.size()), static_cast<long long>(sections.size()));
+        return 1;
+    }
+    for (const auto &section : sections) {
+        QQuickItem *button = findInWindow(QStringLiteral("settingsSection_") + section.first);
         if (!press(button)) {
             std::fprintf(stderr, "dj-ui: the %s section button does not answer a click\n",
-                         qPrintable(sections.at(index)));
+                         qPrintable(section.first));
             return 1;
         }
-        if (pages->property("currentIndex").toInt() != index) {
-            std::fprintf(stderr, "dj-ui: the %s section did not become the page (page %d, wanted %d)\n",
-                         qPrintable(sections.at(index)), pages->property("currentIndex").toInt(), index);
+        settle(40);
+        const int wanted = int(modelKeys.indexOf(section.first));
+        const int shown = pages->property("currentIndex").toInt();
+        if (wanted < 0 || shown != wanted) {
+            std::fprintf(stderr, "dj-ui: the %s section opened page %d instead of page %d\n", qPrintable(section.first),
+                         shown, wanted);
             return 1;
         }
         ++turned;
-        settle(40);
         collectHints();
-
     }
     // The record page: a depth to choose, and a rate that stays locked with the reason written on it
     // (owner's decision, 30.11: no resampler yet, and a field that pretends to work is worse than one

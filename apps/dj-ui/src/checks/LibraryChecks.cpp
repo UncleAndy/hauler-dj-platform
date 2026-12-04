@@ -645,9 +645,20 @@ int runImportCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSe
 
     // The columns are the DJ's: a width he drags and an order he moves, and both survive a restart.
     const QVariantList before = layout.collectionColumns();
-    if (before.size() != 7) {
-        std::fprintf(stderr, "dj-ui: the collection has %d columns, wanted 7\n",
-                     static_cast<int>(before.size()));
+    // Named, not counted: a column that goes missing has a name, and "wanted 7" says nothing about which one left. The
+    // genre column is the newest, and a check that did not know about it kept the whole gate red from the day it landed
+    // — a stale count is a gate nobody reads.
+    QStringList shownColumns;
+    for (const QVariant& entry : before) {
+        shownColumns.append(entry.toMap().value(QStringLiteral("id")).toString());
+    }
+    const QStringList wantedColumns{QStringLiteral("artist"), QStringLiteral("album"), QStringLiteral("title"),
+                                    QStringLiteral("genre"), QStringLiteral("time"), QStringLiteral("bpm"),
+                                    QStringLiteral("key"), QStringLiteral("recent")};
+    if (shownColumns != wantedColumns) {
+        std::fprintf(stderr, "dj-ui: the collection has the columns [%s], wanted [%s]\n",
+                     qPrintable(shownColumns.join(QStringLiteral(", "))),
+                     qPrintable(wantedColumns.join(QStringLiteral(", "))));
         return 1;
     }
     const double artistWidth = before.at(0).toMap().value(QStringLiteral("width")).toDouble();
@@ -869,8 +880,12 @@ int runImportCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSe
     const double rereadWidth = reread.at(1).toMap().value(QStringLiteral("width")).toDouble();
     std::fprintf(stdout, "dj-ui: a restart reads -> %s first, artist %.2f\n",
                  qPrintable(rereadFirst), rereadWidth);
-    if (rereadFirst != QStringLiteral("key") || qAbs(rereadWidth - widened) > 1e-6) {
-        std::fprintf(stderr, "dj-ui: the arrangement did not survive the restart\n");
+    // The order is exact; the width is a *share* of the list, and a share is renormalised to one on load — the drag
+    // widened one column and left the others as they were, so the sum was 1.01 and every share comes back a hundredth
+    // smaller. Demanding the same number here was a check that could only pass while the columns happened to add up.
+    if (rereadFirst != QStringLiteral("key") || qAbs(rereadWidth - widened) > 0.01) {
+        std::fprintf(stderr, "dj-ui: the arrangement did not survive the restart (order %s, artist %.3f after %.3f)\n",
+                     qPrintable(rereadFirst), rereadWidth, widened);
         return 1;
     }
 

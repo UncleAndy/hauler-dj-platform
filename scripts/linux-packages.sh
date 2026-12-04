@@ -92,9 +92,9 @@ echo "== набор файлов для пакетов $version"
 engine_dir="${CARGO_TARGET_DIR:-$repo/target}/release"
 ui_build="${DJ_UI_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dj-platform-ui-build}"
 if [ ! -x "$engine_dir/dj-engine" ] || [ ! -x "$ui_build/apps/dj-ui/dj-ui" ] || [ ! -x "$engine_dir/dj-launcher" ] \
-    || [ ! -x "$engine_dir/dj-controller" ]; then
-    echo "   собираю движок, оболочку, запускатор и службу контроллера"
-    cargo build --release -p dj-engine -p dj-launcher -p dj-controller
+    || [ ! -x "$engine_dir/dj-controller" ] || [ ! -x "$engine_dir/dj-genres" ]; then
+    echo "   собираю движок, оболочку, запускатор, службу контроллера и dj-genres"
+    cargo build --release -p dj-engine -p dj-launcher -p dj-controller -p dj-genres
     BUILD_DIR="$ui_build" bash "$repo/scripts/ui.sh" --build-only
 fi
 
@@ -105,9 +105,9 @@ bin="$root/usr/bin"
 lib="$root/usr/lib/hauler-dj"
 
 # Настоящие двоичные файлы — в lib/bin; в usr/bin запускатор и скрипты-обёртки.
-cp "$engine_dir/dj-engine" "$ui_build/apps/dj-ui/dj-ui" "$engine_dir/dj-controller" "$lib/bin/"
+cp "$engine_dir/dj-engine" "$ui_build/apps/dj-ui/dj-ui" "$engine_dir/dj-controller" "$engine_dir/dj-genres" "$lib/bin/"
 cp "$engine_dir/dj-launcher" "$bin/"
-chmod +x "$lib/bin/dj-engine" "$lib/bin/dj-ui" "$lib/bin/dj-controller" "$bin/dj-launcher"
+chmod +x "$lib/bin/dj-engine" "$lib/bin/dj-ui" "$lib/bin/dj-controller" "$lib/bin/dj-genres" "$bin/dj-launcher"
 
 # ------------------------------------------------------------------ библиотеки
 # Замыкание берётся у того, что двоичные файлы действительно связали: 11 ГБ оболочки разработчика в пакет не едут, а
@@ -247,7 +247,10 @@ LAUNCH
 write_launcher "$bin/hauler-dj" dj-launcher
 write_launcher "$bin/dj-engine" dj-engine
 write_launcher "$bin/dj-ui" dj-ui
-for wrapper in hauler-dj dj-engine dj-ui; do
+# dj-genres: the collection's styles are reprocessed from a terminal, and a tool the release talks about has to be in
+# the release — a command nobody can run is a feature nobody has.
+write_launcher "$bin/dj-genres" dj-genres
+for wrapper in hauler-dj dj-engine dj-ui dj-genres; do
     if [ ! -x "$bin/$wrapper" ]; then
         echo "packages: обёртка $wrapper не появилась" >&2
         exit 1
@@ -267,7 +270,7 @@ echo "   файлов: $(find "$root" -type f | wc -l), размер: $(du -sh "
 # Первая: каждая связанная библиотека обязана найтись в наборе. Загрузчик печатает, откуда он её взял; строка вне
 # каталога набора означает, что на чужой машине этой библиотеки не будет.
 echo "   проверяю, что все связанные библиотеки лежат в наборе"
-for program in dj-engine dj-ui dj-launcher; do
+for program in dj-engine dj-ui dj-launcher dj-genres; do
     if [ "$program" = "dj-launcher" ]; then
         actual="$bin/dj-launcher"
     else
@@ -387,6 +390,7 @@ cp -a "$root/." %{buildroot}/
 /usr/bin/dj-engine
 /usr/bin/dj-ui
 /usr/bin/dj-launcher
+/usr/bin/dj-genres
 /usr/lib/hauler-dj
 /usr/share/applications/hauler-dj.desktop
 /usr/share/icons/hicolor/32x32/apps/hauler-dj.png
