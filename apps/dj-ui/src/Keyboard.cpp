@@ -559,5 +559,47 @@ int runKeyboardCheck(QQmlApplicationEngine &engine, Keyboard &keyboard, BridgeCl
         return 1;
     }
     std::fprintf(stdout, "dj-ui: a load name carried the cursor, and deck C took it\n");
+
+    // 8. Two Shift+digit bindings, each for its own deck: the name is the key under the symbol, and the press of each
+    // does what its own name says. The owner's report (05.12): Shift+1 loaded deck A, Shift+2 did nothing.
+    // The earlier case bound shift+1 to another action; a combination belongs to one action, so this one is let go.
+    keyboard.clear(QStringLiteral("deck_b.slip"));
+    keyboard.detect(QStringLiteral("deck_a.load"));
+    press(window, Qt::Key_Exclam, Qt::ShiftModifier);
+    const QString firstKey = keyboard.keysOf(QStringLiteral("deck_a.load"));
+    keyboard.detect(QStringLiteral("deck_b.load"));
+    press(window, Qt::Key_At, Qt::ShiftModifier);
+    const QString secondKey = keyboard.keysOf(QStringLiteral("deck_b.load"));
+    std::fprintf(stdout, "dj-ui: Shift+1 is %s, Shift+2 is %s\n", qPrintable(firstKey),
+                 qPrintable(secondKey));
+    if (firstKey != QStringLiteral("shift+1") || secondKey != QStringLiteral("shift+2")) {
+        std::fprintf(stderr, "dj-ui: a Shift+digit combination did not name its own key\n");
+        return 1;
+    }
+
+    // Deck B is playing by now, so the load is refused and says so; stopped, the same press loads.
+    press(window, Qt::Key_At, Qt::ShiftModifier);
+    const bool refused = waitFor(
+        [&]() { return bridge.status().contains(QStringLiteral("deck_b.load")); }, 3000);
+    std::fprintf(stdout, "dj-ui: Shift+2 on a playing deck said \"%s\"\n",
+                 qPrintable(bridge.status()));
+    if (!refused) {
+        std::fprintf(stderr, "dj-ui: a refused load said nothing\n");
+        return 1;
+    }
+    bridge.play(QStringLiteral("B"), false);
+    waitFor([&]() { return !deck(QStringLiteral("B")).value(QStringLiteral("playing")).toBool(); }, timeoutMs);
+    press(window, Qt::Key_At, Qt::ShiftModifier);
+    const bool secondLoaded = waitFor(
+        [&]() {
+            return deck(QStringLiteral("B")).value(QStringLiteral("path")).toString() == loadPath;
+        },
+        timeoutMs);
+    if (!secondLoaded) {
+        std::fprintf(stderr, "dj-ui: Shift+2 did not load deck B (deck B holds %s)\n",
+                     qPrintable(deck(QStringLiteral("B")).value(QStringLiteral("path")).toString()));
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: Shift+2 loaded deck B once the deck was stopped\n");
     return 0;
 }

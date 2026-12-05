@@ -2551,6 +2551,25 @@ void BridgeClient::onReadyRead()
     }
 }
 
+namespace {
+
+/// What a refusal means to the person who pressed the key.
+QString refusalWords(const QString &reason)
+{
+    if (reason == QLatin1String("Busy")) {
+        return QStringLiteral("the deck is playing — stop it first");
+    }
+    if (reason == QLatin1String("NotSupported")) {
+        return QStringLiteral("this engine does not know the command");
+    }
+    if (reason == QLatin1String("InvalidValue")) {
+        return QStringLiteral("the command does not fit what is loaded");
+    }
+    return reason.isEmpty() ? QStringLiteral("refused") : reason;
+}
+
+} // namespace
+
 void BridgeClient::handleMessage(const QJsonObject &message)
 {
     if (message.contains(QStringLiteral("Welcome"))) {
@@ -2726,6 +2745,11 @@ void BridgeClient::handleMessage(const QJsonObject &message)
             setStatus(QStringLiteral("connected"));
         }
         if (rejected) {
+            // A press that was refused says why, in the words of the thing it tried to do: a key that does nothing
+            // and says nothing reads as a broken key (owner's report, 05.12).
+            if (const QString action = m_actionNames.take(id); !action.isEmpty()) {
+                setStatus(QStringLiteral("%1: %2").arg(action, refusalWords(reason)));
+            }
             const QString kind = m_commandKinds.value(id, QStringLiteral("?"));
             uiLog(QStringLiteral("command %1 (%2) refused: %3, as sent: %4")
                       .arg(id)
@@ -2790,6 +2814,10 @@ int BridgeClient::sendCommand(const QString &deck, const QJsonObject &command)
     QJsonObject message;
     message.insert(QStringLiteral("Command"), scheduled);
     m_commandKinds.insert(id, command.keys().value(0));
+    if (const QJsonObject options = command.value(QStringLiteral("Action")).toObject();
+        !options.isEmpty()) {
+        m_actionNames.insert(id, options.value(QStringLiteral("name")).toString());
+    }
     sendJson(message);
     ++m_pendingCommands;
     setStatus(QStringLiteral("waiting for the engine"));

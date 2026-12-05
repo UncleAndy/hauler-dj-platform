@@ -796,6 +796,8 @@ private:
     /// What each command id asked for, so a refusal can name it: "command 12 (Load) refused: Busy" says
     /// something, "command 12 refused" does not.
     QHash<int, QString> m_commandKinds;
+    /// The vocabulary name behind a command id: a refusal is worth nothing unless it names the press that was refused.
+    QHash<int, QString> m_actionNames;
     /// What was reported about each deck, so only changes reach the log: twenty snapshots a second say nothing new.
     QHash<QString, QString> m_deckSignatures;
     /// The environment is reported once per process, however many times the shell asks for the engine.
