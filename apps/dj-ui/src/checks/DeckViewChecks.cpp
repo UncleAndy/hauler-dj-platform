@@ -2903,19 +2903,37 @@ int runLayoutCheck(QQmlApplicationEngine& engine, LayoutSettings& layout, UiSett
         }
     }
 
-    // The wheel has to reach one beat across the strip, not two: the deepest step is the one a person tries
-    // when they want a single beat under the playhead.
+    // The wheel has to work in the mode this strip is in. With a measured track the window counts beats and its
+    // deepest step is one beat under the playhead. With nothing loaded there is no tempo to count in, and the same
+    // gesture works in fractions of the track, down to the floor the setting keeps (400). Two modes, one gesture
+    // (owner's rule, 05.12) — and a check that only knows one of them calls the other one broken.
     if (auto* viewA = findItem(content, QStringLiteral("deckDetail_A")); viewA != nullptr) {
+        const bool inBeats = viewA->property("countedInBeats").toBool();
         for (int step = 0; step < 16; ++step) {
             QMetaObject::invokeMethod(viewA, "zoomBy", Q_ARG(QVariant, QVariant(2.0)));
         }
-        const double deepest = viewA->property("beatsOnScreen").toDouble();
-        std::fprintf(stdout, "dj-ui: the wheel reaches %.1f beats on screen\n", deepest);
-        if (std::abs(deepest - 1.0) > 1e-6) {
-            std::fprintf(stderr, "dj-ui: the deepest zoom shows %.2f beats, wanted one\n", deepest);
-            return 1;
+        if (inBeats) {
+            const double deepest = viewA->property("beatsOnScreen").toDouble();
+            std::fprintf(stdout, "dj-ui: the wheel reaches %.1f beats on screen\n", deepest);
+            if (std::abs(deepest - 1.0) > 1e-6) {
+                std::fprintf(stderr, "dj-ui: the deepest zoom shows %.2f beats, wanted one\n", deepest);
+                return 1;
+            }
+        } else {
+            // No track, no tempo: the window is a fraction of the track, and sixteen doublings take it to its floor.
+            const double span = viewA->property("zoomSpan").toDouble();
+            std::fprintf(stdout,
+                         "dj-ui: no grid on this deck, so the wheel reaches %.4f of the track (setting %d)\n",
+                         span, int(settings.waveformZoom()));
+            if (int(settings.waveformZoom()) != 400 || std::abs(span - 0.0025) > 1e-4) {
+                std::fprintf(stderr,
+                             "dj-ui: without a grid the deepest zoom is %.4f of the track at setting %d, wanted "
+                             "0.0025 at 400\n",
+                             span, int(settings.waveformZoom()));
+                return 1;
+            }
         }
-        QMetaObject::invokeMethod(viewA, "zoomBy", Q_ARG(QVariant, QVariant(0.000001)));
+        QMetaObject::invokeMethod(viewA, "resetZoom");
     }
 
     // The wheel trims a channel — over the knob and over the meter, because that is where the
