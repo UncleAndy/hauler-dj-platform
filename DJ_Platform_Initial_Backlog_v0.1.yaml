@@ -2,7 +2,8 @@ project: DJ Platform
 spec: DJ_Platform_TZ_v0.1_RU.md
 version: '0.1'
 date: '2026-11-04'
-status: proposed
+# Сверка 05.12: статусы задач приведены по дереву (крейты, приложения, docs/qa/evidence).
+status: in_progress
 rules:
   license_gate: 'No GPL-dependency merges before ADR-001 is approved'
   rt_contract: 'No heap allocations, locks, synchronous I/O, or Qt calls inside audio callback'
@@ -32,6 +33,7 @@ sprints:
     work: [A13]
 tasks:
   - id: A00
+    status: done
     title: 'Repository and reproducible NixOS environment'
     role: architect-devops
     priority: P0
@@ -43,6 +45,7 @@ tasks:
       - 'nix develop, cargo test --workspace and blank Qt/QML shell build work on clean NixOS setup'
       - 'Toolchain and dependencies are pinned'
   - id: A01
+    status: done
     title: 'Real-time contract, command queue and deterministic headless runner'
     role: audio-core
     priority: P0
@@ -55,6 +58,7 @@ tasks:
       - 'Play and Stop are applied at designated sample index'
       - 'Instrumented RT callback performs no allocation or locking'
   - id: A02
+    status: done
     title: 'Media decoder, indexed seek and bounded PCM prefetch'
     role: media
     priority: P0
@@ -70,6 +74,7 @@ tasks:
       - 'Measured: decode speed x realtime per format, t_ready cold/warm, p99 seek outside the window, zero decoder calls for a seek inside it'
       - 'EOF, corrupted media and underrun produce defined non-crashing outcomes'
   - id: A03
+    status: done
     title: 'Deck A/B transport, hotcue and loop state machine'
     role: audio-core
     priority: P0
@@ -83,6 +88,7 @@ tasks:
       - 'Eight hotcues, seek and loop boundary fixtures pass'
       - 'state-v1 carries the fields controller displays need (track meta, remaining, position, bpm, key, hotcues, levels) with golden wire tests (ADR-0006)'
   - id: A04
+    status: done
     title: 'Mixer, crossfader, cue bus and meter logic'
     role: dsp-audio
     priority: P0
@@ -94,6 +100,7 @@ tasks:
       - 'Routing fixtures show only intended destinations'
       - 'Crossfader extremity values and NaN guards pass tests'
   - id: A05
+    status: done
     title: 'Audio backend and physical device benchmark proof-of-concept'
     role: audio-platform
     priority: P0
@@ -117,6 +124,7 @@ tasks:
       - 'Play and Cue buttons reflect acknowledged engine state'
       - 'UI does not block the sound callback'
   - id: A07
+    status: done
     title: 'Waveform generation and cache-backed renderer'
     role: media-ui
     priority: P0
@@ -128,6 +136,7 @@ tasks:
       - 'Waveform timebase matches exact source frame positions'
       - 'Changing file fingerprint invalidates cache'
   - id: A08
+    status: done
     title: 'Portable per-track metadata (.djmeta) and the SQLite index over it'
     role: storage
     priority: P0
@@ -143,6 +152,7 @@ tasks:
       - 'Corrupt metadata leaves the track playable and the original file untouched'
       - 'No DB operations on RT thread'
   - id: A09
+    status: done
     title: 'S4 MK3 read-only HID driver skeleton and control map probe'
     role: hardware
     priority: P0
@@ -159,6 +169,8 @@ tasks:
       - 'Driver written from docs/hardware/s4mk3/protocol-notes.md only; no GPL source opened in that task (ADR-0006)'
       - 'Displays, LEDs and jog feedback stay out of scope: CTRL-005/006/007'
   - id: A10
+    status: partial
+    status_note: routing and loopback proof on the S4 is not recorded (docs/qa/evidence/A10 missing)
     title: 'S4 MK3 Linux audio routing and loopback proof'
     role: hardware-audio
     priority: P1
@@ -171,6 +183,7 @@ tasks:
       - 'Actual output assignments for master, headphones and booth documented'
       - 'Device and OS versions, tested backend and pass/fail evidence recorded'
   - id: A11
+    status: done
     title: 'Golden audio fixtures, QA traceability and AI-agent contracts'
     role: qa
     priority: P0
@@ -182,6 +195,7 @@ tasks:
       - 'CI fails when an offline golden audio fixture changes unexpectedly'
       - 'Every new requirement has an owning test or explicit unverified status'
   - id: A12
+    status: done
     title: 'License policy and third-party gate'
     role: compliance-architect
     priority: P0
