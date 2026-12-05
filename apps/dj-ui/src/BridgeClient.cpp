@@ -2748,7 +2748,12 @@ void BridgeClient::handleMessage(const QJsonObject &message)
             // A press that was refused says why, in the words of the thing it tried to do: a key that does nothing
             // and says nothing reads as a broken key (owner's report, 05.12).
             if (const QString action = m_actionNames.take(id); !action.isEmpty()) {
-                setStatus(QStringLiteral("%1: %2").arg(action, refusalWords(reason)));
+                const QString said = QStringLiteral("%1: %2").arg(action, refusalWords(reason));
+                setStatus(said);
+                if (m_lastRefusal != said) {
+                    m_lastRefusal = said;
+                    emit lastRefusalChanged();
+                }
             }
             const QString kind = m_commandKinds.value(id, QStringLiteral("?"));
             uiLog(QStringLiteral("command %1 (%2) refused: %3, as sent: %4")

@@ -41,6 +41,10 @@ public:
     Q_INVOKABLE QStringList supported() const;
     /// The list the service prints, handed in by the window: the check knows the path, the keyboard does not.
     void setVocabulary(const QString &text);
+    /// The browser the keys load from, for the check: the cursor a press carries is the browser's, and a check that
+    /// cannot move it cannot measure a press.
+    FileBrowser *browserInUse() const { return m_browser; }
+
     /// Reads the vocabulary: the list beside the settings first, then the service, then nothing.
     QStringList readVocabulary() const;
     Q_INVOKABLE QString keysOf(const QString &action) const;

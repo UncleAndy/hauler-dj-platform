@@ -580,9 +580,9 @@ int runKeyboardCheck(QQmlApplicationEngine &engine, Keyboard &keyboard, BridgeCl
     // Deck B is playing by now, so the load is refused and says so; stopped, the same press loads.
     press(window, Qt::Key_At, Qt::ShiftModifier);
     const bool refused = waitFor(
-        [&]() { return bridge.status().contains(QStringLiteral("deck_b.load")); }, 3000);
+        [&]() { return bridge.lastRefusal().contains(QStringLiteral("deck_b.load")); }, 3000);
     std::fprintf(stdout, "dj-ui: Shift+2 on a playing deck said \"%s\"\n",
-                 qPrintable(bridge.status()));
+                 qPrintable(bridge.lastRefusal()));
     if (!refused) {
         std::fprintf(stderr, "dj-ui: a refused load said nothing\n");
         return 1;
@@ -601,5 +601,6 @@ int runKeyboardCheck(QQmlApplicationEngine &engine, Keyboard &keyboard, BridgeCl
         return 1;
     }
     std::fprintf(stdout, "dj-ui: Shift+2 loaded deck B once the deck was stopped\n");
+
     return 0;
 }

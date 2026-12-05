@@ -439,6 +439,8 @@ class BridgeClient : public QObject
     Q_PROPERTY(bool connected READ isConnected NOTIFY connectedChanged)
     // Human-readable state of the link, for the status line.
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    /// What the engine said about the last refusal, named by the action it refused.
+    Q_PROPERTY(QString lastRefusal READ lastRefusal NOTIFY lastRefusalChanged)
     // The build of the engine that answered, or empty when it greeted without one. A property of its own, and not
     // part of `status`: the status is replaced by «connected» as soon as a command finishes, and the one fact the
     // owner asked for — which engine is answering — must not vanish with it (report 02.12).
@@ -480,6 +482,7 @@ public:
     /// Where this shell is trying to reach the engine: shown when the answer is "no engine".
     QString endpoint() const { return m_endpoint; }
     QString status() const { return m_status; }
+    QString lastRefusal() const { return m_lastRefusal; }
     QString engineBuild() const { return m_engineBuild; }
     QVariantMap snapshot() const { return m_snapshot; }
     qulonglong epoch() const { return m_epoch; }
@@ -709,6 +712,7 @@ public:
 signals:
     void connectedChanged();
     void statusChanged();
+    void lastRefusalChanged();
     void engineBuildChanged();
     /// The endpoint moved: the shell is now asking another name for the engine.
     void endpointChanged();
@@ -798,6 +802,9 @@ private:
     QHash<int, QString> m_commandKinds;
     /// The vocabulary name behind a command id: a refusal is worth nothing unless it names the press that was refused.
     QHash<int, QString> m_actionNames;
+    /// The last press the engine refused, in words: it stays until another press replaces it, because a line that
+    /// vanishes with the next snapshot is a line nobody reads (the status bar itself goes back to "connected").
+    QString m_lastRefusal;
     /// What was reported about each deck, so only changes reach the log: twenty snapshots a second say nothing new.
     QHash<QString, QString> m_deckSignatures;
     /// The environment is reported once per process, however many times the shell asks for the engine.
