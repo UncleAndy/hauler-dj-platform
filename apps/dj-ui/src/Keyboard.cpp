@@ -224,6 +224,12 @@ bool Keyboard::save()
 
 void Keyboard::detect(const QString &action)
 {
+    // Re-installed, which puts this filter in front of the chain: the settings popup installs its own when it opens,
+    // and the combination being captured belongs to this window, not to the popup's bookkeeping.
+    if (QCoreApplication::instance() != nullptr) {
+        QCoreApplication::instance()->removeEventFilter(this);
+        QCoreApplication::instance()->installEventFilter(this);
+    }
     m_capturingFor = action;
     tell(QStringLiteral("press a combination for %1 (Escape cancels)").arg(action));
     emit capturingChanged();
@@ -252,9 +258,11 @@ void Keyboard::clear(const QString &action)
 
 void Keyboard::listenOn(QQuickWindow *window)
 {
-    if (window != nullptr) {
-        window->installEventFilter(this);
-    }
+    // The application, not one window: the settings sit in a popup with a filter of its own, and a key pressed while
+    // binding has to reach this one first or the dialog swallows it. The window argument stays for callers that name
+    // theirs, but the listen is wider on purpose.
+    Q_UNUSED(window);
+    QCoreApplication::instance()->installEventFilter(this);
 }
 
 bool Keyboard::eventFilter(QObject *watched, QEvent *event)
@@ -270,7 +278,9 @@ bool Keyboard::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
         const KeyboardShortcut shortcut = KeyboardShortcut::fromEvent(key);
-        if (!shortcut.valid()) {
+        // A key with no portable name cannot be written to the file, so it is not a binding: the row keeps waiting
+        // instead of saving an empty pair of quotes that would read back as nothing.
+        if (!shortcut.valid() || shortcut.toString().isEmpty()) {
             // A modifier on its own: the DJ is still building the combination.
             return true;
         }
@@ -499,5 +509,40 @@ int runKeyboardCheck(QQmlApplicationEngine &engine, Keyboard &keyboard, BridgeCl
     std::fprintf(stdout, "dj-ui: %s stayed with deck B, and record answered %s\n", qPrintable(before),
                  qPrintable(keyboard.message()));
     keyboard.cancel();
+
+    // 5. Shift is part of the combination: captured as part of it, and it drives the deck like any other press. The
+    // owner's report (2026-12-05): a combination with Shift held was never detected in the settings dialog.
+    keyboard.detect(QStringLiteral("deck_a.play"));
+    press(window, Qt::Key_Space, Qt::ShiftModifier);
+    if (keyboard.keysOf(QStringLiteral("deck_a.play")) != QStringLiteral("shift+space")) {
+        std::fprintf(stderr, "dj-ui: Shift+Space did not bind to deck A (it bound %s)\n",
+                     qPrintable(keyboard.keysOf(QStringLiteral("deck_a.play"))));
+        return 1;
+    }
+    press(window, Qt::Key_Space, Qt::ShiftModifier);
+    const bool stopped = waitFor(
+        [&]() { return !deck(QStringLiteral("A")).value(QStringLiteral("playing")).toBool(); }, timeoutMs);
+    if (!stopped) {
+        std::fprintf(stderr, "dj-ui: Shift+Space bound, but the deck did not stop\n");
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: Shift+Space was captured as shift+space, and it stopped deck A\n");
+
+    // 6. Shift turns a digit into a symbol on the keyboard, and the binding still names the key under it: `!` is `1`.
+    keyboard.detect(QStringLiteral("deck_b.slip"));
+    press(window, Qt::Key_Exclam, Qt::ShiftModifier);
+    const QString digit = keyboard.keysOf(QStringLiteral("deck_b.slip"));
+    if (digit != QStringLiteral("shift+1")) {
+        std::fprintf(stderr, "dj-ui: Shift+1 was written as %s, not as the key under the symbol\n",
+                     qPrintable(digit));
+        return 1;
+    }
+    // The same combination pressed again has to read back the same way, or the file and the keyboard disagree.
+    press(window, Qt::Key_Exclam, Qt::ShiftModifier);
+    if (keyboard.keysOf(QStringLiteral("deck_b.slip")) != QStringLiteral("shift+1")) {
+        std::fprintf(stderr, "dj-ui: Shift+1 changed its name on the second press\n");
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: Shift+1 is shift+1 — the key, not the symbol\n");
     return 0;
 }
