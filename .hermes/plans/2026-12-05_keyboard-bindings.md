@@ -344,6 +344,32 @@ QCoreApplication::sendEvent(window, &press);
 - **Windows/macOS:** `Qt::Key_*` одинаковы, но текстовые имена клавиш (`space`, `return`) должны быть таблицей, а не
   `QKeySequence` — `QKeySequence::toString` переводит имена на язык системы, и файл перестаёт быть переносимым.
 
+## Резолвер: черновик (05.12, не в дереве)
+
+Решение владельца: «имя должно разрешаться в команду один раз и в одном месте» — принято, реализуется на стороне
+движка. Ниже то, что уже выяснено по коду, чтобы следующий сеанс не читал это заново.
+
+- **Провод бесплатен.** Команды идут как serde-тегированный JSON: `{"Play": {"deck": "A", "enabled": true}}`
+  (`apps/dj-ui/src/BridgeClient.cpp`, `BridgeClient::play`). Значит новое имя едет как `{"Action": {"name": "deck_a.sync"}}`
+  без отдельного сообщения протокола — достаточно варианта в `DjCommand`.
+- **Команды существуют все.** `crates/dj-domain/src/lib.rs`, `enum DjCommand`: `Play`, `Load`, `Cue{deck, action:
+  CueAction, slot}`, `CueAction::{Set,Delete,Jump}(u8)`, `Sync{deck, mode: SyncMode}`, `Master{deck}`, `SetReverse{deck,
+  enabled}`, `SetSlip{deck, enabled}`, `BeatJump{deck, beats: f64, quantize}`, `SetPadLoop{deck, slot}`, `Nudge{deck,
+  amount: f32}`, `SetChannelCue{deck, on}`, `LoopBeats{deck, beats: u32}`, `RecordToggle`, `BrowserShow{open}`,
+  `BrowserStep{delta}`, `BrowserPlaceStep{delta}`, `BrowserPlaceToggle`, `BrowserCursor{path}`.
+- **Черновик резолвера** лежит вне дерева: `/home/hermes/djprobe/resolve.rs` — `ActionState` (playing/master/slip/
+  reverse/channel_cue/recording/browser_open/browser_cursor/hotcues) и `resolve(action, &state) -> Vec<DjCommand>` с
+  веткой на каждое дискретное действие; уровни возвращают пустой список.
+- **Два неизвестных, из-за которых черновик не собран:** точные варианты `SyncMode` (черновик предполагает `On`) и
+  есть ли у `Cue` поле `slot` рядом с `action`. Проверяются одним `grep` по `crates/dj-domain/src/lib.rs`.
+- **Куда встаёт вызов:** вход команд в движке — `Submission` (`apps/dj-engine/src/lib.rs:2216`) и его отправка
+  (`apps/dj-engine/src/main.rs:3616`). Там `DjCommand::Action { name }` разворачивается в список команд, каждая идёт
+  обычным путём; для маршрутизации по деке (`deck_of`), ack и журнала (`log.rs:259`) вариант `Action` значит «деки
+  нет» и `Accepted`.
+- **Состояние для toggles** берётся из того, что движок уже держит: `is_playing()` есть в `apps/dj-engine/src/lib.rs:1194`,
+  master/slip/reverse — из опубликованного состояния деки. Именно поэтому резолвер и переносится в движок: там эта
+  истина уже лежит.
+
 ## Открытые вопросы
 
 Открытых нет: все три решены 05.12 ответом «все по умолчанию» и записаны в «Принятые решения» (пп. 6–8).
