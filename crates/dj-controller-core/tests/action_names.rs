@@ -77,3 +77,33 @@ fn every_action_names_itself_and_reads_its_name_back() {
         assert!(seen.insert(name.clone()), "{name} is the name of two different actions");
     }
 }
+
+#[test]
+fn the_discrete_half_names_every_switch_and_no_level() {
+    let levels: Vec<Action> = vec![
+        Action::ChannelFader { channel: 0 },
+        Action::ChannelGain { channel: 0 },
+        Action::ChannelEq { channel: 0, band: 1 },
+        Action::Crossfader,
+        Action::CueGain,
+        Action::CueMix,
+        Action::MasterGain,
+        Action::DeckPitch { deck: 0 },
+    ];
+    for level in &levels {
+        assert!(!level.discrete(), "{level:?} is a level and cannot be bound to a key");
+    }
+
+    // The printed list and the discrete half of the vocabulary have to be the same list: one is produced by the other,
+    // and a variant that appears in one and not the other is an action the settings page would hide or invent.
+    let every = everything();
+    let mut from_vocabulary: Vec<String> = every
+        .iter()
+        .filter(|action| action.discrete())
+        .map(|action| action.name())
+        .collect();
+    let mut printed = Action::discrete_names();
+    from_vocabulary.sort();
+    printed.sort();
+    assert_eq!(printed, from_vocabulary);
+}

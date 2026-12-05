@@ -188,6 +188,75 @@ impl Action {
 
     /// The profile's spelling of this action, for round trips and for the status output.
     #[must_use]
+    /// Whether a key can stand for this action.
+    ///
+    /// A key has no position, so everything that is a level — a channel or master fader, a trim, a band of the
+    /// equaliser, the crossfader, the pitch fader, the headphone gain and its mix — is out: binding one would mean
+    /// inventing a value the DJ never gave, and a key that jumps a fader to some number is a fader the DJ cannot trust.
+    /// Everything else is a switch, a press or a jump, which is what a key is.
+    pub fn discrete(self) -> bool {
+        !matches!(
+            self,
+            Action::ChannelFader { .. }
+                | Action::ChannelGain { .. }
+                | Action::ChannelEq { .. }
+                | Action::Crossfader
+                | Action::CueGain
+                | Action::CueMix
+                | Action::MasterGain
+                | Action::DeckPitch { .. }
+        )
+    }
+
+    /// The names a key can be bound to, in the order the vocabulary declares them.
+    ///
+    /// One list, produced by the vocabulary itself: the window does not keep its own idea of what the application can
+    /// do, and a new action appears in the settings page the moment it appears here.
+    pub fn discrete_names() -> Vec<String> {
+        let mut names = Vec::new();
+        for deck in 0..4u8 {
+            names.push(Action::DeckPlay { deck }.name());
+            names.push(Action::DeckLoad { deck }.name());
+            names.push(Action::DeckCue { deck }.name());
+            names.push(Action::DeckSync { deck }.name());
+            names.push(Action::DeckMaster { deck }.name());
+            names.push(Action::DeckReverse { deck }.name());
+            names.push(Action::DeckSlip { deck }.name());
+            names.push(Action::DeckLoop { deck }.name());
+            names.push(Action::DeckBeatJump { deck, forward: true }.name());
+            names.push(Action::DeckBeatJump { deck, forward: false }.name());
+            names.push(Action::DeckNudge { deck, forward: true }.name());
+            names.push(Action::DeckNudge { deck, forward: false }.name());
+            for slot in 1..=8u8 {
+                names.push(Action::Hotcue { deck, slot }.name());
+                names.push(Action::DeckPadLoop { deck, slot }.name());
+            }
+        }
+        for channel in 0..4u8 {
+            names.push(Action::ChannelCue { channel }.name());
+        }
+        for action in [
+            Action::CueGain,
+            Action::CueMix,
+            Action::MasterGain,
+            Action::Crossfader,
+            Action::BrowserStep,
+            Action::BrowserShow,
+            Action::BrowserPlaceStepByTurn,
+            Action::BrowserPlaceToggle,
+            Action::BrowserPlaceStep { down: true },
+            Action::BrowserPlaceStep { down: false },
+            Action::Record,
+            Action::LoadStoppedLeft,
+            Action::LoadStoppedRight,
+        ] {
+            if action.discrete() {
+                names.push(action.name());
+            }
+        }
+        names
+    }
+
     pub fn name(self) -> String {
         match self {
             Action::DeckPlay { deck } => format!("deck_{}.play", deck_letter(deck)),

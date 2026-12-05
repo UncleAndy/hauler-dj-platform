@@ -2093,6 +2093,15 @@ fn main() -> ExitCode {
 }
 
 fn run(arguments: &[String]) -> Result<(), String> {
+    // `--actions` prints the vocabulary a profile — and now a key — can name. The window reads this list instead of
+    // keeping its own: an action the service knows and the settings page does not is a key nobody can bind.
+    if arguments.iter().any(|argument| argument == "--actions") {
+        for name in dj_controller_core::Action::discrete_names() {
+            println!("{name}");
+        }
+        return Ok(());
+    }
+
     let mut mode = Mode::Status;
     // `--check` reads better before or after the command it modifies, and a flag whose meaning depends on word order is a
     // flag that will be written the other way by the next person.
