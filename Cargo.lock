@@ -516,6 +516,7 @@ dependencies = [
  "dj-bridge",
  "dj-codec",
  "dj-config",
+ "dj-controller-core",
  "dj-deck",
  "dj-domain",
  "dj-library",

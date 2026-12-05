@@ -1041,6 +1041,14 @@ int main(int argc, char *argv[])
     // The keys: the same vocabulary a controller profile writes, applied to the window that has the focus.
     const QString keyboardFile = QFileInfo(layout.file()).dir().filePath(QStringLiteral("keyboard.toml"));
     Keyboard keyboard(keyboardFile, bridge.get(), &browser);
+    if (const QString actionsFile = parser.value(actionsFileOption); !actionsFile.isEmpty()) {
+        // The vocabulary as the service prints it: the settings page offers every name a profile may bind, not a list
+        // the window keeps in its own head.
+        QFile vocabulary(actionsFile);
+        if (vocabulary.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            keyboard.setVocabulary(QString::fromUtf8(vocabulary.readAll()));
+        }
+    }
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "Keyboard", &keyboard);
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "Settings", &settingsModel);
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "Presets", &presets);

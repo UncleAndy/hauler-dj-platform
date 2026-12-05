@@ -7,6 +7,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QGuiApplication>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
@@ -44,11 +45,17 @@ const QStringList &windowVerbs()
 Keyboard::Keyboard(const QString &file, BridgeClient *bridge, FileBrowser *browser, QObject *parent)
     : QObject(parent), m_file(file), m_bridge(bridge), m_browser(browser)
 {
+    m_supported = readVocabulary();
     load();
 }
 
 QStringList Keyboard::supported() const
 {
+    if (!m_supported.isEmpty()) {
+        return m_supported;
+    }
+    // Nothing to read: the short list the window was born with. A fallback, not a second vocabulary — the day the list
+    // is missing the settings page offers fewer keys, never different meanings.
     QStringList names;
     for (int deck = 0; deck < 4; ++deck) {
         for (const QString &verb : windowVerbs()) {
@@ -57,6 +64,51 @@ QStringList Keyboard::supported() const
     }
     names << QStringLiteral("record") << QStringLiteral("browser_show") << QStringLiteral("browser_step")
           << QStringLiteral("load_stopped_left") << QStringLiteral("load_stopped_right");
+    return names;
+}
+
+void Keyboard::setVocabulary(const QString &text)
+{
+    QStringList names;
+    for (const QString &line : text.split(QLatin1Char('\n'))) {
+        const QString name = line.trimmed();
+        if (!name.isEmpty() && !name.startsWith(QLatin1Char('#'))) {
+            names << name;
+        }
+    }
+    if (!names.isEmpty()) {
+        m_supported = names;
+    }
+}
+
+QStringList Keyboard::readVocabulary() const
+{
+    QStringList names;
+    const auto collect = [&names](const QString &text) {
+        for (const QString &line : text.split(QLatin1Char('\n'))) {
+            const QString name = line.trimmed();
+            if (!name.isEmpty() && !name.startsWith(QLatin1Char('#'))) {
+                names << name;
+            }
+        }
+    };
+    // 1. The list the service writes beside the settings, which is the same list a profile may bind.
+    const QFileInfo file(m_file);
+    QFile beside(file.absolutePath() + QStringLiteral("/actions.txt"));
+    if (beside.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        collect(QString::fromUtf8(beside.readAll()));
+    }
+    // 2. The service itself, asked once: one place prints the vocabulary, and the window does not keep a copy.
+    if (names.isEmpty()) {
+        const QString program = qEnvironmentVariable("DJ_CONTROLLER");
+        if (!program.isEmpty()) {
+            QProcess process;
+            process.start(program, {QStringLiteral("--actions")});
+            if (process.waitForFinished(5000) && process.exitCode() == 0) {
+                collect(QString::fromUtf8(process.readAllStandardOutput()));
+            }
+        }
+    }
     return names;
 }
 
@@ -286,51 +338,9 @@ void Keyboard::run(const QString &action)
     if (m_bridge == nullptr) {
         return;
     }
-    if (action.startsWith(QStringLiteral("deck_"))) {
-        const int dot = action.indexOf(QLatin1Char('.'));
-        // The vocabulary spells a deck in a name in lower case (`deck_a.play`); the engine names it in capitals. One
-        // conversion, here, where the name becomes a command.
-        const QString deck = action.mid(5, dot - 5).toUpper();
-        const QString verb = action.mid(dot + 1);
-        if (verb == QStringLiteral("play")) {
-            bool playing = false;
-            for (const QVariant &entry : m_bridge->snapshot().value(QStringLiteral("decks")).toList()) {
-                const QVariantMap state = entry.toMap();
-                if (state.value(QStringLiteral("deck")).toString() == deck) {
-                    playing = state.value(QStringLiteral("playing")).toBool();
-                }
-            }
-            m_bridge->play(deck, !playing);
-            return;
-        }
-        if (verb == QStringLiteral("load")) {
-            m_bridge->load(deck, m_browser != nullptr ? m_browser->cursor() : QString());
-            return;
-        }
-        if (verb == QStringLiteral("cue")) {
-            m_bridge->cue(deck, QStringLiteral("Set"), 0);
-            return;
-        }
-        return;
-    }
-    if (action == QStringLiteral("record")) {
-        m_bridge->recordToggle();
-        return;
-    }
-    if (action == QStringLiteral("browser_show")) {
-        m_bridge->browserShow(!m_bridge->browserOpen());
-        return;
-    }
-    if (action == QStringLiteral("browser_step")) {
-        m_bridge->browserStep();
-        return;
-    }
-    if (action == QStringLiteral("load_stopped_left") || action == QStringLiteral("load_stopped_right")) {
-        const QString deck = firstStopped(action.endsWith(QStringLiteral("left")));
-        if (!deck.isEmpty() && m_browser != nullptr) {
-            m_bridge->load(deck, m_browser->cursor());
-        }
-    }
+    // One name, one meaning. The engine resolves it against the state it owns — is the deck playing, is slip on, is the
+    // hotcue filled — so this key, the same key on a pad, and the same name in a profile all do the same thing.
+    m_bridge->action(action);
 }
 
 // ---------------------------------------------------------------- the check

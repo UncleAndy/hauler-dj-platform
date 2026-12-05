@@ -9,6 +9,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+dj-controller-core = { path = "../../crates/dj-controller-core" }
 dj-paths = { path = "../../crates/dj-paths" }
 dj-sync = { path = "../../crates/dj-sync" }
 dj-analysis = { path = "../../crates/dj-analysis" }

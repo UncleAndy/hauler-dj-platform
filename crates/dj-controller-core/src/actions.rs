@@ -226,10 +226,34 @@ impl Action {
             names.push(Action::DeckReverse { deck }.name());
             names.push(Action::DeckSlip { deck }.name());
             names.push(Action::DeckLoop { deck }.name());
-            names.push(Action::DeckBeatJump { deck, forward: true }.name());
-            names.push(Action::DeckBeatJump { deck, forward: false }.name());
-            names.push(Action::DeckNudge { deck, forward: true }.name());
-            names.push(Action::DeckNudge { deck, forward: false }.name());
+            names.push(
+                Action::DeckBeatJump {
+                    deck,
+                    forward: true,
+                }
+                .name(),
+            );
+            names.push(
+                Action::DeckBeatJump {
+                    deck,
+                    forward: false,
+                }
+                .name(),
+            );
+            names.push(
+                Action::DeckNudge {
+                    deck,
+                    forward: true,
+                }
+                .name(),
+            );
+            names.push(
+                Action::DeckNudge {
+                    deck,
+                    forward: false,
+                }
+                .name(),
+            );
             for slot in 1..=8u8 {
                 names.push(Action::Hotcue { deck, slot }.name());
                 names.push(Action::DeckPadLoop { deck, slot }.name());

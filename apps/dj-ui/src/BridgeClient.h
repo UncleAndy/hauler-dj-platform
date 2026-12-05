@@ -490,6 +490,9 @@ public:
 
     // Commands. Each returns the id it was given, so a caller can correlate the ack.
     Q_INVOKABLE int play(const QString &deck, bool enabled);
+    /// Sends a name from the shared vocabulary. The engine resolves it with the state it owns, so a key and a pad mean
+    /// the same thing and the window keeps no table of its own.
+    Q_INVOKABLE int action(const QString &name);
     // The click on every beat of a deck's grid: a reference beside the mix, not part of it.
     Q_INVOKABLE int metronome(const QString &deck, bool enabled);
     Q_INVOKABLE int cue(const QString &deck, const QString &action, int slot);

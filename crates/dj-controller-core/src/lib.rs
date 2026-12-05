@@ -20,7 +20,7 @@ pub mod resolve;
 pub mod wheel;
 
 /// One place where a name becomes commands: the vocabulary resolves the same way for a pad and for a key.
-pub use resolve::{resolve, ActionState};
+pub use resolve::{ActionState, resolve};
 
 use std::time::Duration;
 

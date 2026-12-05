@@ -2876,6 +2876,16 @@ int BridgeClient::play(const QString &deck, bool enabled)
     return sendCommand(deck, command);
 }
 
+int BridgeClient::action(const QString &name)
+{
+    QJsonObject options;
+    options.insert(QStringLiteral("name"), name);
+    QJsonObject command;
+    command.insert(QStringLiteral("Action"), options);
+    // No deck: the name may touch any of them, and the engine decides which — that is the point of sending a name.
+    return sendCommand(QString(), command);
+}
+
 int BridgeClient::metronome(const QString &deck, bool enabled)
 {
     QJsonObject options;

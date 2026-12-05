@@ -39,10 +39,22 @@ fn everything() -> Vec<Action> {
         all.push(Action::DeckSlip { deck });
         all.push(Action::DeckLoop { deck });
         all.push(Action::DeckPitch { deck });
-        all.push(Action::DeckBeatJump { deck, forward: true });
-        all.push(Action::DeckBeatJump { deck, forward: false });
-        all.push(Action::DeckNudge { deck, forward: true });
-        all.push(Action::DeckNudge { deck, forward: false });
+        all.push(Action::DeckBeatJump {
+            deck,
+            forward: true,
+        });
+        all.push(Action::DeckBeatJump {
+            deck,
+            forward: false,
+        });
+        all.push(Action::DeckNudge {
+            deck,
+            forward: true,
+        });
+        all.push(Action::DeckNudge {
+            deck,
+            forward: false,
+        });
         for slot in 1..=8u8 {
             all.push(Action::Hotcue { deck, slot });
             all.push(Action::DeckPadLoop { deck, slot });
@@ -74,7 +86,10 @@ fn every_action_names_itself_and_reads_its_name_back() {
             Some(action),
             "{name} did not read back as the action that named itself"
         );
-        assert!(seen.insert(name.clone()), "{name} is the name of two different actions");
+        assert!(
+            seen.insert(name.clone()),
+            "{name} is the name of two different actions"
+        );
     }
 }
 
@@ -83,7 +98,10 @@ fn the_discrete_half_names_every_switch_and_no_level() {
     let levels: Vec<Action> = vec![
         Action::ChannelFader { channel: 0 },
         Action::ChannelGain { channel: 0 },
-        Action::ChannelEq { channel: 0, band: 1 },
+        Action::ChannelEq {
+            channel: 0,
+            band: 1,
+        },
         Action::Crossfader,
         Action::CueGain,
         Action::CueMix,
@@ -91,7 +109,10 @@ fn the_discrete_half_names_every_switch_and_no_level() {
         Action::DeckPitch { deck: 0 },
     ];
     for level in &levels {
-        assert!(!level.discrete(), "{level:?} is a level and cannot be bound to a key");
+        assert!(
+            !level.discrete(),
+            "{level:?} is a level and cannot be bound to a key"
+        );
     }
 
     // The printed list and the discrete half of the vocabulary have to be the same list: one is produced by the other,
@@ -121,7 +142,10 @@ fn every_discrete_name_resolves_to_at_least_one_command() {
     let levels = [
         Action::ChannelFader { channel: 0 },
         Action::ChannelGain { channel: 0 },
-        Action::ChannelEq { channel: 0, band: 0 },
+        Action::ChannelEq {
+            channel: 0,
+            band: 0,
+        },
         Action::Crossfader,
         Action::CueGain,
         Action::CueMix,
@@ -157,13 +181,25 @@ fn a_press_reads_the_state_it_finds() {
 
     let store = dj_controller_core::resolve(Action::Hotcue { deck: 0, slot: 3 }, &state);
     assert!(
-        matches!(store.as_slice(), [DjCommand::Cue { action: dj_domain::CueAction::Set(3), .. }]),
+        matches!(
+            store.as_slice(),
+            [DjCommand::Cue {
+                action: dj_domain::CueAction::Set(3),
+                ..
+            }]
+        ),
         "an empty slot stores: {store:?}"
     );
     state.hotcues[0][3] = true;
     let jump = dj_controller_core::resolve(Action::Hotcue { deck: 0, slot: 3 }, &state);
     assert!(
-        matches!(jump.as_slice(), [DjCommand::Cue { action: dj_domain::CueAction::Jump(3), .. }]),
+        matches!(
+            jump.as_slice(),
+            [DjCommand::Cue {
+                action: dj_domain::CueAction::Jump(3),
+                ..
+            }]
+        ),
         "a filled slot jumps: {jump:?}"
     );
 }

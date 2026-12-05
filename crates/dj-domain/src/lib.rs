@@ -450,6 +450,11 @@ impl SyncMode {
 /// Every state change of the live engine goes through one of these (DJP-ARCH-001).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DjCommand {
+    /// A press named by the shared vocabulary (`crates/dj-controller-core/src/actions.rs`).
+    ///
+    /// The engine resolves the name with the state it already owns — is the deck playing, is slip on, is the hotcue
+    /// filled — so a key and a pad mean the same thing, and neither the window nor the service keeps a table of its own.
+    Action { name: String },
     /// Transport: `enabled = false` is Stop, which is a critical command.
     Play {
         /// Target deck.
@@ -929,7 +934,9 @@ impl DjCommand {
     /// controls are the only ones allowed to collapse.
     pub fn is_critical(&self) -> bool {
         match self {
-            DjCommand::Play { .. }
+            // A press is one gesture: half of it is a wrong state, so a name is never coalesced.
+            DjCommand::Action { .. }
+            | DjCommand::Play { .. }
             | DjCommand::Metronome { .. }
             | DjCommand::SetPadLoop { .. }
             | DjCommand::SetLoopMode { .. }

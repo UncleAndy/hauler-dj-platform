@@ -1840,8 +1840,8 @@ fn run(argv: &[String]) -> Result<(), String> {
                 // A load measures nothing the record does not already hold: three full decodes of the file before the
                 // deck can play is the wait the owner called critical on the first beat of a set. What the record
                 // knows arrives with it; the rest is measured by the import or by Analyze, and the next load finds it.
-                match prepare_track_with_key(&path, rate, 2.0, auto_gain_share, None, &known, false).map(
-                    |mut prepared| {
+                match prepare_track_with_key(&path, rate, 2.0, auto_gain_share, None, &known, false)
+                    .map(|mut prepared| {
                         if let Some(problem) =
                             dj_engine::meta::restore(&mut prepared, &store, volume(), root())
                         {
@@ -1905,8 +1905,7 @@ fn run(argv: &[String]) -> Result<(), String> {
                             eprintln!("dj-engine: {message}");
                         }
                         prepared
-                    },
-                ) {
+                    }) {
                     Ok(mut prepared_track) => {
                         dj_engine::log::info(format!(
                             "load prepared {}: {} frames at {} Hz",
@@ -3586,6 +3585,45 @@ fn serve_client(
                         let ack = match work.analyses.send(AnalysisRequest { deck, path }) {
                             Ok(()) => dj_domain::Ack::accepted(command.id),
                             Err(_) => dj_domain::Ack::rejected(
+                                command.id,
+                                dj_domain::RejectReason::InvalidValue,
+                            ),
+                        };
+                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                    dj_engine::Routed::Action => {
+                        // One name from the shared vocabulary. The resolver owns the meaning, the cells own the
+                        // state, and what comes out goes down the ordinary path — the same one a pad's command takes.
+                        let name = match &command.command {
+                            dj_domain::DjCommand::Action { name } => name.clone(),
+                            _ => String::new(),
+                        };
+                        let ack = match dj_controller_core::Action::parse(&name) {
+                            Some(action) => {
+                                let state = work.cells.action_state();
+                                let resolved = dj_controller_core::resolve(action, &state);
+                                if resolved.is_empty() {
+                                    dj_domain::Ack::rejected(
+                                        command.id,
+                                        dj_domain::RejectReason::InvalidValue,
+                                    )
+                                } else {
+                                    for resolved in resolved {
+                                        // No answer is waited for: the press is one gesture, and its ack is sent
+                                        // below. A command that the graph refuses writes its own line in the log.
+                                        let (reply, _answer) = std::sync::mpsc::channel();
+                                        let _ = submissions.send(dj_engine::Submission {
+                                            command: dj_engine::scheduled_now(command.id, resolved),
+                                            reply,
+                                        });
+                                    }
+                                    dj_domain::Ack::accepted(command.id)
+                                }
+                            }
+                            None => dj_domain::Ack::rejected(
                                 command.id,
                                 dj_domain::RejectReason::InvalidValue,
                             ),

@@ -167,7 +167,8 @@ fn a_fresh_track_is_measured_and_the_answer_is_kept()
 /// none of them must still reach the deck — with no grid, no key, and unity gain, which is exactly what the deck
 /// says it has. The measurement counters are the proof: they do not move.
 #[test]
-fn a_load_that_is_told_not_to_measure_measures_nothing() -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn a_load_that_is_told_not_to_measure_measures_nothing()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let _alone = alone();
     let temp = std::env::temp_dir().join(format!("dj-load-no-measure-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp);
@@ -201,9 +202,18 @@ fn a_load_that_is_told_not_to_measure_measures_nothing() -> std::result::Result<
     );
     assert!(prepared.grid.is_none(), "a load must not invent a grid");
     let track = prepared.track.ok_or("the deck must still hold the track")?;
-    assert!(track.bpm.is_none(), "no tempo was measured, so none is claimed");
-    assert!(track.key.is_none(), "no key was measured, so none is claimed");
-    assert_eq!(prepared.auto_gain, 1.0, "an unmeasured track plays at unity");
+    assert!(
+        track.bpm.is_none(),
+        "no tempo was measured, so none is claimed"
+    );
+    assert!(
+        track.key.is_none(),
+        "no key was measured, so none is claimed"
+    );
+    assert_eq!(
+        prepared.auto_gain, 1.0,
+        "an unmeasured track plays at unity"
+    );
     assert!(
         prepared.static_info.total_frames.unwrap_or(0) > 0,
         "the file is open and its length known: a load that measures nothing still loads"
@@ -217,7 +227,8 @@ fn a_load_that_is_told_not_to_measure_measures_nothing() -> std::result::Result<
 /// three full decodes — the tempo, the key and the loudness — and it is printed rather than asserted, because a test
 /// that fails on a slow machine teaches nobody anything. Run it with `--nocapture` to read the two numbers.
 #[test]
-fn a_load_that_measures_costs_what_the_rule_saves() -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn a_load_that_measures_costs_what_the_rule_saves()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let _alone = alone();
     let temp = std::env::temp_dir().join(format!("dj-load-cost-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp);
@@ -254,10 +265,17 @@ fn a_load_that_measures_costs_what_the_rule_saves() -> std::result::Result<(), B
         "load without measurement: {:?} (grid {}, key {}); load with measurement: {:?} (grid {}, key {})",
         measure_off,
         without.grid.is_some(),
-        without.track.as_ref().and_then(|track| track.key.clone()).is_some(),
+        without
+            .track
+            .as_ref()
+            .and_then(|track| track.key.clone())
+            .is_some(),
         measure_on,
         with.grid.is_some(),
-        with.track.as_ref().and_then(|track| track.key.clone()).is_some()
+        with.track
+            .as_ref()
+            .and_then(|track| track.key.clone())
+            .is_some()
     );
     assert!(without.grid.is_none() && with.grid.is_some());
     Ok(())

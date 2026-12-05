@@ -209,6 +209,12 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
                 command_id: id,
                 status: AckStatus::Rejected(RejectReason::NotSupported),
             },
+            // A name belongs to the command thread, which expands it into real commands before any graph sees it. If
+            // one arrives here the expansion broke, and a refusal is better than an ack for work nobody did.
+            DjCommand::Action { .. } => Ack {
+                command_id: id,
+                status: AckStatus::Rejected(RejectReason::NotSupported),
+            },
             DjCommand::Eject { .. } => {
                 target.eject();
                 Ack::applied(id, at)
@@ -1317,6 +1323,28 @@ impl Default for StateCells {
 }
 
 impl StateCells {
+    /// What a press needs to know, gathered from the cells the decks already write.
+    ///
+    /// Only the facts that change what a press means: whether each deck plays, carries slip or reverse, listens in the
+    /// headphones, is the master, and which hotcue slots hold a point. Everything else — tempo, grid, level — stays
+    /// where it is.
+    pub fn action_state(&self) -> dj_controller_core::ActionState {
+        let mut state = dj_controller_core::ActionState::default();
+        for index in 0..4.min(self.decks.len()) {
+            let deck = &self.decks[index];
+            state.playing[index] = deck.playing.load(std::sync::atomic::Ordering::Relaxed);
+            state.slip[index] = deck.slip.load(std::sync::atomic::Ordering::Relaxed);
+            state.reverse[index] = deck.reverse.load(std::sync::atomic::Ordering::Relaxed);
+            state.channel_cue[index] = deck.cue.load(std::sync::atomic::Ordering::Relaxed);
+            state.master[index] = deck.master.load(std::sync::atomic::Ordering::Relaxed);
+            for slot in 0..9.min(deck.hotcues.len()) {
+                state.hotcues[index][slot] =
+                    deck.hotcues[slot].load(std::sync::atomic::Ordering::Relaxed) != 0;
+            }
+        }
+        // Recording and the browser belong to the window: it says where its cursor stands when it presses.
+        state
+    }
     /// Put a hotcue's name and colour where the publisher will find them.
     pub fn set_cue_meta(
         &self,
@@ -2527,6 +2555,9 @@ pub fn prepare_waveform(
 /// PCM cache take milliseconds to seconds, and the callback has 5.3 of them. The client thread
 /// routes them to the loader, which is off the audio path by construction.
 pub enum Routed {
+    /// A name from the shared vocabulary: the command thread resolves it against the state it holds and submits what
+    /// comes out, one command at a time, down the ordinary path.
+    Action,
     /// Applied by the render loop at its next block boundary.
     Render,
     /// Handed to the loader; the state reports `Ready` when the deck is playable.
@@ -2734,8 +2765,22 @@ pub enum BrowserChange {
 }
 
 /// Decide where a command goes without applying it.
+/// A command that may be applied at once: the name a press resolves into carries no schedule of its own.
+///
+/// The type lives in the domain crate, where a client cannot build one by hand — an id and a sample are a promise about
+/// when a sound happens. Resolved commands keep the pressing id and take the next block, which is what a press means.
+pub fn scheduled_now(id: u64, command: dj_domain::DjCommand) -> ScheduledCommand {
+    ScheduledCommand {
+        id,
+        effective_sample: 0,
+        command,
+    }
+}
+
 pub fn route(command: &ScheduledCommand) -> Routed {
     match &command.command {
+        // The name is resolved where the state lives, not here: the router only says whose it is.
+        DjCommand::Action { .. } => Routed::Action,
         DjCommand::Preview(action) => Routed::Preview(PreviewRequest {
             action: action.clone(),
         }),

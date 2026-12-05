@@ -69,15 +69,26 @@ pub fn resolve(action: Action, state: &ActionState) -> Vec<DjCommand> {
             let filled = state.hotcues[index].first().copied().unwrap_or(false);
             vec![DjCommand::Cue {
                 deck: deck_id(deck),
-                action: if filled { CueAction::Jump(0) } else { CueAction::Set(0) },
+                action: if filled {
+                    CueAction::Jump(0)
+                } else {
+                    CueAction::Set(0)
+                },
             }]
         }
         Action::Hotcue { deck, slot } => {
             let index = channel_index(deck);
-            let filled = state.hotcues[index].get(usize::from(slot.min(8))).copied().unwrap_or(false);
+            let filled = state.hotcues[index]
+                .get(usize::from(slot.min(8)))
+                .copied()
+                .unwrap_or(false);
             vec![DjCommand::Cue {
                 deck: deck_id(deck),
-                action: if filled { CueAction::Jump(slot) } else { CueAction::Set(slot) },
+                action: if filled {
+                    CueAction::Jump(slot)
+                } else {
+                    CueAction::Set(slot)
+                },
             }]
         }
         Action::DeckSync { deck } => vec![DjCommand::Sync {

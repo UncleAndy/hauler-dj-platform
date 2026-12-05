@@ -37,7 +37,12 @@ public:
     Q_INVOKABLE void clear(const QString &action);
     Q_INVOKABLE void cancel();
     /// The names this window can do today, so the check can compare them with the vocabulary.
+    /// The names a key may be bound to: the vocabulary the service prints, read once when the file is loaded.
     Q_INVOKABLE QStringList supported() const;
+    /// The list the service prints, handed in by the window: the check knows the path, the keyboard does not.
+    void setVocabulary(const QString &text);
+    /// Reads the vocabulary: the list beside the settings first, then the service, then nothing.
+    QStringList readVocabulary() const;
     Q_INVOKABLE QString keysOf(const QString &action) const;
 
     void listenOn(QQuickWindow *window);
@@ -56,6 +61,7 @@ private:
     QString firstStopped(bool left) const;
 
     QString m_file;
+    QStringList m_supported;
     BridgeClient *m_bridge = nullptr;
     FileBrowser *m_browser = nullptr;
     QHash<QString, KeyboardShortcut> m_byAction;
