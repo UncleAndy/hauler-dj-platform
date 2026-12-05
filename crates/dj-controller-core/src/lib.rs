@@ -16,7 +16,11 @@ pub mod layers;
 pub mod lighting;
 pub mod mapping;
 pub mod report;
+pub mod resolve;
 pub mod wheel;
+
+/// One place where a name becomes commands: the vocabulary resolves the same way for a pad and for a key.
+pub use resolve::{resolve, ActionState};
 
 use std::time::Duration;
 

@@ -107,3 +107,63 @@ fn the_discrete_half_names_every_switch_and_no_level() {
     printed.sort();
     assert_eq!(printed, from_vocabulary);
 }
+
+/// Every discrete name resolves to at least one command, and no level resolves to any. The list is the one the service
+/// prints, parsed back — so a name the settings page offers cannot be a key that does nothing.
+#[test]
+fn every_discrete_name_resolves_to_at_least_one_command() {
+    let state = dj_controller_core::ActionState::default();
+    for name in Action::discrete_names() {
+        let action = Action::parse(&name).unwrap_or_else(|| panic!("{name} did not parse"));
+        let commands = dj_controller_core::resolve(action, &state);
+        assert!(!commands.is_empty(), "{name} resolves to nothing");
+    }
+    let levels = [
+        Action::ChannelFader { channel: 0 },
+        Action::ChannelGain { channel: 0 },
+        Action::ChannelEq { channel: 0, band: 0 },
+        Action::Crossfader,
+        Action::CueGain,
+        Action::CueMix,
+        Action::MasterGain,
+        Action::DeckPitch { deck: 0 },
+    ];
+    for level in levels {
+        assert!(
+            dj_controller_core::resolve(level, &state).is_empty(),
+            "{level:?} is a level and must not resolve to a command"
+        );
+    }
+}
+
+/// A press means what the deck's state says it means: the same key starts a stopped deck and stops a playing one, an
+/// empty hotcue stores a point and a filled one jumps to it.
+#[test]
+fn a_press_reads_the_state_it_finds() {
+    use dj_domain::DjCommand;
+
+    let mut state = dj_controller_core::ActionState::default();
+    let play = dj_controller_core::resolve(Action::DeckPlay { deck: 0 }, &state);
+    assert!(
+        matches!(play.as_slice(), [DjCommand::Play { enabled: true, .. }]),
+        "a stopped deck must start: {play:?}"
+    );
+    state.playing[0] = true;
+    let stop = dj_controller_core::resolve(Action::DeckPlay { deck: 0 }, &state);
+    assert!(
+        matches!(stop.as_slice(), [DjCommand::Play { enabled: false, .. }]),
+        "a playing deck must stop: {stop:?}"
+    );
+
+    let store = dj_controller_core::resolve(Action::Hotcue { deck: 0, slot: 3 }, &state);
+    assert!(
+        matches!(store.as_slice(), [DjCommand::Cue { action: dj_domain::CueAction::Set(3), .. }]),
+        "an empty slot stores: {store:?}"
+    );
+    state.hotcues[0][3] = true;
+    let jump = dj_controller_core::resolve(Action::Hotcue { deck: 0, slot: 3 }, &state);
+    assert!(
+        matches!(jump.as_slice(), [DjCommand::Cue { action: dj_domain::CueAction::Jump(3), .. }]),
+        "a filled slot jumps: {jump:?}"
+    );
+}

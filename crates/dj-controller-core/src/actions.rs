@@ -205,6 +205,9 @@ impl Action {
                 | Action::CueMix
                 | Action::MasterGain
                 | Action::DeckPitch { .. }
+                // A turn of an encoder, not a press: the browser's place moves with the hand that spins it, and a key
+                // has no direction to give. Same reason as a fader — no position, no binding.
+                | Action::BrowserPlaceStepByTurn
         )
     }
 
