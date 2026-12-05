@@ -2897,6 +2897,7 @@ pub fn prepare_track(
         auto_gain_share,
         cache,
         &KnownMeta::default(),
+        true,
     )
 }
 
@@ -2920,6 +2921,14 @@ pub struct KnownMeta {
     pub grid: bool,
 }
 
+/// Prepare a track, told whether it may measure what the record does not hold.
+///
+/// `measure` is the difference between an import and a load. An import has time and a queue: it decodes the file
+/// once and the answers (tempo, key, loudness) go into the record, where every later load finds them. A load does
+/// not: a file with no stored tempo would cost three full decodes before the deck could play, and the DJ waits
+/// through them on the first beat of the set — the one moment a wait is worst. So a load measures nothing it was
+/// not given, plays the track with no grid and no key, and the analysis happens where it belongs: the import, or
+/// the Analyze command the DJ presses. The deck then reads the answers as soon as they are in the record.
 pub fn prepare_track_with_key(
     path: &std::path::Path,
     rate: u32,
@@ -2927,6 +2936,7 @@ pub fn prepare_track_with_key(
     auto_gain_share: f32,
     cache: Option<&mut dj_codec::PcmCache>,
     known: &KnownMeta,
+    measure: bool,
 ) -> Result<PreparedTrack, String> {
     let config = PrefetchConfig::for_sample_rate(rate, window_seconds);
     let mut prefetcher = Prefetcher::open(path, config).map_err(|err| err.to_string())?;
@@ -2972,6 +2982,9 @@ pub fn prepare_track_with_key(
     // not repeated: the share from the settings is applied to the stored number instead. A record from an older
     // build has none, and then the file is measured as before.
     let correction_db = known.auto_gain_db.or_else(|| {
+        if !measure {
+            return None;
+        }
         dj_analysis::loudness::analyse(path, auto_gain_share)
             .ok()
             .map(|loudness| loudness.correction_db)
@@ -2990,7 +3003,7 @@ pub fn prepare_track_with_key(
     // A grid in the record is an answer already given — by the detector earlier, or by the DJ's hand and then
     // locked. Measuring again would decode the whole file to reproduce it, and `meta::restore` would throw the
     // answer away a moment later anyway.
-    let measured_tempo = if known.grid {
+    let measured_tempo = if known.grid || !measure {
         None
     } else {
         crate::beatmodel::analyse(path)
@@ -3022,6 +3035,9 @@ pub fn prepare_track_with_key(
     // a tooltip, not for the wire.
     track.key = match known.key.as_deref() {
         Some(known) => Some(known.to_owned()),
+        // No key in the record and no licence to measure one: the deck plays the track unnamed, and the key appears
+        // when the analysis has run where it belongs.
+        None if !measure => None,
         None => dj_analysis::key::analyse(path)
             .ok()
             .flatten()

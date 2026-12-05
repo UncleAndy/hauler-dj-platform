@@ -29,7 +29,7 @@ fn prepare(
     path: &Path,
     known: &dj_engine::KnownMeta,
 ) -> std::result::Result<dj_engine::PreparedTrack, String> {
-    dj_engine::prepare_track_with_key(path, 48_000, 2.0, 0.7, None, known)
+    dj_engine::prepare_track_with_key(path, 48_000, 2.0, 0.7, None, known, true)
 }
 
 #[test]
@@ -157,5 +157,108 @@ fn a_fresh_track_is_measured_and_the_answer_is_kept()
     );
 
     let _ = std::fs::remove_dir_all(&temp);
+    Ok(())
+}
+
+/// A load is not an analysis.
+///
+/// The deck is the one place where a decode is a wait: the file is opened, the header read, the waveform built, and
+/// the deck plays. Tempo, key and loudness are three full decodes the record can carry instead, and a track that has
+/// none of them must still reach the deck — with no grid, no key, and unity gain, which is exactly what the deck
+/// says it has. The measurement counters are the proof: they do not move.
+#[test]
+fn a_load_that_is_told_not_to_measure_measures_nothing() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let _alone = alone();
+    let temp = std::env::temp_dir().join(format!("dj-load-no-measure-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    let music = temp.join("music");
+    std::fs::create_dir_all(&music)?;
+    // No record beside the copy: the deck knows nothing about this file.
+    let path = track(&music)?;
+
+    let tempos = dj_engine::beatmodel::measurements();
+    let loudnesses = dj_analysis::loudness::measurements();
+    let prepared = dj_engine::prepare_track_with_key(
+        &path,
+        48_000,
+        2.0,
+        0.7,
+        None,
+        &dj_engine::KnownMeta::default(),
+        false,
+    )?;
+    let _ = std::fs::remove_dir_all(&temp);
+
+    assert_eq!(
+        dj_engine::beatmodel::measurements(),
+        tempos,
+        "a load must not decode the file for a tempo"
+    );
+    assert_eq!(
+        dj_analysis::loudness::measurements(),
+        loudnesses,
+        "a load must not decode the file for a loudness"
+    );
+    assert!(prepared.grid.is_none(), "a load must not invent a grid");
+    let track = prepared.track.ok_or("the deck must still hold the track")?;
+    assert!(track.bpm.is_none(), "no tempo was measured, so none is claimed");
+    assert!(track.key.is_none(), "no key was measured, so none is claimed");
+    assert_eq!(prepared.auto_gain, 1.0, "an unmeasured track plays at unity");
+    assert!(
+        prepared.static_info.total_frames.unwrap_or(0) > 0,
+        "the file is open and its length known: a load that measures nothing still loads"
+    );
+    Ok(())
+}
+
+/// What the rule is worth, in seconds.
+///
+/// The same file, twice: once the way a load asks for it now, once the way it was asked for before. The difference is
+/// three full decodes — the tempo, the key and the loudness — and it is printed rather than asserted, because a test
+/// that fails on a slow machine teaches nobody anything. Run it with `--nocapture` to read the two numbers.
+#[test]
+fn a_load_that_measures_costs_what_the_rule_saves() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let _alone = alone();
+    let temp = std::env::temp_dir().join(format!("dj-load-cost-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    let music = temp.join("music");
+    std::fs::create_dir_all(&music)?;
+    let path = track(&music)?;
+
+    let quiet = std::time::Instant::now();
+    let without = dj_engine::prepare_track_with_key(
+        &path,
+        48_000,
+        2.0,
+        0.7,
+        None,
+        &dj_engine::KnownMeta::default(),
+        false,
+    )?;
+    let measure_off = quiet.elapsed();
+
+    let loud = std::time::Instant::now();
+    let with = dj_engine::prepare_track_with_key(
+        &path,
+        48_000,
+        2.0,
+        0.7,
+        None,
+        &dj_engine::KnownMeta::default(),
+        true,
+    )?;
+    let measure_on = loud.elapsed();
+    let _ = std::fs::remove_dir_all(&temp);
+
+    println!(
+        "load without measurement: {:?} (grid {}, key {}); load with measurement: {:?} (grid {}, key {})",
+        measure_off,
+        without.grid.is_some(),
+        without.track.as_ref().and_then(|track| track.key.clone()).is_some(),
+        measure_on,
+        with.grid.is_some(),
+        with.track.as_ref().and_then(|track| track.key.clone()).is_some()
+    );
+    assert!(without.grid.is_none() && with.grid.is_some());
     Ok(())
 }

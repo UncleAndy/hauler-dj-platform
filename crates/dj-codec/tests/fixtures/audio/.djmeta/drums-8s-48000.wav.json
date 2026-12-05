@@ -1,7 +1,7 @@
 {
   "schema": "djp-track-v1",
-  "revision": 31,
-  "updated_at_ms": 1794964096278,
+  "revision": 32,
+  "updated_at_ms": 1796429861781,
   "fingerprint": {
     "size": 1536044,
     "head": "4552d1d6cb86790a",
@@ -24,5 +24,13 @@
   "auto_gain_db": 7.667102813720703,
   "key": "5m",
   "rating": 0,
-  "analysis_lock": false
+  "analysis_lock": false,
+  "tags": {
+    "artist": "",
+    "album": "",
+    "title": "",
+    "genres": [
+      "<Unknown>"
+    ]
+  }
 }

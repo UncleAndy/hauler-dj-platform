@@ -87,6 +87,11 @@ still here.
 
 ## The window and the engine
 
+- **A load measures nothing the record does not already hold.** A track with no stored tempo, key or loudness plays
+  at once: the deck opens the file, builds the waveform and plays, with no beat grid and no key until the analysis has
+  run where it belongs — the import, or **Analyze**. Measured on the eight-second drum loop: 14 ms to load instead of
+  421 ms, and on a six-minute file that is the difference between a beat and a wait. A track the record knows is
+  unchanged: the grid, the key and the loudness arrive from the record as before.
 - **The engine names its build** in the greeting and the shell prints it in the top bar — a stale binary is now a fact
   on the screen instead of a guess.
 - **The collection's pages go through one queue** instead of overwriting each other, and a page is published once.

@@ -1837,7 +1837,10 @@ fn run(argv: &[String]) -> Result<(), String> {
                         .map(|db| db as f32),
                     grid: record.as_ref().is_some_and(|meta| meta.beatgrid.is_some()),
                 };
-                match prepare_track_with_key(&path, rate, 2.0, auto_gain_share, None, &known).map(
+                // A load measures nothing the record does not already hold: three full decodes of the file before the
+                // deck can play is the wait the owner called critical on the first beat of a set. What the record
+                // knows arrives with it; the rest is measured by the import or by Analyze, and the next load finds it.
+                match prepare_track_with_key(&path, rate, 2.0, auto_gain_share, None, &known, false).map(
                     |mut prepared| {
                         if let Some(problem) =
                             dj_engine::meta::restore(&mut prepared, &store, volume(), root())
