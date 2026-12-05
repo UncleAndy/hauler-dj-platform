@@ -74,6 +74,72 @@ int runBrowserCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutS
         }
         QCoreApplication::processEvents();
     };
+    // 0. The keys are the browser's while it is on screen: no click, no picking the list first, and every arrow of the
+    // family walks it. The owner's rule (05.12) — a list that needs a click before an arrow reads as a broken list.
+    {
+        QEventLoop settle;
+        QTimer::singleShot(400, &settle, &QEventLoop::quit);
+        settle.exec();
+        if (!list->hasActiveFocus()) {
+            std::fprintf(stderr, "dj-ui: the list does not hold the keys without a click\n");
+            return 1;
+        }
+        const auto pressKey = [&](int key, Qt::KeyboardModifiers modifiers) {
+            QKeyEvent press(QEvent::KeyPress, key, modifiers);
+            QCoreApplication::sendEvent(window, &press);
+            QCoreApplication::processEvents();
+        };
+        const auto row = [&]() { return browser.rowOf(browser.cursor()); };
+
+        selectRow(0);
+        pressKey(Qt::Key_Down, Qt::NoModifier);
+        if (row() != 1) {
+            std::fprintf(stderr, "dj-ui: Down left the cursor on row %d, not 1\n", row());
+            return 1;
+        }
+        pressKey(Qt::Key_Up, Qt::NoModifier);
+        if (row() != 0) {
+            std::fprintf(stderr, "dj-ui: Up left the cursor on row %d, not 0\n", row());
+            return 1;
+        }
+        pressKey(Qt::Key_End, Qt::NoModifier);
+        if (row() != int(browser.entries().size()) - 1) {
+            std::fprintf(stderr, "dj-ui: End left the cursor on row %d of %d\n", row(),
+                         int(browser.entries().size()));
+            return 1;
+        }
+        pressKey(Qt::Key_Home, Qt::NoModifier);
+        if (row() != 0) {
+            std::fprintf(stderr, "dj-ui: Home left the cursor on row %d, not 0\n", row());
+            return 1;
+        }
+        pressKey(Qt::Key_PageDown, Qt::NoModifier);
+        if (row() == 0) {
+            std::fprintf(stderr, "dj-ui: PageDown did not move the cursor\n");
+            return 1;
+        }
+        pressKey(Qt::Key_Home, Qt::NoModifier);
+
+        // The keys are not loaned: focus put anywhere that does not type comes back to the list by itself.
+        window->contentItem()->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QEventLoop settleFocus;
+        QTimer::singleShot(300, &settleFocus, &QEventLoop::quit);
+        settleFocus.exec();
+        if (!list->hasActiveFocus()) {
+            std::fprintf(stderr, "dj-ui: focus wandered off the browser and did not come back\n");
+            return 1;
+        }
+        pressKey(Qt::Key_Down, Qt::NoModifier);
+        if (row() != 1) {
+            std::fprintf(stderr, "dj-ui: the keys did not come back with the focus (row %d)\n", row());
+            return 1;
+        }
+        std::fprintf(stdout,
+                     "dj-ui: the arrows, End, Home and PageDown walk the list without a click, and focus put elsewhere "
+                     "comes back\n");
+    }
+
     const auto invoke = [&](const char* method, int index) {
         selectRow(index);
         QVariant returned;

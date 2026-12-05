@@ -9,6 +9,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 
 import "../controls"
 
@@ -35,6 +36,119 @@ Pane {
     // rail can light the row the list belongs to instead of guessing.
     readonly property string section: Browser.mode === "playlists" ? "playlists"
                                       : (Browser.mode === "collection" ? "collection" : "files")
+    // ---- the keys belong to the browser while it is on screen -------------------------------------------
+    //
+    // The owner's rule (05.12): with the browser open, the arrows, PgUp/PgDown and Home/End walk the list at once,
+    // without a click, and the keyboard does not wander off to whatever was pressed last. One dispatcher answers for
+    // the list and for the search field, so a hand on the keyboard never has to know which of them has the focus.
+
+    /// The keyboard's navigation, in one place: the list, the search field and the check all come here. True when the
+    /// key was used, so a caller can accept it and a field can let the rest through.
+    function navigate(event) {
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+        const control = (event.modifiers & Qt.ControlModifier) !== 0;
+        switch (event.key) {
+        case Qt.Key_Up:
+            if (control) {
+                return false;
+            }
+            if (shift) {
+                moveCursorRow(cursorRow() - 1, true);
+            } else {
+                stepCursor(-1);
+                anchorIndex = cursorRow();
+            }
+            return true;
+        case Qt.Key_Down:
+            if (control) {
+                return false;
+            }
+            if (shift) {
+                moveCursorRow(cursorRow() + 1, true);
+            } else {
+                stepCursor(1);
+                anchorIndex = cursorRow();
+            }
+            return true;
+        case Qt.Key_PageUp:
+            if (control) {
+                return false;
+            }
+            moveCursorRow(cursorRow() - pageRows(), shift);
+            return true;
+        case Qt.Key_PageDown:
+            if (control) {
+                return false;
+            }
+            moveCursorRow(cursorRow() + pageRows(), shift);
+            return true;
+        case Qt.Key_Home:
+            if (control) {
+                return false;
+            }
+            moveCursorRow(0, shift);
+            return true;
+        case Qt.Key_End:
+            // Ctrl+End is the end of the collection, not of the page that happens to be read.
+            if (control) {
+                Browser.jumpToLast();
+            } else {
+                moveCursorRow(showingRows.length - 1, shift);
+            }
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    /// True when `item` sits inside a field the DJ is typing in: a field keeps the keys it needs.
+    function typingIn(item) {
+        let node = item;
+        while (node) {
+            if (node.toString().indexOf("QQuickTextField") === 0) {
+                return true;
+            }
+            node = node.parent;
+        }
+        return false;
+    }
+
+    /// True when `item` belongs to an open popup or menu: that is its own place, and the browser waits for it.
+    function insidePopup(item) {
+        let node = item;
+        while (node) {
+            if (node === Overlay.overlay) {
+                return true;
+            }
+            node = node.parent;
+        }
+        return false;
+    }
+
+    /// The list takes the keyboard: on open, and again whenever focus wandered to something that is not a field.
+    function takeKeys() {
+        if (visible && list && list.visible) {
+            list.forceActiveFocus();
+        }
+    }
+
+    /// Focus left the list for something that does not type: the browser takes the keys back, so the next arrow walks
+    /// the list instead of doing nothing.
+    function takeKeysIfLost() {
+        if (!visible) {
+            return;
+        }
+        const item = Window.activeFocusItem;
+        if (item && (typingIn(item) || insidePopup(item))) {
+            return;
+        }
+        takeKeys();
+    }
+
+    onVisibleChanged: if (visible) {
+        Qt.callLater(takeKeys);
+    }
+
     // The table is the collection's table, and a playlist is drawn by the same one: the same header, the
     // same cells, the same widths. Everything that belongs to the table asks this, never the section's
     // name, so a new place with tracks gets the table without a second set of conditions.
@@ -1538,6 +1652,9 @@ Pane {
         browser.restoreRail(Session.rail);
         // From here on the rail is the DJ's hand: every move is remembered for the next start.
         browser.railSettled = true;
+        // The keys belong to the browser from the first frame: a start that needs a click before an arrow is a start
+        // that reads as broken (owner's rule, 05.12).
+        Qt.callLater(browser.takeKeys);
     }
     Connections {
         target: Browser
@@ -2849,6 +2966,13 @@ Pane {
                     font.pixelSize: browser.listFont
                     selectByMouse: true
                     placeholderText: qsTr("search artist or title")
+                    // Typing stays typing; the keys that walk a list walk it from here too, because the hand on the
+                    // keyboard should not have to move to the list first.
+                    Keys.onPressed: function (event) {
+                        if (browser.navigate(event)) {
+                            event.accepted = true;
+                        }
+                    }
                     text: Browser.filter
                     onTextChanged: {
                         // The filter is the browser's state, not the field's: writing it back from here
@@ -3101,6 +3225,10 @@ Pane {
                 onHeightChanged: browser.centreIfLost()
                 // The DJ's place is remembered as he moves, so a replaced page can be put back exactly.
                 onContentYChanged: browser.rememberScroll()
+                // The keys come back the moment they wander: a knob, a button or an empty place does not need them.
+                onActiveFocusChanged: if (!activeFocus && browser.visible) {
+                    Qt.callLater(browser.takeKeysIfLost);
+                }
                 // Arrow keys move the cursor and say so. Deliberately not `onCurrentIndexChanged`:
                 // a view handed a new model resets its index to the first row, and that reset would
                 // be remembered as the DJ's choice, wiping the place he actually left.
