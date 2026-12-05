@@ -455,7 +455,7 @@ pub enum DjCommand {
     /// The engine resolves the name with the state it already owns — is the deck playing, is slip on, is the hotcue
     /// filled — so a key and a pad mean the same thing, and neither the window nor the service keeps a table of its own.
     Action {
-        /// The name from the vocabulary, spelled as a profile spells it ().
+        /// The name from the vocabulary, spelled as a profile spells it, for example deck_a.play.
         name: String,
         /// Where the browser's cursor stands: a load takes this, and the engine does not own the browser's view.
         #[serde(default)]
