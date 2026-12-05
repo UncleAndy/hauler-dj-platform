@@ -472,6 +472,46 @@ case "${1:-}" in
         --import-fixture "$fixture" --layout-file "$run_dir/layout.json"
     ;;
 
+  --keyboard-check)
+    # Real keys: the vocabulary the service prints, a captured combination, and a deck that follows the press.
+    fixture="${2:-crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav}"
+    if [ ! -f "$fixture" ]; then
+      echo "ui.sh: --keyboard-check needs an audio fixture" >&2
+      exit 1
+    fi
+    if [ -z "${DJ_ENGINE_BIN:-}" ] || [ -z "${DJ_CONTROLLER_BIN:-}" ]; then
+      if ! command -v cargo >/dev/null 2>&1; then
+        echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
+        exit 1
+      fi
+      cargo build --quiet -p dj-engine -p dj-controller || exit 1
+    fi
+    engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
+    controller_bin="${DJ_CONTROLLER_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-controller}"
+    run_dir="$(mktemp -d)"
+    export XDG_DATA_HOME="$run_dir/data"
+    export XDG_CONFIG_HOME="$run_dir/config"
+    socket="$run_dir/engine.sock"
+    mkdir -p "$run_dir/collection"
+    "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
+    engine_pid=$!
+    started_engines+=("$engine_pid")
+    cleanup() {
+      kill "$engine_pid" 2>/dev/null || true
+      wait "$engine_pid" 2>/dev/null || true
+      rm -rf "$run_dir"
+    }
+    trap cleanup EXIT
+    for _ in $(seq 1 100); do
+      [ -S "$socket" ] && break
+      sleep 0.05
+    done
+    "$controller_bin" --actions >"$run_dir/actions.txt"
+    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+        --keyboard-check --actions-file "$run_dir/actions.txt" --load "$fixture" \
+        --layout-file "$run_dir/layout.json"
+    ;;
+
   --zoom-check)
     # The wheel over the strip, on both kinds of track: one the machine has measured (the window counts in beats) and one
     # it has not (no tempo, so the window counts in fractions of the track). The owner's report: a track without a grid

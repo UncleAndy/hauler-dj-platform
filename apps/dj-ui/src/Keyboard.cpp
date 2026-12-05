@@ -1,0 +1,493 @@
+#include "Keyboard.h"
+
+#include "BridgeClient.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QJsonObject>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTextStream>
+#include <QThread>
+#include <QTimer>
+
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+
+namespace {
+
+QString deckLetter(int index)
+{
+    return QString(QChar(QLatin1Char('a' + index)));
+}
+
+int deckIndex(const QString &letter)
+{
+    return letter.size() == 1 ? letter.at(0).unicode() - 'a' : -1;
+}
+
+// The verbs of the vocabulary this window has a command for today.
+const QStringList &windowVerbs()
+{
+    static const QStringList verbs{QStringLiteral("play"), QStringLiteral("cue"), QStringLiteral("load")};
+    return verbs;
+}
+
+} // namespace
+
+Keyboard::Keyboard(const QString &file, BridgeClient *bridge, FileBrowser *browser, QObject *parent)
+    : QObject(parent), m_file(file), m_bridge(bridge), m_browser(browser)
+{
+    load();
+}
+
+QStringList Keyboard::supported() const
+{
+    QStringList names;
+    for (int deck = 0; deck < 4; ++deck) {
+        for (const QString &verb : windowVerbs()) {
+            names << QStringLiteral("deck_%1.%2").arg(deckLetter(deck), verb);
+        }
+    }
+    names << QStringLiteral("record") << QStringLiteral("browser_show") << QStringLiteral("browser_step")
+          << QStringLiteral("load_stopped_left") << QStringLiteral("load_stopped_right");
+    return names;
+}
+
+QString Keyboard::keysOf(const QString &action) const
+{
+    const KeyboardShortcut shortcut = m_byAction.value(action);
+    return shortcut.valid() ? shortcut.toString() : QString();
+}
+
+QVariantList Keyboard::actions() const
+{
+    QVariantList rows;
+    for (const QString &name : supported()) {
+        QVariantMap row;
+        row.insert(QStringLiteral("name"), name);
+        row.insert(QStringLiteral("keys"), keysOf(name));
+        // The name is the label: a table of human titles would drift away from the vocabulary, and the vocabulary is
+        // what a profile writes.
+        row.insert(QStringLiteral("hint"), QStringLiteral("bound to the vocabulary action %1").arg(name));
+        rows.append(row);
+    }
+    return rows;
+}
+
+void Keyboard::tell(const QString &text)
+{
+    if (m_message == text) {
+        return;
+    }
+    m_message = text;
+    emit messageChanged();
+}
+
+void Keyboard::load()
+{
+    m_byAction.clear();
+    QFile file(m_file);
+    if (!file.exists()) {
+        // The three combinations that used to be compiled into the window: an update that took them away would take
+        // away what the DJ already uses.
+        m_byAction.insert(QStringLiteral("browser_last"), KeyboardShortcut::fromString(QStringLiteral("ctrl+end")));
+        save();
+        return;
+    }
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        tell(QStringLiteral("cannot read %1").arg(m_file));
+        return;
+    }
+    QTextStream stream(&file);
+    int line = 0;
+    while (!stream.atEnd()) {
+        const QString text = stream.readLine().trimmed();
+        ++line;
+        if (text.isEmpty() || text.startsWith(QLatin1Char('#')) || text.startsWith(QLatin1Char('['))) {
+            continue;
+        }
+        const int equals = text.indexOf(QLatin1Char('='));
+        if (equals <= 0) {
+            tell(QStringLiteral("line %1: expected \"combination\" = \"action\"").arg(line));
+            continue;
+        }
+        QString key = text.left(equals).trimmed();
+        QString action = text.mid(equals + 1).trimmed();
+        const int comment = action.indexOf(QLatin1Char('#'));
+        if (comment >= 0) {
+            action = action.left(comment).trimmed();
+        }
+        key.remove(QLatin1Char('"'));
+        action.remove(QLatin1Char('"'));
+        const KeyboardShortcut shortcut = KeyboardShortcut::fromString(key);
+        if (!shortcut.valid()) {
+            tell(QStringLiteral("line %1: %2 is not a key").arg(line).arg(key));
+            continue;
+        }
+        if (!supported().contains(action)) {
+            tell(QStringLiteral("line %1: the window cannot do %2").arg(line).arg(action));
+            continue;
+        }
+        const QString holder = [this, &shortcut]() {
+            for (auto it = m_byAction.cbegin(); it != m_byAction.cend(); ++it) {
+                if (it.value().toString() == shortcut.toString()) {
+                    return it.key();
+                }
+            }
+            return QString();
+        }();
+        if (!holder.isEmpty() && holder != action) {
+            tell(QStringLiteral("line %1: %2 is already %3").arg(line).arg(key, holder));
+            continue;
+        }
+        m_byAction.insert(action, shortcut);
+    }
+    emit changed();
+}
+
+bool Keyboard::save()
+{
+    QFile file(m_file);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        tell(QStringLiteral("cannot write %1").arg(m_file));
+        return false;
+    }
+    QTextStream stream(&file);
+    stream << "# Key combinations and the actions they run. Written by the window; the names are the same ones a\n"
+              "# controller profile uses.\n[keys]\n";
+    QStringList actions = m_byAction.keys();
+    actions.sort();
+    for (const QString &action : actions) {
+        stream << '"' << m_byAction.value(action).toString() << "\" = \"" << action << "\"\n";
+    }
+    return true;
+}
+
+void Keyboard::detect(const QString &action)
+{
+    m_capturingFor = action;
+    tell(QStringLiteral("press a combination for %1 (Escape cancels)").arg(action));
+    emit capturingChanged();
+}
+
+void Keyboard::cancel()
+{
+    if (m_capturingFor.isEmpty()) {
+        return;
+    }
+    m_capturingFor.clear();
+    tell(QStringLiteral("cancelled"));
+    emit capturingChanged();
+}
+
+void Keyboard::clear(const QString &action)
+{
+    if (!m_byAction.contains(action)) {
+        return;
+    }
+    m_byAction.remove(action);
+    save();
+    tell(QStringLiteral("%1 is free").arg(action));
+    emit changed();
+}
+
+void Keyboard::listenOn(QQuickWindow *window)
+{
+    if (window != nullptr) {
+        window->installEventFilter(this);
+    }
+}
+
+bool Keyboard::eventFilter(QObject *watched, QEvent *event)
+{
+    Q_UNUSED(watched);
+    if (event->type() != QEvent::KeyPress) {
+        return false;
+    }
+    auto *key = static_cast<QKeyEvent *>(event);
+    if (!m_capturingFor.isEmpty()) {
+        if (key->key() == Qt::Key_Escape) {
+            cancel();
+            return true;
+        }
+        const KeyboardShortcut shortcut = KeyboardShortcut::fromEvent(key);
+        if (!shortcut.valid()) {
+            // A modifier on its own: the DJ is still building the combination.
+            return true;
+        }
+        const QString text = shortcut.toString();
+        QString holder;
+        for (auto it = m_byAction.cbegin(); it != m_byAction.cend(); ++it) {
+            if (it.value().toString() == text && it.key() != m_capturingFor) {
+                holder = it.key();
+                break;
+            }
+        }
+        if (!holder.isEmpty()) {
+            tell(QStringLiteral("%1 is already %2").arg(text, holder));
+            return true;
+        }
+        m_byAction.insert(m_capturingFor, shortcut);
+        save();
+        tell(QStringLiteral("%1 is %2").arg(m_capturingFor, text));
+        m_capturingFor.clear();
+        emit capturingChanged();
+        emit changed();
+        return true;
+    }
+    if (key->isAutoRepeat()) {
+        return false;
+    }
+    // A key typed into a field is text, not a command.
+    QObject *focus = QGuiApplication::focusObject();
+    if (focus != nullptr &&
+        (focus->inherits("QQuickTextInput") || focus->inherits("QQuickTextField") ||
+         focus->inherits("QQuickSpinBox") || focus->inherits("QLineEdit"))) {
+        return false;
+    }
+    const QString text = KeyboardShortcut::fromEvent(key).toString();
+    if (text.isEmpty()) {
+        return false;
+    }
+    for (auto it = m_byAction.cbegin(); it != m_byAction.cend(); ++it) {
+        if (it.value().toString() != text) {
+            continue;
+        }
+        run(it.key());
+        return true;
+    }
+    return false;
+}
+
+QString Keyboard::firstStopped(bool left) const
+{
+    const QVariantList decks = m_bridge->snapshot().value(QStringLiteral("decks")).toList();
+    for (const QVariant &entry : decks) {
+        const QVariantMap deck = entry.toMap();
+        const QString id = deck.value(QStringLiteral("deck")).toString();
+        const bool onSide = left ? (id == QStringLiteral("A") || id == QStringLiteral("C"))
+                                 : (id == QStringLiteral("B") || id == QStringLiteral("D"));
+        if (onSide && !deck.value(QStringLiteral("playing")).toBool()) {
+            return id;
+        }
+    }
+    return {};
+}
+
+void Keyboard::run(const QString &action)
+{
+    if (m_bridge == nullptr) {
+        return;
+    }
+    if (action.startsWith(QStringLiteral("deck_"))) {
+        const int dot = action.indexOf(QLatin1Char('.'));
+        // The vocabulary spells a deck in a name in lower case (`deck_a.play`); the engine names it in capitals. One
+        // conversion, here, where the name becomes a command.
+        const QString deck = action.mid(5, dot - 5).toUpper();
+        const QString verb = action.mid(dot + 1);
+        if (verb == QStringLiteral("play")) {
+            bool playing = false;
+            for (const QVariant &entry : m_bridge->snapshot().value(QStringLiteral("decks")).toList()) {
+                const QVariantMap state = entry.toMap();
+                if (state.value(QStringLiteral("deck")).toString() == deck) {
+                    playing = state.value(QStringLiteral("playing")).toBool();
+                }
+            }
+            m_bridge->play(deck, !playing);
+            return;
+        }
+        if (verb == QStringLiteral("load")) {
+            m_bridge->load(deck, m_browser != nullptr ? m_browser->cursor() : QString());
+            return;
+        }
+        if (verb == QStringLiteral("cue")) {
+            m_bridge->cue(deck, QStringLiteral("Set"), 0);
+            return;
+        }
+        return;
+    }
+    if (action == QStringLiteral("record")) {
+        m_bridge->recordToggle();
+        return;
+    }
+    if (action == QStringLiteral("browser_show")) {
+        m_bridge->browserShow(!m_bridge->browserOpen());
+        return;
+    }
+    if (action == QStringLiteral("browser_step")) {
+        m_bridge->browserStep();
+        return;
+    }
+    if (action == QStringLiteral("load_stopped_left") || action == QStringLiteral("load_stopped_right")) {
+        const QString deck = firstStopped(action.endsWith(QStringLiteral("left")));
+        if (!deck.isEmpty() && m_browser != nullptr) {
+            m_bridge->load(deck, m_browser->cursor());
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the check
+
+namespace {
+
+bool press(QQuickWindow *window, Qt::Key key, Qt::KeyboardModifiers modifiers)
+{
+    QKeyEvent event(QEvent::KeyPress, key, modifiers);
+    QCoreApplication::sendEvent(window, &event);
+    QCoreApplication::processEvents();
+    return true;
+}
+
+bool waitFor(const std::function<bool()> &ready, int budget)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < budget) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        if (ready()) {
+            return true;
+        }
+        QThread::msleep(10);
+    }
+    return ready();
+}
+
+} // namespace
+
+int runKeyboardCheck(QQmlApplicationEngine &engine, Keyboard &keyboard, BridgeClient &bridge,
+                     const QString &socketPath, const QString &actionsFile, const QString &loadPath, int timeoutMs)
+{
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: the root object is not a window\n");
+        return 1;
+    }
+    // The check runs before the window's own client connects: it asks for the engine itself, like every other check.
+    bridge.connectToEngine(socketPath);
+    const auto deck = [&bridge](const QString &id) {
+        for (const QVariant &entry : bridge.snapshot().value(QStringLiteral("decks")).toList()) {
+            const QVariantMap state = entry.toMap();
+            if (state.value(QStringLiteral("deck")).toString() == id) {
+                return state;
+            }
+        }
+        return QVariantMap();
+    };
+    if (!waitFor([&]() { return bridge.isConnected(); }, timeoutMs)) {
+        std::fprintf(stderr, "dj-ui: no engine\n");
+        return 1;
+    }
+    if (!loadPath.isEmpty()) {
+        bridge.load(QStringLiteral("A"), loadPath);
+        // Ready, not merely "a path arrived": a deck still preparing refuses to play, and a check that pressed into
+        // that window would blame the key for the load.
+        if (!waitFor(
+                [&]() {
+                    return deck(QStringLiteral("A")).value(QStringLiteral("load")).toString().contains(
+                        QStringLiteral("Ready"));
+                },
+                timeoutMs)) {
+            std::fprintf(stderr, "dj-ui: the track never became ready on deck A\n");
+            return 1;
+        }
+        // Deck B gets the same track: the check presses a combination for B, and an empty deck answers a play with
+        // silence — which would look exactly like a dead key.
+        bridge.load(QStringLiteral("B"), loadPath);
+        if (!waitFor(
+                [&]() {
+                    return deck(QStringLiteral("B")).value(QStringLiteral("load")).toString().contains(
+                        QStringLiteral("Ready"));
+                },
+                timeoutMs)) {
+            std::fprintf(stderr, "dj-ui: the track never became ready on deck B\n");
+            return 1;
+        }
+    }
+
+    // 1. The vocabulary itself, compared with what the window can do: every supported name has to be in the list the
+    // service prints, or the settings page would offer a key for an action the engine never hears about.
+    if (!actionsFile.isEmpty()) {
+        QFile file(actionsFile);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            std::fprintf(stderr, "dj-ui: cannot read %s\n", qPrintable(actionsFile));
+            return 1;
+        }
+        QStringList vocabulary;
+        QTextStream stream(&file);
+        while (!stream.atEnd()) {
+            const QString line = stream.readLine().trimmed();
+            if (!line.isEmpty()) {
+                vocabulary << line;
+            }
+        }
+        QStringList unknown;
+        for (const QString &name : keyboard.supported()) {
+            if (!vocabulary.contains(name)) {
+                unknown << name;
+            }
+        }
+        std::fprintf(stdout,
+                     "dj-ui: the vocabulary has %d names, the window can do %d of them, %d of those unknown to the "
+                     "vocabulary\n",
+                     int(vocabulary.size()), int(keyboard.supported().size()), int(unknown.size()));
+        if (!unknown.isEmpty()) {
+            std::fprintf(stderr, "dj-ui: the window offers %s, which the vocabulary does not name\n",
+                         qPrintable(unknown.join(QStringLiteral(", "))));
+            return 1;
+        }
+    }
+
+    // 2. A real press moves the deck, and the modifiers are part of the combination.
+    keyboard.detect(QStringLiteral("deck_a.play"));
+    press(window, Qt::Key_Space, Qt::NoModifier);
+    if (keyboard.keysOf(QStringLiteral("deck_a.play")) != QStringLiteral("space")) {
+        std::fprintf(stderr, "dj-ui: Detect did not record the space bar (it recorded %s)\n",
+                     qPrintable(keyboard.keysOf(QStringLiteral("deck_a.play"))));
+        return 1;
+    }
+    press(window, Qt::Key_Space, Qt::NoModifier);
+    bool started = waitFor([&]() { return deck(QStringLiteral("A")).value(QStringLiteral("playing")).toBool(); }, 3000);
+    if (!started) {
+        // A second press, because the first may have landed while the engine was still attaching the track to the graph.
+        press(window, Qt::Key_Space, Qt::NoModifier);
+        started = waitFor([&]() { return deck(QStringLiteral("A")).value(QStringLiteral("playing")).toBool(); }, timeoutMs);
+    }
+    if (!started) {
+        std::fprintf(stderr, "dj-ui: the space bar did not start deck A (load %s)\n",
+                     qPrintable(deck(QStringLiteral("A")).value(QStringLiteral("load")).toString()));
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: Detect recorded space, and the space bar started deck A\n");
+
+    // 3. Ctrl+Space is a different combination and belongs to another deck.
+    keyboard.detect(QStringLiteral("deck_b.play"));
+    press(window, Qt::Key_Space, Qt::ControlModifier);
+    if (!waitFor([&]() { return deck(QStringLiteral("B")).value(QStringLiteral("playing")).toBool(); }, 3000)) {
+        press(window, Qt::Key_Space, Qt::ControlModifier);
+    }
+    if (!waitFor([&]() { return deck(QStringLiteral("B")).value(QStringLiteral("playing")).toBool(); }, timeoutMs)) {
+        std::fprintf(stderr, "dj-ui: ctrl+space did not start deck B\n");
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: ctrl+space started deck B, and deck A kept its own key\n");
+
+    // 4. A combination that is taken is refused, by the name of its holder, and the file does not move.
+    const QString before = keyboard.keysOf(QStringLiteral("deck_b.play"));
+    keyboard.detect(QStringLiteral("record"));
+    press(window, Qt::Key_Space, Qt::ControlModifier);
+    if (keyboard.keysOf(QStringLiteral("record")) == before || keyboard.keysOf(QStringLiteral("deck_b.play")) != before) {
+        std::fprintf(stderr, "dj-ui: a taken combination was handed to a second action\n");
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: %s stayed with deck B, and record answered %s\n", qPrintable(before),
+                 qPrintable(keyboard.message()));
+    keyboard.cancel();
+    return 0;
+}

@@ -1,6 +1,7 @@
 #include "BridgeClient.h"
 #include "Scenarios.h"
 #include "UiSettings.h"
+#include "Keyboard.h"
 #include "LayoutSettings.h"
 #include "EngineSettings.h"
 #include "Presets.h"
@@ -195,6 +196,15 @@ int main(int argc, char *argv[])
         QStringLiteral("With --connect and --load: on a track whose tempo could not be measured, the "
                        "grid tools must be there, the ones that read a grid must be grey, and placing a "
                        "beat or typing a tempo must make the grid."));
+    const QCommandLineOption keyboardCheckOption(
+        QStringLiteral("keyboard-check"),
+        QStringLiteral("With --connect and --load: capture a combination, press real keys, require the decks to follow, "
+                       "require a taken combination to be refused, and compare the names the window can do with the "
+                       "vocabulary in --actions-file."));
+    const QCommandLineOption actionsFileOption(
+        QStringLiteral("actions-file"),
+        QStringLiteral("The vocabulary printed by dj-controller --actions, one name per line."),
+        QStringLiteral("path"));
     const QCommandLineOption zoomCheckOption(
         QStringLiteral("zoom-check"),
         QStringLiteral("With --connect and --load: the wheel over the strip must zoom a track with no stored tempo in "
@@ -720,6 +730,8 @@ int main(int argc, char *argv[])
     parser.addOption(scratchOption);
     parser.addOption(tapOption);
     parser.addOption(gridLinesOption);
+    parser.addOption(keyboardCheckOption);
+    parser.addOption(actionsFileOption);
     parser.addOption(zoomCheckOption);
     parser.addOption(waveSmoothCheckOption);
     parser.addOption(gridCheckOption);
@@ -1026,6 +1038,10 @@ int main(int argc, char *argv[])
     SettingsModel settingsModel(layout, settings, session, engineSettings);
     Presets presets(parser.value(presetsFileOption));
 
+    // The keys: the same vocabulary a controller profile writes, applied to the window that has the focus.
+    const QString keyboardFile = QFileInfo(layout.file()).dir().filePath(QStringLiteral("keyboard.toml"));
+    Keyboard keyboard(keyboardFile, bridge.get(), &browser);
+    qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "Keyboard", &keyboard);
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "Settings", &settingsModel);
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "Presets", &presets);
     qmlRegisterSingletonInstance("DjPlatform.Ui", 1, 0, "UiSettings", &settings);
@@ -1271,6 +1287,9 @@ int main(int argc, char *argv[])
     // The shape the window was left in: window, maximized or full screen. Restored before any check
     // runs, so a check sees the same window a person would.
     auto *mainWindow = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    // The filter goes on the window itself: a key is caught wherever the focus stands, and the router decides whether
+    // it is text (a field) or a command.
+    keyboard.listenOn(mainWindow);
     if (mainWindow != nullptr) {
         // What full screen returns to. It lives in the session file too: a restart that lands in full
         // screen must still know whether it came from a maximized window or a plain one.
@@ -2372,6 +2391,11 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(gridCreateOption)) {
         return runGridCreateCheck(engine, bridge.get(), parser, loadOption, loadSecondOption, connectOption);
+    }
+
+    if (parser.isSet(keyboardCheckOption)) {
+        return runKeyboardCheck(engine, keyboard, *bridge, parser.value(connectOption),
+                                parser.value(actionsFileOption), parser.value(loadOption), 20000);
     }
 
     if (parser.isSet(zoomCheckOption)) {

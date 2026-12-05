@@ -13,6 +13,8 @@ qt_add_executable(dj-ui
     src/BridgeClient.h
     src/Waveform.cpp
     src/Waveform.h
+    src/Keyboard.cpp
+    src/KeyboardShortcut.cpp
     src/WaveformItem.cpp
     src/WaveformItem.h
     src/WaveformPainter.cpp
@@ -71,6 +73,7 @@ qt_add_qml_module(dj-ui
         qml/settings/SettingsWindow.qml
         qml/settings/SettingRow.qml
         qml/settings/PresetBar.qml
+        qml/settings/KeyboardPage.qml
         qml/settings/SettingsDevices.qml
         qml/settings/AiModelBlock.qml
         qml/mixer/TrimKnob.qml

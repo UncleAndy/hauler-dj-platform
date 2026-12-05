@@ -143,6 +143,11 @@ Popup {
                                         font.pixelSize: 10
                                     }
 
+                                    KeyboardPage {
+                                        Layout.fillWidth: true
+                                        visible: modelData.key === "keyboard"
+                                    }
+
                                     PresetBar {
                                         Layout.fillWidth: true
                                         visible: modelData.key === "master"
@@ -587,6 +592,13 @@ Popup {
                   hint: qsTr("A callback that takes longer than this is counted as a stall and written to the log."), path: "engine:diagnostics.stall_threshold_us", kind: "number",
                   from: 100, to: 5000 }
             ]
+        },
+        {
+            key: "keyboard",
+            title: qsTr("Keyboard"),
+            about: qsTr("A key does what a pad does: the names are the ones a controller profile writes. A combination "
+                        + "is captured, not typed, and it is applied at once."),
+            rows: [],
         },
         {
             key: "about",
