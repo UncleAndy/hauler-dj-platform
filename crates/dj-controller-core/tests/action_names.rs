@@ -1,0 +1,79 @@
+//! Every action the profile vocabulary can name, and every name read back.
+//!
+//! The vocabulary is data: a profile writes `hotcue_a_1 = "pod_b.hotcue_3"`, and the right-hand side has to be a
+//! closed list of names the service can turn into commands. A name that does not read back is worse than a typo —
+//! the service writes it, the parser refuses it, and the DJ sees a pad that does nothing while the profile looks
+//! correct. So the whole enumeration walks the circle once: name it, read it back, expect the same action.
+//!
+//! The list below is written out by hand on purpose. Rust has no reflection, and a `match` that tried to derive the
+//! list would be the very thing under test: a variant the name function forgot would simply not appear, and the test
+//! would pass while the vocabulary lied. Adding a variant to `Action` without adding it here is caught by the
+//! `discrete()` classifier's own test, which walks the same list and requires the two halves to cover it.
+
+use dj_controller_core::Action;
+
+/// Every variant, with the deck and slot numbers a profile can actually use.
+fn everything() -> Vec<Action> {
+    let mut all = vec![
+        Action::CueGain,
+        Action::CueMix,
+        Action::MasterGain,
+        Action::Crossfader,
+        Action::BrowserStep,
+        Action::BrowserShow,
+        Action::BrowserPlaceStepByTurn,
+        Action::BrowserPlaceToggle,
+        Action::BrowserPlaceStep { down: true },
+        Action::BrowserPlaceStep { down: false },
+        Action::Record,
+        Action::LoadStoppedLeft,
+        Action::LoadStoppedRight,
+    ];
+    for deck in 0..4u8 {
+        all.push(Action::DeckPlay { deck });
+        all.push(Action::DeckLoad { deck });
+        all.push(Action::DeckCue { deck });
+        all.push(Action::DeckSync { deck });
+        all.push(Action::DeckMaster { deck });
+        all.push(Action::DeckReverse { deck });
+        all.push(Action::DeckSlip { deck });
+        all.push(Action::DeckLoop { deck });
+        all.push(Action::DeckPitch { deck });
+        all.push(Action::DeckBeatJump { deck, forward: true });
+        all.push(Action::DeckBeatJump { deck, forward: false });
+        all.push(Action::DeckNudge { deck, forward: true });
+        all.push(Action::DeckNudge { deck, forward: false });
+        for slot in 1..=8u8 {
+            all.push(Action::Hotcue { deck, slot });
+            all.push(Action::DeckPadLoop { deck, slot });
+        }
+    }
+    for channel in 0..4u8 {
+        all.push(Action::ChannelFader { channel });
+        all.push(Action::ChannelCue { channel });
+        all.push(Action::ChannelGain { channel });
+        for band in 0..=2u8 {
+            all.push(Action::ChannelEq { channel, band });
+        }
+    }
+    all
+}
+
+#[test]
+fn every_action_names_itself_and_reads_its_name_back() {
+    let mut seen = std::collections::BTreeSet::new();
+    for action in everything() {
+        let name = action.name();
+        assert!(!name.is_empty(), "{action:?} has no name");
+        assert!(
+            !name.contains(char::is_whitespace),
+            "{action:?} is named {name:?}: a name with a space in it is a name nobody can type in a profile"
+        );
+        assert_eq!(
+            Action::parse(&name),
+            Some(action),
+            "{name} did not read back as the action that named itself"
+        );
+        assert!(seen.insert(name.clone()), "{name} is the name of two different actions");
+    }
+}
