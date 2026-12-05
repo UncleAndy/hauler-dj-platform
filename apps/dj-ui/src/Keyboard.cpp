@@ -350,7 +350,7 @@ void Keyboard::run(const QString &action)
     }
     // One name, one meaning. The engine resolves it against the state it owns — is the deck playing, is slip on, is the
     // hotcue filled — so this key, the same key on a pad, and the same name in a profile all do the same thing.
-    m_bridge->action(action);
+    m_bridge->action(action, m_browser != nullptr ? m_browser->cursor() : QString(), m_bridge->browserOpen());
 }
 
 // ---------------------------------------------------------------- the check
@@ -544,5 +544,20 @@ int runKeyboardCheck(QQmlApplicationEngine &engine, Keyboard &keyboard, BridgeCl
         return 1;
     }
     std::fprintf(stdout, "dj-ui: Shift+1 is shift+1 — the key, not the symbol\n");
+
+    // 7. A load takes the row the window stands on: the name travels with the cursor, because the engine cannot see the
+    // browser. Without it a load binding would send an empty path and nothing would happen — the owner's report.
+    bridge.action(QStringLiteral("deck_c.load"), loadPath, false);
+    const bool loaded = waitFor(
+        [&]() {
+            return deck(QStringLiteral("C")).value(QStringLiteral("path")).toString() == loadPath;
+        },
+        timeoutMs);
+    if (!loaded) {
+        std::fprintf(stderr, "dj-ui: a load name did not take the cursor (deck C holds %s)\n",
+                     qPrintable(deck(QStringLiteral("C")).value(QStringLiteral("path")).toString()));
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: a load name carried the cursor, and deck C took it\n");
     return 0;
 }

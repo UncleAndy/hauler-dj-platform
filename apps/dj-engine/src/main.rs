@@ -2623,987 +2623,35 @@ fn serve_client(
         }
         match reader.recv_client() {
             Ok(ClientMessage::Command(command)) => {
-                let kind = dj_engine::log::command_name(&command.command).unwrap_or("deck");
-                *seen.entry(kind).or_insert(0) += 1;
-                // One line per command the DJ asked for; the ones a moving hand sends every block are named
-                // `None` and stay out of the file.
-                dj_engine::log::debug(format!(
-                    "command #{}: {}",
-                    command.id,
-                    dj_engine::log::command_name(&command.command).unwrap_or("a deck command")
-                ));
-                // A load is answered here, not by the audio callback: it is `Accepted`, and the
-                // deck becomes playable only when the state says `Ready`.
-                match dj_engine::route(&command) {
-                    dj_engine::Routed::PanelPresent { present } => {
-                        // Said while this client's connection lives, and taken back when it ends: the guard below clears
-                        // it on every way out of this loop, so a killed service leaves no hidden buttons behind.
-                        presence.declared = present;
-                        cells.set_panel_present(present);
-                        let ack = dj_domain::Ack::applied(command.id, 0);
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::PanelDeck { side, deck } => {
-                        cells.set_panel_deck(side, deck);
-                        let ack = dj_domain::Ack::applied(command.id, 0);
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Record => {
-                        // On this thread, never in the callback: the writer opens and closes files.
-                        match dj_engine::recorder() {
-                            Some(recorder) => {
-                                let on = !recorder.is_recording();
-                                recorder.set_recording(on);
-                                dj_engine::log::info(format!(
-                                    "recording {}",
-                                    if on { "started" } else { "stopped" }
-                                ));
-                                let ack = dj_domain::Ack::applied(command.id, 0);
-                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                    return;
-                                }
-                            }
-                            None => {
-                                let ack = dj_domain::Ack::rejected(
-                                    command.id,
-                                    dj_domain::RejectReason::NotSupported,
-                                );
-                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Browser(change) => {
-                        // A place in a list, not a sound: applied where the command arrived, acknowledged at once.
-                        use dj_engine::BrowserChange;
-                        match change {
-                            BrowserChange::Open(open) => cells.set_browser_open(open),
-                            BrowserChange::Toggle => {
-                                let now = cells.browser_open();
-                                cells.set_browser_open(!now);
-                            }
-                            BrowserChange::Cursor(path) => cells.set_browser_cursor(path),
-                            BrowserChange::Step(delta) => cells.note_browser_step(delta),
-                            BrowserChange::PlaceStep(delta) => cells.note_browser_place(delta),
-                            BrowserChange::PlaceToggle => cells.note_browser_place_toggle(),
-                        }
-                        let ack = dj_domain::Ack::applied(command.id, 0);
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Load(request) => {
-                        // A deck that is playing refuses a load: cutting the track the room is
-                        // dancing to is the one mistake a DJ never forgives. The playing flag comes
-                        // from the published state, which is at most one publish interval old.
-                        // A deck that is playing refuses a load: cutting the track the room is
-                        // dancing to is the one mistake a DJ never forgives. The flag comes from the
-                        // publisher, so it is at most one publish interval old.
-                        let busy = flags
-                            .playing
-                            .get(request.deck.index())
-                            .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                            && !flags
-                                .stopping
-                                .get(request.deck.index())
-                                .is_some_and(|flag| flag.load(Ordering::Relaxed));
-                        if busy {
-                            let ack =
-                                dj_domain::Ack::rejected(command.id, dj_domain::RejectReason::Busy);
-                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                return;
-                            }
-                            continue;
-                        }
-                        // The path is read before the request is handed over: the request is moved into the
-                        // queue, and a line about a load that says nothing about which file is a line wasted.
-                        let loading_path = request.path.clone();
-                        let ack = match work.loads.send(request) {
-                            Ok(()) => {
-                                dj_engine::log::info(format!(
-                                    "load #{} handed to the loader: {loading_path}",
-                                    command.id
-                                ));
-                                dj_domain::Ack::accepted(command.id)
-                            }
-                            Err(_) => {
-                                dj_engine::log::info(format!(
-                                    "load #{} refused: the loader is gone",
-                                    command.id
-                                ));
-                                dj_domain::Ack::rejected(
-                                    command.id,
-                                    dj_domain::RejectReason::InvalidValue,
-                                )
-                            }
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Preview(request) => {
-                        // One worker, one queue: a preview that opened a second file while the first was still
-                        // opening would be two players with one bar.
-                        // A button names no path: it means the row the browser stands on, and the engine is
-                        // the one that knows where that is.
-                        let action = match request.action {
-                            dj_domain::PreviewAction::StartCursor => {
-                                let cursor = cells.browser_cursor();
-                                if cursor.trim().is_empty() {
-                                    dj_domain::PreviewAction::Stop
-                                } else {
-                                    dj_domain::PreviewAction::Start { path: cursor }
-                                }
-                            }
-                            other => other,
-                        };
-                        let ack = match work.preview.send(action) {
-                            Ok(()) => dj_domain::Ack::accepted(command.id),
-                            Err(_) => dj_domain::Ack::rejected(
-                                command.id,
-                                dj_domain::RejectReason::InvalidValue,
-                            ),
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Playlists { command_id, op } => {
-                        // The playlists live in the index and their mirror on disk: both are written here,
-                        // off the audio path, and the tree this answers with is published so the panel
-                        // redraws (DJP-MEDIA-004).
-                        let playlist_cells = Arc::clone(&cells);
-                        let playlist_alerts = alerts.clone();
-                        std::thread::spawn(move || {
-                            let outcome = dj_engine::playlists::default_mirror()
-                                .ok_or_else(|| "no data folder for the playlist mirror".to_string())
-                                .and_then(|mirror| {
-                                    dj_library::Index::open_default()
-                                        .map_err(|error| error.to_string())
-                                        .and_then(|mut index| {
-                                            let now = std::time::SystemTime::now()
-                                                .duration_since(std::time::UNIX_EPOCH)
-                                                .map(|elapsed| elapsed.as_millis() as i64)
-                                                .unwrap_or(0);
-                                            dj_engine::playlists::apply(
-                                                &mut index, &mirror, &op, now,
-                                            )
-                                        })
-                                });
-                            let ack = match outcome {
-                                Ok(tree) => {
-                                    eprintln!(
-                                        "dj-engine: playlists now hold {} folders, {} playlists",
-                                        tree.folders.len(),
-                                        tree.playlists.len()
-                                    );
-                                    playlist_cells.set_playlists(tree);
-                                    dj_domain::Ack::applied(command_id, 0)
-                                }
-                                Err(message) => {
-                                    eprintln!("dj-engine: playlists: {message}");
-                                    dj_domain::Ack::rejected(
-                                        command_id,
-                                        dj_domain::RejectReason::InvalidValue,
-                                    )
-                                }
-                            };
-                            let _ = playlist_alerts.send(ServerMessage::Ack(ack));
-                        });
-                        // The answer comes from its own thread: the command must not also reach the audio
-                        // graph, which knows no playlists and refuses it with `NotSupported` — and that
-                        // refusal is what the shell read, so an edit looked refused while the index took it
-                        // (owner's report, 03.12: the add went in and the panel said no).
-                        continue;
-                    }
-                    dj_engine::Routed::PlaylistQuery { command_id, query } => {
-                        let playlist_cells = Arc::clone(&cells);
-                        let playlist_alerts = alerts.clone();
-                        std::thread::spawn(move || {
-                            // A reader, not a writer: the list of a playlist must not queue behind an import.
-                            let outcome = dj_library::Index::reader_default()
-                                .map_err(|error| error.to_string())
-                                .and_then(|index| {
-                                    dj_engine::playlists::page(&index, query.playlist, &query)
-                                });
-                            let ack = match outcome {
-                                Ok(page) => {
-                                    eprintln!(
-                                        "dj-engine: playlist {} answered with {} rows",
-                                        query.playlist, page.total
-                                    );
-                                    playlist_cells.set_playlist_page(page);
-                                    dj_domain::Ack::applied(command_id, 0)
-                                }
-                                Err(message) => {
-                                    eprintln!("dj-engine: playlists: {message}");
-                                    dj_domain::Ack::rejected(
-                                        command_id,
-                                        dj_domain::RejectReason::InvalidValue,
-                                    )
-                                }
-                            };
-                            let _ = playlist_alerts.send(ServerMessage::Ack(ack));
-                        });
-                        // The answer comes from its own thread: the command must not also reach the audio
-                        // graph, which knows no playlists and refuses it with `NotSupported` — and that
-                        // refusal is what the shell read, so an edit looked refused while the index took it
-                        // (owner's report, 03.12: the add went in and the panel said no).
-                        continue;
-                    }
-                    dj_engine::Routed::AutoMix { command_id, op } => {
-                        use dj_domain::{AutoMixOp, AutoMixState};
-                        let slot = Arc::clone(&work.automix);
-                        match op {
-                            AutoMixOp::Start {
-                                playlist,
-                                from,
-                                fade_seconds,
-                                beat_match,
-                                beat_match_percent,
-                            } => {
-                                let paths: Vec<String> = dj_library::Index::reader_default()
-                                    .and_then(|index| index.playlist_tracks(playlist))
-                                    .map(|tracks| {
-                                        tracks.into_iter().map(|track| track.path).collect()
-                                    })
-                                    .unwrap_or_default();
-                                let Some(plan) = dj_engine::automix::Plan::new(
-                                    playlist,
-                                    paths,
-                                    from,
-                                    fade_seconds,
-                                    work.rate,
-                                ) else {
-                                    dj_engine::log::warn(format!(
-                                        "automix: playlist {playlist} holds nothing to play"
-                                    ));
-                                    let ack = dj_domain::Ack::rejected(
-                                        command_id,
-                                        dj_domain::RejectReason::InvalidValue,
-                                    );
-                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                        return;
-                                    }
-                                    continue;
-                                };
-                                // Two decks that are not playing: the mode never cuts what the room dances
-                                // to, and a track a hand put in a deck is the hand's (owner's decision, 03.12).
-                                let idle: Vec<dj_domain::DeckId> = [
-                                    dj_domain::DeckId::A,
-                                    dj_domain::DeckId::B,
-                                    dj_domain::DeckId::C,
-                                    dj_domain::DeckId::D,
-                                ]
-                                .into_iter()
-                                .filter(|deck| {
-                                    !flags
-                                        .playing
-                                        .get(deck.index())
-                                        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                                })
-                                .collect();
-                                if idle.len() < 2 {
-                                    dj_engine::log::warn(
-                                        "automix: fewer than two decks are free; the playthrough waits",
-                                    );
-                                    let ack = dj_domain::Ack::rejected(
-                                        command_id,
-                                        dj_domain::RejectReason::Busy,
-                                    );
-                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                        return;
-                                    }
-                                    continue;
-                                }
-                                let (first_deck, next_deck) = (idle[0], idle[1]);
-                                let Some(first_path) = plan.current().map(str::to_string) else {
-                                    continue;
-                                };
-                                let next_path = plan.next().unwrap_or_default().to_string();
-                                let samples = plan.fade_frames;
-                                if work
-                                    .loads
-                                    .send(dj_engine::LoadRequest {
-                                        command_id,
-                                        deck: first_deck,
-                                        path: first_path.clone(),
-                                    })
-                                    .is_err()
-                                {
-                                    let ack = dj_domain::Ack::rejected(
-                                        command_id,
-                                        dj_domain::RejectReason::InvalidValue,
-                                    );
-                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                        return;
-                                    }
-                                    continue;
-                                }
-                                slot.begin(
-                                    first_deck.index(),
-                                    next_deck.index(),
-                                    samples,
-                                    beat_match,
-                                    beat_match_percent,
-                                );
-                                cells.set_automix(Some(AutoMixState {
-                                    playlist,
-                                    position: plan.at,
-                                    of: plan.of(),
-                                    current_path: first_path.clone(),
-                                    next_path,
-                                    fade_seconds: samples as f64 / f64::from(work.rate.max(1)),
-                                    // The first row starts plain: no joint has been made yet.
-                                    beat_matched: false,
-                                    phase: dj_engine::automix::Phase::Playing.word().to_string(),
-                                }));
-                                dj_engine::log::info(format!(
-                                    "automix: playlist {playlist} plays on {first_deck:?} and {next_deck:?}, \
-                                     row {} of {}",
-                                    plan.at + 1,
-                                    plan.of()
-                                ));
-                                dj_engine::log::info(format!(
-                                    "automix: the joints match the beat: {}, within {beat_match_percent} %",
-                                    if beat_match { "yes" } else { "no" }
-                                ));
-                                let thread_slot = Arc::clone(&work.automix);
-                                let thread_cells = Arc::clone(&cells);
-                                let loads = work.loads.clone();
-                                let decks = (first_deck, next_deck);
-                                let rate = work.rate;
-                                std::thread::spawn(move || {
-                                    dj_engine::automix::run(
-                                        plan,
-                                        thread_slot,
-                                        thread_cells,
-                                        loads,
-                                        decks,
-                                        rate,
-                                    );
-                                });
-                                let ack = dj_domain::Ack::applied(command_id, 0);
-                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                    return;
-                                }
-                            }
-                            AutoMixOp::Stop => {
-                                slot.stop();
-                                cells.set_automix(None);
-                                dj_engine::log::info("automix: stopped");
-                                let ack = dj_domain::Ack::applied(command_id, 0);
-                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                    return;
-                                }
-                            }
-                            AutoMixOp::Next => {
-                                slot.request_cut();
-                                let ack = dj_domain::Ack::applied(command_id, 0);
-                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                        // The player answers for itself: the audio graph must not hear this command.
-                        continue;
-                    }
-                    dj_engine::Routed::Query { command_id, query } => {
-                        // The index lives on disk: opening it runs the schema and its migrations, which is
-                        // a write. That must not happen in the loop that acks deck commands — a DJ who
-                        // opens the collection should not find his deck unresponsive. So the query gets
-                        // its own thread, and the answer comes back the way every other answer does:
-                        // through the cells and the alerts.
-                        let query_cells = Arc::clone(&cells);
-                        let query_alerts = alerts.clone();
-                        std::thread::spawn(move || {
-                            // The index is a cache over the records: a query that cannot open it is an
-                            // empty answer, not a failure — the browser then shows what it walked itself.
-                            if query.genres_only {
-                                // The boxes ask the genre table itself: a count over a page of two
-                                // hundred rows is a count over a page, not over the collection.
-                                let folders: Vec<std::path::PathBuf> =
-                                    query.roots.iter().map(std::path::PathBuf::from).collect();
-                                let genres = dj_library::Index::reader_default()
-                                    .and_then(|index| index.genre_list_in(&folders))
-                                    .map(|list| {
-                                        list.into_iter()
-                                            .map(|(name, count)| dj_domain::GenreCount {
-                                                name,
-                                                count: usize::try_from(count).unwrap_or(usize::MAX),
-                                            })
-                                            .collect::<Vec<_>>()
-                                    })
-                                    .unwrap_or_default();
-                                dj_engine::log::info(format!(
-                                    "genre question answered with {} genres over {:?}",
-                                    genres.len(),
-                                    folders
-                                ));
-                                query_cells.set_genres(genres);
-                                let _ = query_alerts.send(ServerMessage::Ack(
-                                    dj_domain::Ack::applied(command_id, 0),
-                                ));
-                                return;
-                            }
-                            let folders: Vec<std::path::PathBuf> =
-                                query.roots.iter().map(std::path::PathBuf::from).collect();
-                            let asked = dj_engine::page_query(&query);
-                            // Reading the index is cheap and never takes a write lock: the importer and
-                            // the walks are writing, and a question that queues behind them is a list that
-                            // never appears.
-                            let mut page = dj_library::Index::reader_default()
-                                .and_then(|index| index.page(&asked))
-                                .unwrap_or_default();
-                            if page.total == 0 && !folders.is_empty() {
-                                // Nothing for these folders, and the folders hold records: the cache is made
-                                // from them. The whole index need not be empty — a database that holds rows
-                                // under a folder the DJ no longer opens is still a database this root is
-                                // missing from. A running import is the one thing to keep out of the way of:
-                                // it writes the same file.
-                                let importing = query_cells
-                                    .import()
-                                    .map(|state| state.running)
-                                    .unwrap_or(false);
-                                if !importing {
-                                    match dj_library::Index::open_default() {
-                                        Ok(mut index) => match index.fill_from(&folders) {
-                                            Ok(report) => eprintln!(
-                                                "dj-engine: the index had nothing for {} folders, filled \
-                                                 {} rows",
-                                                folders.len(),
-                                                report.tracks
-                                            ),
-                                            Err(error) => eprintln!(
-                                                "dj-engine: the index could not be filled: {error}"
-                                            ),
-                                        },
-                                        Err(error) => eprintln!(
-                                            "dj-engine: the index could not be opened to fill it: {error}"
-                                        ),
-                                    }
-                                    if let Ok(index) = dj_library::Index::reader_default() {
-                                        match index.page(&asked) {
-                                            Ok(fresh) => page = fresh,
-                                            // A page that cannot be read is not an empty collection: the
-                                            // error has to be said out loud, or the list blames the folders.
-                                            Err(error) => {
-                                                eprintln!(
-                                                    "dj-engine: the page could not be read: {error}"
-                                                )
-                                            }
-                                        }
-                                        if page.total == 0 {
-                                            // Still nothing for these folders after a fill: the rows are in
-                                            // the index and the question cannot see them, so the two are put
-                                            // side by side — asked folders first, stored paths after.
-                                            dj_engine::log::info(format!("asked {folders:?}"));
-                                            if let Ok(paths) = index.sample_paths(3) {
-                                                dj_engine::log::info(format!("stored {paths:?}"));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            let page = dj_domain::CollectionPage {
-                                id: query.id,
-                                total: page.total,
-                                rows: page.rows.iter().map(dj_engine::collection_row).collect(),
-                            };
-                            // The question and the answer, side by side: a list that stays empty is either a
-                            // question that never arrived or an answer with nothing in it.
-                            dj_engine::log::info(format!(
-                                "page question {} over {:?}: {} rows of {}",
-                                query.id,
-                                query.roots,
-                                page.rows.len(),
-                                page.total
-                            ));
-                            {
-                                let sample: Vec<String> = page
-                                    .rows
-                                    .iter()
-                                    .take(3)
-                                    .map(|row| row.path.clone())
-                                    .collect();
-                                dj_engine::log::info(format!(
-                                    "page {} gives {:?}",
-                                    query.id, sample
-                                ));
-                            }
-                            query_cells.set_collection(page);
-                            let _ = query_alerts
-                                .send(ServerMessage::Ack(dj_domain::Ack::applied(command_id, 0)));
-                        });
-                        continue;
-                    }
-                    dj_engine::Routed::Import {
-                        command_id,
-                        paths,
-                        root,
-                        parallel,
-                    } => {
-                        // One batch at a time: two workers would ask the DJ two questions at once.
-                        if import
-                            .as_ref()
-                            .is_some_and(|job| job.running.load(Ordering::Relaxed))
-                        {
-                            let ack =
-                                dj_domain::Ack::rejected(command_id, dj_domain::RejectReason::Busy);
-                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                return;
-                            }
-                            continue;
-                        }
-                        eprintln!("dj-engine: import asked for {} files", paths.len());
-                        let (answers_tx, answers_rx) = std::sync::mpsc::channel();
-                        let cancel = Arc::new(AtomicBool::new(false));
-                        // The same flag reaches the analysis an import triggers: a file's measuring is the
-                        // long part of a batch, and it must stop when the DJ says stop.
-                        let analyze_cancel = Arc::clone(&cancel);
-                        let running = Arc::new(AtomicBool::new(true));
-                        import = Some(dj_engine::ImportJob {
-                            answers: answers_tx,
-                            cancel: Arc::clone(&cancel),
-                            running: Arc::clone(&running),
-                        });
-                        let worker_cells = Arc::clone(&cells);
-                        let request = dj_engine::ImportRequest {
-                            paths,
-                            root,
-                            parallel,
-                        };
-                        let worker_store = work.store.clone();
-                        std::thread::spawn(move || {
-                            // The index is a cache: if it cannot be opened the import still runs, and
-                            // the rebuild fills it later.
-                            let mut index = dj_library::Index::open_default().ok();
-                            dj_engine::run_import(
-                                request,
-                                worker_cells,
-                                answers_rx,
-                                cancel,
-                                running,
-                                std::sync::Arc::new(move |path: &std::path::Path| {
-                                    // The flag is read between files, and a file's analysis is the long
-                                    // part: a batch asked to stop must not finish the measuring it is in.
-                                    if analyze_cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                                        eprintln!(
-                                            "dj-engine: analysis skipped, the batch was stopped"
-                                        );
-                                        return;
-                                    }
-                                    // `self::root`, not `root`: the import request's collection root
-                                    // shadows the function of that name in this arm.
-                                    dj_engine::meta::analyze_file(
-                                        &worker_store,
-                                        volume(),
-                                        self::root(),
-                                        path,
-                                        false,
-                                    );
-                                }),
-                                index.as_mut(),
-                            );
-                        });
-                        if alerts
-                            .send(ServerMessage::Ack(dj_domain::Ack::accepted(command_id)))
-                            .is_err()
-                        {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Model { command_id, op } => {
-                        // Модель — это сеть и диск, не аудио: команда принимается сразу, работа идёт
-                        // на своём потоке, а состояние едет в снапшоте.
-                        let mut status = dj_engine::beatmodel::installed_status();
-                        status.busy = true;
-                        status.error.clear();
-                        cells.set_model(status);
-                        if alerts
-                            .send(ServerMessage::Ack(dj_domain::Ack::accepted(command_id)))
-                            .is_err()
-                        {
-                            return;
-                        }
-                        let worker_cells = Arc::clone(&cells);
-                        std::thread::spawn(move || {
-                            let outcome = match &op {
-                                dj_domain::ModelOp::Download { variant } => {
-                                    dj_engine::beatmodel::download(variant)
-                                }
-                                dj_domain::ModelOp::Delete { variant } => {
-                                    dj_engine::beatmodel::remove(variant)
-                                }
-                            };
-                            match outcome {
-                                Ok(status) => worker_cells.set_model(status),
-                                Err(error) => {
-                                    let mut status = dj_engine::beatmodel::installed_status();
-                                    status.error = error;
-                                    worker_cells.set_model(status);
-                                }
-                            }
-                        });
-                        continue;
-                    }
-                    dj_engine::Routed::Rescan { command_id, roots } => {
-                        // The walk belongs to the engine: the browser must not touch the disks for a list.
-                        // Every file is asked for what it knows — a record with a grid and a key is left
-                        // alone, a file without one is measured and gets a record. Then the index is
-                        // rebuilt from the records, which is where the genre counts come from.
-                        let worker_cells = Arc::clone(&cells);
-                        let worker_store = work.store.clone();
-                        // The stop flag lives here as well as in the walk: the loop has to be able to answer a Cancel,
-                        // and the walk has to be the one that decides when the job is over.
-                        let stop = Arc::new(AtomicBool::new(false));
-                        let walking = Arc::new(AtomicBool::new(true));
-                        // A second rescan stops the first: two walks writing the same records is one walk too many,
-                        // and the DJ asked for this one.
-                        if let Some(previous) = rescan.take() {
-                            previous.cancel.store(true, Ordering::Relaxed);
-                        }
-                        rescan = Some(dj_engine::ScanJob {
-                            cancel: Arc::clone(&stop),
-                            running: Arc::clone(&walking),
-                        });
-                        std::thread::spawn(move || {
-                            // A rescan names a track and identifies it, and measures nothing else: tempo, key,
-                            // waveform and loudness are decisions about a track, they cost a decode each, and a
-                            // collection being re-listed is not the moment to make them (owner's instruction,
-                            // 02.12: «НЕ ДЕЛАЕТСЯ ДЕТАЛЬНЫЙ АНАЛИЗ… только тот анализ, который создаёт
-                            // chromakey для идентификации»). A record that is already beside the file is used as it
-                            // stands — its grid and key come from `.djmeta`, not from a second measurement.
-                            let step =
-                                |file: &std::path::Path, index: Option<&mut dj_library::Index>| {
-                                    dj_engine::meta::rescan_file(
-                                        &worker_store,
-                                        volume(),
-                                        self::root(),
-                                        file,
-                                        index,
-                                    )
-                                };
-                            dj_engine::run_rescan(
-                                &roots,
-                                &worker_cells,
-                                &stop,
-                                &walking,
-                                dj_engine::rescan_workers(),
-                                &step,
-                                dj_library::Index::open_default().ok(),
-                            );
-                        });
-                        if alerts
-                            .send(ServerMessage::Ack(dj_domain::Ack::accepted(command_id)))
-                            .is_err()
-                        {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::ImportCancel { command_id } => {
-                        // An answer, not a gesture: a cancel with no batch to stop is refused, because a
-                        // panel that shows "stopping" for a batch that already ended is lying. A rescan is a
-                        // batch too — the same button, the same window (owner's report, 27.11: the button
-                        // answered nothing while the collection was being rescanned).
-                        let imported = import
-                            .as_ref()
-                            .map(|job| job.cancel.store(true, Ordering::Relaxed))
-                            .is_some();
-                        let scanning = rescan
-                            .as_ref()
-                            .filter(|job| job.running.load(Ordering::Relaxed))
-                            .map(|job| job.cancel.store(true, Ordering::Relaxed))
-                            .is_some();
-                        let asked = imported || scanning;
-                        // A cancel that leaves no trace in the log cannot be argued with: either the
-                        // command arrives and the batch ignores it, or it never arrives at all.
-                        eprintln!(
-                            "dj-engine: cancel asked (import: {imported}, rescan: {scanning})"
-                        );
-                        let ack = if asked {
-                            dj_domain::Ack::accepted(command_id)
-                        } else {
-                            dj_domain::Ack::rejected(
-                                command_id,
-                                dj_domain::RejectReason::InvalidValue,
-                            )
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::ImportAnswer { command_id, answer } => {
-                        // An answer nobody asked for is refused: the DJ's click must not be applied to
-                        // the next question, which he has not seen.
-                        let sent = import
-                            .as_ref()
-                            .is_some_and(|job| job.answers.send(answer).is_ok());
-                        let ack = if sent {
-                            dj_domain::Ack::accepted(command_id)
-                        } else {
-                            dj_domain::Ack::rejected(
-                                command_id,
-                                dj_domain::RejectReason::InvalidValue,
-                            )
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Eject { deck } => {
-                        // The graph clears the deck at its next block boundary; the loader owns no
-                        // state for it, so nothing is queued here.
-                        let (reply, answer) = std::sync::mpsc::channel();
-                        if submissions
-                            .send(Submission {
-                                command: command.clone(),
-                                reply,
-                            })
-                            .is_err()
-                        {
-                            return;
-                        }
-                        if let Ok(ack) = answer.recv_timeout(Duration::from_millis(500)) {
-                            // The deck is emptied at the next block boundary, and the flag that refuses a
-                            // load is refreshed from the published snapshot — for one publish it still
-                            // says "playing", and a load sent right after the eject is refused for a
-                            // state that no longer exists. An accepted eject is a deck with nothing in
-                            // it: say so now, and let the publisher clear the mark once it sees the
-                            // deck standing still.
-                            if matches!(ack.status, dj_domain::AckStatus::Applied { .. }) {
-                                if let Some(flag) = flags.playing.get(deck.index()) {
-                                    flag.store(false, Ordering::Relaxed);
-                                }
-                                if let Some(flag) = flags.stopping.get(deck.index()) {
-                                    flag.store(true, Ordering::Relaxed);
-                                }
-                            }
-                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                return;
-                            }
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::SetAnalysisLock {
-                        deck,
-                        path,
-                        enabled,
-                    } => {
-                        // Which file the lock belongs to: the deck's own first, then the path the client
-                        // sent. A client that reconnected to a running engine names nothing, and a lock
-                        // written beside "" was refused with "No such file or directory" (owner's report,
-                        // 2026-11-19).
-                        let deck_path = work
-                            .paths
-                            .lock()
-                            .ok()
-                            .and_then(|held| held.get(deck.index()).cloned().flatten());
-                        let Some(target) =
-                            dj_engine::meta::analysis_lock_target(deck_path.as_deref(), &path)
-                        else {
-                            eprintln!(
-                                "dj-engine: the lock was not written: the deck holds no file and the command named none"
-                            );
-                            let ack = dj_domain::Ack::rejected(
-                                command.id,
-                                dj_domain::RejectReason::InvalidValue,
-                            );
-                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                return;
-                            }
-                            continue;
-                        };
-                        // The record beside the track and its mirror first, then the collection: the flag
-                        // travels with the file, and the list draws it in its own cell.
-                        let store = dj_library::Store::with_default_mirror();
-                        let written = dj_engine::meta::set_analysis_lock(
-                            &store,
-                            volume(),
-                            root(),
-                            &target,
-                            enabled,
-                        );
-                        let ack = match written {
-                            Ok(_) => {
-                                // The row in the collection is drawn from the index, so a lock that is written
-                                // beside the file and not into the index is a lock the DJ never sees. Both, and
-                                // the journal says which of them failed.
-                                match (
-                                    store.load(volume(), root(), &target),
-                                    dj_library::Index::open_default(),
-                                ) {
-                                    (Ok(loaded), Ok(mut index)) => {
-                                        let row = dj_engine::meta::row_of(&loaded.meta, &target);
-                                        match index.upsert(&row) {
-                                            Ok(()) => dj_engine::log::info(format!(
-                                                "lock {enabled} written for {} and into the index",
-                                                target.display()
-                                            )),
-                                            Err(error) => dj_engine::log::error(format!(
-                                                "lock {enabled} written for {} but the index refused the row: {error}",
-                                                target.display()
-                                            )),
-                                        }
-                                    }
-                                    (Err(error), _) => dj_engine::log::error(format!(
-                                        "lock {enabled} written for {} but the record did not load back: {error}",
-                                        target.display()
-                                    )),
-                                    (_, Err(error)) => dj_engine::log::error(format!(
-                                        "lock {enabled} written for {} but the index did not open: {error}",
-                                        target.display()
-                                    )),
-                                }
-                                let _ = work
-                                    .published
-                                    .send(dj_engine::Published::AnalysisLock { deck, enabled });
-                                if let Ok(mut held) = work.locks.lock()
-                                    && let Some(slot) = held.get_mut(deck.index())
-                                {
-                                    *slot = enabled;
-                                }
-                                dj_domain::Ack::accepted(command.id)
-                            }
-                            Err(error) => {
-                                eprintln!("dj-engine: the lock was not written: {error}");
-                                dj_domain::Ack::rejected(
-                                    command.id,
-                                    dj_domain::RejectReason::InvalidValue,
-                                )
-                            }
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::EditGrid { deck, path, edit } => {
-                        if locked(&work.locks, deck) {
-                            // A locked grid is the DJ's decision: the edit is refused, not undone later.
-                            let ack = dj_domain::Ack::rejected(
-                                command.id,
-                                dj_domain::RejectReason::InvalidValue,
-                            );
-                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                return;
-                            }
-                            continue;
-                        }
-                        // Like a measurement, answered at once and carried out where the file can be
-                        // written: an edit is a decision about the track, and the deck shows it when the
-                        // worker has written and published it.
-                        let ack = match work.grids.send(GridEditRequest { deck, path, edit }) {
-                            Ok(()) => dj_domain::Ack::accepted(command.id),
-                            Err(_) => dj_domain::Ack::rejected(
-                                command.id,
-                                dj_domain::RejectReason::InvalidValue,
-                            ),
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::AnalyzeFile { path } => {
-                        // Answered at once: the measurement takes as long as a decode, and the new
-                        // numbers reach the file and the next listing, not this snapshot.
-                        let ack = match work.files.send(AnalysisBatch {
-                            paths: vec![path],
-                            parallel: false,
-                        }) {
-                            Ok(()) => dj_domain::Ack::accepted(command.id),
-                            Err(_) => dj_domain::Ack::rejected(
-                                command.id,
-                                dj_domain::RejectReason::InvalidValue,
-                            ),
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::AnalyzeFiles { paths, parallel } => {
-                        // A batch is measured one file at a time: a second press waits for the first, and without a
-                        // line of its own that wait looks like a hang (owner's report, Windows, 2026-11-20).
-                        if work.analysis_running.load(Ordering::Relaxed) {
-                            dj_engine::log::info(format!(
-                                "analysis queued behind the batch in hand: {} file(s)",
-                                paths.len()
-                            ));
-                        }
-                        let ack = match work.files.send(AnalysisBatch { paths, parallel }) {
-                            Ok(()) => dj_domain::Ack::accepted(command.id),
-                            Err(_) => dj_domain::Ack::rejected(
-                                command.id,
-                                dj_domain::RejectReason::InvalidValue,
-                            ),
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::AnalyzeStop => {
-                        // Between files, never inside one: a measurement in hand is finished, and its
-                        // answer is still written.
-                        work.analysis_cancel.store(true, Ordering::Relaxed);
-                        let ack = dj_domain::Ack::accepted(command.id);
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Analyze { deck, path } => {
-                        if locked(&work.locks, deck) {
-                            let ack = dj_domain::Ack::rejected(
-                                command.id,
-                                dj_domain::RejectReason::InvalidValue,
-                            );
-                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                                return;
-                            }
-                            continue;
-                        }
-                        // Answered at once, not when the answer is ready: the measurement takes as long
-                        // as a decode, and the state publishes the new grid when it lands.
-                        let ack = match work.analyses.send(AnalysisRequest { deck, path }) {
-                            Ok(()) => dj_domain::Ack::accepted(command.id),
-                            Err(_) => dj_domain::Ack::rejected(
-                                command.id,
-                                dj_domain::RejectReason::InvalidValue,
-                            ),
-                        };
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    dj_engine::Routed::Action => {
-                        // One name from the shared vocabulary. The resolver owns the meaning, the cells own the
-                        // state, and what comes out goes down the ordinary path — the same one a pad's command takes.
-                        let name = match &command.command {
-                            dj_domain::DjCommand::Action { name } => name.clone(),
-                            _ => String::new(),
-                        };
-                        let ack = match dj_controller_core::Action::parse(&name) {
+                // A name from the shared vocabulary becomes commands here, in front of the ordinary dispatch, so each
+                // resolved command is routed exactly like the command a pad sends — loader, browser, graph and all.
+                let mut pending: std::collections::VecDeque<dj_domain::ScheduledCommand> =
+                    std::collections::VecDeque::new();
+                pending.push_back(command);
+                while let Some(command) = pending.pop_front() {
+                    let kind = dj_engine::log::command_name(&command.command).unwrap_or("deck");
+                    *seen.entry(kind).or_insert(0) += 1;
+                    // One line per command the DJ asked for; the ones a moving hand sends every block are named
+                    // `None` and stay out of the file.
+                    dj_engine::log::debug(format!(
+                        "command #{}: {}",
+                        command.id,
+                        dj_engine::log::command_name(&command.command).unwrap_or("a deck command")
+                    ));
+                    // A load is answered here, not by the audio callback: it is `Accepted`, and the
+                    // deck becomes playable only when the state says `Ready`.
+                    if let dj_domain::DjCommand::Action {
+                        name,
+                        browser_cursor,
+                        browser_open,
+                    } = &command.command
+                    {
+                        let mut state = work.cells.action_state();
+                        // The browser is the window's to see: it says where its cursor stands and whether it is open.
+                        state.browser_cursor = browser_cursor.clone();
+                        state.browser_open = *browser_open;
+                        let ack = match dj_controller_core::Action::parse(name) {
                             Some(action) => {
-                                let state = work.cells.action_state();
                                 let resolved = dj_controller_core::resolve(action, &state);
                                 if resolved.is_empty() {
                                     dj_domain::Ack::rejected(
@@ -3611,14 +2659,11 @@ fn serve_client(
                                         dj_domain::RejectReason::InvalidValue,
                                     )
                                 } else {
-                                    for resolved in resolved {
-                                        // No answer is waited for: the press is one gesture, and its ack is sent
-                                        // below. A command that the graph refuses writes its own line in the log.
-                                        let (reply, _answer) = std::sync::mpsc::channel();
-                                        let _ = submissions.send(dj_engine::Submission {
-                                            command: dj_engine::scheduled_now(command.id, resolved),
-                                            reply,
-                                        });
+                                    // Pushed in front, in order: a press that plays and loops must not loop first.
+                                    for resolved in resolved.into_iter().rev() {
+                                        pending.push_front(dj_engine::scheduled_now(
+                                            command.id, resolved,
+                                        ));
                                     }
                                     dj_domain::Ack::accepted(command.id)
                                 }
@@ -3633,64 +2678,1089 @@ fn serve_client(
                         }
                         continue;
                     }
-                    dj_engine::Routed::Render => {
-                        // A command the router does not know reaches the renderer, which refuses it with a word
-                        // that says nothing about which command it was. The name is written here, so a refusal
-                        // in the client's log can be matched to the variant that caused it (owner's report, 03.12).
-                        if let Some(name) = dj_engine::log::command_name(&command.command) {
-                            // A named command that reaches the renderer is one the router does not handle:
-                            // the renderer answers `NotSupported`, which names nothing at all.
-                            dj_engine::log::warn(format!(
-                                "command {} ({name}) went to the renderer",
-                                command.id
-                            ));
+                    match dj_engine::route(&command) {
+                        dj_engine::Routed::PanelPresent { present } => {
+                            // Said while this client's connection lives, and taken back when it ends: the guard below clears
+                            // it on every way out of this loop, so a killed service leaves no hidden buttons behind.
+                            presence.declared = present;
+                            cells.set_panel_present(present);
+                            let ack = dj_domain::Ack::applied(command.id, 0);
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::PanelDeck { side, deck } => {
+                            cells.set_panel_deck(side, deck);
+                            let ack = dj_domain::Ack::applied(command.id, 0);
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Record => {
+                            // On this thread, never in the callback: the writer opens and closes files.
+                            match dj_engine::recorder() {
+                                Some(recorder) => {
+                                    let on = !recorder.is_recording();
+                                    recorder.set_recording(on);
+                                    dj_engine::log::info(format!(
+                                        "recording {}",
+                                        if on { "started" } else { "stopped" }
+                                    ));
+                                    let ack = dj_domain::Ack::applied(command.id, 0);
+                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                        return;
+                                    }
+                                }
+                                None => {
+                                    let ack = dj_domain::Ack::rejected(
+                                        command.id,
+                                        dj_domain::RejectReason::NotSupported,
+                                    );
+                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                        return;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Browser(change) => {
+                            // A place in a list, not a sound: applied where the command arrived, acknowledged at once.
+                            use dj_engine::BrowserChange;
+                            match change {
+                                BrowserChange::Open(open) => cells.set_browser_open(open),
+                                BrowserChange::Toggle => {
+                                    let now = cells.browser_open();
+                                    cells.set_browser_open(!now);
+                                }
+                                BrowserChange::Cursor(path) => cells.set_browser_cursor(path),
+                                BrowserChange::Step(delta) => cells.note_browser_step(delta),
+                                BrowserChange::PlaceStep(delta) => cells.note_browser_place(delta),
+                                BrowserChange::PlaceToggle => cells.note_browser_place_toggle(),
+                            }
+                            let ack = dj_domain::Ack::applied(command.id, 0);
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Load(request) => {
+                            // A deck that is playing refuses a load: cutting the track the room is
+                            // dancing to is the one mistake a DJ never forgives. The playing flag comes
+                            // from the published state, which is at most one publish interval old.
+                            // A deck that is playing refuses a load: cutting the track the room is
+                            // dancing to is the one mistake a DJ never forgives. The flag comes from the
+                            // publisher, so it is at most one publish interval old.
+                            let busy = flags
+                                .playing
+                                .get(request.deck.index())
+                                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                                && !flags
+                                    .stopping
+                                    .get(request.deck.index())
+                                    .is_some_and(|flag| flag.load(Ordering::Relaxed));
+                            if busy {
+                                let ack = dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::Busy,
+                                );
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                                continue;
+                            }
+                            // The path is read before the request is handed over: the request is moved into the
+                            // queue, and a line about a load that says nothing about which file is a line wasted.
+                            let loading_path = request.path.clone();
+                            let ack = match work.loads.send(request) {
+                                Ok(()) => {
+                                    dj_engine::log::info(format!(
+                                        "load #{} handed to the loader: {loading_path}",
+                                        command.id
+                                    ));
+                                    dj_domain::Ack::accepted(command.id)
+                                }
+                                Err(_) => {
+                                    dj_engine::log::info(format!(
+                                        "load #{} refused: the loader is gone",
+                                        command.id
+                                    ));
+                                    dj_domain::Ack::rejected(
+                                        command.id,
+                                        dj_domain::RejectReason::InvalidValue,
+                                    )
+                                }
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Preview(request) => {
+                            // One worker, one queue: a preview that opened a second file while the first was still
+                            // opening would be two players with one bar.
+                            // A button names no path: it means the row the browser stands on, and the engine is
+                            // the one that knows where that is.
+                            let action = match request.action {
+                                dj_domain::PreviewAction::StartCursor => {
+                                    let cursor = cells.browser_cursor();
+                                    if cursor.trim().is_empty() {
+                                        dj_domain::PreviewAction::Stop
+                                    } else {
+                                        dj_domain::PreviewAction::Start { path: cursor }
+                                    }
+                                }
+                                other => other,
+                            };
+                            let ack = match work.preview.send(action) {
+                                Ok(()) => dj_domain::Ack::accepted(command.id),
+                                Err(_) => dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Playlists { command_id, op } => {
+                            // The playlists live in the index and their mirror on disk: both are written here,
+                            // off the audio path, and the tree this answers with is published so the panel
+                            // redraws (DJP-MEDIA-004).
+                            let playlist_cells = Arc::clone(&cells);
+                            let playlist_alerts = alerts.clone();
+                            std::thread::spawn(move || {
+                                let outcome = dj_engine::playlists::default_mirror()
+                                    .ok_or_else(|| {
+                                        "no data folder for the playlist mirror".to_string()
+                                    })
+                                    .and_then(|mirror| {
+                                        dj_library::Index::open_default()
+                                            .map_err(|error| error.to_string())
+                                            .and_then(|mut index| {
+                                                let now = std::time::SystemTime::now()
+                                                    .duration_since(std::time::UNIX_EPOCH)
+                                                    .map(|elapsed| elapsed.as_millis() as i64)
+                                                    .unwrap_or(0);
+                                                dj_engine::playlists::apply(
+                                                    &mut index, &mirror, &op, now,
+                                                )
+                                            })
+                                    });
+                                let ack = match outcome {
+                                    Ok(tree) => {
+                                        eprintln!(
+                                            "dj-engine: playlists now hold {} folders, {} playlists",
+                                            tree.folders.len(),
+                                            tree.playlists.len()
+                                        );
+                                        playlist_cells.set_playlists(tree);
+                                        dj_domain::Ack::applied(command_id, 0)
+                                    }
+                                    Err(message) => {
+                                        eprintln!("dj-engine: playlists: {message}");
+                                        dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::InvalidValue,
+                                        )
+                                    }
+                                };
+                                let _ = playlist_alerts.send(ServerMessage::Ack(ack));
+                            });
+                            // The answer comes from its own thread: the command must not also reach the audio
+                            // graph, which knows no playlists and refuses it with `NotSupported` — and that
+                            // refusal is what the shell read, so an edit looked refused while the index took it
+                            // (owner's report, 03.12: the add went in and the panel said no).
+                            continue;
+                        }
+                        dj_engine::Routed::PlaylistQuery { command_id, query } => {
+                            let playlist_cells = Arc::clone(&cells);
+                            let playlist_alerts = alerts.clone();
+                            std::thread::spawn(move || {
+                                // A reader, not a writer: the list of a playlist must not queue behind an import.
+                                let outcome = dj_library::Index::reader_default()
+                                    .map_err(|error| error.to_string())
+                                    .and_then(|index| {
+                                        dj_engine::playlists::page(&index, query.playlist, &query)
+                                    });
+                                let ack = match outcome {
+                                    Ok(page) => {
+                                        eprintln!(
+                                            "dj-engine: playlist {} answered with {} rows",
+                                            query.playlist, page.total
+                                        );
+                                        playlist_cells.set_playlist_page(page);
+                                        dj_domain::Ack::applied(command_id, 0)
+                                    }
+                                    Err(message) => {
+                                        eprintln!("dj-engine: playlists: {message}");
+                                        dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::InvalidValue,
+                                        )
+                                    }
+                                };
+                                let _ = playlist_alerts.send(ServerMessage::Ack(ack));
+                            });
+                            // The answer comes from its own thread: the command must not also reach the audio
+                            // graph, which knows no playlists and refuses it with `NotSupported` — and that
+                            // refusal is what the shell read, so an edit looked refused while the index took it
+                            // (owner's report, 03.12: the add went in and the panel said no).
+                            continue;
+                        }
+                        dj_engine::Routed::AutoMix { command_id, op } => {
+                            use dj_domain::{AutoMixOp, AutoMixState};
+                            let slot = Arc::clone(&work.automix);
+                            match op {
+                                AutoMixOp::Start {
+                                    playlist,
+                                    from,
+                                    fade_seconds,
+                                    beat_match,
+                                    beat_match_percent,
+                                } => {
+                                    let paths: Vec<String> = dj_library::Index::reader_default()
+                                        .and_then(|index| index.playlist_tracks(playlist))
+                                        .map(|tracks| {
+                                            tracks.into_iter().map(|track| track.path).collect()
+                                        })
+                                        .unwrap_or_default();
+                                    let Some(plan) = dj_engine::automix::Plan::new(
+                                        playlist,
+                                        paths,
+                                        from,
+                                        fade_seconds,
+                                        work.rate,
+                                    ) else {
+                                        dj_engine::log::warn(format!(
+                                            "automix: playlist {playlist} holds nothing to play"
+                                        ));
+                                        let ack = dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::InvalidValue,
+                                        );
+                                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                            return;
+                                        }
+                                        continue;
+                                    };
+                                    // Two decks that are not playing: the mode never cuts what the room dances
+                                    // to, and a track a hand put in a deck is the hand's (owner's decision, 03.12).
+                                    let idle: Vec<dj_domain::DeckId> = [
+                                        dj_domain::DeckId::A,
+                                        dj_domain::DeckId::B,
+                                        dj_domain::DeckId::C,
+                                        dj_domain::DeckId::D,
+                                    ]
+                                    .into_iter()
+                                    .filter(|deck| {
+                                        !flags
+                                            .playing
+                                            .get(deck.index())
+                                            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                                    })
+                                    .collect();
+                                    if idle.len() < 2 {
+                                        dj_engine::log::warn(
+                                            "automix: fewer than two decks are free; the playthrough waits",
+                                        );
+                                        let ack = dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::Busy,
+                                        );
+                                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                            return;
+                                        }
+                                        continue;
+                                    }
+                                    let (first_deck, next_deck) = (idle[0], idle[1]);
+                                    let Some(first_path) = plan.current().map(str::to_string)
+                                    else {
+                                        continue;
+                                    };
+                                    let next_path = plan.next().unwrap_or_default().to_string();
+                                    let samples = plan.fade_frames;
+                                    if work
+                                        .loads
+                                        .send(dj_engine::LoadRequest {
+                                            command_id,
+                                            deck: first_deck,
+                                            path: first_path.clone(),
+                                        })
+                                        .is_err()
+                                    {
+                                        let ack = dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::InvalidValue,
+                                        );
+                                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                            return;
+                                        }
+                                        continue;
+                                    }
+                                    slot.begin(
+                                        first_deck.index(),
+                                        next_deck.index(),
+                                        samples,
+                                        beat_match,
+                                        beat_match_percent,
+                                    );
+                                    cells.set_automix(Some(AutoMixState {
+                                        playlist,
+                                        position: plan.at,
+                                        of: plan.of(),
+                                        current_path: first_path.clone(),
+                                        next_path,
+                                        fade_seconds: samples as f64 / f64::from(work.rate.max(1)),
+                                        // The first row starts plain: no joint has been made yet.
+                                        beat_matched: false,
+                                        phase: dj_engine::automix::Phase::Playing
+                                            .word()
+                                            .to_string(),
+                                    }));
+                                    dj_engine::log::info(format!(
+                                        "automix: playlist {playlist} plays on {first_deck:?} and {next_deck:?}, \
+                                     row {} of {}",
+                                        plan.at + 1,
+                                        plan.of()
+                                    ));
+                                    dj_engine::log::info(format!(
+                                        "automix: the joints match the beat: {}, within {beat_match_percent} %",
+                                        if beat_match { "yes" } else { "no" }
+                                    ));
+                                    let thread_slot = Arc::clone(&work.automix);
+                                    let thread_cells = Arc::clone(&cells);
+                                    let loads = work.loads.clone();
+                                    let decks = (first_deck, next_deck);
+                                    let rate = work.rate;
+                                    std::thread::spawn(move || {
+                                        dj_engine::automix::run(
+                                            plan,
+                                            thread_slot,
+                                            thread_cells,
+                                            loads,
+                                            decks,
+                                            rate,
+                                        );
+                                    });
+                                    let ack = dj_domain::Ack::applied(command_id, 0);
+                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                        return;
+                                    }
+                                }
+                                AutoMixOp::Stop => {
+                                    slot.stop();
+                                    cells.set_automix(None);
+                                    dj_engine::log::info("automix: stopped");
+                                    let ack = dj_domain::Ack::applied(command_id, 0);
+                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                        return;
+                                    }
+                                }
+                                AutoMixOp::Next => {
+                                    slot.request_cut();
+                                    let ack = dj_domain::Ack::applied(command_id, 0);
+                                    if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                        return;
+                                    }
+                                }
+                            }
+                            // The player answers for itself: the audio graph must not hear this command.
+                            continue;
+                        }
+                        dj_engine::Routed::Query { command_id, query } => {
+                            // The index lives on disk: opening it runs the schema and its migrations, which is
+                            // a write. That must not happen in the loop that acks deck commands — a DJ who
+                            // opens the collection should not find his deck unresponsive. So the query gets
+                            // its own thread, and the answer comes back the way every other answer does:
+                            // through the cells and the alerts.
+                            let query_cells = Arc::clone(&cells);
+                            let query_alerts = alerts.clone();
+                            std::thread::spawn(move || {
+                                // The index is a cache over the records: a query that cannot open it is an
+                                // empty answer, not a failure — the browser then shows what it walked itself.
+                                if query.genres_only {
+                                    // The boxes ask the genre table itself: a count over a page of two
+                                    // hundred rows is a count over a page, not over the collection.
+                                    let folders: Vec<std::path::PathBuf> =
+                                        query.roots.iter().map(std::path::PathBuf::from).collect();
+                                    let genres = dj_library::Index::reader_default()
+                                        .and_then(|index| index.genre_list_in(&folders))
+                                        .map(|list| {
+                                            list.into_iter()
+                                                .map(|(name, count)| dj_domain::GenreCount {
+                                                    name,
+                                                    count: usize::try_from(count)
+                                                        .unwrap_or(usize::MAX),
+                                                })
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default();
+                                    dj_engine::log::info(format!(
+                                        "genre question answered with {} genres over {:?}",
+                                        genres.len(),
+                                        folders
+                                    ));
+                                    query_cells.set_genres(genres);
+                                    let _ = query_alerts.send(ServerMessage::Ack(
+                                        dj_domain::Ack::applied(command_id, 0),
+                                    ));
+                                    return;
+                                }
+                                let folders: Vec<std::path::PathBuf> =
+                                    query.roots.iter().map(std::path::PathBuf::from).collect();
+                                let asked = dj_engine::page_query(&query);
+                                // Reading the index is cheap and never takes a write lock: the importer and
+                                // the walks are writing, and a question that queues behind them is a list that
+                                // never appears.
+                                let mut page = dj_library::Index::reader_default()
+                                    .and_then(|index| index.page(&asked))
+                                    .unwrap_or_default();
+                                if page.total == 0 && !folders.is_empty() {
+                                    // Nothing for these folders, and the folders hold records: the cache is made
+                                    // from them. The whole index need not be empty — a database that holds rows
+                                    // under a folder the DJ no longer opens is still a database this root is
+                                    // missing from. A running import is the one thing to keep out of the way of:
+                                    // it writes the same file.
+                                    let importing = query_cells
+                                        .import()
+                                        .map(|state| state.running)
+                                        .unwrap_or(false);
+                                    if !importing {
+                                        match dj_library::Index::open_default() {
+                                            Ok(mut index) => match index.fill_from(&folders) {
+                                                Ok(report) => eprintln!(
+                                                    "dj-engine: the index had nothing for {} folders, filled \
+                                                 {} rows",
+                                                    folders.len(),
+                                                    report.tracks
+                                                ),
+                                                Err(error) => eprintln!(
+                                                    "dj-engine: the index could not be filled: {error}"
+                                                ),
+                                            },
+                                            Err(error) => eprintln!(
+                                                "dj-engine: the index could not be opened to fill it: {error}"
+                                            ),
+                                        }
+                                        if let Ok(index) = dj_library::Index::reader_default() {
+                                            match index.page(&asked) {
+                                                Ok(fresh) => page = fresh,
+                                                // A page that cannot be read is not an empty collection: the
+                                                // error has to be said out loud, or the list blames the folders.
+                                                Err(error) => {
+                                                    eprintln!(
+                                                        "dj-engine: the page could not be read: {error}"
+                                                    )
+                                                }
+                                            }
+                                            if page.total == 0 {
+                                                // Still nothing for these folders after a fill: the rows are in
+                                                // the index and the question cannot see them, so the two are put
+                                                // side by side — asked folders first, stored paths after.
+                                                dj_engine::log::info(format!("asked {folders:?}"));
+                                                if let Ok(paths) = index.sample_paths(3) {
+                                                    dj_engine::log::info(format!(
+                                                        "stored {paths:?}"
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                let page = dj_domain::CollectionPage {
+                                    id: query.id,
+                                    total: page.total,
+                                    rows: page.rows.iter().map(dj_engine::collection_row).collect(),
+                                };
+                                // The question and the answer, side by side: a list that stays empty is either a
+                                // question that never arrived or an answer with nothing in it.
+                                dj_engine::log::info(format!(
+                                    "page question {} over {:?}: {} rows of {}",
+                                    query.id,
+                                    query.roots,
+                                    page.rows.len(),
+                                    page.total
+                                ));
+                                {
+                                    let sample: Vec<String> = page
+                                        .rows
+                                        .iter()
+                                        .take(3)
+                                        .map(|row| row.path.clone())
+                                        .collect();
+                                    dj_engine::log::info(format!(
+                                        "page {} gives {:?}",
+                                        query.id, sample
+                                    ));
+                                }
+                                query_cells.set_collection(page);
+                                let _ = query_alerts.send(ServerMessage::Ack(
+                                    dj_domain::Ack::applied(command_id, 0),
+                                ));
+                            });
+                            continue;
+                        }
+                        dj_engine::Routed::Import {
+                            command_id,
+                            paths,
+                            root,
+                            parallel,
+                        } => {
+                            // One batch at a time: two workers would ask the DJ two questions at once.
+                            if import
+                                .as_ref()
+                                .is_some_and(|job| job.running.load(Ordering::Relaxed))
+                            {
+                                let ack = dj_domain::Ack::rejected(
+                                    command_id,
+                                    dj_domain::RejectReason::Busy,
+                                );
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                                continue;
+                            }
+                            eprintln!("dj-engine: import asked for {} files", paths.len());
+                            let (answers_tx, answers_rx) = std::sync::mpsc::channel();
+                            let cancel = Arc::new(AtomicBool::new(false));
+                            // The same flag reaches the analysis an import triggers: a file's measuring is the
+                            // long part of a batch, and it must stop when the DJ says stop.
+                            let analyze_cancel = Arc::clone(&cancel);
+                            let running = Arc::new(AtomicBool::new(true));
+                            import = Some(dj_engine::ImportJob {
+                                answers: answers_tx,
+                                cancel: Arc::clone(&cancel),
+                                running: Arc::clone(&running),
+                            });
+                            let worker_cells = Arc::clone(&cells);
+                            let request = dj_engine::ImportRequest {
+                                paths,
+                                root,
+                                parallel,
+                            };
+                            let worker_store = work.store.clone();
+                            std::thread::spawn(move || {
+                                // The index is a cache: if it cannot be opened the import still runs, and
+                                // the rebuild fills it later.
+                                let mut index = dj_library::Index::open_default().ok();
+                                dj_engine::run_import(
+                                    request,
+                                    worker_cells,
+                                    answers_rx,
+                                    cancel,
+                                    running,
+                                    std::sync::Arc::new(move |path: &std::path::Path| {
+                                        // The flag is read between files, and a file's analysis is the long
+                                        // part: a batch asked to stop must not finish the measuring it is in.
+                                        if analyze_cancel.load(std::sync::atomic::Ordering::Relaxed)
+                                        {
+                                            eprintln!(
+                                                "dj-engine: analysis skipped, the batch was stopped"
+                                            );
+                                            return;
+                                        }
+                                        // `self::root`, not `root`: the import request's collection root
+                                        // shadows the function of that name in this arm.
+                                        dj_engine::meta::analyze_file(
+                                            &worker_store,
+                                            volume(),
+                                            self::root(),
+                                            path,
+                                            false,
+                                        );
+                                    }),
+                                    index.as_mut(),
+                                );
+                            });
+                            if alerts
+                                .send(ServerMessage::Ack(dj_domain::Ack::accepted(command_id)))
+                                .is_err()
+                            {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Model { command_id, op } => {
+                            // Модель — это сеть и диск, не аудио: команда принимается сразу, работа идёт
+                            // на своём потоке, а состояние едет в снапшоте.
+                            let mut status = dj_engine::beatmodel::installed_status();
+                            status.busy = true;
+                            status.error.clear();
+                            cells.set_model(status);
+                            if alerts
+                                .send(ServerMessage::Ack(dj_domain::Ack::accepted(command_id)))
+                                .is_err()
+                            {
+                                return;
+                            }
+                            let worker_cells = Arc::clone(&cells);
+                            std::thread::spawn(move || {
+                                let outcome = match &op {
+                                    dj_domain::ModelOp::Download { variant } => {
+                                        dj_engine::beatmodel::download(variant)
+                                    }
+                                    dj_domain::ModelOp::Delete { variant } => {
+                                        dj_engine::beatmodel::remove(variant)
+                                    }
+                                };
+                                match outcome {
+                                    Ok(status) => worker_cells.set_model(status),
+                                    Err(error) => {
+                                        let mut status = dj_engine::beatmodel::installed_status();
+                                        status.error = error;
+                                        worker_cells.set_model(status);
+                                    }
+                                }
+                            });
+                            continue;
+                        }
+                        dj_engine::Routed::Rescan { command_id, roots } => {
+                            // The walk belongs to the engine: the browser must not touch the disks for a list.
+                            // Every file is asked for what it knows — a record with a grid and a key is left
+                            // alone, a file without one is measured and gets a record. Then the index is
+                            // rebuilt from the records, which is where the genre counts come from.
+                            let worker_cells = Arc::clone(&cells);
+                            let worker_store = work.store.clone();
+                            // The stop flag lives here as well as in the walk: the loop has to be able to answer a Cancel,
+                            // and the walk has to be the one that decides when the job is over.
+                            let stop = Arc::new(AtomicBool::new(false));
+                            let walking = Arc::new(AtomicBool::new(true));
+                            // A second rescan stops the first: two walks writing the same records is one walk too many,
+                            // and the DJ asked for this one.
+                            if let Some(previous) = rescan.take() {
+                                previous.cancel.store(true, Ordering::Relaxed);
+                            }
+                            rescan = Some(dj_engine::ScanJob {
+                                cancel: Arc::clone(&stop),
+                                running: Arc::clone(&walking),
+                            });
+                            std::thread::spawn(move || {
+                                // A rescan names a track and identifies it, and measures nothing else: tempo, key,
+                                // waveform and loudness are decisions about a track, they cost a decode each, and a
+                                // collection being re-listed is not the moment to make them (owner's instruction,
+                                // 02.12: «НЕ ДЕЛАЕТСЯ ДЕТАЛЬНЫЙ АНАЛИЗ… только тот анализ, который создаёт
+                                // chromakey для идентификации»). A record that is already beside the file is used as it
+                                // stands — its grid and key come from `.djmeta`, not from a second measurement.
+                                let step =
+                                |file: &std::path::Path, index: Option<&mut dj_library::Index>| {
+                                    dj_engine::meta::rescan_file(
+                                        &worker_store,
+                                        volume(),
+                                        self::root(),
+                                        file,
+                                        index,
+                                    )
+                                };
+                                dj_engine::run_rescan(
+                                    &roots,
+                                    &worker_cells,
+                                    &stop,
+                                    &walking,
+                                    dj_engine::rescan_workers(),
+                                    &step,
+                                    dj_library::Index::open_default().ok(),
+                                );
+                            });
+                            if alerts
+                                .send(ServerMessage::Ack(dj_domain::Ack::accepted(command_id)))
+                                .is_err()
+                            {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::ImportCancel { command_id } => {
+                            // An answer, not a gesture: a cancel with no batch to stop is refused, because a
+                            // panel that shows "stopping" for a batch that already ended is lying. A rescan is a
+                            // batch too — the same button, the same window (owner's report, 27.11: the button
+                            // answered nothing while the collection was being rescanned).
+                            let imported = import
+                                .as_ref()
+                                .map(|job| job.cancel.store(true, Ordering::Relaxed))
+                                .is_some();
+                            let scanning = rescan
+                                .as_ref()
+                                .filter(|job| job.running.load(Ordering::Relaxed))
+                                .map(|job| job.cancel.store(true, Ordering::Relaxed))
+                                .is_some();
+                            let asked = imported || scanning;
+                            // A cancel that leaves no trace in the log cannot be argued with: either the
+                            // command arrives and the batch ignores it, or it never arrives at all.
+                            eprintln!(
+                                "dj-engine: cancel asked (import: {imported}, rescan: {scanning})"
+                            );
+                            let ack = if asked {
+                                dj_domain::Ack::accepted(command_id)
+                            } else {
+                                dj_domain::Ack::rejected(
+                                    command_id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                )
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::ImportAnswer { command_id, answer } => {
+                            // An answer nobody asked for is refused: the DJ's click must not be applied to
+                            // the next question, which he has not seen.
+                            let sent = import
+                                .as_ref()
+                                .is_some_and(|job| job.answers.send(answer).is_ok());
+                            let ack = if sent {
+                                dj_domain::Ack::accepted(command_id)
+                            } else {
+                                dj_domain::Ack::rejected(
+                                    command_id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                )
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Eject { deck } => {
+                            // The graph clears the deck at its next block boundary; the loader owns no
+                            // state for it, so nothing is queued here.
+                            let (reply, answer) = std::sync::mpsc::channel();
+                            if submissions
+                                .send(Submission {
+                                    command: command.clone(),
+                                    reply,
+                                })
+                                .is_err()
+                            {
+                                return;
+                            }
+                            if let Ok(ack) = answer.recv_timeout(Duration::from_millis(500)) {
+                                // The deck is emptied at the next block boundary, and the flag that refuses a
+                                // load is refreshed from the published snapshot — for one publish it still
+                                // says "playing", and a load sent right after the eject is refused for a
+                                // state that no longer exists. An accepted eject is a deck with nothing in
+                                // it: say so now, and let the publisher clear the mark once it sees the
+                                // deck standing still.
+                                if matches!(ack.status, dj_domain::AckStatus::Applied { .. }) {
+                                    if let Some(flag) = flags.playing.get(deck.index()) {
+                                        flag.store(false, Ordering::Relaxed);
+                                    }
+                                    if let Some(flag) = flags.stopping.get(deck.index()) {
+                                        flag.store(true, Ordering::Relaxed);
+                                    }
+                                }
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::SetAnalysisLock {
+                            deck,
+                            path,
+                            enabled,
+                        } => {
+                            // Which file the lock belongs to: the deck's own first, then the path the client
+                            // sent. A client that reconnected to a running engine names nothing, and a lock
+                            // written beside "" was refused with "No such file or directory" (owner's report,
+                            // 2026-11-19).
+                            let deck_path = work
+                                .paths
+                                .lock()
+                                .ok()
+                                .and_then(|held| held.get(deck.index()).cloned().flatten());
+                            let Some(target) =
+                                dj_engine::meta::analysis_lock_target(deck_path.as_deref(), &path)
+                            else {
+                                eprintln!(
+                                    "dj-engine: the lock was not written: the deck holds no file and the command named none"
+                                );
+                                let ack = dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                );
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                                continue;
+                            };
+                            // The record beside the track and its mirror first, then the collection: the flag
+                            // travels with the file, and the list draws it in its own cell.
+                            let store = dj_library::Store::with_default_mirror();
+                            let written = dj_engine::meta::set_analysis_lock(
+                                &store,
+                                volume(),
+                                root(),
+                                &target,
+                                enabled,
+                            );
+                            let ack = match written {
+                                Ok(_) => {
+                                    // The row in the collection is drawn from the index, so a lock that is written
+                                    // beside the file and not into the index is a lock the DJ never sees. Both, and
+                                    // the journal says which of them failed.
+                                    match (
+                                        store.load(volume(), root(), &target),
+                                        dj_library::Index::open_default(),
+                                    ) {
+                                        (Ok(loaded), Ok(mut index)) => {
+                                            let row =
+                                                dj_engine::meta::row_of(&loaded.meta, &target);
+                                            match index.upsert(&row) {
+                                                Ok(()) => dj_engine::log::info(format!(
+                                                    "lock {enabled} written for {} and into the index",
+                                                    target.display()
+                                                )),
+                                                Err(error) => dj_engine::log::error(format!(
+                                                    "lock {enabled} written for {} but the index refused the row: {error}",
+                                                    target.display()
+                                                )),
+                                            }
+                                        }
+                                        (Err(error), _) => dj_engine::log::error(format!(
+                                            "lock {enabled} written for {} but the record did not load back: {error}",
+                                            target.display()
+                                        )),
+                                        (_, Err(error)) => dj_engine::log::error(format!(
+                                            "lock {enabled} written for {} but the index did not open: {error}",
+                                            target.display()
+                                        )),
+                                    }
+                                    let _ = work
+                                        .published
+                                        .send(dj_engine::Published::AnalysisLock { deck, enabled });
+                                    if let Ok(mut held) = work.locks.lock()
+                                        && let Some(slot) = held.get_mut(deck.index())
+                                    {
+                                        *slot = enabled;
+                                    }
+                                    dj_domain::Ack::accepted(command.id)
+                                }
+                                Err(error) => {
+                                    eprintln!("dj-engine: the lock was not written: {error}");
+                                    dj_domain::Ack::rejected(
+                                        command.id,
+                                        dj_domain::RejectReason::InvalidValue,
+                                    )
+                                }
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::EditGrid { deck, path, edit } => {
+                            if locked(&work.locks, deck) {
+                                // A locked grid is the DJ's decision: the edit is refused, not undone later.
+                                let ack = dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                );
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                                continue;
+                            }
+                            // Like a measurement, answered at once and carried out where the file can be
+                            // written: an edit is a decision about the track, and the deck shows it when the
+                            // worker has written and published it.
+                            let ack = match work.grids.send(GridEditRequest { deck, path, edit }) {
+                                Ok(()) => dj_domain::Ack::accepted(command.id),
+                                Err(_) => dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::AnalyzeFile { path } => {
+                            // Answered at once: the measurement takes as long as a decode, and the new
+                            // numbers reach the file and the next listing, not this snapshot.
+                            let ack = match work.files.send(AnalysisBatch {
+                                paths: vec![path],
+                                parallel: false,
+                            }) {
+                                Ok(()) => dj_domain::Ack::accepted(command.id),
+                                Err(_) => dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::AnalyzeFiles { paths, parallel } => {
+                            // A batch is measured one file at a time: a second press waits for the first, and without a
+                            // line of its own that wait looks like a hang (owner's report, Windows, 2026-11-20).
+                            if work.analysis_running.load(Ordering::Relaxed) {
+                                dj_engine::log::info(format!(
+                                    "analysis queued behind the batch in hand: {} file(s)",
+                                    paths.len()
+                                ));
+                            }
+                            let ack = match work.files.send(AnalysisBatch { paths, parallel }) {
+                                Ok(()) => dj_domain::Ack::accepted(command.id),
+                                Err(_) => dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::AnalyzeStop => {
+                            // Between files, never inside one: a measurement in hand is finished, and its
+                            // answer is still written.
+                            work.analysis_cancel.store(true, Ordering::Relaxed);
+                            let ack = dj_domain::Ack::accepted(command.id);
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Analyze { deck, path } => {
+                            if locked(&work.locks, deck) {
+                                let ack = dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                );
+                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                    return;
+                                }
+                                continue;
+                            }
+                            // Answered at once, not when the answer is ready: the measurement takes as long
+                            // as a decode, and the state publishes the new grid when it lands.
+                            let ack = match work.analyses.send(AnalysisRequest { deck, path }) {
+                                Ok(()) => dj_domain::Ack::accepted(command.id),
+                                Err(_) => dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Action => {
+                            // One name from the shared vocabulary. The resolver owns the meaning, the cells own the
+                            // state, and what comes out goes down the ordinary path — the same one a pad's command takes.
+                            let (name, cursor, browser_open) = match &command.command {
+                                dj_domain::DjCommand::Action {
+                                    name,
+                                    browser_cursor,
+                                    browser_open,
+                                } => (name.clone(), browser_cursor.clone(), *browser_open),
+                                _ => (String::new(), String::new(), false),
+                            };
+                            let ack = match dj_controller_core::Action::parse(&name) {
+                                Some(action) => {
+                                    let mut state = work.cells.action_state();
+                                    // The browser is the window's to see: it says where its cursor stands and whether it
+                                    // is open, and a load or a toggle means what those say.
+                                    state.browser_cursor = cursor;
+                                    state.browser_open = browser_open;
+                                    let resolved = dj_controller_core::resolve(action, &state);
+                                    if resolved.is_empty() {
+                                        dj_domain::Ack::rejected(
+                                            command.id,
+                                            dj_domain::RejectReason::InvalidValue,
+                                        )
+                                    } else {
+                                        for resolved in resolved {
+                                            // No answer is waited for: the press is one gesture, and its ack is sent
+                                            // below. A command that the graph refuses writes its own line in the log.
+                                            let (reply, _answer) = std::sync::mpsc::channel();
+                                            let _ = submissions.send(dj_engine::Submission {
+                                                command: dj_engine::scheduled_now(
+                                                    command.id, resolved,
+                                                ),
+                                                reply,
+                                            });
+                                        }
+                                        dj_domain::Ack::accepted(command.id)
+                                    }
+                                }
+                                None => dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::Render => {
+                            // A command the router does not know reaches the renderer, which refuses it with a word
+                            // that says nothing about which command it was. The name is written here, so a refusal
+                            // in the client's log can be matched to the variant that caused it (owner's report, 03.12).
+                            if let Some(name) = dj_engine::log::command_name(&command.command) {
+                                // A named command that reaches the renderer is one the router does not handle:
+                                // the renderer answers `NotSupported`, which names nothing at all.
+                                dj_engine::log::warn(format!(
+                                    "command {} ({name}) went to the renderer",
+                                    command.id
+                                ));
+                            }
                         }
                     }
-                }
-                let (reply, answer) = std::sync::mpsc::channel();
-                // Read before the command is handed over: after the send it belongs to the graph.
-                let stop_of = stopping_deck(&command.command);
-                let start_of = starting_deck(&command.command);
-                if submissions.send(Submission { command, reply }).is_err() {
-                    return;
-                }
-                match answer.recv_timeout(Duration::from_millis(500)) {
-                    Ok(ack) => {
-                        // A deck that is playing refuses a load, and that refusal reads a flag the
-                        // publisher refreshes at display rate. A stop is applied by the audio thread at
-                        // the next block boundary, so between this ack and that block the flag still
-                        // says "playing" — and a load sent right after a stop is refused as Busy. The
-                        // DJ presses stop, then loads, and the load is dropped for a state that no
-                        // longer exists. The command was accepted, so the deck is going to stop: say so
-                        // now. The publisher corrects the flag either way, so a refusal cannot leak.
-                        if matches!(ack.status, dj_domain::AckStatus::Applied { .. })
-                            && let Some(deck) = stop_of
-                        {
-                            if let Some(flag) = flags.playing.get(deck.index()) {
+                    let (reply, answer) = std::sync::mpsc::channel();
+                    // Read before the command is handed over: after the send it belongs to the graph.
+                    let stop_of = stopping_deck(&command.command);
+                    let start_of = starting_deck(&command.command);
+                    if submissions.send(Submission { command, reply }).is_err() {
+                        return;
+                    }
+                    match answer.recv_timeout(Duration::from_millis(500)) {
+                        Ok(ack) => {
+                            // A deck that is playing refuses a load, and that refusal reads a flag the
+                            // publisher refreshes at display rate. A stop is applied by the audio thread at
+                            // the next block boundary, so between this ack and that block the flag still
+                            // says "playing" — and a load sent right after a stop is refused as Busy. The
+                            // DJ presses stop, then loads, and the load is dropped for a state that no
+                            // longer exists. The command was accepted, so the deck is going to stop: say so
+                            // now. The publisher corrects the flag either way, so a refusal cannot leak.
+                            if matches!(ack.status, dj_domain::AckStatus::Applied { .. })
+                                && let Some(deck) = stop_of
+                            {
+                                if let Some(flag) = flags.playing.get(deck.index()) {
+                                    flag.store(false, Ordering::Relaxed);
+                                }
+                                if let Some(flag) = flags.stopping.get(deck.index()) {
+                                    flag.store(true, Ordering::Relaxed);
+                                }
+                            }
+                            // A deck told to play again is a deck a load would cut: the window closes here.
+                            if matches!(ack.status, dj_domain::AckStatus::Applied { .. })
+                                && let Some(deck) = start_of
+                                && let Some(flag) = flags.stopping.get(deck.index())
+                            {
                                 flag.store(false, Ordering::Relaxed);
                             }
-                            if let Some(flag) = flags.stopping.get(deck.index()) {
-                                flag.store(true, Ordering::Relaxed);
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
                             }
                         }
-                        // A deck told to play again is a deck a load would cut: the window closes here.
-                        if matches!(ack.status, dj_domain::AckStatus::Applied { .. })
-                            && let Some(deck) = start_of
-                            && let Some(flag) = flags.stopping.get(deck.index())
-                        {
-                            flag.store(false, Ordering::Relaxed);
+                        Err(_) => {
+                            // An engine that is behind is not a client's fault: report the wait instead
+                            // of dropping the command silently.
+                            let _ = alerts.send(ServerMessage::Error {
+                                message: "the engine did not acknowledge the command in time"
+                                    .to_string(),
+                            });
                         }
-                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
-                            return;
-                        }
-                    }
-                    Err(_) => {
-                        // An engine that is behind is not a client's fault: report the wait instead
-                        // of dropping the command silently.
-                        let _ = alerts.send(ServerMessage::Error {
-                            message: "the engine did not acknowledge the command in time"
-                                .to_string(),
-                        });
                     }
                 }
             }

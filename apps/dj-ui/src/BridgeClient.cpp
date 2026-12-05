@@ -2876,10 +2876,13 @@ int BridgeClient::play(const QString &deck, bool enabled)
     return sendCommand(deck, command);
 }
 
-int BridgeClient::action(const QString &name)
+int BridgeClient::action(const QString &name, const QString &cursor, bool browserOpen)
 {
     QJsonObject options;
     options.insert(QStringLiteral("name"), name);
+    // Two facts only the window knows: which row the browser stands on, and whether it is on screen.
+    options.insert(QStringLiteral("browser_cursor"), cursor);
+    options.insert(QStringLiteral("browser_open"), browserOpen);
     QJsonObject command;
     command.insert(QStringLiteral("Action"), options);
     // No deck: the name may touch any of them, and the engine decides which — that is the point of sending a name.
