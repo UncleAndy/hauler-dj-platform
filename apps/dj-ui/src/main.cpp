@@ -195,6 +195,10 @@ int main(int argc, char *argv[])
         QStringLiteral("With --connect and --load: on a track whose tempo could not be measured, the "
                        "grid tools must be there, the ones that read a grid must be grey, and placing a "
                        "beat or typing a tempo must make the grid."));
+    const QCommandLineOption zoomCheckOption(
+        QStringLiteral("zoom-check"),
+        QStringLiteral("With --connect and --load: the wheel over the strip must zoom a track with no stored tempo in "
+                       "fractions of the track, and a track with a grid in beats, as before."));
     const QCommandLineOption waveSmoothCheckOption(
         QStringLiteral("wave-smooth-check"),
         QStringLiteral("With --connect and --load: measure the strip's sub-pixel scrolling and its bilinear "
@@ -716,6 +720,7 @@ int main(int argc, char *argv[])
     parser.addOption(scratchOption);
     parser.addOption(tapOption);
     parser.addOption(gridLinesOption);
+    parser.addOption(zoomCheckOption);
     parser.addOption(waveSmoothCheckOption);
     parser.addOption(gridCheckOption);
     parser.addOption(gridCreateOption);
@@ -2367,6 +2372,10 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(gridCreateOption)) {
         return runGridCreateCheck(engine, bridge.get(), parser, loadOption, loadSecondOption, connectOption);
+    }
+
+    if (parser.isSet(zoomCheckOption)) {
+        return runZoomCheck(engine, bridge.get(), parser, loadOption, connectOption);
     }
 
     if (parser.isSet(waveSmoothCheckOption)) {

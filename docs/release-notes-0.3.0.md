@@ -92,6 +92,11 @@ still here.
   run where it belongs — the import, or **Analyze**. Measured on the eight-second drum loop: 14 ms to load instead of
   421 ms, and on a six-minute file that is the difference between a beat and a wait. A track the record knows is
   unchanged: the grid, the key and the loudness arrive from the record as before.
+- **Zoom works on a track with no beat grid.** The strip counts its window in beats, which is the scale two decks can
+  share — but a beat needs a tempo, and a track nobody has measured has none: the wheel turned and the strip stood
+  still. The gesture is one, the way it is counted is two: beats when the record holds a grid, and a plain fraction of
+  the track when it does not. A deck left zoomed keeps its factor, and a track that later gets a grid goes back to
+  beats.
 - **The engine names its build** in the greeting and the shell prints it in the top bar — a stale binary is now a fact
   on the screen instead of a guess.
 - **The collection's pages go through one queue** instead of overwriting each other, and a page is published once.

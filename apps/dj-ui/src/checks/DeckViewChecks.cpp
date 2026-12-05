@@ -3738,6 +3738,172 @@ int runPitchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandL
 // pixel the paint reported, and the number of shades the body of the strip actually puts on the screen.
 // A whole-pixel strip can only ever report zero, and a strip that samples without a filter cannot put
 // more shades on the screen than it has colours.
+// The zoom of a track the machine has not measured.
+//
+// The window is counted in beats, which is the only scale two decks can share — but a beat needs a tempo, and a track
+// with no record has none. The wheel then turned and the strip stood still, which is the DJ's report: a track without a
+// grid could not be zoomed at all. The gesture is one; the way it is counted is two: beats when there is a tempo, a plain
+// factor of the track when there is not. Both are measured here through the real wheel over the strip.
+int runZoomCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,
+                 const QCommandLineOption& loadOption, const QCommandLineOption& connectOption)
+{
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: the root object is not a window\n");
+        return 1;
+    }
+    const QString fixture = parser.value(loadOption);
+    if (fixture.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --zoom-check needs --load\n");
+        return 1;
+    }
+    bridge->connectToEngine(parser.value(connectOption));
+    const auto waitFor = [](const std::function<bool()>& ready, int budget) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < budget) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (ready()) {
+                return true;
+            }
+            QThread::msleep(10);
+        }
+        return ready();
+    };
+    if (!waitFor([&]() { return bridge->isConnected(); }, 3000)) {
+        std::fprintf(stderr, "dj-ui: no engine\n");
+        return 1;
+    }
+    const auto settle = [&](int milliseconds) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < milliseconds) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(4);
+        }
+    };
+    const auto deckA = [&]() {
+        const QVariantList decks = bridge->snapshot().value(QStringLiteral("decks")).toList();
+        for (const QVariant& entry : decks) {
+            const QVariantMap deck = entry.toMap();
+            if (deck.value(QStringLiteral("deck")).toString() == QStringLiteral("A")) {
+                return deck;
+            }
+        }
+        return QVariantMap();
+    };
+    // The strip is named after the deck, and a deck with no track yet publishes no name: found after the load, not before.
+    const auto stripNow = [&]() {
+        QQuickItem* found = nullptr;
+        waitFor(
+            [&]() {
+                found = findItem(window->contentItem(), QStringLiteral("waveStrip_A"));
+                return found != nullptr;
+            },
+            15000);
+        return found;
+    };
+    const auto loadAndWait = [&](const QString& path) {
+        bridge->load(QStringLiteral("A"), path);
+        const QString name = QFileInfo(path).fileName();
+        return waitFor(
+            [&]() {
+                const QVariantMap deck = deckA();
+                return deck.value(QStringLiteral("path")).toString().endsWith(name) &&
+                       deck.value(QStringLiteral("waveform")).toMap().value(QStringLiteral("buckets")).toInt() > 0;
+            },
+            20000);
+    };
+
+    // (a) A copy with no record beside it: no stored tempo, so no grid, so no beats to count in.
+    QTemporaryDir folder;
+    if (!folder.isValid()) {
+        std::fprintf(stderr, "dj-ui: no temporary folder for the copy\n");
+        return 1;
+    }
+    const QString copyPath = folder.filePath(QStringLiteral("Unmeasured.wav"));
+    if (!QFile::copy(fixture, copyPath)) {
+        std::fprintf(stderr, "dj-ui: cannot copy %s\n", qPrintable(fixture));
+        return 1;
+    }
+    if (!loadAndWait(copyPath)) {
+        std::fprintf(stderr, "dj-ui: the unmeasured track never reached the deck\n");
+        return 1;
+    }
+    QQuickItem* strip = stripNow();
+    if (strip == nullptr) {
+        std::fprintf(stderr, "dj-ui: the deck has no waveform strip\n");
+        return 1;
+    }
+    if (deckA().value(QStringLiteral("local_bpm")).toDouble() > 0.0) {
+        std::fprintf(stderr, "dj-ui: the copy arrived with a tempo — the check needs a track nobody measured\n");
+        return 1;
+    }
+    const auto span = [&]() { return strip->property("span").toDouble(); };
+    const auto wheel = [&](int notches) {
+        QQuickItem* hand = findItem(window->contentItem(), QStringLiteral("waveformHand_A"));
+        if (hand == nullptr) {
+            std::fprintf(stderr, "dj-ui: the strip has no hand to turn the wheel over\n");
+            return false;
+        }
+        const QPointF centre = hand->mapToScene(QPointF(hand->width() / 2.0, hand->height() / 2.0));
+        QWheelEvent event(centre, window->mapToGlobal(centre.toPoint()), QPoint(), QPoint(0, 120 * notches),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &event);
+        settle(200);
+        return true;
+    };
+
+    const double plainBefore = span();
+    if (!wheel(1)) {
+        return 1;
+    }
+    const double plainIn = span();
+    if (!wheel(-1)) {
+        return 1;
+    }
+    const double plainOut = span();
+    std::fprintf(stdout, "dj-ui: without a grid the window went %.5f → %.5f → %.5f of the track\n", plainBefore, plainIn,
+                 plainOut);
+    if (!(plainBefore > 0.0 && plainIn > 0.0 && plainIn < plainBefore * 0.9)) {
+        std::fprintf(stderr, "dj-ui: the wheel does not zoom a track without a grid (%.5f → %.5f)\n", plainBefore, plainIn);
+        return 1;
+    }
+    if (!(plainOut > plainIn * 1.05)) {
+        std::fprintf(stderr, "dj-ui: the wheel turns one way only (%.5f → %.5f)\n", plainIn, plainOut);
+        return 1;
+    }
+
+    // (b) The fixture the repository carries a record for: a tempo, so beats, so the scale the decks share.
+    if (!loadAndWait(fixture)) {
+        std::fprintf(stderr, "dj-ui: the measured track never reached the deck\n");
+        return 1;
+    }
+    strip = stripNow();
+    if (strip == nullptr) {
+        std::fprintf(stderr, "dj-ui: the deck has no waveform strip\n");
+        return 1;
+    }
+    if (!(deckA().value(QStringLiteral("local_bpm")).toDouble() > 0.0)) {
+        std::fprintf(stderr, "dj-ui: the record beside the fixture carries no tempo, so the second half of the check has "
+                             "nothing to count in\n");
+        return 1;
+    }
+    const double beatsBefore = span();
+    if (!wheel(1)) {
+        return 1;
+    }
+    const double beatsIn = span();
+    std::fprintf(stdout, "dj-ui: with a grid the window went %.5f → %.5f of the track\n", beatsBefore, beatsIn);
+    if (!(beatsBefore > 0.0 && beatsIn > 0.0 && beatsIn < beatsBefore * 0.9)) {
+        std::fprintf(stderr, "dj-ui: the wheel stopped zooming the tracks that do have a grid (%.5f → %.5f)\n", beatsBefore,
+                     beatsIn);
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: the wheel zooms both kinds of track, each in its own scale\n");
+    return 0;
+}
+
 int runWaveSmoothCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,
                        const QCommandLineOption& loadOption, const QCommandLineOption& connectOption)
 {

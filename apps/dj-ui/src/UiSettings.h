@@ -83,6 +83,9 @@ class UiSettings : public QObject
     Q_PROPERTY(int frameInterval READ frameInterval NOTIFY changed)
     // Zoom the strip starts at, as a factor: 10 means the visible window is a tenth of the track.
     Q_PROPERTY(double waveformZoom READ waveformZoom WRITE setWaveformZoom NOTIFY changed)
+    /// Where a zoom without a grid returns to, and where it starts: named once, so the reset in QML and the member
+    /// here cannot drift apart.
+    Q_PROPERTY(double waveformZoomDefault READ waveformZoomDefault CONSTANT)
     // Bar geometry of the spectral waveform. A gap makes the picture read as a bar chart; the
     // waveform in a deck is continuous, so the default gap is zero.
     Q_PROPERTY(int waveformBarWidth READ waveformBarWidth WRITE setWaveformBarWidth NOTIFY changed)
@@ -183,6 +186,7 @@ public:
     }
     int frameHz() const { return m_frameHz; }
     double waveformZoom() const { return m_waveformZoom; }
+    double waveformZoomDefault() const { return kDefaultWaveformZoom; }
     int frameInterval() const { return qMax(1, 1000 / qMax(1, m_frameHz)); }
     int waveformBarWidth() const { return m_waveformBarWidth; }
     double pitchRangePercent() const { return m_pitchRangePercent; }
@@ -291,7 +295,9 @@ private:
     // Twenty frames a second: the owner's default, and enough with the projection between snapshots.
     int m_frameHz = 20;
     // Ten times: the whole track on the overview strip, a tenth of it under the playhead.
-    double m_waveformZoom = 10.0;
+    /// Where a zoom without a grid starts: ten means the window shows a tenth of the track.
+    static constexpr double kDefaultWaveformZoom = 10.0;
+    double m_waveformZoom = kDefaultWaveformZoom;
     // Sixteen percent: the owner's default. Wide enough for a long blend, narrow enough that the
     // handle still lands where the hand aims.
     double m_pitchRangePercent = 16.0;

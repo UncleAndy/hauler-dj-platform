@@ -169,6 +169,8 @@ int runPitchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandL
                   const QCommandLineOption& loadOption, const QCommandLineOption& connectOption);
 ;
 
+int runZoomCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,
+                 const QCommandLineOption& loadOption, const QCommandLineOption& connectOption);
 int runWaveSmoothCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,
                        const QCommandLineOption& loadOption, const QCommandLineOption& connectOption);
 int runGridCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,

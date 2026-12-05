@@ -44,6 +44,10 @@ Item {
                                         ? view.beatsOnScreen * 60.0 / view.heardBpm : 0.0
     readonly property real spanFrames: view.spanSeconds * view.sourceRate * view.tempoRatio
 
+    /// Whether this deck can count its window in beats. A track the machine has not measured has no tempo, and a
+    /// beat of nothing is not a width: without this the wheel turned and the strip stood still.
+    readonly property bool countedInBeats: view.spanFrames > 0 && view.totalFrames > 0
+
     /// The visible fraction of the track: what the painter and every marker already speak in. It is derived,
     /// never set: the beats are the setting, and this is what they come to on this track.
     readonly property real zoomSpan: {
@@ -396,12 +400,24 @@ Item {
     // Double click returns to the default sixteen beats, not to the whole track: the whole track has its
     // own strip below.
     function resetZoom() {
-        LayoutState.waveformBeats = 16;
+        if (view.countedInBeats) {
+            LayoutState.waveformBeats = 16;
+            return;
+        }
+        // No grid to count in: the window goes back to the fraction of the track the deck opens on.
+        UiSettings.waveformZoom = UiSettings.waveformZoomDefault;
     }
 
     // Zoom is always about the playhead: it is the centre, so only the number of beats changes.
     function zoomBy(factor) {
-        LayoutState.waveformBeats = Math.min(128, Math.max(1, view.beatsOnScreen / factor));
+        if (view.countedInBeats) {
+            LayoutState.waveformBeats = Math.min(128, Math.max(1, view.beatsOnScreen / factor));
+            return;
+        }
+        // A track with no measured tempo still has to be readable: the same gesture, a plain factor of the track.
+        // One scale for the gesture, two ways to count it — and the setting that holds the factor is the one the strip
+        // already falls back on, so a deck left zoomed keeps it.
+        UiSettings.waveformZoom = Math.min(400, Math.max(1, UiSettings.waveformZoom * factor));
     }
 
     /// Puts a known window on the strip: the number the settings hold, so a check can ask for a window that
