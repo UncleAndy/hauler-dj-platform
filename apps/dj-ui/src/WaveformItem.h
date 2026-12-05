@@ -6,6 +6,7 @@
 #pragma once
 
 #include <QColor>
+#include <QImage>
 #include <QPointer>
 #include <QQuickPaintedItem>
 #include "WaveformPainter.h"
@@ -41,6 +42,22 @@ class WaveformItem : public QQuickPaintedItem
     Q_PROPERTY(double firstSquare READ firstSquare NOTIFY appearanceChanged)
     Q_PROPERTY(int drawnSlip READ drawnSlip NOTIFY appearanceChanged)
     Q_PROPERTY(int drawnAnchors READ drawnAnchors NOTIFY appearanceChanged)
+    // Sub-pixel scrolling: the strip may sit between two pixels, so the picture slides instead of
+    // stepping. Both switches are Settings rows (layout.json), and both default to on: a bar chart that
+    // jumps a whole pixel is a bar chart the DJ reads as "the waveform is stuttering".
+    Q_PROPERTY(bool smoothScroll READ smoothScroll WRITE setSmoothScroll NOTIFY appearanceChanged)
+    // Bilinear filtering of that displacement. Off, the picture still moves by fractions of a pixel but
+    // lands on the nearest whole one — crisp bars, stepped movement; on, the two neighbouring columns are
+    // mixed and the movement reads as continuous.
+    Q_PROPERTY(bool smoothFilter READ smoothFilter WRITE setSmoothFilter NOTIFY appearanceChanged)
+    // What the last paint did: the fraction of a pixel the picture was displaced by, and whether the blit
+    // sampled between pixels. The check measures the picture through these instead of trusting the numbers
+    // it handed in — the switches can be on and the frame still whole-pixel. 
+    Q_PROPERTY(double paintedFraction READ paintedFraction NOTIFY appearanceChanged)
+    Q_PROPERTY(int paintedFiltered READ paintedFiltered NOTIFY appearanceChanged)
+    // How many times the strip has painted: the filter costs a pass over the body, and a pass that eats frames is
+    // a pass the DJ sees as stutter — the count is the only way to say whether it does.
+    Q_PROPERTY(int paintedFrames READ paintedFrames NOTIFY appearanceChanged)
     Q_PROPERTY(double beatSpacing READ beatSpacing NOTIFY appearanceChanged)
     Q_PROPERTY(bool coloured READ coloured WRITE setColoured NOTIFY appearanceChanged)
     Q_PROPERTY(int barWidth READ barWidth WRITE setBarWidth NOTIFY appearanceChanged)
@@ -87,6 +104,13 @@ public:
     void setBeats(const QVariantList &value);
     QVariantList gridAnchors() const { return m_anchorsRaw; }
     void setGridAnchors(const QVariantList &value);
+    bool smoothScroll() const { return m_smoothScroll; }
+    void setSmoothScroll(bool value);
+    bool smoothFilter() const { return m_smoothFilter; }
+    void setSmoothFilter(bool value);
+    double paintedFraction() const { return m_paintedFraction; }
+    int paintedFiltered() const { return m_paintedFiltered; }
+    int paintedFrames() const { return m_paintedFrames; }
     int drawnBeats() const { return m_stats.beats; }
     int drawnBars() const { return m_stats.bars; }
     int drawnSquares() const { return m_stats.squares; }
@@ -125,6 +149,14 @@ private:
     // QPointer, not a raw pointer: the envelope is a QML object of the deck panel and may be destroyed
     // before this item. A raw pointer here turns a shutdown into a heap corruption report.
     QPointer<Waveform> m_waveform;
+    /// The body of a sub-pixel frame, reused: a fresh image per frame is six hundred kilobytes of
+    /// allocation at sixty frames a second, and it is thrown away before it is ever read twice.
+    QImage m_scratch;
+    bool m_smoothScroll = true;
+    bool m_smoothFilter = true;
+    double m_paintedFraction = 0.0;
+    int m_paintedFiltered = 0;
+    int m_paintedFrames = 0;
     double m_windowStart = 0.0;
     double m_span = 1.0;
     double m_playheadRatio = 0.0;

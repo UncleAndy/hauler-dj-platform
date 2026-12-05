@@ -446,6 +446,11 @@ Item {
             beats: view.beatMarks
             gridAnchors: view.anchorMarks
 
+            // The two switches of the picture: see Settings → Interface. They touch the displacement of
+            // the drawn image only — the envelope, the window and every marker stay the same numbers.
+            smoothScroll: LayoutState.waveformSubpixel
+            smoothFilter: LayoutState.waveformBilinear
+
             coloured: UiSettings.waveformStyle === "coloured"
             barWidth: UiSettings.waveformBarWidth
             barGap: UiSettings.waveformBarGap

@@ -87,6 +87,18 @@ inline int frameStep(const WaveformStyle &style)
     return std::max(1, style.barWidth) + std::max(0, style.barGap);
 }
 
+// Which half of the picture a call paints. The body is the envelope itself — the background, the
+// regions outside the track and the bars — and it is the part that may be drawn into an image and moved
+// by a fraction of a pixel. The marks are the grid, the loops, the cues and the play head: they are
+// drawn straight onto the strip, because a cue line that has been through a filter is a cue line the DJ
+// cannot place.
+enum class WaveformLayer
+{
+    Everything,
+    Body,
+    Marks,
+};
+
 // `windowStart` and `span` are fractions of the track; `playheadRatio` is where it is now. Cues
 // and the loop are fractions too, so nothing is drawn twice with two different timebases.
 WaveformStats paintWaveform(QPainter &painter, const Waveform &waveform, const WaveformStyle &style,
@@ -94,4 +106,5 @@ WaveformStats paintWaveform(QPainter &painter, const Waveform &waveform, const W
                              double playheadRatio, double slipRatio, const QList<CueMark> &cues,
                              const QList<LoopMark> &padLoops, bool hasLoop, double loopFrom,
                              double loopTo, bool loopActive, double pendingFrom,
-                             const QList<BeatMark> &beats, const QList<double> &anchors);
+                             const QList<BeatMark> &beats, const QList<double> &anchors,
+                             WaveformLayer layer = WaveformLayer::Everything);

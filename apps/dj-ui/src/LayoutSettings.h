@@ -66,6 +66,11 @@ class LayoutSettings : public QObject
     Q_PROPERTY(bool snapGrid READ snapGrid WRITE setSnapGrid NOTIFY changed)
     Q_PROPERTY(bool quantizeGrid READ quantizeGrid WRITE setQuantizeGrid NOTIFY changed)
     Q_PROPERTY(bool scrubAudible READ scrubAudible WRITE setScrubAudible NOTIFY changed)
+    /// Whether the strip sits between two pixels while it scrolls, and whether that displacement is
+    /// interpolated instead of rounded. Both are about the picture, not about the envelope: the peaks are
+    /// the same numbers either way, and a DJ who wants the old hard steps back turns the first one off.
+    Q_PROPERTY(bool waveformSubpixel READ waveformSubpixel WRITE setWaveformSubpixel NOTIFY changed)
+    Q_PROPERTY(bool waveformBilinear READ waveformBilinear WRITE setWaveformBilinear NOTIFY changed)
     /// Fold the deck's transport buttons away while a controller is present.
     ///
     /// The S4's own PLAY, CUE, LOOP, jump, REV and FLX sit under the same hand, and a second set on the screen is a second
@@ -134,6 +139,10 @@ public:
     void setQuantizeGrid(bool on);
     bool scrubAudible() const { return m_scrubAudible; }
     void setScrubAudible(bool on);
+    bool waveformSubpixel() const { return m_waveformSubpixel; }
+    void setWaveformSubpixel(bool on);
+    bool waveformBilinear() const { return m_waveformBilinear; }
+    void setWaveformBilinear(bool on);
     bool hideDeckButtonsWithController() const { return m_hideDeckButtonsWithController; }
     void setHideDeckButtonsWithController(bool on);
     void setWaveformSpan(double span);
@@ -235,6 +244,10 @@ private:
     bool m_snapGrid = true;
     bool m_quantizeGrid = true;
     bool m_scrubAudible = false;
+    /// On by default: the strip of a deck should move the way the music does, and a whole-pixel step at a
+    /// slow scroll is the one movement the eye reads as a stutter.
+    bool m_waveformSubpixel = true;
+    bool m_waveformBilinear = true;
     // On by default: a controller under the hands is the case this switch was asked for.
     bool m_hideDeckButtonsWithController = true;
     /// One color of the key highlight. The name is the panel's own vocabulary (eighteen names, `off` for none), so a

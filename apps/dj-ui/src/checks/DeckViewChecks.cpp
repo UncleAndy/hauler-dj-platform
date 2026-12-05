@@ -3730,6 +3730,268 @@ int runPitchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandL
     return 0;
 }
 
+// The strip's picture, between two pixels.
+//
+// The two settings rows write two different things: whether the picture may stand between two pixels at
+// all, and whether it is read there with bilinear sampling or at the nearest column. Both are about the
+// drawn picture, not about the envelope, so the measurement is taken off the picture: the fraction of a
+// pixel the paint reported, and the number of shades the body of the strip actually puts on the screen.
+// A whole-pixel strip can only ever report zero, and a strip that samples without a filter cannot put
+// more shades on the screen than it has colours.
+int runWaveSmoothCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,
+                       const QCommandLineOption& loadOption, const QCommandLineOption& connectOption)
+{
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: the root object is not a window\n");
+        return 1;
+    }
+    const QString fixture = parser.value(loadOption);
+    if (fixture.isEmpty()) {
+        std::fprintf(stderr, "dj-ui: --wave-smooth-check needs --load\n");
+        return 1;
+    }
+    bridge->connectToEngine(parser.value(connectOption));
+    const auto waitFor = [](const std::function<bool()>& ready, int budget) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < budget) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (ready()) {
+                return true;
+            }
+            QThread::msleep(10);
+        }
+        return ready();
+    };
+    if (!waitFor([&]() { return bridge->isConnected(); }, 3000)) {
+        std::fprintf(stderr, "dj-ui: no engine\n");
+        return 1;
+    }
+    // The two switches are the properties the Settings rows write (`layout:waveformSubpixel` and
+    // `layout:waveformBilinear`), so this is the same door, not a second one beside it.
+    auto* layout = engine.singletonInstance<LayoutSettings*>(QAnyStringView("DjPlatform.Ui"),
+                                                            QAnyStringView("LayoutState"));
+    if (layout == nullptr) {
+        std::fprintf(stderr, "dj-ui: the window has no layout settings\n");
+        return 1;
+    }
+    const auto deckA = [&]() {
+        const QVariantList decks = bridge->snapshot().value(QStringLiteral("decks")).toList();
+        for (const QVariant& entry : decks) {
+            const QVariantMap deck = entry.toMap();
+            if (deck.value(QStringLiteral("deck")).toString() == QStringLiteral("A")) {
+                return deck;
+            }
+        }
+        return QVariantMap();
+    };
+    bridge->load(QStringLiteral("A"), fixture);
+    const QString wantName = QFileInfo(fixture).fileName();
+    const auto loaded = [&]() {
+        const QVariantMap deck = deckA();
+        return deck.value(QStringLiteral("path")).toString().endsWith(wantName) &&
+               deck.value(QStringLiteral("waveform")).toMap().value(QStringLiteral("buckets")).toInt() > 0;
+    };
+    if (!waitFor(loaded, 20000)) {
+        std::fprintf(stderr, "dj-ui: the deck published no waveform to smooth\n");
+        return 1;
+    }
+    // The strip is named after the deck it draws, and a deck with no track yet publishes no name: the strip
+    // is there (`waveStrip_`) but the one this check wants appears when the deck says which deck it is. The
+    // panel is built by the scene, not by this check, so the name is waited for rather than looked at once.
+    QQuickItem* strip = nullptr;
+    if (!waitFor(
+            [&]() {
+                strip = findItem(window->contentItem(), QStringLiteral("waveStrip_A"));
+                return strip != nullptr;
+            },
+            15000)) {
+        std::fprintf(stderr, "dj-ui: the deck has no waveform strip\n");
+        return 1;
+    }
+    // One colour for the whole body: with the coloured style every bar wears a shade of its own, and a
+    // count of shades would then say nothing about the filter.
+    strip->setProperty("coloured", false);
+    // Four beats on screen: the strip moves tens of pixels a second, so the fraction of a pixel it stands
+    // on changes on nearly every frame instead of once a second.
+    layout->setWaveformBeats(4.0);
+    bridge->play(QStringLiteral("A"), true);
+    if (!waitFor([&]() { return deckA().value(QStringLiteral("playing")).toBool(); }, 5000)) {
+        std::fprintf(stderr, "dj-ui: the deck did not start playing\n");
+        return 1;
+    }
+
+    const auto shades = [](const QImage& image) {
+        // The whole strip: the envelope of a loud passage fills the middle rows edge to edge, so a crop that
+        // keeps away from the marks keeps away from the edges the filter works on — the top and the bottom of
+        // every bar. What the marks add, they add to both pictures.
+        QSet<QRgb> colours;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                colours.insert(image.pixel(x, y) | 0xff000000u);
+            }
+        }
+        return int(colours.size());
+    };
+    const auto grab = [&](QImage& image) {
+        bool ready = false;
+        const QSharedPointer<QQuickItemGrabResult> result = strip->grabToImage();
+        QObject::connect(result.data(), &QQuickItemGrabResult::ready, [&]() {
+            image = result->image();
+            ready = true;
+        });
+        QElapsedTimer timer;
+        timer.start();
+        while (!ready && timer.elapsed() < 3000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(5);
+        }
+        return ready && !image.isNull();
+    };
+    const auto settle = [&](int milliseconds) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < milliseconds) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(4);
+        }
+    };
+
+    // 1. Does the picture stand between pixels while the track plays? A whole-pixel strip can only ever
+    // report zero, whatever the frame rate.
+    layout->setWaveformSubpixel(true);
+    layout->setWaveformBilinear(true);
+    settle(200);
+    QSet<int> fractions;
+    int frames = 0;
+    int betweenPixels = 0;
+    QElapsedTimer running;
+    running.start();
+    while (running.elapsed() < 1500) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        const double fraction = strip->property("paintedFraction").toDouble();
+        ++frames;
+        if (strip->property("paintedFiltered").toInt() != 0) {
+            ++betweenPixels;
+        }
+        fractions.insert(int(std::lround(fraction * 1000.0)));
+        QThread::msleep(16);
+    }
+    double lowest = 1.0;
+    double highest = 0.0;
+    for (const int thousandths : fractions) {
+        lowest = std::min(lowest, double(thousandths) / 1000.0);
+        highest = std::max(highest, double(thousandths) / 1000.0);
+    }
+    std::fprintf(stdout,
+                 "dj-ui: the strip stood at %d different fractions of a pixel in %d frames, %d of them between pixels, "
+                 "from %.3f to %.3f\n",
+                 int(fractions.size()), frames, betweenPixels, lowest, highest);
+    // A strip that moves in whole pixels reports one fraction — zero — and never anything else. Six distinct
+    // fractions spread over more than half a pixel cannot be produced by rounding, whatever the frame rate.
+    if (fractions.size() < 4 || highest - lowest < 0.4) {
+        std::fprintf(stderr, "dj-ui: the strip did not stand between pixels while playing (%d fractions from %.3f to "
+                             "%.3f in %d frames)\n",
+                     int(fractions.size()), lowest, highest, frames);
+        return 1;
+    }
+    if (betweenPixels * 10 < frames * 6) {
+        std::fprintf(stderr, "dj-ui: %d of %d frames were sampled between pixels — sub-pixel scrolling is mostly off\n",
+                     betweenPixels, frames);
+        return 1;
+    }
+
+    // 2. Does the filter change the picture? The strip is playing, so no frame is the same as the next: what is
+    // compared is the best each setting does, taken only from frames that really stood between two pixels. An
+    // envelope edge read between columns is a gradient; read at the nearest column it is a step.
+    const auto bestShades = [&](bool subpixel, bool bilinear, double& fractionUsed) {
+        layout->setWaveformSubpixel(subpixel);
+        layout->setWaveformBilinear(bilinear);
+        settle(250);
+        int best = 0;
+        fractionUsed = 0.0;
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            const double fraction = strip->property("paintedFraction").toDouble();
+            QImage image;
+            if (!grab(image)) {
+                return -1;
+            }
+            // Frames that landed on a whole pixel say nothing about the filter: they are the same picture under
+            // both settings. A strip with sub-pixel scrolling off only ever lands on one, and that is the picture
+            // being measured there.
+            if (!subpixel || (fraction > 0.25 && fraction < 0.75)) {
+                const int count = shades(image);
+                if (count > best) {
+                    best = count;
+                    fractionUsed = fraction;
+                }
+            }
+            settle(60);
+        }
+        return best;
+    };
+    double filteredAt = 0.0;
+    double nearestAt = 0.0;
+    double wholeAt = 0.0;
+    const int filteredShades = bestShades(true, true, filteredAt);
+    const int nearestShades = bestShades(true, false, nearestAt);
+    const int wholeShades = bestShades(false, false, wholeAt);
+    // What the filter costs: paints the strip managed to finish in a second and a half, with the mixing on and
+    // with it off. A pass that eats frames is a pass the DJ hears as stutter.
+    const auto paintsIn = [&](bool bilinear) {
+        layout->setWaveformBilinear(bilinear);
+        // Back to the start of the fixture: the track is eight seconds long, and a measurement taken after it ended
+        // counts the frames of a strip that has nothing left to draw.
+        bridge->seek(QStringLiteral("A"), 0);
+        settle(250);
+        const int before = strip->property("paintedFrames").toInt();
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 1200) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(10);
+        }
+        return strip->property("paintedFrames").toInt() - before;
+    };
+    const int paintedFiltered = paintsIn(true);
+    const int paintedPlain = paintsIn(false);
+    layout->setWaveformSubpixel(true);
+    layout->setWaveformBilinear(true);
+    if (filteredShades < 0 || nearestShades < 0 || wholeShades < 0) {
+        std::fprintf(stderr, "dj-ui: the strip could not be grabbed\n");
+        return 1;
+    }
+
+    std::fprintf(stdout,
+                 "dj-ui: the body shows %d shades filtered (at %.3f of a pixel), %d sampled at the nearest column (at "
+                 "%.3f), %d on whole pixels\n",
+                 filteredShades, filteredAt, nearestShades, nearestAt, wholeShades);
+    // Bilinear mixes the two columns it straddles, so the edge of an envelope becomes a gradient the hard sample
+    // cannot have. Two is the margin: the border, the background and the bar colour are there in every case.
+    if (filteredShades < nearestShades + 2) {
+        std::fprintf(stderr, "dj-ui: the filter mixed nothing: %d shades filtered against %d unfiltered\n",
+                     filteredShades, nearestShades);
+        return 1;
+    }
+    if (nearestShades > wholeShades + 2) {
+        std::fprintf(stderr, "dj-ui: sampling at the nearest column adds %d shades over whole pixels — the filter "
+                             "switch is not what decides it\n",
+                     nearestShades - wholeShades);
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: the strip painted %d frames with the mixing on and %d without it, in a second and a "
+                         "half each\n",
+                 paintedFiltered, paintedPlain);
+    if (paintedFiltered * 10 < paintedPlain * 8) {
+        std::fprintf(stderr, "dj-ui: the mixing costs more than a fifth of the frames (%d against %d)\n",
+                     paintedFiltered, paintedPlain);
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: wave smoothing is on, and both switches change the picture\n");
+    return 0;
+}
+
 int runGridCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,
                  const QCommandLineOption& loadOption, const QCommandLineOption& connectOption) {
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());

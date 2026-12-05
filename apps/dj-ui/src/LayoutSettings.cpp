@@ -359,6 +359,26 @@ void LayoutSettings::setScrubAudible(bool on)
     scheduleSave();
 }
 
+void LayoutSettings::setWaveformSubpixel(bool on)
+{
+    if (m_waveformSubpixel == on) {
+        return;
+    }
+    m_waveformSubpixel = on;
+    emit changed();
+    scheduleSave();
+}
+
+void LayoutSettings::setWaveformBilinear(bool on)
+{
+    if (m_waveformBilinear == on) {
+        return;
+    }
+    m_waveformBilinear = on;
+    emit changed();
+    scheduleSave();
+}
+
 void LayoutSettings::setHideDeckButtonsWithController(bool on)
 {
     if (m_hideDeckButtonsWithController == on) {
@@ -662,6 +682,8 @@ bool LayoutSettings::load()
     m_snapGrid = root.value(QStringLiteral("snap_grid")).toBool(m_snapGrid);
     m_quantizeGrid = root.value(QStringLiteral("quantize_grid")).toBool(m_quantizeGrid);
     m_scrubAudible = root.value(QStringLiteral("scrub_audible")).toBool(m_scrubAudible);
+    m_waveformSubpixel = root.value(QStringLiteral("waveform_subpixel")).toBool(m_waveformSubpixel);
+    m_waveformBilinear = root.value(QStringLiteral("waveform_bilinear")).toBool(m_waveformBilinear);
     m_hideDeckButtonsWithController =
         root.value(QStringLiteral("hide_deck_buttons_with_controller"))
             .toBool(m_hideDeckButtonsWithController);
@@ -789,6 +811,8 @@ bool LayoutSettings::save() const
     root.insert(QStringLiteral("snap_grid"), m_snapGrid);
     root.insert(QStringLiteral("quantize_grid"), m_quantizeGrid);
     root.insert(QStringLiteral("scrub_audible"), m_scrubAudible);
+    root.insert(QStringLiteral("waveform_subpixel"), m_waveformSubpixel);
+    root.insert(QStringLiteral("waveform_bilinear"), m_waveformBilinear);
     root.insert(QStringLiteral("hide_deck_buttons_with_controller"), m_hideDeckButtonsWithController);
     QFile file(m_file);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
