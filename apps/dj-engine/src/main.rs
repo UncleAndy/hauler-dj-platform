@@ -2659,6 +2659,10 @@ fn serve_client(
                                         dj_domain::RejectReason::InvalidValue,
                                     )
                                 } else {
+                                    eprintln!(
+                                        "dj-engine: press {name} became {} command(s)",
+                                        resolved.len()
+                                    );
                                     // Pushed in front, in order: a press that plays and loops must not loop first.
                                     for resolved in resolved.into_iter().rev() {
                                         pending.push_front(dj_engine::scheduled_now(

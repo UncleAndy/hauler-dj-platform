@@ -2744,11 +2744,22 @@ void BridgeClient::handleMessage(const QJsonObject &message)
         if (m_pendingCommands == 0 && m_connected) {
             setStatus(QStringLiteral("connected"));
         }
+        if (applied && m_actionNames.contains(id)) {
+            std::fprintf(stderr, "dj-ui: press taken: %s\n",
+                         qPrintable(m_actionNames.value(id)));
+            m_actionNames.remove(id);
+        }
         if (rejected) {
             // A press that was refused says why, in the words of the thing it tried to do: a key that does nothing
             // and says nothing reads as a broken key (owner's report, 05.12).
             if (const QString action = m_actionNames.take(id); !action.isEmpty()) {
                 const QString said = QStringLiteral("%1: %2").arg(action, refusalWords(reason));
+                // The status bar is rewritten by the next snapshot within a blink, so a refusal written only there is
+                // a refusal nobody reads. The console keeps it (owner's report, 05.12).
+                std::fprintf(stderr, "dj-ui: press refused: %s\n", qPrintable(said));
+                // The status bar is rewritten by the next snapshot within a blink, so a refusal written only there is
+                // a refusal nobody reads. The console keeps it (owner's report, 05.12).
+                std::fprintf(stderr, "dj-ui: press refused: %s\n", qPrintable(said));
                 setStatus(said);
                 if (m_lastRefusal != said) {
                     m_lastRefusal = said;
@@ -2918,6 +2929,12 @@ int BridgeClient::action(const QString &name, const QString &cursor, bool browse
     options.insert(QStringLiteral("browser_open"), browserOpen);
     QJsonObject command;
     command.insert(QStringLiteral("Action"), options);
+    // The console is the only place a press can be followed without a display: what was sent, with which cursor.
+    std::fprintf(stderr, "dj-ui: press sent: %s (cursor \"%s\")\n", qPrintable(name),
+                 qPrintable(cursor));
+    // The console is the only place a press can be followed without a display: what was sent, with which cursor.
+    std::fprintf(stderr, "dj-ui: press sent: %s (cursor \"%s\")\n", qPrintable(name),
+                 qPrintable(cursor));
     // No deck: the name may touch any of them, and the engine decides which — that is the point of sending a name.
     return sendCommand(QString(), command);
 }
