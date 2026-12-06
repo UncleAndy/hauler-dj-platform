@@ -1480,6 +1480,20 @@ pub enum FxKind {
     Gate,
     /// A ceiling for this deck alone.
     ChannelLimiter,
+    /// Two modulated taps a quarter cycle apart: the widened copy (wave 4).
+    Chorus,
+    /// The level moves with a sine, both channels together.
+    Tremolo,
+    /// The deck walks between the speakers.
+    AutoPan,
+    /// The pitch moves: a delay whose length keeps changing.
+    Vibrato,
+    /// The deck multiplied by a sine carrier: the sidebands are the sound.
+    RingModulator,
+    /// Every partial moves by the same number of hertz.
+    FrequencyShifter,
+    /// The resonances of a mouth, and the knob walks between vowels.
+    Formant,
 }
 
 impl FxKind {
@@ -1509,6 +1523,13 @@ impl FxKind {
             Self::Compressor => 20,
             Self::Gate => 21,
             Self::ChannelLimiter => 22,
+            Self::Chorus => 23,
+            Self::Tremolo => 24,
+            Self::AutoPan => 25,
+            Self::Vibrato => 26,
+            Self::RingModulator => 27,
+            Self::FrequencyShifter => 28,
+            Self::Formant => 29,
         }
     }
 
@@ -1544,11 +1565,18 @@ impl FxKind {
             Self::Compressor => "CMP",
             Self::Gate => "GTE",
             Self::ChannelLimiter => "LIM",
+            Self::Chorus => "CHO",
+            Self::Tremolo => "TRM",
+            Self::AutoPan => "PAN",
+            Self::Vibrato => "VIB",
+            Self::RingModulator => "RNG",
+            Self::FrequencyShifter => "FSH",
+            Self::Formant => "FMT",
         }
     }
 
     /// Every effect, in the order the shell offers them.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 30] = [
         Self::Filter,
         Self::Echo,
         Self::Roll,
@@ -1572,6 +1600,13 @@ impl FxKind {
         Self::Compressor,
         Self::Gate,
         Self::ChannelLimiter,
+        Self::Chorus,
+        Self::Tremolo,
+        Self::AutoPan,
+        Self::Vibrato,
+        Self::RingModulator,
+        Self::FrequencyShifter,
+        Self::Formant,
     ];
 }
 

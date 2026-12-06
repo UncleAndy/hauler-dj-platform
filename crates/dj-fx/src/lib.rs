@@ -23,17 +23,21 @@
 //! Ownership: dsp (`docs/architecture/crate-map.md`).
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+pub mod auto_pan;
 pub mod band_pass;
 pub mod channel_limiter;
 pub mod compressor;
 pub mod beat_delay;
 pub mod bitcrusher;
 pub mod channel_eq_unit;
+pub mod chorus;
 pub mod comb;
 pub mod delay;
 pub mod drive;
 pub mod echo;
 pub mod filter;
+pub mod formant;
+pub mod frequency_shifter;
 pub mod gate;
 pub mod filtered_delay;
 pub mod isolator_unit;
@@ -41,38 +45,48 @@ pub mod flanger;
 pub mod noise;
 pub mod phaser;
 pub mod pingpong;
+pub mod ring_modulator;
 pub mod roll;
 pub mod sample_rate_reducer;
 pub mod stutter;
 pub mod tape;
+pub mod tremolo;
 pub mod tilt;
+pub mod vibrato;
 pub mod wavefolder;
 pub mod smooth;
 
+pub use auto_pan::AutoPan;
 pub use band_pass::BandPass;
 pub use channel_limiter::ChannelLimiter;
 pub use compressor::Compressor;
 pub use beat_delay::BeatDelay;
 pub use bitcrusher::Bitcrusher;
 pub use channel_eq_unit::ChannelEqUnit;
+pub use chorus::Chorus;
 pub use comb::Comb;
 pub use dj_domain::{FxKind, FxPatch};
 pub use drive::Drive;
 pub use echo::Echo;
 pub use filter::DjFilter;
 pub use filtered_delay::FilteredDelay;
+pub use formant::Formant;
+pub use frequency_shifter::FrequencyShifter;
 pub use gate::Gate;
 pub use isolator_unit::IsolatorUnit;
 pub use flanger::Flanger;
 pub use noise::Noise;
 pub use phaser::Phaser;
 pub use pingpong::PingPong;
+pub use ring_modulator::RingModulator;
 pub use roll::Roll;
 pub use sample_rate_reducer::SampleRateReducer;
 pub use stutter::StutterGate;
 pub use tape::Tape;
+pub use tremolo::Tremolo;
 pub use wavefolder::Wavefolder;
 pub use tilt::Tilt;
+pub use vibrato::Vibrato;
 
 /// One effect in the deck's slot: it takes the channel's block and writes what the room should hear.
 ///

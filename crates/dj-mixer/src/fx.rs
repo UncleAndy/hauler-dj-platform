@@ -11,9 +11,10 @@
 
 use dj_domain::{FxKind, FxPatch};
 use dj_fx::{
-    BandPass, BeatDelay, Bitcrusher, ChannelEqUnit, ChannelLimiter, Comb, Compressor, DjFilter,
-    Drive, Echo, FilteredDelay, Flanger, FxUnit, Gate, IsolatorUnit, Noise, Phaser, PingPong, Roll,
-    SampleRateReducer, StutterGate, Tape, Tilt, Wavefolder,
+    AutoPan, BandPass, BeatDelay, Bitcrusher, ChannelEqUnit, ChannelLimiter, Chorus, Comb,
+    Compressor, DjFilter, Drive, Echo, FilteredDelay, Flanger, Formant, FrequencyShifter, FxUnit, Gate,
+    IsolatorUnit, Noise, Phaser, PingPong, RingModulator, Roll, SampleRateReducer, StutterGate, Tape,
+    Tilt, Tremolo, Vibrato, Wavefolder,
 };
 
 /// How long the switch takes to fade one way or the other.
@@ -49,6 +50,13 @@ enum Unit {
     Compressor(Compressor),
     Gate(Gate),
     Limiter(ChannelLimiter),
+    Chorus(Chorus),
+    Tremolo(Tremolo),
+    Pan(AutoPan),
+    Vibrato(Vibrato),
+    Ring(RingModulator),
+    Shifter(FrequencyShifter),
+    Formant(Formant),
 }
 
 fn index_of(kind: FxKind) -> usize {
@@ -76,6 +84,13 @@ fn index_of(kind: FxKind) -> usize {
         FxKind::Compressor => 20,
         FxKind::Gate => 21,
         FxKind::ChannelLimiter => 22,
+        FxKind::Chorus => 23,
+        FxKind::Tremolo => 24,
+        FxKind::AutoPan => 25,
+        FxKind::Vibrato => 26,
+        FxKind::RingModulator => 27,
+        FxKind::FrequencyShifter => 28,
+        FxKind::Formant => 29,
     }
 }
 
@@ -105,6 +120,13 @@ impl Unit {
             Unit::Compressor(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Gate(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Limiter(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Chorus(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Tremolo(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Pan(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Vibrato(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Ring(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Shifter(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Formant(unit) => unit.prepare(sample_rate, max_frames),
         }
     }
 
@@ -133,6 +155,13 @@ impl Unit {
             Unit::Compressor(unit) => unit.reset(),
             Unit::Gate(unit) => unit.reset(),
             Unit::Limiter(unit) => unit.reset(),
+            Unit::Chorus(unit) => unit.reset(),
+            Unit::Tremolo(unit) => unit.reset(),
+            Unit::Pan(unit) => unit.reset(),
+            Unit::Vibrato(unit) => unit.reset(),
+            Unit::Ring(unit) => unit.reset(),
+            Unit::Shifter(unit) => unit.reset(),
+            Unit::Formant(unit) => unit.reset(),
         }
     }
 
@@ -161,6 +190,13 @@ impl Unit {
             Unit::Compressor(unit) => unit.engage(on),
             Unit::Gate(unit) => unit.engage(on),
             Unit::Limiter(unit) => unit.engage(on),
+            Unit::Chorus(unit) => unit.engage(on),
+            Unit::Tremolo(unit) => unit.engage(on),
+            Unit::Pan(unit) => unit.engage(on),
+            Unit::Vibrato(unit) => unit.engage(on),
+            Unit::Ring(unit) => unit.engage(on),
+            Unit::Shifter(unit) => unit.engage(on),
+            Unit::Formant(unit) => unit.engage(on),
         }
     }
 
@@ -189,6 +225,13 @@ impl Unit {
             Unit::Compressor(unit) => unit.set_amount(amount),
             Unit::Gate(unit) => unit.set_amount(amount),
             Unit::Limiter(unit) => unit.set_amount(amount),
+            Unit::Chorus(unit) => unit.set_amount(amount),
+            Unit::Tremolo(unit) => unit.set_amount(amount),
+            Unit::Pan(unit) => unit.set_amount(amount),
+            Unit::Vibrato(unit) => unit.set_amount(amount),
+            Unit::Ring(unit) => unit.set_amount(amount),
+            Unit::Shifter(unit) => unit.set_amount(amount),
+            Unit::Formant(unit) => unit.set_amount(amount),
         }
     }
 
@@ -217,13 +260,20 @@ impl Unit {
             Unit::Compressor(unit) => unit.process(input, out, frames),
             Unit::Gate(unit) => unit.process(input, out, frames),
             Unit::Limiter(unit) => unit.process(input, out, frames),
+            Unit::Chorus(unit) => unit.process(input, out, frames),
+            Unit::Tremolo(unit) => unit.process(input, out, frames),
+            Unit::Pan(unit) => unit.process(input, out, frames),
+            Unit::Vibrato(unit) => unit.process(input, out, frames),
+            Unit::Ring(unit) => unit.process(input, out, frames),
+            Unit::Shifter(unit) => unit.process(input, out, frames),
+            Unit::Formant(unit) => unit.process(input, out, frames),
         }
     }
 }
 
 /// One deck's effect slot.
 pub(crate) struct FxRack {
-    units: [Unit; 23],
+    units: [Unit; 30],
     patch: FxPatch,
     /// The kind the switch is moving towards, while the dry signal fades out.
     pending_kind: Option<FxKind>,
@@ -261,6 +311,13 @@ impl FxRack {
                 Unit::Compressor(Compressor::new()),
                 Unit::Gate(Gate::new()),
                 Unit::Limiter(ChannelLimiter::new()),
+                Unit::Chorus(Chorus::new()),
+                Unit::Tremolo(Tremolo::new()),
+                Unit::Pan(AutoPan::new()),
+                Unit::Vibrato(Vibrato::new()),
+                Unit::Ring(RingModulator::new()),
+                Unit::Shifter(FrequencyShifter::new()),
+                Unit::Formant(Formant::new()),
             ],
             patch: FxPatch::default(),
             pending_kind: None,

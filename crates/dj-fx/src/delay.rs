@@ -55,6 +55,22 @@ impl DelayLine {
         self.write
     }
 
+    /// The frame `frames` back, read between two samples: a modulated delay needs a head that can stand between them.
+    ///
+    /// Linear interpolation is the right tool here and not for a plain echo: a chorus or a vibrato moves its head every
+    /// sample, and a stepped pointer would click where the movement should be smooth (J. O. Smith, *Physical Audio
+    /// Signal Processing*, on interpolated delay lines).
+    #[inline]
+    pub(crate) fn read_back_fractional(&self, frames: f32, channel: usize) -> f32 {
+        let limit = (self.frames.saturating_sub(1)) as f32;
+        let position = frames.clamp(0.0, limit);
+        let whole = position.floor();
+        let fraction = position - whole;
+        let first = self.read_back(whole as usize, channel);
+        let next = self.read_back((whole as usize + 1).min(self.frames - 1), channel);
+        first * (1.0 - fraction) + next * fraction
+    }
+
     /// The frame at an absolute ring index; the caller wraps it against `capacity()`.
     #[inline]
     pub(crate) fn read_index(&self, index: usize, channel: usize) -> f32 {
