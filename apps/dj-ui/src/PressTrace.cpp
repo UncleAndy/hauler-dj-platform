@@ -49,6 +49,34 @@ QString describe(QQuickItem *item)
     return text;
 }
 
+/// A name for the events that can take a press away. Qt has no public name for its own types, and the number alone
+/// sends the reader to a header file.
+QString eventName(QEvent::Type type)
+{
+    switch (type) {
+    case QEvent::TouchBegin: return QStringLiteral("TouchBegin");
+    case QEvent::TouchUpdate: return QStringLiteral("TouchUpdate");
+    case QEvent::TouchEnd: return QStringLiteral("TouchEnd");
+    case QEvent::TouchCancel: return QStringLiteral("TouchCancel");
+    case QEvent::Leave: return QStringLiteral("Leave");
+    case QEvent::HoverLeave: return QStringLiteral("HoverLeave");
+    case QEvent::Enter: return QStringLiteral("Enter");
+    case QEvent::HoverEnter: return QStringLiteral("HoverEnter");
+    case QEvent::FocusIn: return QStringLiteral("FocusIn");
+    case QEvent::FocusOut: return QStringLiteral("FocusOut");
+    case QEvent::WindowActivate: return QStringLiteral("WindowActivate");
+    case QEvent::WindowDeactivate: return QStringLiteral("WindowDeactivate");
+    case QEvent::UngrabMouse: return QStringLiteral("UngrabMouse");
+    case QEvent::GrabMouse: return QStringLiteral("GrabMouse");
+    case QEvent::LayoutRequest: return QStringLiteral("LayoutRequest");
+    case QEvent::Timer: return QStringLiteral("Timer");
+    case QEvent::ShortcutOverride: return QStringLiteral("ShortcutOverride");
+    case QEvent::ApplicationDeactivate: return QStringLiteral("ApplicationDeactivate");
+    case QEvent::Wheel: return QStringLiteral("Wheel");
+    default: return QStringLiteral("type");
+    }
+}
+
 /// The chain of items under a scene point: the deepest visible child wins, the way the scene hit-tests it.
 QStringList chainAt(QQuickWindow *window, const QPointF &scene)
 {
@@ -103,6 +131,27 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
         const QEvent::Type type = event->type();
+        // Everything the window is handed in the few hundred milliseconds after a press: the press is cancelled by an
+        // event we have not looked at yet — a touch that turns into a mouse, a focus change, a layout request — and the
+        // only way to stop guessing is to name them all.
+        if (m_pressClock.isValid() && m_pressClock.elapsed() < 400) {
+            switch (type) {
+            case QEvent::Paint:
+            case QEvent::UpdateRequest:
+            case QEvent::MetaCall:
+            case QEvent::MouseMove:
+                break;
+            case QEvent::MouseButtonPress:
+            case QEvent::MouseButtonRelease:
+            case QEvent::MouseButtonDblClick:
+                break; // уже печатаются ниже
+            default:
+                say(QStringLiteral("press-trace: after the press the window got %1 (%2)")
+                        .arg(eventName(type))
+                        .arg(static_cast<int>(type)));
+                break;
+            }
+        }
         if (type == QEvent::UngrabMouse || type == QEvent::Leave || type == QEvent::HoverLeave) {
             say(QStringLiteral("press-trace: %1 — grabber now [%2]")
                     .arg(type == QEvent::UngrabMouse ? QStringLiteral("ungrab")
