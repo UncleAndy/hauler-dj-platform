@@ -1623,11 +1623,13 @@ Pane {
     // the other. Selection, the cursor and the keyboard belong to the list that is showing — a playlist
     // navigated with the collection's rows is a list with no cursor at all.
     readonly property var showingRows: Browser.inPlaylists ? Browser.playlistRows : Browser.entries
-    // The row the deck buttons load. It is read from the cursor, not from the list's `currentIndex`: the day the
-    // browser began to remember its place by path (7473ed30), nothing has written `currentIndex` any more, and a
-    // selection read from it was always empty — every mouse load answered «nothing to load» while the list showed a
-    // cursor and the button lit up under the hand (owner's report, 06.12).
-    readonly property var selected: {
+    // The row the deck buttons load: read from the cursor at the moment the question is asked.
+    //
+    // Not a bound property. A binding whose body calls a function sees no dependency inside that function, so it was
+    // evaluated once — at startup, when the cursor was still empty — and answered `null` for the rest of the session,
+    // while `cursorRow()` called in the same breath answered the right row. The owner's log shows both numbers side by
+    // side: `cursorRow 7 rows 200 selected null` (owner's report, 06.12).
+    function selectedRow() {
         const row = browser.cursorRow();
         return row >= 0 && row < browser.showingRows.length ? browser.showingRows[row] : null;
     }
@@ -1759,17 +1761,18 @@ Pane {
         // Every guard says what it saw, in the terminal: a load that answers "nothing to load" without naming the row,
         // the cursor and the link leaves the next reader guessing which of the three was empty (owner's request, 06.12).
         const debugRow = browser.cursorRow();
+        const chosen = browser.selectedRow();
         Bridge.warn('load-debug: deck ' + deck
                     + ' cursorRow ' + debugRow
                     + ' rows ' + browser.showingRows.length
                     + ' cursor [' + Browser.cursor + ']'
-                    + ' selected ' + (browser.selected === null ? 'null' : browser.selected.path)
+                    + ' selected ' + (chosen === null ? 'null' : chosen.path)
                     + ' selection ' + browser.selection.length
                     + ' connected ' + Bridge.connected
                     + ' playing ' + browser.deckIsPlaying(deck));
-        if (browser.selected === null || browser.selected.dir === true) {
+        if (chosen === null || chosen.dir === true) {
             Bridge.warn('load-debug: refused — nothing to load (selected '
-                        + (browser.selected === null ? 'null' : 'a folder: ' + browser.selected.path) + ')');
+                        + (chosen === null ? 'null' : 'a folder: ' + chosen.path) + ')');
             browser.lastAction = "nothing to load";
             return false;
         }
@@ -1786,7 +1789,7 @@ Pane {
         }
         // Read once: a load moves the folder the browser shows, so the second read of the selection
         // would be a different row — and the panel would report a path it never sent.
-        const path = browser.selected.path;
+        const path = chosen.path;
         browser.target = deck;
         Bridge.warn('load-debug: sending Load for deck ' + deck + ' path [' + path + ']');
         Bridge.load(deck, path);
