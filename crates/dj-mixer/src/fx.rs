@@ -13,8 +13,9 @@ use dj_domain::{FxKind, FxPatch};
 use dj_fx::{
     AutoPan, BandPass, BeatDelay, BeatSlicer, Bitcrusher, ChannelEqUnit, ChannelLimiter, Chorus, Comb,
     Compressor, DjFilter, Drive, Echo, FilteredDelay, Flanger, Formant, FrequencyShifter, FxUnit, Gate,
-    IsolatorUnit, Noise, Phaser, PingPong, Reverse, RingModulator, Roll, SampleRateReducer, StutterGate,
-    StutterJump, Tape, TapeStop, Tilt, TranceGate, Tremolo, Vibrato, Wavefolder,
+    IsolatorUnit, Noise, Octaver, Phaser, PingPong, PitchShifter, Reverse, Reverb, RingModulator, Roll,
+    Room, SampleRateReducer, StutterGate, StutterJump, Tape, TapeStop, Tilt, TranceGate, Tremolo,
+    Vibrato, Wavefolder,
 };
 
 /// How long the switch takes to fade one way or the other.
@@ -62,6 +63,11 @@ enum Unit {
     Reverse(Reverse),
     Stop(TapeStop),
     Jump(StutterJump),
+    Plate(Reverb),
+    Hall(Reverb),
+    Room(Reverb),
+    Pitch(PitchShifter),
+    Octaver(Octaver),
 }
 
 fn index_of(kind: FxKind) -> usize {
@@ -101,6 +107,11 @@ fn index_of(kind: FxKind) -> usize {
         FxKind::Reverse => 32,
         FxKind::TapeStop => 33,
         FxKind::StutterJump => 34,
+        FxKind::Plate => 35,
+        FxKind::Hall => 36,
+        FxKind::Room => 37,
+        FxKind::PitchShifter => 38,
+        FxKind::Octaver => 39,
     }
 }
 
@@ -136,12 +147,19 @@ impl Unit {
             Unit::Vibrato(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Ring(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Shifter(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Pitch(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Formant(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Trance(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Slicer(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Reverse(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Stop(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Jump(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Plate(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Hall(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Room(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Shifter(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Pitch(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Octaver(unit) => unit.prepare(sample_rate, max_frames),
         }
     }
 
@@ -176,12 +194,19 @@ impl Unit {
             Unit::Vibrato(unit) => unit.reset(),
             Unit::Ring(unit) => unit.reset(),
             Unit::Shifter(unit) => unit.reset(),
+            Unit::Pitch(unit) => unit.reset(),
             Unit::Formant(unit) => unit.reset(),
             Unit::Trance(unit) => unit.reset(),
             Unit::Slicer(unit) => unit.reset(),
             Unit::Reverse(unit) => unit.reset(),
             Unit::Stop(unit) => unit.reset(),
             Unit::Jump(unit) => unit.reset(),
+            Unit::Plate(unit) => unit.reset(),
+            Unit::Hall(unit) => unit.reset(),
+            Unit::Room(unit) => unit.reset(),
+            Unit::Shifter(unit) => unit.reset(),
+            Unit::Pitch(unit) => unit.reset(),
+            Unit::Octaver(unit) => unit.reset(),
         }
     }
 
@@ -216,12 +241,19 @@ impl Unit {
             Unit::Vibrato(unit) => unit.engage(on),
             Unit::Ring(unit) => unit.engage(on),
             Unit::Shifter(unit) => unit.engage(on),
+            Unit::Pitch(unit) => unit.engage(on),
             Unit::Formant(unit) => unit.engage(on),
             Unit::Trance(unit) => unit.engage(on),
             Unit::Slicer(unit) => unit.engage(on),
             Unit::Reverse(unit) => unit.engage(on),
             Unit::Stop(unit) => unit.engage(on),
             Unit::Jump(unit) => unit.engage(on),
+            Unit::Plate(unit) => unit.engage(on),
+            Unit::Hall(unit) => unit.engage(on),
+            Unit::Room(unit) => unit.engage(on),
+            Unit::Shifter(unit) => unit.engage(on),
+            Unit::Pitch(unit) => unit.engage(on),
+            Unit::Octaver(unit) => unit.engage(on),
         }
     }
 
@@ -256,12 +288,19 @@ impl Unit {
             Unit::Vibrato(unit) => unit.set_amount(amount),
             Unit::Ring(unit) => unit.set_amount(amount),
             Unit::Shifter(unit) => unit.set_amount(amount),
+            Unit::Pitch(unit) => unit.set_amount(amount),
             Unit::Formant(unit) => unit.set_amount(amount),
             Unit::Trance(unit) => unit.set_amount(amount),
             Unit::Slicer(unit) => unit.set_amount(amount),
             Unit::Reverse(unit) => unit.set_amount(amount),
             Unit::Stop(unit) => unit.set_amount(amount),
             Unit::Jump(unit) => unit.set_amount(amount),
+            Unit::Plate(unit) => unit.set_amount(amount),
+            Unit::Hall(unit) => unit.set_amount(amount),
+            Unit::Room(unit) => unit.set_amount(amount),
+            Unit::Shifter(unit) => unit.set_amount(amount),
+            Unit::Pitch(unit) => unit.set_amount(amount),
+            Unit::Octaver(unit) => unit.set_amount(amount),
         }
     }
 
@@ -296,19 +335,26 @@ impl Unit {
             Unit::Vibrato(unit) => unit.process(input, out, frames),
             Unit::Ring(unit) => unit.process(input, out, frames),
             Unit::Shifter(unit) => unit.process(input, out, frames),
+            Unit::Pitch(unit) => unit.process(input, out, frames),
             Unit::Formant(unit) => unit.process(input, out, frames),
             Unit::Trance(unit) => unit.process(input, out, frames),
             Unit::Slicer(unit) => unit.process(input, out, frames),
             Unit::Reverse(unit) => unit.process(input, out, frames),
             Unit::Stop(unit) => unit.process(input, out, frames),
             Unit::Jump(unit) => unit.process(input, out, frames),
+            Unit::Plate(unit) => unit.process(input, out, frames),
+            Unit::Hall(unit) => unit.process(input, out, frames),
+            Unit::Room(unit) => unit.process(input, out, frames),
+            Unit::Shifter(unit) => unit.process(input, out, frames),
+            Unit::Pitch(unit) => unit.process(input, out, frames),
+            Unit::Octaver(unit) => unit.process(input, out, frames),
         }
     }
 }
 
 /// One deck's effect slot.
 pub(crate) struct FxRack {
-    units: [Unit; 35],
+    units: [Unit; 40],
     patch: FxPatch,
     /// The kind the switch is moving towards, while the dry signal fades out.
     pending_kind: Option<FxKind>,
@@ -358,6 +404,11 @@ impl FxRack {
                 Unit::Reverse(Reverse::new()),
                 Unit::Stop(TapeStop::new()),
                 Unit::Jump(StutterJump::new()),
+                Unit::Plate(Reverb::new(Room::Plate)),
+                Unit::Hall(Reverb::new(Room::Hall)),
+                Unit::Room(Reverb::new(Room::Room)),
+                Unit::Pitch(PitchShifter::new()),
+                Unit::Octaver(Octaver::new()),
             ],
             patch: FxPatch::default(),
             pending_kind: None,

@@ -1504,6 +1504,16 @@ pub enum FxKind {
     TapeStop,
     /// Each slice twice, then the beat thrown forward by a slice.
     StutterJump,
+    /// A metal sheet: short and bright (wave 6).
+    Plate,
+    /// A large space: long and dark.
+    Hall,
+    /// A booth: short and dry.
+    Room,
+    /// The delay-line shifter: an octave either way (wave 7).
+    PitchShifter,
+    /// A square at half the deck's frequency.
+    Octaver,
 }
 
 impl FxKind {
@@ -1545,6 +1555,11 @@ impl FxKind {
             Self::Reverse => 32,
             Self::TapeStop => 33,
             Self::StutterJump => 34,
+            Self::Plate => 35,
+            Self::Hall => 36,
+            Self::Room => 37,
+            Self::PitchShifter => 38,
+            Self::Octaver => 39,
         }
     }
 
@@ -1592,11 +1607,16 @@ impl FxKind {
             Self::Reverse => "REV",
             Self::TapeStop => "TSP",
             Self::StutterJump => "STJ",
+            Self::Plate => "PLT",
+            Self::Hall => "HAL",
+            Self::Room => "ROO",
+            Self::PitchShifter => "PSH",
+            Self::Octaver => "OCT",
         }
     }
 
     /// Every effect, in the order the shell offers them.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 40] = [
         Self::Filter,
         Self::Echo,
         Self::Roll,
@@ -1632,6 +1652,11 @@ impl FxKind {
         Self::Reverse,
         Self::TapeStop,
         Self::StutterJump,
+        Self::Plate,
+        Self::Hall,
+        Self::Room,
+        Self::PitchShifter,
+        Self::Octaver,
     ];
 }
 
