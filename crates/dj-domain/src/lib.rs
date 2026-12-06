@@ -1458,6 +1458,16 @@ pub enum FxKind {
     BeatDelay,
     /// A slice of the beat, caught and repeated behind a gate.
     StutterGate,
+    /// Only a band of the deck survives, and the knob chooses where the band sits (wave 2).
+    BandPass,
+    /// A short delay fed back on itself: a comb whose pitch follows the knob.
+    Comb,
+    /// Low and high ends pulled in opposite directions: the deck leans one way.
+    Tilt,
+    /// The channel's own three-band equaliser, driven by one knob.
+    ChannelEq,
+    /// The three-way crossover with a kill on the ends.
+    Isolator,
 }
 
 impl FxKind {
@@ -1476,6 +1486,11 @@ impl FxKind {
             Self::FilteredDelay => 9,
             Self::BeatDelay => 10,
             Self::StutterGate => 11,
+            Self::BandPass => 12,
+            Self::Comb => 13,
+            Self::Tilt => 14,
+            Self::ChannelEq => 15,
+            Self::Isolator => 16,
         }
     }
 
@@ -1500,11 +1515,16 @@ impl FxKind {
             Self::FilteredDelay => "FLQ",
             Self::BeatDelay => "BDL",
             Self::StutterGate => "STG",
+            Self::BandPass => "BPF",
+            Self::Comb => "CMB",
+            Self::Tilt => "TLT",
+            Self::ChannelEq => "CEQ",
+            Self::Isolator => "ISO",
         }
     }
 
     /// Every effect, in the order the shell offers them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 17] = [
         Self::Filter,
         Self::Echo,
         Self::Roll,
@@ -1517,6 +1537,11 @@ impl FxKind {
         Self::FilteredDelay,
         Self::BeatDelay,
         Self::StutterGate,
+        Self::BandPass,
+        Self::Comb,
+        Self::Tilt,
+        Self::ChannelEq,
+        Self::Isolator,
     ];
 }
 

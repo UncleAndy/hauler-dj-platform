@@ -11,8 +11,8 @@
 
 use dj_domain::{FxKind, FxPatch};
 use dj_fx::{
-    BeatDelay, Bitcrusher, DjFilter, Echo, FilteredDelay, Flanger, FxUnit, Noise, Phaser, PingPong,
-    Roll, StutterGate, Tape,
+    BandPass, BeatDelay, Bitcrusher, ChannelEqUnit, Comb, DjFilter, Echo, FilteredDelay, Flanger,
+    FxUnit, IsolatorUnit, Noise, Phaser, PingPong, Roll, StutterGate, Tape, Tilt,
 };
 
 /// How long the switch takes to fade one way or the other.
@@ -37,6 +37,11 @@ enum Unit {
     Filtered(FilteredDelay),
     Beat(BeatDelay),
     Stutter(StutterGate),
+    Bandpass(BandPass),
+    Comb(Comb),
+    Tilt(Tilt),
+    Eq(ChannelEqUnit),
+    Isolator(IsolatorUnit),
 }
 
 fn index_of(kind: FxKind) -> usize {
@@ -53,6 +58,11 @@ fn index_of(kind: FxKind) -> usize {
         FxKind::FilteredDelay => 9,
         FxKind::BeatDelay => 10,
         FxKind::StutterGate => 11,
+        FxKind::BandPass => 12,
+        FxKind::Comb => 13,
+        FxKind::Tilt => 14,
+        FxKind::ChannelEq => 15,
+        FxKind::Isolator => 16,
     }
 }
 
@@ -71,6 +81,11 @@ impl Unit {
             Unit::Filtered(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Beat(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Stutter(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Bandpass(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Comb(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Tilt(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Eq(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Isolator(unit) => unit.prepare(sample_rate, max_frames),
         }
     }
 
@@ -88,6 +103,11 @@ impl Unit {
             Unit::Filtered(unit) => unit.reset(),
             Unit::Beat(unit) => unit.reset(),
             Unit::Stutter(unit) => unit.reset(),
+            Unit::Bandpass(unit) => unit.reset(),
+            Unit::Comb(unit) => unit.reset(),
+            Unit::Tilt(unit) => unit.reset(),
+            Unit::Eq(unit) => unit.reset(),
+            Unit::Isolator(unit) => unit.reset(),
         }
     }
 
@@ -105,6 +125,11 @@ impl Unit {
             Unit::Filtered(unit) => unit.engage(on),
             Unit::Beat(unit) => unit.engage(on),
             Unit::Stutter(unit) => unit.engage(on),
+            Unit::Bandpass(unit) => unit.engage(on),
+            Unit::Comb(unit) => unit.engage(on),
+            Unit::Tilt(unit) => unit.engage(on),
+            Unit::Eq(unit) => unit.engage(on),
+            Unit::Isolator(unit) => unit.engage(on),
         }
     }
 
@@ -122,6 +147,11 @@ impl Unit {
             Unit::Filtered(unit) => unit.set_amount(amount),
             Unit::Beat(unit) => unit.set_amount(amount),
             Unit::Stutter(unit) => unit.set_amount(amount),
+            Unit::Bandpass(unit) => unit.set_amount(amount),
+            Unit::Comb(unit) => unit.set_amount(amount),
+            Unit::Tilt(unit) => unit.set_amount(amount),
+            Unit::Eq(unit) => unit.set_amount(amount),
+            Unit::Isolator(unit) => unit.set_amount(amount),
         }
     }
 
@@ -139,13 +169,18 @@ impl Unit {
             Unit::Filtered(unit) => unit.process(input, out, frames),
             Unit::Beat(unit) => unit.process(input, out, frames),
             Unit::Stutter(unit) => unit.process(input, out, frames),
+            Unit::Bandpass(unit) => unit.process(input, out, frames),
+            Unit::Comb(unit) => unit.process(input, out, frames),
+            Unit::Tilt(unit) => unit.process(input, out, frames),
+            Unit::Eq(unit) => unit.process(input, out, frames),
+            Unit::Isolator(unit) => unit.process(input, out, frames),
         }
     }
 }
 
 /// One deck's effect slot.
 pub(crate) struct FxRack {
-    units: [Unit; 12],
+    units: [Unit; 17],
     patch: FxPatch,
     /// The kind the switch is moving towards, while the dry signal fades out.
     pending_kind: Option<FxKind>,
@@ -172,6 +207,11 @@ impl FxRack {
                 Unit::Filtered(FilteredDelay::new()),
                 Unit::Beat(BeatDelay::new()),
                 Unit::Stutter(StutterGate::new()),
+                Unit::Bandpass(BandPass::new()),
+                Unit::Comb(Comb::new()),
+                Unit::Tilt(Tilt::new()),
+                Unit::Eq(ChannelEqUnit::new()),
+                Unit::Isolator(IsolatorUnit::new()),
             ],
             patch: FxPatch::default(),
             pending_kind: None,
