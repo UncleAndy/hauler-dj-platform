@@ -22,7 +22,15 @@ Button {
     onPressedChanged: Bridge.warn('click-debug: ' + control.traceName + ' pressed ' + control.pressed)
     onDownChanged: Bridge.warn('click-debug: ' + control.traceName + ' down ' + control.down)
     onReleased: Bridge.warn('click-debug: ' + control.traceName + ' released')
-    onCanceled: Bridge.warn('click-debug: ' + control.traceName + ' canceled — the press was taken away')
+    // What the button looked like at the moment it lost the press: a button that is being resized, hidden or re-laid out
+    // under the hand is a button Quick has to cancel, and these numbers say which of those it was.
+    onCanceled: Bridge.warn('click-debug: ' + control.traceName + ' canceled — the press was taken away'
+                            + ' [width ' + control.width.toFixed(1)
+                            + ' height ' + control.height.toFixed(1)
+                            + ' visible ' + control.visible
+                            + ' enabled ' + control.enabled
+                            + ' font ' + control.font.pixelSize
+                            + ' parentWidth ' + (control.parent ? control.parent.width.toFixed(1) : 'none') + ']')
     onClicked: Bridge.warn('click-debug: ' + control.traceName + ' clicked')
 
     Rectangle {

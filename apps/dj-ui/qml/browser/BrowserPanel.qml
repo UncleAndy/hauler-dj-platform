@@ -26,6 +26,9 @@ Pane {
     property var shownDecks: ["A", "B", "C", "D"]
     // What the last activation did: read by --browser-check, so the click path can be measured.
     property string lastAction: ""
+    // How many times the deck buttons have been built. A delegate rebuilt under the hand is a button that has to cancel
+    // the press it just took, and the count is the cheapest way to see it happen (owner's report, 06.12).
+    property int deckButtonBirths: 0
     // The last nudge the panel asked for, as a number: applied once, so a step is never taken twice.
     property int browserStepSeen: 0
     // A load in flight: what was asked for, and how long the deck has had to take it.
@@ -2931,6 +2934,11 @@ Pane {
                         padding: 2
                         implicitWidth: browser.headerDeckButtonWidth
                         implicitHeight: browser.headerButtonHeight
+                        Component.onCompleted: {
+                            browser.deckButtonBirths += 1;
+                            Bridge.warn('click-debug: ' + objectName + ' created, born ' + browser.deckButtonBirths);
+                        }
+                        Component.onDestruction: Bridge.warn('click-debug: ' + objectName + ' destroyed')
                         // Blue for a playing deck: the browser tells the truth about the decks it feeds.
                         // The chosen target is not a colour of its own — it is written in the header.
                         playing: browser.deckIsPlaying(modelData)
