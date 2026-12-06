@@ -111,20 +111,6 @@ QString Settings_describe(QQmlApplicationEngine &engine, const QString &device)
     return answer;
 }
 
-/// The stereo pairs of one device, asked the way the window asks.
-QStringList Settings_pairs(QQmlApplicationEngine &engine, const QString &device)
-{
-    auto *model = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"), QAnyStringView("Settings"));
-    if (model == nullptr) {
-        return {};
-    }
-    QStringList pairs;
-    if (!QMetaObject::invokeMethod(model, "devicePairs", Q_RETURN_ARG(QStringList, pairs), Q_ARG(QString, device))) {
-        return {};
-    }
-    return pairs;
-}
-
 /// What the engine says its outputs are, asked the way the window asks.
 QStringList Settings_devices(QQmlApplicationEngine &engine)
 {

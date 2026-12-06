@@ -6568,8 +6568,8 @@ int runScratchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSetti
     // stretcher's lead — the deck hands out heard frames, and the read head was ahead of them — and that correction
     // lands a snapshot or two after the transport stops, so a reading is either the old point or the corrected one
     // (2880 frames apart in measurement, 22.11: a hand twice accused, once of moving backwards, once of moving
-    // nothing). What the hand does is a *lift* in the number, and a lift is measured from the floor it settled on.
-    const qint64 grabbed = frame();
+    // nothing). What the hand does is a *lift* in the number, and a lift is measured from the floor it settled on — so
+    // no reading is taken here: the floor is taken after the drag, when the correction has landed.
 
     // A drag across most of the strip, not a nudge: how many frames a pixel carries depends on the zoom, and at the
     // whole-track zoom a hundred and twenty pixels is a few hundred frames — below what a snapshot can show, which made

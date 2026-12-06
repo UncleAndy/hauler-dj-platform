@@ -28,11 +28,6 @@ QString deckLetter(int index)
     return QString(QChar(QLatin1Char('a' + index)));
 }
 
-int deckIndex(const QString &letter)
-{
-    return letter.size() == 1 ? letter.at(0).unicode() - 'a' : -1;
-}
-
 // The verbs of the vocabulary this window has a command for today.
 const QStringList &windowVerbs()
 {
