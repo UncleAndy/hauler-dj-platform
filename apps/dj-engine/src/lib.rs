@@ -323,6 +323,18 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
             mixer.set_deck_fx(deck.index(), *patch);
             Ack::applied(id, at)
         }
+        DjCommand::SetFxUnit { unit, patch } => {
+            // A unit number this engine does not have is refused, not clamped: a shell from a build with four units
+            // talking to an engine with fewer must hear about it rather than write over a unit that is not there.
+            if (*unit as usize) >= mixer.unit_count() {
+                return Ack {
+                    command_id: id,
+                    status: AckStatus::Rejected(RejectReason::InvalidValue),
+                };
+            }
+            mixer.set_unit_fx(*unit as usize, *patch);
+            Ack::applied(id, at)
+        }
         DjCommand::SetMasterGain { linear_gain } => {
             mixer.set_master_gain(*linear_gain);
             Ack::applied(id, at)
@@ -477,6 +489,7 @@ pub fn snapshot(
     let mut published_decks: Vec<DeckSnapshot> = decks.iter().map(Deck::snapshot).collect();
     fill_phase_errors(&mut published_decks, beats_per_bar(decks));
     Snapshot {
+            fx_units: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
         model: Default::default(),
@@ -1260,6 +1273,10 @@ pub struct StateCells {
     cue_gain: AtomicU32,
     /// Proportion between monitoring and the main mix.
     cue_mix: AtomicU32,
+    /// The four master units as the mixer has them: kind, amount and switch, one entry per unit, in order.
+    unit_kind: [AtomicU8; dj_mixer::FX_UNITS],
+    unit_amount: [AtomicU32; dj_mixer::FX_UNITS],
+    unit_enabled: [AtomicBool; dj_mixer::FX_UNITS],
     count: AtomicUsize,
     /// Bytes the whole-track cache may hold: the whole a deck's cost is a fraction of.
     cache_budget: AtomicU64,
@@ -1647,6 +1664,9 @@ impl StateCells {
             master_gain: AtomicU32::new(1.0f32.to_bits()),
             cue_gain: AtomicU32::new(1.0f32.to_bits()),
             cue_mix: AtomicU32::new(1.0f32.to_bits()),
+            unit_kind: std::array::from_fn(|_| AtomicU8::new(0)),
+            unit_amount: std::array::from_fn(|_| AtomicU32::new(0.5f32.to_bits())),
+            unit_enabled: std::array::from_fn(|_| AtomicBool::new(false)),
             count: AtomicUsize::new(0),
             cache_budget: AtomicU64::new(0),
             end_warning_seconds: AtomicU32::new(0.0f32.to_bits()),
@@ -1806,6 +1826,13 @@ impl StateCells {
         );
         self.master_gain
             .store(mixer.master_gain().to_bits(), Ordering::Relaxed);
+        // The master units, in order: the shell draws four slots from the engine's state, not from its own last click.
+        for unit in 0..dj_mixer::FX_UNITS {
+            let patch = mixer.unit_fx(unit);
+            self.unit_kind[unit].store(patch.kind.index(), Ordering::Relaxed);
+            self.unit_amount[unit].store(patch.amount.to_bits(), Ordering::Relaxed);
+            self.unit_enabled[unit].store(patch.enabled, Ordering::Relaxed);
+        }
         let count = decks.len().min(MAX_DECKS);
         self.count.store(count, Ordering::Release);
         self.cue_gain
@@ -2132,6 +2159,21 @@ impl StateCells {
             frame_hz: 0,
             library_revision: crate::meta::GRIDS_WRITTEN.load(Ordering::Relaxed),
             key_reference,
+            // The four units as the mixer has them: read from the cells the publisher filled, so the shell shows the
+            // engine's state and not its own last click.
+            fx_units: (0..dj_mixer::FX_UNITS)
+                .map(|unit| dj_domain::FxUnitSnapshot {
+                    unit: unit as u8,
+                    patch: dj_domain::FxPatch {
+                        kind: dj_domain::FxKind::from_index(
+                            self.unit_kind[unit].load(Ordering::Relaxed),
+                        )
+                        .unwrap_or_default(),
+                        amount: f32::from_bits(self.unit_amount[unit].load(Ordering::Relaxed)),
+                        enabled: self.unit_enabled[unit].load(Ordering::Relaxed),
+                    },
+                })
+                .collect(),
             // The monitoring bus is measured by the mixer, not by the cells: this snapshot reads the two knobs and
             // leaves the meter at rest.
             cue: dj_domain::Levels::default(),

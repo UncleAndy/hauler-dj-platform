@@ -859,6 +859,17 @@ pub enum DjCommand {
         /// The whole patch.
         patch: FxPatch,
     },
+    /// Set one of the four master effect units (DJP-FX-002): which kind, how much of it, and whether it is in the path.
+    ///
+    /// Separate from a deck's patch because the unit is not a deck's: it sits on the master insert or in one channel's
+    /// strip, and the shell addresses it by its own number. The patch travels whole, for the same reason it does on a
+    /// deck — a partial patch makes the engine guess, and a guess that is wrong is a knob that springs back.
+    SetFxUnit {
+        /// Unit number, 0 … 3.
+        unit: u8,
+        /// The whole patch.
+        patch: FxPatch,
+    },
     /// Activate, move or clear a loop.
     SetLoop {
         /// Target deck.
@@ -1003,6 +1014,7 @@ impl DjCommand {
             | DjCommand::SetChannelFader { .. }
             | DjCommand::SetChannelCue { .. }
             | DjCommand::SetDeckFx { .. }
+            | DjCommand::SetFxUnit { .. }
             | DjCommand::SetCueGain { .. }
             | DjCommand::SetCueMix { .. }
             | DjCommand::SetChannelEq { .. }
@@ -1027,6 +1039,7 @@ impl DjCommand {
             | DjCommand::SetChannelCue { deck, .. }
             | DjCommand::SetDeckFx { deck, .. }
             | DjCommand::SetChannelEq { deck, .. } => deck.index(),
+            DjCommand::SetFxUnit { unit, .. } => *unit as usize,
             _ => 0,
         };
         Some(match self {
@@ -1049,6 +1062,7 @@ impl DjCommand {
             DjCommand::SetChannelGain { .. } => Some(CoalesceKey::ChannelGain),
             DjCommand::SetChannelFader { .. } => Some(CoalesceKey::ChannelFader),
             DjCommand::SetDeckFx { .. } => Some(CoalesceKey::DeckFx),
+            DjCommand::SetFxUnit { .. } => Some(CoalesceKey::UnitFx),
             DjCommand::SetChannelCue { .. } => Some(CoalesceKey::ChannelCue),
             DjCommand::SetCueGain { .. } => Some(CoalesceKey::CueGain),
             DjCommand::SetCueMix { .. } => Some(CoalesceKey::CueMix),
@@ -1089,6 +1103,8 @@ pub enum CoalesceKey {
     CueMix,
     /// One band of a deck's equaliser: the last value of that band wins.
     ChannelEq,
+    /// A master unit's patch: a knob turned quickly must not queue up.
+    UnitFx,
 }
 
 impl CoalesceKey {
@@ -1096,7 +1112,7 @@ impl CoalesceKey {
     ///
     /// This has to name every variant: it sizes the queue, and it used to say three while five keys
     /// existed, so the master gain landed past the end of the array.
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 13;
 
     /// First slot of the EQ block: the deck-wide controls come first, one block of `DeckId::COUNT`
     /// slots each.
@@ -1119,8 +1135,10 @@ impl CoalesceKey {
             CoalesceKey::CueMix => 9,
             // The deck's effect is a whole patch, so it holds one slot per deck like the fader does; the EQ block
             // still comes last, because its three bands need a block of their own.
-            CoalesceKey::ChannelEq => 11,
+            CoalesceKey::ChannelEq => 12,
             CoalesceKey::DeckFx => 10,
+            // The units hold one slot each, like a deck-wide control: their block comes before the EQ's.
+            CoalesceKey::UnitFx => 11,
         }
     }
 }
@@ -2342,6 +2360,15 @@ impl ModelStatus {
     }
 }
 
+/// One of the four master effect units as the engine has it (DJP-FX-002).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FxUnitSnapshot {
+    /// Unit number, 0 … 3.
+    pub unit: u8,
+    /// What the unit holds: kind, amount, switch.
+    pub patch: FxPatch,
+}
+
 /// Read-only state published to the UI and controllers (DJP-ARCH-004).
 ///
 /// `revision` grows monotonically and `epoch` changes when the engine restarts, so a
@@ -2454,6 +2481,10 @@ pub struct Snapshot {
     pub cache_budget_bytes: u64,
     /// One entry per deck.
     pub decks: Vec<DeckSnapshot>,
+    /// The four master units, in order. Skipped when empty, so a client from a build without units still reads a
+    /// snapshot and a wire without units stays byte-identical to what it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fx_units: Vec<FxUnitSnapshot>,
     /// The import the DJ started from the browser, while it runs or while it waits for an answer.
     ///
     /// Absent when nothing was imported since the engine started: a client that knows nothing about

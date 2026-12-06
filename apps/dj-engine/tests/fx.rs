@@ -258,3 +258,97 @@ fn the_beat_reaches_units_that_live_on_it() {
         "a deck with no tempo has no beat"
     );
 }
+
+/// The four master units are addressed by their own number, and the snapshot says what each holds.
+///
+/// The shell draws four slots and writes one patch into one of them; if the engine took the patch but the snapshot
+/// kept saying «fresh», the block would show an empty unit while the effect was already in the path — the worst kind of
+/// lie a UI can tell. So both halves are checked here: the answer to the command and the published patch.
+fn unit_patch_of(cells: &StateCells, unit: usize) -> FxPatch {
+    let statics = [dj_engine::DeckStatic {
+        deck: DeckId::A,
+        load: dj_domain::DeckLoad::Empty,
+        track: None,
+        total_frames: None,
+        waveform: None,
+        auto_gain: 1.0,
+        auto_gain_db: None,
+        auto_gain_correction_db: None,
+        analyzing: false,
+        analysis_lock: false,
+        grid: None,
+        source_rate: RATE,
+        path: None,
+    }];
+    let snapshot = cells.read(&statics, RATE, 1, 1);
+    assert_eq!(
+        snapshot.fx_units.len(),
+        dj_mixer::FX_UNITS,
+        "the snapshot carries one entry per unit"
+    );
+    snapshot
+        .fx_units
+        .get(unit)
+        .map(|entry| entry.patch)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_unit_patch_reaches_the_mixer_and_the_snapshot() {
+    let (mut graph, submissions, cells) = graph();
+    let patch = FxPatch {
+        kind: FxKind::Bitcrusher,
+        amount: 0.75,
+        enabled: true,
+    };
+    let answers = queue(&submissions, 1, DjCommand::SetFxUnit { unit: 2, patch });
+    let _ = render(&mut graph, 2);
+    match answers.try_recv().expect("an answer for the unit patch") {
+        Ack {
+            status: AckStatus::Applied { .. },
+            ..
+        } => {}
+        other => panic!("the unit patch was refused: {other:?}"),
+    }
+    assert_eq!(unit_patch_of(&cells, 2), patch, "unit 2 does not hold the patch");
+    assert_eq!(
+        unit_patch_of(&cells, 0),
+        FxPatch::default(),
+        "unit 0 was written by a patch meant for unit 2"
+    );
+
+    // Switched out: the snapshot says so, so the block cannot keep showing the effect as live.
+    let off = FxPatch {
+        enabled: false,
+        ..patch
+    };
+    let answers = queue(&submissions, 2, DjCommand::SetFxUnit { unit: 2, patch: off });
+    let _ = render(&mut graph, 2);
+    let _ = answers.try_recv();
+    assert_eq!(unit_patch_of(&cells, 2), off, "the switch did not come back");
+}
+
+#[test]
+fn a_unit_number_the_engine_does_not_have_is_refused() {
+    let (mut graph, submissions, _cells) = graph();
+    let answers = queue(
+        &submissions,
+        1,
+        DjCommand::SetFxUnit {
+            unit: dj_mixer::FX_UNITS as u8,
+            patch: FxPatch {
+                kind: FxKind::Filter,
+                amount: 0.5,
+                enabled: true,
+            },
+        },
+    );
+    let _ = render(&mut graph, 2);
+    match answers.try_recv().expect("an answer for the out-of-range unit") {
+        Ack {
+            status: AckStatus::Rejected(reason),
+            ..
+        } => assert_eq!(reason, dj_domain::RejectReason::InvalidValue),
+        other => panic!("an out-of-range unit was not refused: {other:?}"),
+    }
+}
