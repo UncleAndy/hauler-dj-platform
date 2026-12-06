@@ -2,7 +2,8 @@
 // The shell owns no audio and no domain logic (DJP-ARCH-001, DJP-UI-001, ADR-0003).
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
+// No QtQuick.Layouts here on purpose: the window itself lays nothing out, every panel that does imports it for itself,
+// and an import this file does not use is a claim about dependencies that is not true (qmllint says so).
 
 import "shell"
 import "settings"
