@@ -92,6 +92,11 @@ int runGridLines(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& b
                  const QCommandLineOption& loadOption);
 int runLayoutCheck(QQmlApplicationEngine& engine, LayoutSettings& layout, UiSettings& settings);
 
+/// Press a real button with real mouse events and say how long the window takes to show it, and whether a press near
+/// the edge of the target lands on the button at all (owner's report, 06.12: buttons answer vaguely).
+int runPressCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,
+                  const QCommandLineOption& connectOption);
+
 /// Monitoring: the headphone switch under each deck's meter, and the engine answering it.
 int runCueCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge);
 int runSortCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSettings& layout,
@@ -306,5 +311,10 @@ int runMasterPageCheck(QQmlApplicationEngine& engine, const QString& presetsFile
 /// The shell meets an engine that starts after it: one attempt at startup used to be the whole story.
 int runReconnectCheck(BridgeClient& bridge, const QString& endpoint);
 int runPathsCheck();
+
+/// Press a real button with real mouse events and say how long the window takes to show it, and whether a press near
+/// the edge of the target lands on the button at all (owner's report, 06.12: buttons answer vaguely).
+int runPressCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLineParser& parser,
+                  const QCommandLineOption& connectOption);
 
 } // namespace checks

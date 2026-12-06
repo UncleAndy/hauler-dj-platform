@@ -201,6 +201,10 @@ int main(int argc, char *argv[])
         QStringLiteral("With --connect and --load: capture a combination, press real keys, require the decks to follow, "
                        "require a taken combination to be refused, and compare the names the window can do with the "
                        "vocabulary in --actions-file."));
+    const QCommandLineOption pressCheckOption(
+        QStringLiteral("press-check"),
+        QStringLiteral("Press the FX button with real mouse events, measure how long the window takes to show the "
+                       "block, and require a press near the edge of the button to land on it."));
     const QCommandLineOption actionsFileOption(
         QStringLiteral("actions-file"),
         QStringLiteral("The vocabulary printed by dj-controller --actions, one name per line."),
@@ -731,6 +735,7 @@ int main(int argc, char *argv[])
     parser.addOption(tapOption);
     parser.addOption(gridLinesOption);
     parser.addOption(keyboardCheckOption);
+    parser.addOption(pressCheckOption);
     parser.addOption(actionsFileOption);
     parser.addOption(zoomCheckOption);
     parser.addOption(waveSmoothCheckOption);
@@ -2399,6 +2404,10 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(gridCreateOption)) {
         return runGridCreateCheck(engine, bridge.get(), parser, loadOption, loadSecondOption, connectOption);
+    }
+
+    if (parser.isSet(pressCheckOption)) {
+        return runPressCheck(engine, bridge.get(), parser, connectOption);
     }
 
     if (parser.isSet(keyboardCheckOption)) {

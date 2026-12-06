@@ -35,6 +35,7 @@ qt_add_executable(dj-ui
     src/checks/DeckViewChecks.cpp
         src/checks/CueChecks.cpp
     src/checks/FxChecks.cpp
+    src/checks/PressChecks.cpp
     src/checks/SettingsChecks.cpp
     src/EngineSettings.cpp
     src/EngineSettings.h
@@ -93,7 +94,13 @@ target_include_directories(dj-ui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../../crates/dj-signalsmith-sys/vendor)
 
+# Qt6::Test is here for one reason: the press check has to put a real mouse event into a real window, and QTest's
+# helpers carry the timestamp and the button state the scene expects. Nothing in the shell itself depends on it.
+find_package(Qt6 COMPONENTS Test QUIET)
 target_link_libraries(dj-ui PRIVATE Qt6::Quick Qt6::Network)
+if (TARGET Qt6::Test)
+    target_link_libraries(dj-ui PRIVATE Qt6::Test)
+endif()
 
 # A format string is checked by the compiler or by nobody: a `%.9` that lost its `f` printed garbage on
 # the screen and the build said nothing. Warnings are on, and a broken format is an error, because that
