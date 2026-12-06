@@ -282,6 +282,34 @@ int runPressCheck(QQmlApplicationEngine &engine, BridgeClient *bridge, QCommandL
         }
     }
 
+    // 6. What a sloppy hand does: press on the button, wander a few pixels, release. Qt Quick Controls cancels the
+    // press the moment the pointer leaves the item, so this measures the size of the target the hand must not leave —
+    // and it is the case the owner's clicks fall into (owner's report, 06.12: a press taken away with no ungrab).
+    {
+        if (visibleOf(panel)) {
+            panel->setProperty("visible", false);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        const QPointF centre = button->mapToScene(QPointF(button->width() / 2.0, button->height() / 2.0));
+        QMouseEvent press(QEvent::MouseButtonPress, centre, window->mapToGlobal(centre.toPoint()), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &press);
+        // Six pixels sideways: inside a 34 px button, outside a 27 px one.
+        const QPointF wandered = centre + QPointF(6.0, 0.0);
+        QMouseEvent move(QEvent::MouseMove, wandered, window->mapToGlobal(wandered.toPoint()), Qt::NoButton,
+                         Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, wandered, window->mapToGlobal(wandered.toPoint()),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &release);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 60);
+        std::printf("press: a press that wandered 6 px %s\n",
+                    visibleOf(panel) ? "still opened the block" : "was cancelled — the target is that tight");
+        if (visibleOf(panel)) {
+            panel->setProperty("visible", false);
+        }
+    }
+
     std::printf("PRESS=%d\n", failures == 0 ? 0 : 1);
     return failures == 0 ? 0 : 1;
 }

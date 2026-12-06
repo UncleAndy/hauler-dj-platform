@@ -11,6 +11,7 @@
 #include "PressTrace.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QMouseEvent>
 #include <QTimer>
 #include <QQuickItem>
@@ -113,6 +114,17 @@ protected:
             return QObject::eventFilter(watched, event);
         }
         if (type == QEvent::MouseMove && !m_moves) {
+            // A press is cancelled without any ungrab event when the pointer moves off the button: that is Qt Quick
+            // Controls' own rule. So the move that follows a press is the interesting one, and it is printed with the
+            // distance from where the press landed.
+            if (m_pressClock.isValid() && m_pressClock.elapsed() < 400) {
+                auto *move = static_cast<QMouseEvent *>(event);
+                const QPointF now = move->position();
+                say(QStringLiteral("press-trace: move to (%1, %2), %3 px from the press")
+                        .arg(now.x(), 0, 'f', 1)
+                        .arg(now.y(), 0, 'f', 1)
+                        .arg(QLineF(m_pressAt, now).length(), 0, 'f', 1));
+            }
             return QObject::eventFilter(watched, event);
         }
         if (type == QEvent::MouseMove) {
@@ -148,6 +160,8 @@ protected:
             // The grabber at press time is always «none»: the press is delivered before any item grabs. What matters is
             // who holds it once delivery is over.
             m_probeArmed = true;
+            m_pressAt = mouse->position();
+            m_pressClock.start();
         }
         say(QStringLiteral("press-trace: %1 at (%2, %3) button %4 over [%5] grabber [%6]")
                 .arg(type == QEvent::MouseButtonPress
@@ -167,6 +181,8 @@ private:
     QQuickItem *m_lastGrabber = nullptr;
     bool m_moves = false;
     bool m_probeArmed = false;
+    QPointF m_pressAt;
+    QElapsedTimer m_pressClock;
     std::function<void(const QString &)> m_sink;
 };
 
