@@ -433,6 +433,10 @@ fn device_request(argv: &[String]) -> Option<std::process::ExitCode> {
 
 fn main() -> std::process::ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    // The catalogue's fingerprints: no device, no index, no logger — a table and a file to compare with.
+    if let Some(exit) = dj_engine::fxcheck::run(&argv) {
+        return exit;
+    }
     // A settings edit is not a run: it answers and leaves before the logger, the index or the audio device.
     if let Some(exit) = settings_request(&argv) {
         return exit;

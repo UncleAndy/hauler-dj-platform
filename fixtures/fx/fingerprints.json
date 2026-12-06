@@ -1,0 +1,365 @@
+{
+  "kinds": [
+    {
+      "code": "FLT",
+      "kind": "filter",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.499315,
+      "silence_in_silence_out": true,
+      "tail": 683
+    },
+    {
+      "code": "ECH",
+      "kind": "echo",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 192038
+    },
+    {
+      "code": "ROL",
+      "kind": "roll",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "FLG",
+      "kind": "flanger",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.44766,
+      "silence_in_silence_out": true,
+      "tail": 646
+    },
+    {
+      "code": "PHS",
+      "kind": "phaser",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.487292,
+      "silence_in_silence_out": true,
+      "tail": 590
+    },
+    {
+      "code": "BIT",
+      "kind": "bitcrusher",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.500079,
+      "silence_in_silence_out": true,
+      "tail": 10
+    },
+    {
+      "code": "NSE",
+      "kind": "noise",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.562783,
+      "silence_in_silence_out": true,
+      "tail": 1023999
+    },
+    {
+      "code": "PPG",
+      "kind": "ping_pong",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 204017
+    },
+    {
+      "code": "TAP",
+      "kind": "tape",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 720137
+    },
+    {
+      "code": "FLQ",
+      "kind": "filtered_delay",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 90200
+    },
+    {
+      "code": "BDL",
+      "kind": "beat_delay",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 225015
+    },
+    {
+      "code": "STG",
+      "kind": "stutter_gate",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "BPF",
+      "kind": "band_pass",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498596,
+      "silence_in_silence_out": true,
+      "tail": 158
+    },
+    {
+      "code": "CMB",
+      "kind": "comb",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 16184
+    },
+    {
+      "code": "TLT",
+      "kind": "tilt",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.501489,
+      "silence_in_silence_out": true,
+      "tail": 235
+    },
+    {
+      "code": "CEQ",
+      "kind": "channel_eq",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 447
+    },
+    {
+      "code": "ISO",
+      "kind": "isolator",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.4991,
+      "silence_in_silence_out": true,
+      "tail": 457
+    },
+    {
+      "code": "DRV",
+      "kind": "drive",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.500339,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "SRR",
+      "kind": "sample_rate_reducer",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 18
+    },
+    {
+      "code": "WFL",
+      "kind": "wavefolder",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.500009,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "CMP",
+      "kind": "compressor",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "GTE",
+      "kind": "gate",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.499826,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "LIM",
+      "kind": "channel_limiter",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.323594,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "CHO",
+      "kind": "chorus",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 817
+    },
+    {
+      "code": "TRM",
+      "kind": "tremolo",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.300118,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "PAN",
+      "kind": "auto_pan",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.382853,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "VIB",
+      "kind": "vibrato",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 211
+    },
+    {
+      "code": "RNG",
+      "kind": "ring_modulator",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498639,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "FSH",
+      "kind": "frequency_shifter",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.499629,
+      "silence_in_silence_out": true,
+      "tail": 330
+    },
+    {
+      "code": "FMT",
+      "kind": "formant",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.500157,
+      "silence_in_silence_out": true,
+      "tail": 4199
+    },
+    {
+      "code": "TGT",
+      "kind": "trance_gate",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.5,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "SLC",
+      "kind": "beat_slicer",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "REV",
+      "kind": "reverse",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "TSP",
+      "kind": "tape_stop",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 2
+    },
+    {
+      "code": "STJ",
+      "kind": "stutter_jump",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 0
+    },
+    {
+      "code": "PLT",
+      "kind": "plate",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 36437
+    },
+    {
+      "code": "HAL",
+      "kind": "hall",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 78366
+    },
+    {
+      "code": "ROO",
+      "kind": "room",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "silence_in_silence_out": true,
+      "tail": 15411
+    },
+    {
+      "code": "PSH",
+      "kind": "pitch_shifter",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498047,
+      "silence_in_silence_out": true,
+      "tail": 6065
+    },
+    {
+      "code": "OCT",
+      "kind": "octaver",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.10129,
+      "silence_in_silence_out": true,
+      "tail": 10161
+    }
+  ],
+  "rate": 48000
+}

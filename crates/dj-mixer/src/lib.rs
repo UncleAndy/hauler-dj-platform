@@ -30,6 +30,7 @@ pub enum CrossAssign {
 }
 
 /// Crossfader law, defined by the protocol so a client can name the one in force.
+pub use fx::{fx_report, generates_sound, off_is_dry, FxReport};
 pub use dj_domain::CrossfaderCurve;
 
 use dj_dsp::{Maximizer, MaximizerSettings, SlowLevel};

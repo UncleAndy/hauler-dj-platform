@@ -24,6 +24,7 @@ use dj_sync::{DeckClock, Phase, PitchLimits, RateTrim, Reading, SyncMode, plan a
 pub mod automix;
 pub mod beatmodel;
 pub mod history;
+pub mod fxcheck;
 pub mod log;
 pub mod meta;
 pub mod metronome;

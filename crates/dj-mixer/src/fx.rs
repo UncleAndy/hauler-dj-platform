@@ -352,6 +352,57 @@ impl Unit {
     }
 }
 
+/// The unit that carries one kind of the catalogue.
+///
+/// The rack's array is built by mapping this over `FxKind::ALL`, so a slot and its kind cannot drift apart: a kind added
+/// to the catalogue and forgotten here is a compile error, and the slot it lands on is the one `FxKind::index()` names.
+/// Before this function the array was written out by hand in the same order as the enum, which is a promise nobody
+/// checked.
+fn unit_for(kind: FxKind) -> Unit {
+    match kind {
+        FxKind::Filter => Unit::Filter(DjFilter::new()),
+        FxKind::Echo => Unit::Echo(Echo::new()),
+        FxKind::Roll => Unit::Roll(Roll::new()),
+        FxKind::Flanger => Unit::Flanger(Flanger::new()),
+        FxKind::Phaser => Unit::Phaser(Phaser::new()),
+        FxKind::Bitcrusher => Unit::Crusher(Bitcrusher::new()),
+        FxKind::Noise => Unit::Noise(Noise::new()),
+        FxKind::PingPong => Unit::PingPong(PingPong::new()),
+        FxKind::Tape => Unit::Tape(Tape::new()),
+        FxKind::FilteredDelay => Unit::Filtered(FilteredDelay::new()),
+        FxKind::BeatDelay => Unit::Beat(BeatDelay::new()),
+        FxKind::StutterGate => Unit::Stutter(StutterGate::new()),
+        FxKind::BandPass => Unit::Bandpass(BandPass::new()),
+        FxKind::Comb => Unit::Comb(Comb::new()),
+        FxKind::Tilt => Unit::Tilt(Tilt::new()),
+        FxKind::ChannelEq => Unit::Eq(ChannelEqUnit::new()),
+        FxKind::Isolator => Unit::Isolator(IsolatorUnit::new()),
+        FxKind::Drive => Unit::Drive(Drive::new()),
+        FxKind::SampleRateReducer => Unit::Reducer(SampleRateReducer::new()),
+        FxKind::Wavefolder => Unit::Folder(Wavefolder::new()),
+        FxKind::Compressor => Unit::Compressor(Compressor::new()),
+        FxKind::Gate => Unit::Gate(Gate::new()),
+        FxKind::ChannelLimiter => Unit::Limiter(ChannelLimiter::new()),
+        FxKind::Chorus => Unit::Chorus(Chorus::new()),
+        FxKind::Tremolo => Unit::Tremolo(Tremolo::new()),
+        FxKind::AutoPan => Unit::Pan(AutoPan::new()),
+        FxKind::Vibrato => Unit::Vibrato(Vibrato::new()),
+        FxKind::RingModulator => Unit::Ring(RingModulator::new()),
+        FxKind::FrequencyShifter => Unit::Shifter(FrequencyShifter::new()),
+        FxKind::Formant => Unit::Formant(Formant::new()),
+        FxKind::TranceGate => Unit::Trance(TranceGate::new()),
+        FxKind::BeatSlicer => Unit::Slicer(BeatSlicer::new()),
+        FxKind::Reverse => Unit::Reverse(Reverse::new()),
+        FxKind::TapeStop => Unit::Stop(TapeStop::new()),
+        FxKind::StutterJump => Unit::Jump(StutterJump::new()),
+        FxKind::Plate => Unit::Plate(Reverb::new(Room::Plate)),
+        FxKind::Hall => Unit::Hall(Reverb::new(Room::Hall)),
+        FxKind::Room => Unit::Room(Reverb::new(Room::Room)),
+        FxKind::PitchShifter => Unit::Pitch(PitchShifter::new()),
+        FxKind::Octaver => Unit::Octaver(Octaver::new()),
+    }
+}
+
 /// One deck's effect slot.
 pub(crate) struct FxRack {
     units: [Unit; 40],
@@ -368,48 +419,7 @@ pub(crate) struct FxRack {
 impl FxRack {
     pub(crate) fn new() -> Self {
         Self {
-            units: [
-                Unit::Filter(DjFilter::new()),
-                Unit::Echo(Echo::new()),
-                Unit::Roll(Roll::new()),
-                Unit::Flanger(Flanger::new()),
-                Unit::Phaser(Phaser::new()),
-                Unit::Crusher(Bitcrusher::new()),
-                Unit::Noise(Noise::new()),
-                Unit::PingPong(PingPong::new()),
-                Unit::Tape(Tape::new()),
-                Unit::Filtered(FilteredDelay::new()),
-                Unit::Beat(BeatDelay::new()),
-                Unit::Stutter(StutterGate::new()),
-                Unit::Bandpass(BandPass::new()),
-                Unit::Comb(Comb::new()),
-                Unit::Tilt(Tilt::new()),
-                Unit::Eq(ChannelEqUnit::new()),
-                Unit::Isolator(IsolatorUnit::new()),
-                Unit::Drive(Drive::new()),
-                Unit::Reducer(SampleRateReducer::new()),
-                Unit::Folder(Wavefolder::new()),
-                Unit::Compressor(Compressor::new()),
-                Unit::Gate(Gate::new()),
-                Unit::Limiter(ChannelLimiter::new()),
-                Unit::Chorus(Chorus::new()),
-                Unit::Tremolo(Tremolo::new()),
-                Unit::Pan(AutoPan::new()),
-                Unit::Vibrato(Vibrato::new()),
-                Unit::Ring(RingModulator::new()),
-                Unit::Shifter(FrequencyShifter::new()),
-                Unit::Formant(Formant::new()),
-                Unit::Trance(TranceGate::new()),
-                Unit::Slicer(BeatSlicer::new()),
-                Unit::Reverse(Reverse::new()),
-                Unit::Stop(TapeStop::new()),
-                Unit::Jump(StutterJump::new()),
-                Unit::Plate(Reverb::new(Room::Plate)),
-                Unit::Hall(Reverb::new(Room::Hall)),
-                Unit::Room(Reverb::new(Room::Room)),
-                Unit::Pitch(PitchShifter::new()),
-                Unit::Octaver(Octaver::new()),
-            ],
+            units: FxKind::ALL.map(unit_for),
             patch: FxPatch::default(),
             pending_kind: None,
             wet: 0.0,
@@ -508,4 +518,137 @@ impl FxRack {
             *dry += (processed - *dry) * wet;
         }
     }
+}
+
+/// What an offline check can say about one effect without ears.
+///
+/// The four numbers a DJ has a right to see on the panel: how far the effect moves the deck in time (`latency`), how long
+/// it keeps sounding after the deck stops (`tail`), how loud it can be (`peak`), and the two promises every unit makes —
+/// silence in, silence out, and a switched-off unit is the deck itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FxReport {
+    pub kind: FxKind,
+    /// Frames from the input to the first sound the effect makes.
+    pub latency: usize,
+    /// Frames the effect keeps sounding after the material stops.
+    pub tail: usize,
+    pub peak: f32,
+    pub silence_in_silence_out: bool,
+    pub off_is_dry: bool,
+}
+
+/// Whether the kind makes sound of its own.
+///
+/// The noise sweep is a source, not a treatment: asking it to be silent on silence is asking it not to exist. Every other
+/// kind in the catalogue is a treatment, and silence in must be silence out.
+pub fn generates_sound(kind: FxKind) -> bool {
+    matches!(kind, FxKind::Noise)
+}
+
+/// Measure one kind. Allocates, so it is an offline check and not the render path.
+pub fn fx_report(kind: FxKind) -> FxReport {
+    const RATE: f32 = 48_000.0;
+    const FRAMES: usize = 256;
+    let mut unit = unit_for(kind);
+    unit.prepare(RATE, FRAMES);
+    unit.engage(true);
+    unit.set_amount(0.8);
+
+    let mut input = vec![0.0f32; FRAMES * 2];
+    input[0] = 0.5;
+    input[1] = 0.5;
+    let mut out = vec![0.0f32; FRAMES * 2];
+
+    let mut first: Option<usize> = None;
+    let mut last_loud = 0usize;
+    let mut peak = 0.0f32;
+    let mut heard = false;
+    let mut quiet_blocks = 0usize;
+    let mut cursor = 0usize;
+
+    for block in 0..4_000 {
+        unit.process(&input, &mut out, FRAMES);
+        let mut block_peak = 0.0f32;
+        for frame in 0..FRAMES {
+            let value = out[frame * 2].abs().max(out[frame * 2 + 1].abs());
+            if value > 1.0e-4 {
+                if first.is_none() {
+                    first = Some(cursor + frame);
+                }
+                heard = true;
+            }
+            if value > 1.0e-5 {
+                last_loud = cursor + frame;
+            }
+            block_peak = block_peak.max(value);
+        }
+        peak = peak.max(block_peak);
+        cursor += FRAMES;
+        for sample in input.iter_mut() {
+            *sample = 0.0;
+        }
+        // A quiet run ends the search, but the run has to be longer than a reverb's pre-delay: four blocks (21 ms) is
+        // shorter than a hall's own pre-delay of 25 ms, and the check then reported a hall with no tail at all.
+        if heard && block_peak < 1.0e-5 {
+            quiet_blocks += 1;
+            if quiet_blocks >= 64 {
+                break;
+            }
+        } else {
+            quiet_blocks = 0;
+        }
+        if block > 32 && !heard {
+            break;
+        }
+    }
+
+    let latency = first.unwrap_or(0);
+    let tail = last_loud.saturating_sub(latency);
+
+    let mut silent = unit_for(kind);
+    silent.prepare(RATE, FRAMES);
+    silent.engage(true);
+    silent.set_amount(0.8);
+    let silence = vec![0.0f32; FRAMES * 2];
+    let mut silence_out = vec![0.0f32; FRAMES * 2];
+    silent.process(&silence, &mut silence_out, FRAMES);
+    let silence_in_silence_out = silence_out.iter().all(|sample| *sample == 0.0);
+
+    FxReport {
+        kind,
+        latency,
+        tail,
+        peak,
+        silence_in_silence_out: generates_sound(kind) || silence_in_silence_out,
+        off_is_dry: off_is_dry(kind),
+    }
+}
+
+/// Whether a switched-off kind lets the deck through untouched.
+///
+/// Measured through the rack and not through the effect: the switch lives in the rack, and an effect that is off is not
+/// asked to process anything at all. Asking the effect directly measured the wrong promise and reported thirty kinds as
+/// broken when they were only being asked the wrong question.
+pub fn off_is_dry(kind: FxKind) -> bool {
+    const RATE: f32 = 48_000.0;
+    const FRAMES: usize = 256;
+    let mut rack = FxRack::new();
+    rack.prepare(RATE, FRAMES);
+    rack.set_patch(FxPatch {
+        kind,
+        amount: 0.8,
+        enabled: false,
+    });
+
+    let mut tone = vec![0.0f32; FRAMES * 2];
+    for frame in 0..FRAMES {
+        let value = (std::f32::consts::TAU * 220.0 * frame as f32 / RATE).sin() * 0.4;
+        tone[frame * 2] = value;
+        tone[frame * 2 + 1] = value;
+    }
+    let dry = tone.clone();
+    rack.process(&mut tone, FRAMES);
+    tone.iter()
+        .zip(dry.iter())
+        .all(|(out, dry)| (out - dry).abs() < 1.0e-6)
 }

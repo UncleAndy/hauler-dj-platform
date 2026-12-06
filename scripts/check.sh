@@ -19,6 +19,7 @@ bash scripts/ui.sh --smoke
 bash scripts/ui.sh --engine-check
 bash scripts/curve-check.sh
 bash scripts/fx-check.sh
+bash scripts/fx-fingerprints.sh
 bash scripts/controller-check.sh
 bash scripts/cue-hardware-check.sh
 
