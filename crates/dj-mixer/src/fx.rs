@@ -157,8 +157,6 @@ impl Unit {
             Unit::Plate(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Hall(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Room(unit) => unit.prepare(sample_rate, max_frames),
-            Unit::Shifter(unit) => unit.prepare(sample_rate, max_frames),
-            Unit::Pitch(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Octaver(unit) => unit.prepare(sample_rate, max_frames),
         }
     }
@@ -204,8 +202,6 @@ impl Unit {
             Unit::Plate(unit) => unit.reset(),
             Unit::Hall(unit) => unit.reset(),
             Unit::Room(unit) => unit.reset(),
-            Unit::Shifter(unit) => unit.reset(),
-            Unit::Pitch(unit) => unit.reset(),
             Unit::Octaver(unit) => unit.reset(),
         }
     }
@@ -251,8 +247,6 @@ impl Unit {
             Unit::Plate(unit) => unit.engage(on),
             Unit::Hall(unit) => unit.engage(on),
             Unit::Room(unit) => unit.engage(on),
-            Unit::Shifter(unit) => unit.engage(on),
-            Unit::Pitch(unit) => unit.engage(on),
             Unit::Octaver(unit) => unit.engage(on),
         }
     }
@@ -298,8 +292,6 @@ impl Unit {
             Unit::Plate(unit) => unit.set_amount(amount),
             Unit::Hall(unit) => unit.set_amount(amount),
             Unit::Room(unit) => unit.set_amount(amount),
-            Unit::Shifter(unit) => unit.set_amount(amount),
-            Unit::Pitch(unit) => unit.set_amount(amount),
             Unit::Octaver(unit) => unit.set_amount(amount),
         }
     }
@@ -345,8 +337,6 @@ impl Unit {
             Unit::Plate(unit) => unit.process(input, out, frames),
             Unit::Hall(unit) => unit.process(input, out, frames),
             Unit::Room(unit) => unit.process(input, out, frames),
-            Unit::Shifter(unit) => unit.process(input, out, frames),
-            Unit::Pitch(unit) => unit.process(input, out, frames),
             Unit::Octaver(unit) => unit.process(input, out, frames),
         }
     }
