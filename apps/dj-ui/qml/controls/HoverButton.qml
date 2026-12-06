@@ -35,7 +35,7 @@ Button {
         if (Date.now() - control.pressAtMs < 20) {
             return;
         }
-        Bridge.warn('click-debug: ' + control.traceName + ' completes a press that Quick had taken away');
+        if (Bridge.pressDebug) Bridge.warn('click-debug: ' + control.traceName + ' completes a press that Quick had taken away');
         control.clicked();
     }
 
@@ -44,10 +44,10 @@ Button {
             control.pressAtMs = Date.now();
             control.pressLookedLost = false;
         }
-        Bridge.warn('click-debug: ' + control.traceName + ' pressed ' + control.pressed);
+        if (Bridge.pressDebug) Bridge.warn('click-debug: ' + control.traceName + ' pressed ' + control.pressed);
     }
-    onDownChanged: Bridge.warn('click-debug: ' + control.traceName + ' down ' + control.down)
-    onReleased: Bridge.warn('click-debug: ' + control.traceName + ' released')
+    onDownChanged: if (Bridge.pressDebug) Bridge.warn('click-debug: ' + control.traceName + ' down ' + control.down)
+    onReleased: if (Bridge.pressDebug) Bridge.warn('click-debug: ' + control.traceName + ' released')
     // What the button looked like at the moment it lost the press: a button that is being resized, hidden or re-laid out
     // under the hand is a button Quick has to cancel, and these numbers say which of those it was.
     onCanceled: {
@@ -60,7 +60,7 @@ Button {
             control.pressLookedLost = true;
             control.pressAtMs = Date.now();
         }
-        Bridge.warn('click-debug: ' + control.traceName + ' canceled — the press was taken away'
+        if (Bridge.pressDebug) Bridge.warn('click-debug: ' + control.traceName + ' canceled — the press was taken away'
                             + ' [width ' + control.width.toFixed(1)
                             + ' height ' + control.height.toFixed(1)
                             + ' visible ' + control.visible
@@ -68,7 +68,7 @@ Button {
                             + ' font ' + control.font.pixelSize
                             + ' parentWidth ' + (control.parent ? control.parent.width.toFixed(1) : 'none') + ']');
     }
-    onClicked: Bridge.warn('click-debug: ' + control.traceName + ' clicked')
+    onClicked: if (Bridge.pressDebug) Bridge.warn('click-debug: ' + control.traceName + ' clicked')
 
 
     Rectangle {

@@ -243,9 +243,11 @@ void installPressTrace(QQuickWindow *window, std::function<void(const QString &)
     if (installed || window == nullptr) {
         return;
     }
-    // On by default for presses, releases and grabs: a press that is taken away is exactly the fault a person cannot
-    // describe, and asking them to set a variable first has already cost two rounds of guesswork (owner's report,
-    // 06.12). Mouse moves are the noisy ones and stay behind HAULER_TRACE_PRESSES=1.
+    // Silence unless asked: the tracing found what it was for, and a shell that writes a dozen lines per press while
+    // the DJ waits is slower than the one being judged. `HAULER_TRACE_PRESSES=1` brings it all back.
+    if (qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES")) {
+        return;
+    }
     // An ungrab that never reaches the window still reaches the item: the scene sends `QEvent::UngrabMouse` straight to
     // it. Watching the application's events names the receiver, and that is the item whose press was taken away.
     class UngrabWatch : public QObject

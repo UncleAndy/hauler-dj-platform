@@ -2987,6 +2987,12 @@ void BridgeClient::warn(const QString &message)
     uiLogAt(1, QStringLiteral("panel: ") + message);
 }
 
+bool BridgeClient::pressDebug() const
+{
+    static const bool wanted = !qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES");
+    return wanted;
+}
+
 int BridgeClient::importPaths(const QStringList &paths, const QString &root, bool parallel)
 {
     QJsonArray list;

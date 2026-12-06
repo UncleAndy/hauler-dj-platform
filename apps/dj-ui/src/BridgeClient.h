@@ -562,6 +562,12 @@ public:
     /// The same line as `note`, at the level of a warning: a message a person asked to see in the terminal must not
     /// be hidden by the log level they happen to run with (owner's report, 06.12: the load debug never appeared).
     Q_INVOKABLE void warn(const QString &message);
+
+    /// Whether this run wants the press and load tracing. One switch for the whole shell: `HAULER_TRACE_PRESSES=1`.
+    /// Off means silence, and silence is what a set needs — every traced press used to write a dozen lines to disk
+    /// while the DJ was waiting for the button.
+    Q_PROPERTY(bool pressDebug READ pressDebug CONSTANT)
+    bool pressDebug() const;
     Q_INVOKABLE int importPaths(const QStringList &paths, const QString &root, bool parallel);
     /// Stop the running import between files.
     Q_INVOKABLE int cancelImport();
