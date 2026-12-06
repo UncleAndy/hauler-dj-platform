@@ -88,6 +88,7 @@ QString defaultSocketPath()
 
 #include "CrashLog.h"
 #include "checks/Checks.h"
+#include "PressTrace.h"
 
 using namespace checks;
 
@@ -1300,6 +1301,9 @@ int main(int argc, char *argv[])
     // The shape the window was left in: window, maximized or full screen. Restored before any check
     // runs, so a check sees the same window a person would.
     auto *mainWindow = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    // HAULER_TRACE_PRESSES=1 prints every press with the chain of items under it: a press that lands on something
+    // invisible is otherwise a bug nobody can see.
+    installPressTrace(mainWindow);
     // The filter goes on the window itself: a key is caught wherever the focus stands, and the router decides whether
     // it is text (a field) or a command.
     keyboard.listenOn(mainWindow);

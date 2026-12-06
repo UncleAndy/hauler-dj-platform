@@ -80,9 +80,11 @@ Pane {
                     padding: 4
                     ToolTip.text: qsTr("Arrange the shell")
                     ToolTip.visible: hovered
+                    onHoveredChanged: Bridge.warn('press-debug: layout button hovered ' + hovered)
                     // The list opens under the button, not at a fixed corner: a menu that appears far from the
                     // hand that asked for it reads as a menu from another window (owner's report, 2026-11-19).
                     onClicked: {
+                        Bridge.warn('press-debug: the layout button was clicked, menu open ' + layoutMenu.visible);
                         // In the popup's own parent (the overlay), not in the strip: a popup is placed in the
                         // window's coordinates, and a corner taken from the strip lands a few pixels off.
                         const at = layoutButton.mapToItem(layoutMenu.parent, 0, 0);

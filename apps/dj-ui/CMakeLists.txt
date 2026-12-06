@@ -14,6 +14,7 @@ qt_add_executable(dj-ui
     src/Waveform.cpp
     src/Waveform.h
     src/Keyboard.cpp
+    src/PressTrace.cpp
     src/KeyboardShortcut.cpp
     src/WaveformItem.cpp
     src/WaveformItem.h

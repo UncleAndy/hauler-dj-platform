@@ -2938,6 +2938,11 @@ Pane {
                         // nothing happened. It blinks red instead of doing nothing at all.
                         ToolTip.visible: hovered && browser.deckIsPlaying(modelData)
                         ToolTip.text: qsTr("deck %1 is playing").arg(modelData)
+                        // The whole gesture is named: a press that never reaches the button, a press that reaches it
+                        // and a click that follows are three different faults (owner's report, 06.12: a load that
+                        // takes six presses).
+                        onPressed: Bridge.warn('press-debug: deck button ' + modelData + ' pressed')
+                        onReleased: Bridge.warn('press-debug: deck button ' + modelData + ' released')
                         onClicked: {
                             // The press is named before anything is decided: a button that blinks and says nothing
                             // in the log could be a button whose handler never ran, and that is a different fault
@@ -3389,6 +3394,7 @@ Pane {
                         anchors.fill: parent
                         acceptedButtons: Qt.LeftButton
                         preventStealing: false
+                        onPressed: Bridge.warn('press-debug: row ' + row.index + ' of the list was pressed')
                         onClicked: {
                             list.forceActiveFocus();
                             browser.tapRow(row.index);
