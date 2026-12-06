@@ -100,10 +100,15 @@ impl FxUnit for IsolatorUnit {
 
         out[..samples].copy_from_slice(&input[..samples]);
         self.isolator.process(&mut out[..samples]);
+        // The crossover lives in dj-signalsmith-sys: the guard sits on the boundary for the same reason as in the
+        // equaliser unit — what leaves this block is what the master limiter has to carry.
+        for sample in &mut out[..samples] {
+            *sample = dj_dsp::flush_denormal(*sample);
+        }
 
         let wet = self.travel();
         for index in 0..samples {
-            out[index] = input[index] * (1.0 - wet) + out[index] * wet;
+            out[index] = dj_dsp::flush_denormal(input[index] * (1.0 - wet) + out[index] * wet);
         }
         self.wet = wet;
     }

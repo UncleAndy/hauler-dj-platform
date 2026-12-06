@@ -66,11 +66,13 @@ impl Biquad {
     /// Process one sample.
     #[inline]
     pub fn process(&mut self, input: f32) -> f32 {
-        let output = (self.b0 * f64::from(input)
-            + self.b1 * f64::from(self.x1)
-            + self.b2 * f64::from(self.x2)
-            - self.a1 * f64::from(self.y1)
-            - self.a2 * f64::from(self.y2)) as f32;
+        let output = crate::flush_denormal(
+            (self.b0 * f64::from(input)
+                + self.b1 * f64::from(self.x1)
+                + self.b2 * f64::from(self.x2)
+                - self.a1 * f64::from(self.y1)
+                - self.a2 * f64::from(self.y2)) as f32,
+        );
         self.x2 = self.x1;
         self.x1 = input;
         self.y2 = self.y1;

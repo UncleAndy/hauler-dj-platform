@@ -385,3 +385,35 @@ fn the_snapshot_carries_the_catalogue_the_shell_draws() {
         assert_eq!(row.code, kind.code(), "a code travels differently from the kind");
     }
 }
+
+#[test]
+fn the_catalogue_carries_the_measured_tail_of_every_kind() {
+    // The numbers in the snapshot come from `fixtures/fx/fingerprints.json` — the same file the gate compares against —
+    // so the panel can show what was measured and not a number typed by hand. If this test fails because the file is
+    // stale, the answer is `--fx-fingerprints --update`, not a constant in the test.
+    let numbers: Vec<(dj_domain::FxKind, u32, u32)> = dj_engine::fxcheck::catalogue_numbers().to_vec();
+    assert_eq!(
+        numbers.len(),
+        dj_domain::FxKind::ALL.len(),
+        "the fingerprints do not cover every kind"
+    );
+
+    let tail_of = |kind: dj_domain::FxKind| {
+        numbers
+            .iter()
+            .find(|(listed, _, _)| *listed == kind)
+            .map(|(_, _, tail)| *tail)
+            .unwrap_or(0)
+    };
+
+    assert!(
+        tail_of(dj_domain::FxKind::Hall) > tail_of(dj_domain::FxKind::Room),
+        "a hall's recorded tail is not longer than a booth's: {:?} against {:?}",
+        tail_of(dj_domain::FxKind::Hall),
+        tail_of(dj_domain::FxKind::Room)
+    );
+    assert!(
+        tail_of(dj_domain::FxKind::Filter) < 48_000,
+        "a filter was recorded as ringing for more than a second"
+    );
+}

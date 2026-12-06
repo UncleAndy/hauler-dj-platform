@@ -100,7 +100,7 @@ impl Comb {
     fn process(&mut self, input: f32) -> f32 {
         let out = self.buffer[self.index];
         // The low-pass inside the loop: each pass round the comb takes a little more of the top away.
-        self.store = out * (1.0 - self.damping) + self.store * self.damping;
+        self.store = dj_dsp::flush_denormal(out * (1.0 - self.damping) + self.store * self.damping);
         self.buffer[self.index] = input + self.store * self.feedback;
         self.index += 1;
         if self.index == self.buffer.len() {

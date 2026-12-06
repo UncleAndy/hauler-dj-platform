@@ -44,6 +44,30 @@ Popup {
         return table;
     }
 
+    // How far each kind moves the deck and how long it rings afterwards, from the same catalogue: these are the two
+    // numbers the offline check records, so the panel cannot show a number nobody measured. A kind without numbers shows
+    // nothing at all — a zero would read as "no latency", which is a different claim.
+    readonly property var shape: {
+        const table = {};
+        for (let index = 0; index < catalogue.length; index += 1) {
+            const entry = catalogue[index];
+            if (entry.kind === undefined)
+                continue;
+            table[entry.kind] = {
+                latency: entry.latency_frames !== undefined ? entry.latency_frames : 0,
+                tail: entry.tail_frames !== undefined ? entry.tail_frames : 0
+            };
+        }
+        return table;
+    }
+
+    function shapeText(kind) {
+        if (shape[kind] === undefined || shape[kind].tail === undefined)
+            return "";
+        // Frames to milliseconds at the rate the fingerprints were taken at: the catalogue's numbers are the engine's.
+        return qsTr("%1 ms · tail %2 ms").arg(Math.round(shape[kind].latency / 48)).arg(Math.round(shape[kind].tail / 48));
+    }
+
     function patchOf(index) {
         if (index < units.length && units[index] !== undefined && units[index].patch !== undefined)
             return units[index].patch;
@@ -117,6 +141,14 @@ Popup {
                     text: slot.patch.enabled ? qsTr("ON") : qsTr("OFF")
                     onClicked: panel.send(slot.index, slot.patch.kind, slot.patch.amount,
                                           !slot.patch.enabled)
+                }
+
+                Text {
+                    objectName: "fxUnitShape" + slot.index
+                    text: panel.shapeText(slot.patch.kind)
+                    color: "#6f6f78"
+                    font.pixelSize: 10
+                    Layout.preferredWidth: 104
                 }
             }
         }

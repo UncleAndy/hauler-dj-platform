@@ -42,8 +42,10 @@ impl DelayLine {
     /// Write one frame and move on.
     #[inline]
     pub(crate) fn push(&mut self, left: f32, right: f32) {
-        self.data[self.write * 2] = left;
-        self.data[self.write * 2 + 1] = right;
+        // The line is where every feedback path lives: a denormal written here is read back by every echo, flanger and
+        // comb for as long as the tail lasts, and each of those passes is expensive.
+        self.data[self.write * 2] = dj_dsp::flush_denormal(left);
+        self.data[self.write * 2 + 1] = dj_dsp::flush_denormal(right);
         self.write += 1;
         if self.write == self.frames {
             self.write = 0;

@@ -96,11 +96,17 @@ impl FxUnit for ChannelEqUnit {
 
         out[..samples].copy_from_slice(&input[..samples]);
         self.eq.process(&mut out[..samples]);
+        // The filter state lives in dj-signalsmith-sys, where this crate cannot reach it. The guard therefore sits on the
+        // boundary: a denormal that leaves here would be carried by the master limiter, and that is the stage where the
+        // cost is paid for the whole mix. The decay *inside* the library is a separate matter and is not fixed by this.
+        for sample in &mut out[..samples] {
+            *sample = dj_dsp::flush_denormal(*sample);
+        }
         // The dry path stays available for the mix: the wrapper is an insert, and the knob decides how much of the
         // equalised deck is heard.
         let wet = self.wet;
         for index in 0..samples {
-            out[index] = input[index] * (1.0 - wet) + out[index] * wet;
+            out[index] = dj_dsp::flush_denormal(input[index] * (1.0 - wet) + out[index] * wet);
         }
         self.wet = wet_target;
     }

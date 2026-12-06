@@ -2180,9 +2180,18 @@ impl StateCells {
             // being edited, and a kind that is not here is never offered.
             fx_catalogue: dj_domain::FxKind::ALL
                 .iter()
-                .map(|kind| dj_domain::FxCatalogueEntry {
-                    kind: *kind,
-                    code: String::from(kind.code()),
+                .map(|kind| {
+                    let (latency, tail) = crate::fxcheck::catalogue_numbers()
+                        .iter()
+                        .find(|(listed, _, _)| listed == kind)
+                        .map(|(_, latency, tail)| (*latency, *tail))
+                        .unwrap_or((0, 0));
+                    dj_domain::FxCatalogueEntry {
+                        kind: *kind,
+                        code: String::from(kind.code()),
+                        latency_frames: latency,
+                        tail_frames: tail,
+                    }
                 })
                 .collect(),
             // The monitoring bus is measured by the mixer, not by the cells: this snapshot reads the two knobs and

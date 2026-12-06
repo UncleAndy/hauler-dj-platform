@@ -108,14 +108,14 @@ impl FxUnit for Octaver {
                 }
             }
 
-            self.smooth += (self.square - self.smooth) * self.coefficient;
+            self.smooth = dj_dsp::flush_denormal(self.smooth + (self.square - self.smooth) * self.coefficient);
             let level = mono.abs();
             let coefficient = if level > self.envelope {
                 self.attack
             } else {
                 self.release
             };
-            self.envelope += (level - self.envelope) * coefficient;
+            self.envelope = dj_dsp::flush_denormal(self.envelope + (level - self.envelope) * coefficient);
             let sub = self.smooth * SUB_LEVEL * (self.envelope * 4.0).min(1.0);
 
             out[frame * 2] = left * (1.0 - mix) + sub * mix;

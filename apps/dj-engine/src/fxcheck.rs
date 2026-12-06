@@ -18,6 +18,33 @@ use dj_domain::FxKind;
 /// Where the fingerprints live, relative to the working directory of a run from the repository root.
 const DEFAULT_BASELINE: &str = "fixtures/fx/fingerprints.json";
 
+/// The numbers recorded in the fingerprints, as the catalogue needs them: kind, latency, tail.
+///
+/// Read from the same file the gate compares against, so the panel and the gate cannot disagree: a change of timing that
+/// is not recorded here is a red gate, and a recorded change reaches the shell without anyone typing a number twice.
+pub fn catalogue_numbers() -> &'static [(FxKind, u32, u32)] {
+    static NUMBERS: std::sync::OnceLock<Vec<(FxKind, u32, u32)>> = std::sync::OnceLock::new();
+    NUMBERS.get_or_init(|| {
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(include_str!(
+            "../../../fixtures/fx/fingerprints.json"
+        )) else {
+            return Vec::new();
+        };
+        let Some(kinds) = parsed.get("kinds").and_then(|kinds| kinds.as_array()) else {
+            return Vec::new();
+        };
+        kinds
+            .iter()
+            .filter_map(|entry| {
+                let kind: FxKind = serde_json::from_value(entry.get("kind")?.clone()).ok()?;
+                let latency = entry.get("latency")?.as_u64()? as u32;
+                let tail = entry.get("tail")?.as_u64()? as u32;
+                Some((kind, latency, tail))
+            })
+            .collect()
+    })
+}
+
 fn json_for(report: &dj_mixer::FxReport, code: &str) -> serde_json::Value {
     serde_json::json!({
         "kind": report.kind,
@@ -27,6 +54,9 @@ fn json_for(report: &dj_mixer::FxReport, code: &str) -> serde_json::Value {
         "peak": (report.peak as f64 * 1.0e6).round() / 1.0e6,
         "silence_in_silence_out": report.silence_in_silence_out,
         "off_is_dry": report.off_is_dry,
+        "finite": report.finite,
+        "subnormals": report.subnormals,
+        "realtime": (report.realtime as f64 * 10.0).round() / 10.0,
     })
 }
 
@@ -57,7 +87,7 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
     for kind in FxKind::ALL {
         let report = dj_mixer::fx_report(kind);
         println!(
-            "{:<12} {:<4} latency {:>5} frames ({:>6.1} ms)  tail {:>6} frames ({:>7.1} ms)  peak {:>7.4}  silence {}  off {}",
+            "{:<12} {:<4} latency {:>5} frames ({:>6.1} ms)  tail {:>6} frames ({:>7.1} ms)  peak {:>7.4}  x{:>5.0} realtime  silence {}  off {}",
             format!("{kind:?}").to_lowercase(),
             kind.code(),
             report.latency,
@@ -65,6 +95,7 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
             report.tail,
             report.tail as f32 / 48.0,
             report.peak,
+            report.realtime,
             if dj_mixer::generates_sound(kind) {
                 "n/a (generator)"
             } else if report.silence_in_silence_out {
@@ -77,6 +108,15 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
         if (!report.silence_in_silence_out && !dj_mixer::generates_sound(kind)) || !report.off_is_dry {
             broken.push(format!("{kind:?}"));
         }
+        if !report.finite {
+            broken.push(format!("{kind:?}: a sample is not finite"));
+        }
+        if report.subnormals > 0 {
+            broken.push(format!("{kind:?}: {} subnormal samples", report.subnormals));
+        }
+        if report.realtime < 10.0 {
+            broken.push(format!("{kind:?}: only {:.1}x real time", report.realtime));
+        }
         rows.push(json_for(&report, kind.code()));
     }
 
@@ -88,6 +128,9 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
             }
         }
         let text = serde_json::to_string_pretty(&document).unwrap_or_default();
+        for line in &broken {
+            println!("BROKEN: {line}");
+        }
         match std::fs::write(&path, text + "\n") {
             Ok(()) => println!("fingerprints written to {}", path.display()),
             Err(error) => {

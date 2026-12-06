@@ -31,6 +31,8 @@ fn the_catalogue_carries_every_kind_in_the_order_it_is_offered() {
         .map(|kind| FxCatalogueEntry {
             kind: *kind,
             code: String::from(kind.code()),
+            latency_frames: 0,
+            tail_frames: 0,
         })
         .collect();
     assert_eq!(catalogue.len(), FxKind::ALL.len());
@@ -47,8 +49,14 @@ fn an_empty_catalogue_stays_off_the_wire() {
     let entry = FxCatalogueEntry {
         kind: FxKind::Echo,
         code: String::from("ECH"),
+        latency_frames: 0,
+        tail_frames: 192_038,
     };
     let json = serde_json::to_string(&entry).expect("a row of the catalogue is plain json");
     assert!(json.contains("\"echo\""), "the kind travels under its wire name: {json}");
     assert!(json.contains("\"ECH\""), "the code travels with the row: {json}");
+    assert!(
+        json.contains("\"tail_frames\":192038"),
+        "the measured tail travels with the row: {json}"
+    );
 }

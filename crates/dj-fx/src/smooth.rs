@@ -40,7 +40,7 @@ impl OnePole {
     }
 
     pub(crate) fn process(&mut self, input: f32) -> f32 {
-        self.state += (input - self.state) * self.coeff;
+        self.state = dj_dsp::flush_denormal(self.state + (input - self.state) * self.coeff);
         self.state
     }
 

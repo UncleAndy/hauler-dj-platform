@@ -2549,6 +2549,13 @@ pub struct FxCatalogueEntry {
     pub kind: FxKind,
     /// The code the strip shows, three letters.
     pub code: String,
+    /// How far the effect moves the deck in time, in frames: what the DJ has a right to see before choosing it.
+    #[serde(default)]
+    pub latency_frames: u32,
+    /// How long the effect keeps sounding after the deck stops, in frames — the tail that arrives after a deck is
+    /// already silent.
+    #[serde(default)]
+    pub tail_frames: u32,
 }
 
 /// One of the four master effect units as the engine has it (DJP-FX-002).

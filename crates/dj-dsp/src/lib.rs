@@ -11,6 +11,21 @@
 
 pub mod auto_level;
 pub mod biquad;
+
+/// Below this a sample is flushed to zero: the floor of the denormal range, four hundred decibels down, where nothing
+/// can be heard and everything costs a hundred times more.
+const DENORMAL_FLOOR: f32 = 1.0e-25;
+
+/// The guard every feedback path needs: a filter that rings down into the denormal range keeps the CPU busy on a deck
+/// that has already gone silent, and nothing about the sound changes when those samples become zero.
+///
+/// Flushing to zero is the cheap half of the usual answer (the other half is a tiny direct-current offset that keeps the
+/// values normal). It is applied where the state lives, not to the output: a flush on the way out hides the cost instead
+/// of removing it.
+#[inline]
+pub fn flush_denormal(value: f32) -> f32 {
+    if value.abs() < DENORMAL_FLOOR { 0.0 } else { value }
+}
 pub mod eq;
 pub mod isolator;
 pub mod maximizer;

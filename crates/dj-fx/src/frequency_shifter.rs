@@ -37,7 +37,7 @@ impl AllPass {
     }
 
     fn process(&mut self, input: f32) -> f32 {
-        let out = self.a * input + self.x1 - self.a * self.y1;
+        let out = dj_dsp::flush_denormal(self.a * input + self.x1 - self.a * self.y1);
         self.x1 = input;
         self.y1 = out;
         out

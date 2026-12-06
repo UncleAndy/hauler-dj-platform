@@ -535,6 +535,13 @@ pub struct FxReport {
     pub peak: f32,
     pub silence_in_silence_out: bool,
     pub off_is_dry: bool,
+    /// Every sample finite: a NaN on the render path spreads to the master and takes the whole mix with it.
+    pub finite: bool,
+    /// Subnormal samples seen in the tail. Denormals are the classic way an effect costs a hundred times more on a
+    /// silent deck than on a loud one, and they are invisible until the CPU graph shows it.
+    pub subnormals: u64,
+    /// How many times faster than real time the effect runs on one core, measured on two seconds of audio.
+    pub realtime: f32,
 }
 
 /// Whether the kind makes sound of its own.
@@ -614,11 +621,63 @@ pub fn fx_report(kind: FxKind) -> FxReport {
     silent.process(&silence, &mut silence_out, FRAMES);
     let silence_in_silence_out = silence_out.iter().all(|sample| *sample == 0.0);
 
+    // The tail is scanned once more for two things a number cannot show: a sample that is not finite, and a sample that
+    // is subnormal — the second is what makes an effect expensive exactly when the deck has gone quiet.
+    let mut finite = true;
+    let mut subnormals: u64 = 0;
+    let mut probe = unit_for(kind);
+    probe.prepare(RATE, FRAMES);
+    probe.engage(true);
+    probe.set_amount(0.8);
+    let mut probe_input = vec![0.0f32; FRAMES * 2];
+    probe_input[0] = 0.5;
+    probe_input[1] = 0.5;
+    let mut probe_out = vec![0.0f32; FRAMES * 2];
+    for block in 0..512 {
+        probe.process(&probe_input, &mut probe_out, FRAMES);
+        for sample in &probe_out {
+            if !sample.is_finite() {
+                finite = false;
+            } else if *sample != 0.0 && sample.abs() < f32::MIN_POSITIVE {
+                subnormals += 1;
+            }
+        }
+        if block == 0 {
+            for sample in probe_input.iter_mut() {
+                *sample = 0.0;
+            }
+        }
+    }
+
+    // Cost: two seconds of audio through the unit on this core. The number is a ratio to real time, so it says what a DJ
+    // needs to know — how many of these a deck can afford.
+    let mut costed = unit_for(kind);
+    costed.prepare(RATE, FRAMES);
+    costed.engage(true);
+    costed.set_amount(0.8);
+    let mut cost_input = vec![0.0f32; FRAMES * 2];
+    for frame in 0..FRAMES {
+        let value = (std::f32::consts::TAU * 220.0 * frame as f32 / RATE).sin() * 0.4;
+        cost_input[frame * 2] = value;
+        cost_input[frame * 2 + 1] = value;
+    }
+    let mut cost_out = vec![0.0f32; FRAMES * 2];
+    let blocks = (2.0 * RATE / FRAMES as f32) as usize;
+    let started = std::time::Instant::now();
+    for _ in 0..blocks {
+        costed.process(&cost_input, &mut cost_out, FRAMES);
+    }
+    let elapsed = started.elapsed().as_secs_f32().max(1.0e-6);
+    let realtime = 2.0 / elapsed;
+
     FxReport {
         kind,
         latency,
         tail,
         peak,
+        finite,
+        subnormals,
+        realtime,
         silence_in_silence_out: generates_sound(kind) || silence_in_silence_out,
         off_is_dry: off_is_dry(kind),
     }
