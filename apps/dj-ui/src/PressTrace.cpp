@@ -11,6 +11,7 @@
 #include "PressTrace.h"
 
 #include <QMouseEvent>
+#include <QTimer>
 #include <QQuickItem>
 #include <QQuickWindow>
 
@@ -133,6 +134,20 @@ protected:
         const QStringList chain = chainAt(m_window, scene);
         QQuickItem *grabber = m_window->mouseGrabberItem();
         m_lastGrabber = grabber;
+        if (m_probeArmed) {
+            // The first event after a press: by now the scene has delivered the press and something may have taken the
+            // mouse. A timer was tried first and never fired in a check that ends in milliseconds; the next event is
+            // always there, and it answers the same question.
+            m_probeArmed = false;
+            QQuickItem *now = m_window->mouseGrabberItem();
+            say(QStringLiteral("press-trace: after the press the grabber is [%1]")
+                    .arg(now == nullptr ? QStringLiteral("none") : describe(now)));
+        }
+        if (type == QEvent::MouseButtonPress) {
+            // The grabber at press time is always «none»: the press is delivered before any item grabs. What matters is
+            // who holds it once delivery is over.
+            m_probeArmed = true;
+        }
         say(QStringLiteral("press-trace: %1 at (%2, %3) button %4 over [%5] grabber [%6]")
                 .arg(type == QEvent::MouseButtonPress
                          ? QStringLiteral("press")
@@ -150,6 +165,7 @@ private:
     QQuickWindow *m_window = nullptr;
     QQuickItem *m_lastGrabber = nullptr;
     bool m_moves = false;
+    bool m_probeArmed = false;
     std::function<void(const QString &)> m_sink;
 };
 
