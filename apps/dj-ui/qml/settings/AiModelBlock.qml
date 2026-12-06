@@ -7,6 +7,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../controls"
 
 Item {
     id: block
@@ -29,7 +30,7 @@ Item {
         anchors.margins: 6
         spacing: 6
 
-        Button {
+        HoverButton {
             objectName: "modelButton"
             Layout.preferredWidth: 200
             text: block.status.variant !== undefined

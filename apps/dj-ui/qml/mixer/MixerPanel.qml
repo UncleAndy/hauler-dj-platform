@@ -7,6 +7,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../controls"
 
 Pane {
     id: mixer
@@ -918,7 +919,7 @@ Pane {
         y: 26
     }
 
-    Button {
+    HoverButton {
         objectName: "fxUnitsButton"
         x: 8
         y: 6

@@ -7,6 +7,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../controls"
 
 Dialog {
     id: panel
@@ -99,19 +100,19 @@ Dialog {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Button {
+            HoverButton {
                 objectName: "modelDownloadSmall"
                 text: qsTr("Download small")
                 enabled: !panel.busy && panel.installed !== "small"
                 onClicked: Bridge.downloadModel("small")
             }
-            Button {
+            HoverButton {
                 objectName: "modelDownloadFull"
                 text: qsTr("Download full")
                 enabled: !panel.busy && panel.installed !== "full"
                 onClicked: Bridge.downloadModel("full")
             }
-            Button {
+            HoverButton {
                 objectName: "modelRemove"
                 text: qsTr("Delete")
                 enabled: !panel.busy && panel.installed.length > 0

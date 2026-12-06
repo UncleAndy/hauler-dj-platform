@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../controls"
 
 Pane {
     id: bar
@@ -70,7 +71,7 @@ Pane {
                 }
                 // The layout lives here, where the old build only printed its name. One button, one list: the
                 // arrangements are not a mode the DJ has to remember a flag for.
-                Button {
+                HoverButton {
                     id: layoutButton
                     objectName: "layoutButton"
                     Layout.preferredWidth: 176
@@ -95,7 +96,7 @@ Pane {
 
         // Recording, in the middle of the strip: a red dot while it runs and the time already written,
         // because the one thing a DJ checks mid-set is that it is still going (DJP-MIX-005).
-        Button {
+        HoverButton {
             objectName: "recordButton"
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: 96
@@ -154,7 +155,7 @@ Pane {
                     Layout.maximumWidth: 320
                 }
                 // A fixed width, so the button does not travel under the hand as the status text changes.
-                Button {
+                HoverButton {
                     objectName: "settingsButton"
                     Layout.preferredWidth: 92
                     text: qsTr("Settings")

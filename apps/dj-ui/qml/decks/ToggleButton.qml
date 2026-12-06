@@ -3,8 +3,9 @@
 // lit button that means "on" must not depend on which row it happens to sit in.
 import QtQuick
 import QtQuick.Controls
+import "../controls"
 
-Button {
+HoverButton {
     id: control
 
     /// On or off. The caller binds it to the state the engine publishes; the button only draws it.

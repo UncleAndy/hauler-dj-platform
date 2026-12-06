@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../controls"
 
 // The controllers block of the Settings window, as described on 28.11 and reworked by the owner's live report:
 //
@@ -449,7 +450,7 @@ Rectangle {
             font.pixelSize: 9
             placeholderText: qsTr("new name…")
         }
-        Button {
+        HoverButton {
             objectName: "profileNewButton"
             width: 32
             height: parent.height
@@ -463,7 +464,7 @@ Rectangle {
                 }
             }
         }
-        Button {
+        HoverButton {
             objectName: "profileCopyButton"
             width: 40
             height: parent.height
@@ -477,7 +478,7 @@ Rectangle {
                 }
             }
         }
-        Button {
+        HoverButton {
             objectName: "profileSaveButton"
             width: 38
             height: parent.height
@@ -505,7 +506,7 @@ Rectangle {
             elide: Text.ElideRight
             width: Math.max(0, verbsRow.width - 640)
         }
-        Button {
+        HoverButton {
             objectName: "profileDeleteButton"
             width: 46
             height: parent.height
@@ -1267,7 +1268,7 @@ Rectangle {
                     }
                     currentIndex: -1
                 }
-                Button {
+                HoverButton {
                     objectName: "editAdd"
                     width: 42
                     height: 22
@@ -1277,7 +1278,7 @@ Rectangle {
                     padding: 2
                     onClicked: parent.parent.addOrgan()
                 }
-                Button {
+                HoverButton {
                     objectName: "editDetect"
                     width: 74
                     height: 22
@@ -1298,7 +1299,7 @@ Rectangle {
                         Settings.detectOrgan(devicesBlock.familyPrefix());
                     }
                 }
-                Button {
+                HoverButton {
                     objectName: "editClear"
                     width: 46
                     height: 22
@@ -1539,7 +1540,7 @@ Rectangle {
                 color: UiSettings.themeText
                 font.pixelSize: 9
             }
-            Button {
+            HoverButton {
                 objectName: "lampChipRemove"
                 anchors.right: parent.right
                 anchors.rightMargin: 2
@@ -1638,7 +1639,7 @@ Rectangle {
                         font.pixelSize: 9
                         model: devicesBlock.lampModes
                     }
-                    Button {
+                    HoverButton {
                         objectName: "lampAdd_" + eventName
                         width: 28
                         height: 24
@@ -1647,7 +1648,7 @@ Rectangle {
                         onClicked: devicesBlock.addLampFor(eventName, organPick.currentText,
                                                            colourPick.currentText, modePick.currentText)
                     }
-                    Button {
+                    HoverButton {
                         objectName: "lampClear_" + eventName
                         width: 44
                         height: 24

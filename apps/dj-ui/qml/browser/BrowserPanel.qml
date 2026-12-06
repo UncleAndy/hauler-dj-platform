@@ -1882,12 +1882,12 @@ Pane {
             }
             RowLayout {
                 spacing: 8
-                Button {
+                HoverButton {
                     objectName: "askNameOk"
                     text: qsTr("OK")
                     onClicked: browser.applyAskedName()
                 }
-                Button {
+                HoverButton {
                     objectName: "askNameCancel"
                     text: qsTr("Cancel")
                     onClicked: askNameDialog.close()
@@ -2056,7 +2056,7 @@ Pane {
         }
         footer: RowLayout {
             Item { Layout.fillWidth: true }
-            Button {
+            HoverButton {
                 objectName: "analyzeStart"
                 text: qsTr("Analyze")
                 font.pixelSize: browser.listFont
@@ -2066,7 +2066,7 @@ Pane {
                     Bridge.analyzePaths(analyzeDialog.paths, analyzeDialog.parallel);
                 }
             }
-            Button {
+            HoverButton {
                 objectName: "analyzeDialogCancel"
                 text: qsTr("Cancel")
                 font.pixelSize: browser.listFont
@@ -2122,7 +2122,7 @@ Pane {
         }
         footer: RowLayout {
             Item { Layout.fillWidth: true }
-            Button {
+            HoverButton {
                 objectName: "analyzeStop"
                 text: browser.batchStopping ? qsTr("Stopping…") : qsTr("Cancel")
                 enabled: !browser.batchStopping
@@ -2168,13 +2168,13 @@ Pane {
         footer: RowLayout {
             spacing: 6
             Item { Layout.fillWidth: true }
-            Button {
+            HoverButton {
                 objectName: "importCancel"
                 text: qsTr("Cancel")
                 font.pixelSize: browser.listFont
                 onClicked: importDialog.close()
             }
-            Button {
+            HoverButton {
                 objectName: "importConfirm"
                 text: qsTr("Add")
                 font.pixelSize: browser.listFont
@@ -2232,7 +2232,7 @@ Pane {
         }
         footer: RowLayout {
             Item { Layout.fillWidth: true }
-            Button {
+            HoverButton {
                 objectName: "importStop"
                 text: qsTr("Cancel")
                 font.pixelSize: browser.listFont
@@ -2357,13 +2357,13 @@ Pane {
         footer: RowLayout {
             spacing: 6
             Item { Layout.fillWidth: true }
-            Button {
+            HoverButton {
                 objectName: "genreFilterCancel"
                 text: qsTr("Cancel")
                 font.pixelSize: browser.listFont
                 onClicked: genreFilterDialog.close()
             }
-            Button {
+            HoverButton {
                 objectName: "genreFilterApply"
                 text: qsTr("Filter")
                 font.pixelSize: browser.listFont
@@ -2425,25 +2425,25 @@ Pane {
         }
         footer: RowLayout {
             spacing: 4
-            Button {
+            HoverButton {
                 objectName: "duplicateSkip"
                 text: qsTr("Skip")
                 font.pixelSize: browser.listFont
                 onClicked: Bridge.answerImport("skip")
             }
-            Button {
+            HoverButton {
                 objectName: "duplicateReplace"
                 text: qsTr("Replace")
                 font.pixelSize: browser.listFont
                 onClicked: Bridge.answerImport("replace")
             }
-            Button {
+            HoverButton {
                 objectName: "duplicateAdd"
                 text: qsTr("Add")
                 font.pixelSize: browser.listFont
                 onClicked: Bridge.answerImport("add")
             }
-            Button {
+            HoverButton {
                 objectName: "duplicateAddMarked"
                 text: qsTr("Add as variant")
                 font.pixelSize: browser.listFont
@@ -2779,7 +2779,7 @@ Pane {
                 }
                 // The playlist player (owner's request, 03.12): one press plays the list by itself, a second
                 // stops making joints and leaves the track running. The overlap comes from the settings.
-                Button {
+                HoverButton {
                     objectName: "playlistPlay"
                     visible: browser.section === "playlists" && Browser.playlistId !== 0
                     text: browser.autoMixRunning ? qsTr("\u25A0 Auto-mix") : qsTr("\u25B6 Auto-mix")
@@ -2861,7 +2861,7 @@ Pane {
                 }
                 // The text size, changed where it is read: a browser whose font cannot be changed is
                 // a browser for one pair of eyes.
-                Button {
+                HoverButton {
                     objectName: "fontMinus"
                     text: qsTr("A−")
                     font.pixelSize: browser.headerButtonFont
@@ -2871,7 +2871,7 @@ Pane {
                     enabled: browser.listFont > browser.minListFont
                     onClicked: browser.stepFont(-1)
                 }
-                Button {
+                HoverButton {
                     objectName: "fontPlus"
                     text: qsTr("A+")
                     font.pixelSize: browser.headerButtonFont
@@ -2935,7 +2935,7 @@ Pane {
                 // The genre filter is a question, not a row of chips: the collection may carry fifty
                 // genres, and fifty boxes in the header push the list off the screen. One button says
                 // whether a filter is on; the choosing happens in a dialog that scrolls.
-                Button {
+                HoverButton {
                     objectName: "genreFilter"
                     // Genres belong to the collection: a playlist is the DJ's own list and is narrowed by
                     // the search alone (owner's decision: no filters in playlists).

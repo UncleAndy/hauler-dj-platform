@@ -1,0 +1,26 @@
+// A button that shows the cursor is on it (owner's request, 06.12: a light but noticeable highlight on hover).
+//
+// It is a plain Button with one thing added: an overlay drawn on top of whatever face the button already paints, so a
+// hovered button is recognisable without every component learning a new colour. The overlay takes no events — it has
+// no mouse area — so it can never eat a press that belongs to the button under it, and it never changes the button's
+// size: the target the hand aims at stays exactly the face it sees.
+import QtQuick
+import QtQuick.Controls
+
+Button {
+    id: control
+
+    // The tint follows the theme's accent: one highlight for the whole shell, in the same family as the focus ring.
+    readonly property color hoverColour: UiSettings.themeAccent
+
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -1
+        radius: 3
+        z: 100
+        visible: control.hovered && control.enabled
+        color: Qt.rgba(control.hoverColour.r, control.hoverColour.g, control.hoverColour.b, 0.12)
+        border.width: 1
+        border.color: Qt.rgba(control.hoverColour.r, control.hoverColour.g, control.hoverColour.b, 0.65)
+    }
+}

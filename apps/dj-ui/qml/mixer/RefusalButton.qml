@@ -5,8 +5,9 @@
 // the reason should be visible.
 import QtQuick
 import QtQuick.Controls
+import "../controls"
 
-Button {
+HoverButton {
     id: control
 
     // How many refusals this button has signalled, so a check can read it.

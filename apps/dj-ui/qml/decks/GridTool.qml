@@ -2,8 +2,9 @@
 // that refuses clicks without looking different is a lock the DJ has to discover by trying.
 import QtQuick
 import QtQuick.Controls
+import "../controls"
 
-Button {
+HoverButton {
     id: control
 
     focusPolicy: Qt.NoFocus

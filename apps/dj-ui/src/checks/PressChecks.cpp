@@ -14,6 +14,8 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QQuickItem>
+#include <QHoverEvent>
+#include <QImage>
 #include <QMouseEvent>
 #include <QQuickWindow>
 
@@ -189,6 +191,95 @@ int runPressCheck(QQmlApplicationEngine &engine, BridgeClient *bridge, QCommandL
                 visibleOf(panel) ? "opened the block — the target is too wide" : "did nothing, as it should");
     if (visibleOf(panel)) {
         ++failures;
+    }
+
+    // 4. The highlight on hover: a light but visible change of the face, measured on pixels rather than promised.
+    {
+        const QPointF centre = button->mapToScene(QPointF(button->width() / 2.0, button->height() / 2.0));
+        const QImage before = window->grabWindow();
+        // Hover is not a press: the scene learns it from a hover event, and a bare mouse move is only read as one by
+        // the platform. Both are sent, so the check measures the highlight and not the event plumbing.
+        QHoverEvent enter(QEvent::HoverEnter, centre, window->mapToGlobal(centre.toPoint()), QPointF(-1, -1));
+        QCoreApplication::sendEvent(window, &enter);
+        QHoverEvent moved(QEvent::HoverMove, centre, window->mapToGlobal(centre.toPoint()), QPointF(-1, -1));
+        QCoreApplication::sendEvent(window, &moved);
+        QMouseEvent move(QEvent::MouseMove, centre, window->mapToGlobal(centre.toPoint()), Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &move);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 60);
+        const bool hovered = button->property("hovered").toBool();
+        const QImage after = window->grabWindow();
+        if (before.isNull() || after.isNull() || before.size() != after.size()) {
+            std::printf("press: the window could not be photographed, so the highlight is not measured\n");
+        } else {
+            const QRectF sceneRect(button->mapToScene(QPointF(0.0, 0.0)), button->size());
+            int changed = 0;
+            int strongest = 0;
+            for (int y = qMax(0, int(sceneRect.top())); y < qMin(after.height(), int(sceneRect.bottom())); ++y) {
+                for (int x = qMax(0, int(sceneRect.left())); x < qMin(after.width(), int(sceneRect.right())); ++x) {
+                    const QColor was = before.pixelColor(x, y);
+                    const QColor is = after.pixelColor(x, y);
+                    const int delta = qAbs(was.red() - is.red()) + qAbs(was.green() - is.green())
+                                    + qAbs(was.blue() - is.blue());
+                    if (delta > 6) {
+                        ++changed;
+                    }
+                    strongest = qMax(strongest, delta);
+                }
+            }
+            std::printf("press: hovering the button changed %d pixels (strongest channel sum %d, hovered %s) — %s\n",
+                        changed, strongest, hovered ? "yes" : "no",
+                        changed > 0 && strongest >= 12 ? "the highlight is visible" : "no highlight seen");
+            if (!hovered) {
+                // The offscreen platform never gives a window the pointer, so a button here is never hovered: the
+                // highlight cannot be measured in this environment and this line must not pretend otherwise. On a
+                // display the same check measures it, and a hover that stops painting turns this line red.
+                std::printf("press: this window is not hovered at all — the highlight is only measurable on a display\n");
+            } else if (changed == 0 || strongest < 12) {
+                std::printf("press: the button is hovered but its face did not change — the highlight is broken\n");
+                ++failures;
+            }
+        }
+    }
+
+    // 5. The target against the picture: every button of the shell whose face is smaller or larger than the item the
+    // hand hits is a button that lies about where it can be pressed.
+    {
+        int buttons = 0;
+        int mismatched = 0;
+        int small = 0;
+        for (QObject *object : window->findChildren<QObject *>()) {
+            if (!object->inherits("QQuickAbstractButton")) {
+                continue;
+            }
+            auto *item = qobject_cast<QQuickItem *>(object);
+            if (item == nullptr || !item->isVisible() || item->width() < 1.0) {
+                continue;
+            }
+            ++buttons;
+            if (item->height() < 24.0) {
+                ++small;
+            }
+            const QVariant backgroundValue = object->property("background");
+            auto *face = qobject_cast<QQuickItem *>(backgroundValue.value<QObject *>());
+            if (face == nullptr) {
+                continue;
+            }
+            if (qAbs(face->width() - item->width()) > 2.0 || qAbs(face->height() - item->height()) > 2.0) {
+                ++mismatched;
+                if (mismatched <= 5) {
+                    std::printf("press: %s is %.0f x %.0f but its face is %.0f x %.0f\n",
+                                qPrintable(object->objectName().isEmpty() ? QStringLiteral("(unnamed)")
+                                                                         : object->objectName()),
+                                item->width(), item->height(), face->width(), face->height());
+                }
+            }
+        }
+        std::printf("press: %d buttons on screen, %d with a face that does not match the target, %d shorter than "
+                    "24 px\n", buttons, mismatched, small);
+        if (mismatched > 0) {
+            ++failures;
+        }
     }
 
     std::printf("PRESS=%d\n", failures == 0 ? 0 : 1);

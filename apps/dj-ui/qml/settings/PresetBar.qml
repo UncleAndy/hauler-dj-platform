@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import DjPlatform.Ui 1.0
+import "../controls"
 
 // The master processing presets: the combinations worth having in one click, and the DJ's own.
 //
@@ -202,7 +203,7 @@ ColumnLayout {
             selectByMouse: true
         }
 
-        Button {
+        HoverButton {
             objectName: "masterPresetSave"
             text: qsTr("Save")
             font.pixelSize: 10
@@ -220,7 +221,7 @@ ColumnLayout {
             }
         }
 
-        Button {
+        HoverButton {
             objectName: "masterPresetRemove"
             text: qsTr("Remove")
             font.pixelSize: 10

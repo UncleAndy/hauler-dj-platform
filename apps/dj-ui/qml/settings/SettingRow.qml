@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import DjPlatform.Ui 1.0
+import "../controls"
 
 // One line of the settings window: a name, a control, and where the value lands.
 //
@@ -366,7 +367,7 @@ Item {
         }
 
         // A device the engine is asked about before the DJ commits a name to a file read at start.
-        Button {
+        HoverButton {
             visible: row.kind === "check"
             enabled: row.open && !row.locked
             text: qsTr("Check")
@@ -530,7 +531,7 @@ Item {
 
                 // A path is easier to pick than to type. The dialog only fills the field: a folder becomes part of the
                 // collection when the DJ presses Add, not when he closes a window.
-                Button {
+                HoverButton {
                     id: browseButton
                     objectName: "folderBrowse"
                     width: 28
@@ -550,7 +551,7 @@ Item {
                 height: 26
                 spacing: 8
 
-                Button {
+                HoverButton {
                     id: folderAddButton
                     objectName: "folderAdd"
                     height: parent.height
@@ -566,7 +567,7 @@ Item {
                     }
                 }
 
-                Button {
+                HoverButton {
                     id: folderRemoveButton
                     objectName: "folderRemove"
                     height: parent.height
@@ -662,7 +663,7 @@ Item {
             rightPadding: row.asDirectory ? 92 : 8
             onEditingFinished: row.write(text)
 
-            Button {
+            HoverButton {
                 objectName: "recordFolderPick"
                 visible: row.asDirectory
                 enabled: row.open && !row.locked

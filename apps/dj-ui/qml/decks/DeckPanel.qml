@@ -1081,7 +1081,7 @@ Pane {
             // knows: the head goes back to the cue point and the deck plays on from there. A hold of
             // 400 ms sets the point where the hand landed and leaves the deck standing there — that is
             // what the Set button used to do, and there is no Set button any more (owner's decision).
-            Button {
+            HoverButton {
                 id: cueButton
                 objectName: "cue_" + panel.deckId
                 text: qsTr("Cue")
@@ -1272,7 +1272,7 @@ Pane {
             }
             Repeater {
                 model: [1, 2, 4, 8, 16, 32, 64]
-                Button {
+                HoverButton {
                     objectName: "loopSize_" + panel.deckId + "_" + modelData
                     text: qsTr("%1").arg(modelData)
                     font.pixelSize: 10
@@ -1285,7 +1285,7 @@ Pane {
                     onClicked: Bridge.loopBeats(panel.deckId, modelData)
                 }
             }
-            Button {
+            HoverButton {
                 objectName: "loopBack_" + panel.deckId
                 text: qsTr("‹")
                 font.pixelSize: 11
@@ -1297,7 +1297,7 @@ Pane {
                 ToolTip.text: qsTr("Move the loop one beat back")
                 onClicked: Bridge.moveLoop(panel.deckId, -1)
             }
-            Button {
+            HoverButton {
                 objectName: "loopOn_" + panel.deckId
                 text: qsTr("›")
                 font.pixelSize: 11
@@ -1323,7 +1323,7 @@ Pane {
 
                 Repeater {
                     model: [-64, -32, -16, -8, -4, -1, 1, 4, 8, 16, 32, 64]
-                    Button {
+                    HoverButton {
                         required property int modelData
                         objectName: "jump_" + panel.deckId + "_" + (modelData > 0 ? "p" : "m")
                                     + Math.abs(modelData)
@@ -1750,14 +1750,14 @@ Pane {
             RowLayout {
                 spacing: 6
                 Item { Layout.fillWidth: true }
-                Button {
+                HoverButton {
                     objectName: "tempoCancel_" + panel.deckId
                     text: qsTr("Cancel")
                     font.pixelSize: 11
                     focusPolicy: Qt.NoFocus
                     onClicked: tempoConfirm.close()
                 }
-                Button {
+                HoverButton {
                     objectName: "tempoGo_" + panel.deckId
                     text: qsTr("Measure")
                     font.pixelSize: 11
@@ -1827,13 +1827,13 @@ Pane {
             RowLayout {
                 spacing: 6
                 Item { Layout.fillWidth: true }
-                Button {
+                HoverButton {
                     text: qsTr("Cancel")
                     font.pixelSize: 11
                     focusPolicy: Qt.NoFocus
                     onClicked: tempoEdit.close()
                 }
-                Button {
+                HoverButton {
                     objectName: "tempoApply_" + panel.deckId
                     text: qsTr("Apply")
                     font.pixelSize: 11
@@ -1880,13 +1880,13 @@ Pane {
             RowLayout {
                 spacing: 6
                 Item { Layout.fillWidth: true }
-                Button {
+                HoverButton {
                     text: qsTr("Cancel")
                     font.pixelSize: 11
                     focusPolicy: Qt.NoFocus
                     onClicked: rename.close()
                 }
-                Button {
+                HoverButton {
                     text: qsTr("Save")
                     font.pixelSize: 11
                     focusPolicy: Qt.NoFocus

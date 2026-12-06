@@ -7,6 +7,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../controls"
 
 Popup {
     id: panel
@@ -89,7 +90,7 @@ Popup {
                     Layout.preferredWidth: 12
                 }
 
-                Button {
+                HoverButton {
                     objectName: "fxUnitKind" + slot.index
                     Layout.preferredWidth: 60
                     text: panel.codes[slot.patch.kind] !== undefined
@@ -110,7 +111,7 @@ Popup {
                     onMoved: panel.send(slot.index, slot.patch.kind, value, slot.patch.enabled)
                 }
 
-                Button {
+                HoverButton {
                     objectName: "fxUnitSwitch" + slot.index
                     Layout.preferredWidth: 46
                     text: slot.patch.enabled ? qsTr("ON") : qsTr("OFF")

@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../controls"
 
 ColumnLayout {
     id: page
@@ -63,7 +64,7 @@ ColumnLayout {
                     font.pixelSize: 11
                 }
 
-                Button {
+                HoverButton {
                     objectName: "keyboardDetect_" + modelData.name
                     text: Keyboard.capturingFor === modelData.name ? qsTr("press…") : qsTr("Detect")
                     font.pixelSize: 10
@@ -71,7 +72,7 @@ ColumnLayout {
                     onClicked: Keyboard.detect(modelData.name)
                 }
 
-                Button {
+                HoverButton {
                     objectName: "keyboardClear_" + modelData.name
                     text: qsTr("Clear")
                     font.pixelSize: 10

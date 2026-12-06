@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import DjPlatform.Ui 1.0
+import "../controls"
 
 // The settings window (plan `.hermes/plans/2026-11-21_120622-settings-window.md`).
 //
@@ -60,7 +61,7 @@ Popup {
                     font.bold: true
                 }
                 Item { Layout.fillWidth: true }
-                Button {
+                HoverButton {
                     objectName: "settingsClose"
                     text: qsTr("Close")
                     font.pixelSize: 11
@@ -86,7 +87,7 @@ Popup {
                     spacing: 2
                     Repeater {
                         model: window.sections
-                        Button {
+                        HoverButton {
                             required property var modelData
                             required property int index
                             objectName: "settingsSection_" + modelData.key
@@ -212,7 +213,7 @@ Popup {
                                         }
                                     }
 
-                                    Button {
+                                    HoverButton {
                                         visible: modelData.key === "about"
                                         text: qsTr("Copy report to the clipboard")
                                         font.pixelSize: 11
