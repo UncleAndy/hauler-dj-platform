@@ -30,9 +30,6 @@ Button {
     property double pressAtMs: 0
 
     function settleClick() {
-        if (!control.pressLookedLost) {
-            return;
-        }
         control.pressLookedLost = false;
         // A guard against a stray repeat: one press must not become two loads.
         if (Date.now() - control.pressAtMs < 20) {
@@ -50,15 +47,18 @@ Button {
         Bridge.warn('click-debug: ' + control.traceName + ' pressed ' + control.pressed);
     }
     onDownChanged: Bridge.warn('click-debug: ' + control.traceName + ' down ' + control.down)
-    onReleased: {
-        Bridge.warn('click-debug: ' + control.traceName + ' released');
-        control.settleClick();
-    }
+    onReleased: Bridge.warn('click-debug: ' + control.traceName + ' released')
     // What the button looked like at the moment it lost the press: a button that is being resized, hidden or re-laid out
     // under the hand is a button Quick has to cancel, and these numbers say which of those it was.
     onCanceled: {
-        if (control.hovered) {
+        // The release does not arrive after a cancel — the button is not down and stays silent. The cancel itself comes
+        // twice: at the press and at the release. The second one is the end of the gesture, and that is where a press
+        // whose finger never left the button becomes a click.
+        if (control.pressLookedLost) {
+            control.settleClick();
+        } else if (control.hovered) {
             control.pressLookedLost = true;
+            control.pressAtMs = Date.now();
         }
         Bridge.warn('click-debug: ' + control.traceName + ' canceled — the press was taken away'
                             + ' [width ' + control.width.toFixed(1)
