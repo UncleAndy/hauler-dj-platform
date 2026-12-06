@@ -86,6 +86,26 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
         const QEvent::Type type = event->type();
+        if (type == QEvent::UngrabMouse || type == QEvent::Leave || type == QEvent::HoverLeave) {
+            std::fprintf(stderr, "press-trace: %s — grabber now [%s]\n",
+                         type == QEvent::UngrabMouse ? "ungrab"
+                         : (type == QEvent::Leave ? "pointer left the window" : "hover left"),
+                         m_window->mouseGrabberItem() == nullptr
+                             ? "none"
+                             : qPrintable(describe(m_window->mouseGrabberItem())));
+            return QObject::eventFilter(watched, event);
+        }
+        if (type == QEvent::MouseMove) {
+            // Only a change of grabber is interesting: a drag that quietly takes the press away shows up here as a
+            // new grabber between the press and the release, and that is the whole diagnosis.
+            QQuickItem *now = m_window->mouseGrabberItem();
+            if (now != m_lastGrabber) {
+                std::fprintf(stderr, "press-trace: grabber changed to [%s]\n",
+                             now == nullptr ? "none" : qPrintable(describe(now)));
+                m_lastGrabber = now;
+            }
+            return QObject::eventFilter(watched, event);
+        }
         if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease
             && type != QEvent::MouseButtonDblClick) {
             return QObject::eventFilter(watched, event);
@@ -94,6 +114,7 @@ protected:
         const QPointF scene = mouse->position();
         const QStringList chain = chainAt(m_window, scene);
         QQuickItem *grabber = m_window->mouseGrabberItem();
+        m_lastGrabber = grabber;
         std::fprintf(stderr,
                      "press-trace: %s at (%.0f, %.0f) button %d over [%s] grabber [%s]\n",
                      type == QEvent::MouseButtonPress ? "press"
@@ -107,6 +128,7 @@ protected:
 
 private:
     QQuickWindow *m_window = nullptr;
+    QQuickItem *m_lastGrabber = nullptr;
 };
 
 } // namespace

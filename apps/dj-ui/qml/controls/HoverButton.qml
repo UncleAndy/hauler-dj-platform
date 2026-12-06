@@ -13,6 +13,18 @@ Button {
     // The tint follows the theme's accent: one highlight for the whole shell, in the same family as the focus ring.
     readonly property color hoverColour: UiSettings.themeAccent
 
+    // The whole gesture, named: a press that arrives and a click that never follows is a different fault from a press
+    // that never arrives, and only the log can tell them apart (owner's report, 06.12: a button answers from the sixth
+    // try). Silent unless something is wrong? No — these lines are cheap, and a gesture that fails once in six is
+    // exactly what a person cannot describe and a log can.
+    readonly property string traceName: objectName.length > 0 ? objectName : "unnamed button"
+
+    onPressedChanged: Bridge.warn('click-debug: ' + control.traceName + ' pressed ' + control.pressed)
+    onDownChanged: Bridge.warn('click-debug: ' + control.traceName + ' down ' + control.down)
+    onReleased: Bridge.warn('click-debug: ' + control.traceName + ' released')
+    onCanceled: Bridge.warn('click-debug: ' + control.traceName + ' canceled — the press was taken away')
+    onClicked: Bridge.warn('click-debug: ' + control.traceName + ' clicked')
+
     Rectangle {
         anchors.fill: parent
         anchors.margins: -1
