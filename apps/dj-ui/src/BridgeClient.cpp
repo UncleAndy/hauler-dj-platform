@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QScopeGuard>
 #include <QThread>
 
 #include <QDebug>
@@ -2612,6 +2613,17 @@ void BridgeClient::handleMessage(const QJsonObject &message)
     }
 
     if (message.contains(QStringLiteral("Snapshot"))) {
+        // How long one snapshot costs the window: the loop the mouse is waiting for is this one, and a press that is
+        // taken away while the shell is away from its own loop looks exactly like a broken button (owner's report,
+        // 06.12: presses answered from the sixth try, with a stall of hundreds of milliseconds in the same second).
+        QElapsedTimer snapshotClock;
+        snapshotClock.start();
+        const auto reportSlow = qScopeGuard([&snapshotClock] {
+            const qint64 spent = snapshotClock.elapsed();
+            if (spent > 40) {
+                uiLogAt(1, QStringLiteral("slow-snapshot: one snapshot cost the window %1 ms").arg(spent));
+            }
+        });
         QVariantMap arriving = message.value(QStringLiteral("Snapshot")).toObject().toVariantMap();
         // A page is an answer, and the engine sends an answer once: the snapshot after it carries an empty slot. The
         // last page seen stays the current page until another arrives, so a reader that looks a moment later — a check,
