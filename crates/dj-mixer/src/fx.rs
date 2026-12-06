@@ -11,8 +11,9 @@
 
 use dj_domain::{FxKind, FxPatch};
 use dj_fx::{
-    BandPass, BeatDelay, Bitcrusher, ChannelEqUnit, Comb, DjFilter, Echo, FilteredDelay, Flanger,
-    FxUnit, IsolatorUnit, Noise, Phaser, PingPong, Roll, StutterGate, Tape, Tilt,
+    BandPass, BeatDelay, Bitcrusher, ChannelEqUnit, ChannelLimiter, Comb, Compressor, DjFilter,
+    Drive, Echo, FilteredDelay, Flanger, FxUnit, Gate, IsolatorUnit, Noise, Phaser, PingPong, Roll,
+    SampleRateReducer, StutterGate, Tape, Tilt, Wavefolder,
 };
 
 /// How long the switch takes to fade one way or the other.
@@ -42,6 +43,12 @@ enum Unit {
     Tilt(Tilt),
     Eq(ChannelEqUnit),
     Isolator(IsolatorUnit),
+    Drive(Drive),
+    Reducer(SampleRateReducer),
+    Folder(Wavefolder),
+    Compressor(Compressor),
+    Gate(Gate),
+    Limiter(ChannelLimiter),
 }
 
 fn index_of(kind: FxKind) -> usize {
@@ -63,6 +70,12 @@ fn index_of(kind: FxKind) -> usize {
         FxKind::Tilt => 14,
         FxKind::ChannelEq => 15,
         FxKind::Isolator => 16,
+        FxKind::Drive => 17,
+        FxKind::SampleRateReducer => 18,
+        FxKind::Wavefolder => 19,
+        FxKind::Compressor => 20,
+        FxKind::Gate => 21,
+        FxKind::ChannelLimiter => 22,
     }
 }
 
@@ -86,6 +99,12 @@ impl Unit {
             Unit::Tilt(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Eq(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Isolator(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Drive(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Reducer(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Folder(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Compressor(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Gate(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Limiter(unit) => unit.prepare(sample_rate, max_frames),
         }
     }
 
@@ -108,6 +127,12 @@ impl Unit {
             Unit::Tilt(unit) => unit.reset(),
             Unit::Eq(unit) => unit.reset(),
             Unit::Isolator(unit) => unit.reset(),
+            Unit::Drive(unit) => unit.reset(),
+            Unit::Reducer(unit) => unit.reset(),
+            Unit::Folder(unit) => unit.reset(),
+            Unit::Compressor(unit) => unit.reset(),
+            Unit::Gate(unit) => unit.reset(),
+            Unit::Limiter(unit) => unit.reset(),
         }
     }
 
@@ -130,6 +155,12 @@ impl Unit {
             Unit::Tilt(unit) => unit.engage(on),
             Unit::Eq(unit) => unit.engage(on),
             Unit::Isolator(unit) => unit.engage(on),
+            Unit::Drive(unit) => unit.engage(on),
+            Unit::Reducer(unit) => unit.engage(on),
+            Unit::Folder(unit) => unit.engage(on),
+            Unit::Compressor(unit) => unit.engage(on),
+            Unit::Gate(unit) => unit.engage(on),
+            Unit::Limiter(unit) => unit.engage(on),
         }
     }
 
@@ -152,6 +183,12 @@ impl Unit {
             Unit::Tilt(unit) => unit.set_amount(amount),
             Unit::Eq(unit) => unit.set_amount(amount),
             Unit::Isolator(unit) => unit.set_amount(amount),
+            Unit::Drive(unit) => unit.set_amount(amount),
+            Unit::Reducer(unit) => unit.set_amount(amount),
+            Unit::Folder(unit) => unit.set_amount(amount),
+            Unit::Compressor(unit) => unit.set_amount(amount),
+            Unit::Gate(unit) => unit.set_amount(amount),
+            Unit::Limiter(unit) => unit.set_amount(amount),
         }
     }
 
@@ -174,13 +211,19 @@ impl Unit {
             Unit::Tilt(unit) => unit.process(input, out, frames),
             Unit::Eq(unit) => unit.process(input, out, frames),
             Unit::Isolator(unit) => unit.process(input, out, frames),
+            Unit::Drive(unit) => unit.process(input, out, frames),
+            Unit::Reducer(unit) => unit.process(input, out, frames),
+            Unit::Folder(unit) => unit.process(input, out, frames),
+            Unit::Compressor(unit) => unit.process(input, out, frames),
+            Unit::Gate(unit) => unit.process(input, out, frames),
+            Unit::Limiter(unit) => unit.process(input, out, frames),
         }
     }
 }
 
 /// One deck's effect slot.
 pub(crate) struct FxRack {
-    units: [Unit; 17],
+    units: [Unit; 23],
     patch: FxPatch,
     /// The kind the switch is moving towards, while the dry signal fades out.
     pending_kind: Option<FxKind>,
@@ -212,6 +255,12 @@ impl FxRack {
                 Unit::Tilt(Tilt::new()),
                 Unit::Eq(ChannelEqUnit::new()),
                 Unit::Isolator(IsolatorUnit::new()),
+                Unit::Drive(Drive::new()),
+                Unit::Reducer(SampleRateReducer::new()),
+                Unit::Folder(Wavefolder::new()),
+                Unit::Compressor(Compressor::new()),
+                Unit::Gate(Gate::new()),
+                Unit::Limiter(ChannelLimiter::new()),
             ],
             patch: FxPatch::default(),
             pending_kind: None,

@@ -1468,6 +1468,18 @@ pub enum FxKind {
     ChannelEq,
     /// The three-way crossover with a kill on the ends.
     Isolator,
+    /// Soft clipping: the deck is pushed into a curve, and the harmonics are the sound (wave 3).
+    Drive,
+    /// The deck sampled far below its own rate: the staircase is the effect.
+    SampleRateReducer,
+    /// The signal folded back on itself instead of clipped.
+    Wavefolder,
+    /// A peak compressor: the loud parts come down.
+    Compressor,
+    /// A noise gate: what is below the threshold is taken away.
+    Gate,
+    /// A ceiling for this deck alone.
+    ChannelLimiter,
 }
 
 impl FxKind {
@@ -1491,6 +1503,12 @@ impl FxKind {
             Self::Tilt => 14,
             Self::ChannelEq => 15,
             Self::Isolator => 16,
+            Self::Drive => 17,
+            Self::SampleRateReducer => 18,
+            Self::Wavefolder => 19,
+            Self::Compressor => 20,
+            Self::Gate => 21,
+            Self::ChannelLimiter => 22,
         }
     }
 
@@ -1520,11 +1538,17 @@ impl FxKind {
             Self::Tilt => "TLT",
             Self::ChannelEq => "CEQ",
             Self::Isolator => "ISO",
+            Self::Drive => "DRV",
+            Self::SampleRateReducer => "SRR",
+            Self::Wavefolder => "WFL",
+            Self::Compressor => "CMP",
+            Self::Gate => "GTE",
+            Self::ChannelLimiter => "LIM",
         }
     }
 
     /// Every effect, in the order the shell offers them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 23] = [
         Self::Filter,
         Self::Echo,
         Self::Roll,
@@ -1542,6 +1566,12 @@ impl FxKind {
         Self::Tilt,
         Self::ChannelEq,
         Self::Isolator,
+        Self::Drive,
+        Self::SampleRateReducer,
+        Self::Wavefolder,
+        Self::Compressor,
+        Self::Gate,
+        Self::ChannelLimiter,
     ];
 }
 
