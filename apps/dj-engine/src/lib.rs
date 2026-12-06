@@ -490,6 +490,7 @@ pub fn snapshot(
     fill_phase_errors(&mut published_decks, beats_per_bar(decks));
     Snapshot {
             fx_units: Vec::new(),
+            fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
         model: Default::default(),
@@ -2172,6 +2173,15 @@ impl StateCells {
                         amount: f32::from_bits(self.unit_amount[unit].load(Ordering::Relaxed)),
                         enabled: self.unit_enabled[unit].load(Ordering::Relaxed),
                     },
+                })
+                .collect(),
+            // The catalogue is the engine's own list: a kind added here is offered by the shell without the shell
+            // being edited, and a kind that is not here is never offered.
+            fx_catalogue: dj_domain::FxKind::ALL
+                .iter()
+                .map(|kind| dj_domain::FxCatalogueEntry {
+                    kind: *kind,
+                    code: String::from(kind.code()),
                 })
                 .collect(),
             // The monitoring bus is measured by the mixer, not by the cells: this snapshot reads the two knobs and

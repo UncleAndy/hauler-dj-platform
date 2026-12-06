@@ -352,3 +352,36 @@ fn a_unit_number_the_engine_does_not_have_is_refused() {
         other => panic!("an out-of-range unit was not refused: {other:?}"),
     }
 }
+
+#[test]
+fn the_snapshot_carries_the_catalogue_the_shell_draws() {
+    // The block keeps no list of its own: it draws what the engine publishes. If the catalogue were missing, the
+    // block would fall back to a short list of its own and a wave's new effect would be invisible until the shell was
+    // edited — which is exactly what publishing the catalogue is meant to prevent.
+    let (_graph, _submissions, cells) = graph();
+    let statics = [dj_engine::DeckStatic {
+        deck: DeckId::A,
+        load: dj_domain::DeckLoad::Empty,
+        track: None,
+        total_frames: None,
+        waveform: None,
+        auto_gain: 1.0,
+        auto_gain_db: None,
+        auto_gain_correction_db: None,
+        analyzing: false,
+        analysis_lock: false,
+        grid: None,
+        source_rate: RATE,
+        path: None,
+    }];
+    let snapshot = cells.read(&statics, RATE, 1, 1);
+    assert_eq!(
+        snapshot.fx_catalogue.len(),
+        FxKind::ALL.len(),
+        "the catalogue does not name every kind the engine knows"
+    );
+    for (row, kind) in snapshot.fx_catalogue.iter().zip(FxKind::ALL.iter()) {
+        assert_eq!(row.kind, *kind, "the catalogue is out of order");
+        assert_eq!(row.code, kind.code(), "a code travels differently from the kind");
+    }
+}

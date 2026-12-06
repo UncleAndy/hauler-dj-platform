@@ -354,6 +354,7 @@ impl Engine {
             cue: dj_domain::Levels::default(),
             headphones: dj_domain::HeadphoneLevels::default(),
             fx_units: Vec::new(),
+            fx_catalogue: Vec::new(),
             decks: vec![DeckSnapshot {
                 end_warning: false,
                 auto_gain_correction_db: None,

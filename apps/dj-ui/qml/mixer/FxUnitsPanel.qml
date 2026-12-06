@@ -19,11 +19,29 @@ Popup {
     // What the engine says each unit holds. A snapshot from a build without units carries nothing here, and the
     // block then shows four fresh slots rather than a lie about effects that are not in the path.
     readonly property var units: Bridge.snapshot.fx_units !== undefined ? Bridge.snapshot.fx_units : []
-    readonly property var kinds: ["filter", "echo", "roll", "flanger", "phaser", "bitcrusher", "noise"]
-    readonly property var codes: ({
-        filter: "FLT", echo: "ECH", roll: "ROL", flanger: "FLG",
-        phaser: "PHS", bitcrusher: "BIT", noise: "NSE"
-    })
+
+    // The catalogue is the engine's, not the block's: a wave that adds a kind appears here without this file being
+    // edited, and a kind this build does not know can never be offered. The short list below is only for an engine
+    // from a build that predates the catalogue.
+    readonly property var catalogue: Bridge.snapshot.fx_catalogue !== undefined
+                                      ? Bridge.snapshot.fx_catalogue : []
+    readonly property var kinds: {
+        if (catalogue.length > 0)
+            return catalogue.map(function (entry) { return entry.kind });
+        return ["filter", "echo", "roll", "flanger", "phaser", "bitcrusher", "noise"];
+    }
+    readonly property var codes: {
+        const table = {
+            filter: "FLT", echo: "ECH", roll: "ROL", flanger: "FLG",
+            phaser: "PHS", bitcrusher: "BIT", noise: "NSE"
+        };
+        for (let index = 0; index < catalogue.length; index += 1) {
+            const entry = catalogue[index];
+            if (entry.kind !== undefined && entry.code !== undefined)
+                table[entry.kind] = entry.code;
+        }
+        return table;
+    }
 
     function patchOf(index) {
         if (index < units.length && units[index] !== undefined && units[index].patch !== undefined)

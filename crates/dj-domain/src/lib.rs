@@ -1469,6 +1469,20 @@ impl FxKind {
         Self::ALL.get(usize::from(index)).copied()
     }
 
+    /// The three-letter code a strip shows: short enough for a narrow block, and the same for a deck slot and a
+    /// unit — one catalogue, one name per kind.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Filter => "FLT",
+            Self::Echo => "ECH",
+            Self::Roll => "ROL",
+            Self::Flanger => "FLG",
+            Self::Phaser => "PHS",
+            Self::Bitcrusher => "BIT",
+            Self::Noise => "NSE",
+        }
+    }
+
     /// Every effect, in the order the shell offers them.
     pub const ALL: [Self; 7] = [
         Self::Filter,
@@ -2360,6 +2374,18 @@ impl ModelStatus {
     }
 }
 
+/// One row of the catalogue the shell draws: what the engine knows and the code its strip shows.
+///
+/// The catalogue travels with the snapshot so a block never keeps a list of its own: a kind added to the engine
+/// appears in the shell without the shell being edited, and a kind the engine does not know cannot be offered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FxCatalogueEntry {
+    /// The kind itself, under its wire name.
+    pub kind: FxKind,
+    /// The code the strip shows, three letters.
+    pub code: String,
+}
+
 /// One of the four master effect units as the engine has it (DJP-FX-002).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FxUnitSnapshot {
@@ -2485,6 +2511,10 @@ pub struct Snapshot {
     /// snapshot and a wire without units stays byte-identical to what it was.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fx_units: Vec<FxUnitSnapshot>,
+    /// The effects the engine can put in a slot, in the order it offers them. Skipped when empty, so an engine from
+    /// a build without a catalogue keeps the wire it had.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fx_catalogue: Vec<FxCatalogueEntry>,
     /// The import the DJ started from the browser, while it runs or while it waits for an answer.
     ///
     /// Absent when nothing was imported since the engine started: a client that knows nothing about
