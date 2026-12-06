@@ -212,7 +212,7 @@ Pane {
     /// Carry the row under the cursor one place up (`-1`) or down (`+1`). The keys and the plate both end
     /// in the same command, and the cursor stays on the track it was on.
     function moveCurrentRow(delta) {
-        const from = list.currentIndex;
+        const from = browser.cursorRow();
         const to = from + delta;
         if (!Browser.inPlaylists || from < 0 || to < 0 || to >= Browser.playlistRows.length) {
             return false;
@@ -1620,9 +1620,14 @@ Pane {
     // the other. Selection, the cursor and the keyboard belong to the list that is showing — a playlist
     // navigated with the collection's rows is a list with no cursor at all.
     readonly property var showingRows: Browser.inPlaylists ? Browser.playlistRows : Browser.entries
-    readonly property var selected: list.currentIndex >= 0
-                                    && list.currentIndex < browser.showingRows.length
-                                    ? browser.showingRows[list.currentIndex] : null
+    // The row the deck buttons load. It is read from the cursor, not from the list's `currentIndex`: the day the
+    // browser began to remember its place by path (7473ed30), nothing has written `currentIndex` any more, and a
+    // selection read from it was always empty — every mouse load answered «nothing to load» while the list showed a
+    // cursor and the button lit up under the hand (owner's report, 06.12).
+    readonly property var selected: {
+        const row = browser.cursorRow();
+        return row >= 0 && row < browser.showingRows.length ? browser.showingRows[row] : null;
+    }
 
     // Loading is deliberate: a deck button, or the number key of that deck. A double click only
     // opens a folder — it never puts a track into a deck, because a stray double click during a set
@@ -3339,7 +3344,7 @@ Pane {
                     height: browser.rowHeight
                     readonly property bool isFolder: row.modelData.dir === true
                     readonly property bool isParent: row.modelData.parent === true
-                    readonly property bool current: list.currentIndex === row.index
+                    readonly property bool current: browser.cursorRow() === row.index
                     readonly property bool chosen: browser.isChosen(row.modelData.path)
                     // A chosen row is the loudest thing in the list: the DJ must see what a batch
                     // will take before he adds it.
