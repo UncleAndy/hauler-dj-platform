@@ -1,0 +1,105 @@
+// The four master effect units (DJP-FX-002): a block of their own, opened from the mixer's corner.
+//
+// The block is a popup and not a row inside the mixer's column on purpose: the strips' room is measured (the layout
+// check holds decks at about 63 % of the window), and a row here would take its height from a fader. Each slot shows
+// what the engine published — the block never invents a kind or a level of its own — and every click sends the whole
+// patch, so the engine has nothing to guess.
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Popup {
+    id: panel
+    objectName: "fxUnitsPanel"
+    modal: false
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    padding: 12
+    width: 360
+
+    // What the engine says each unit holds. A snapshot from a build without units carries nothing here, and the
+    // block then shows four fresh slots rather than a lie about effects that are not in the path.
+    readonly property var units: Bridge.snapshot.fx_units !== undefined ? Bridge.snapshot.fx_units : []
+    readonly property var kinds: ["filter", "echo", "roll", "flanger", "phaser", "bitcrusher", "noise"]
+    readonly property var codes: ({
+        filter: "FLT", echo: "ECH", roll: "ROL", flanger: "FLG",
+        phaser: "PHS", bitcrusher: "BIT", noise: "NSE"
+    })
+
+    function patchOf(index) {
+        if (index < units.length && units[index] !== undefined && units[index].patch !== undefined)
+            return units[index].patch;
+        return { kind: "filter", amount: 0.5, enabled: false };
+    }
+
+    // The whole patch, every time: a knob sends the amount, a switch sends the same patch with `enabled` turned around.
+    function send(index, kind, amount, enabled) {
+        Bridge.setUnitFx(index, kind, amount, enabled);
+    }
+
+    background: Rectangle {
+        color: "#101013"
+        border.color: "#2a2a31"
+        border.width: 1
+        radius: 4
+    }
+
+    contentItem: ColumnLayout {
+        id: content
+        spacing: 8
+
+        Text {
+            text: qsTr("FX UNITS — MASTER")
+            color: "#8a8a93"
+            font.pixelSize: 11
+            font.letterSpacing: 1
+        }
+
+        Repeater {
+            model: 4
+
+            delegate: RowLayout {
+                id: slot
+                required property int index
+                readonly property var patch: panel.patchOf(index)
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    text: (slot.index + 1).toString()
+                    color: "#8a8a93"
+                    font.pixelSize: 11
+                    Layout.preferredWidth: 12
+                }
+
+                Button {
+                    objectName: "fxUnitKind" + slot.index
+                    Layout.preferredWidth: 60
+                    text: panel.codes[slot.patch.kind] !== undefined
+                          ? panel.codes[slot.patch.kind] : "FLT"
+                    onClicked: {
+                        const at = panel.kinds.indexOf(slot.patch.kind);
+                        const next = panel.kinds[(at + 1) % panel.kinds.length];
+                        panel.send(slot.index, next, slot.patch.amount, slot.patch.enabled);
+                    }
+                }
+
+                Slider {
+                    objectName: "fxUnitAmount" + slot.index
+                    Layout.fillWidth: true
+                    from: 0.0
+                    to: 1.0
+                    value: slot.patch.amount
+                    onMoved: panel.send(slot.index, slot.patch.kind, value, slot.patch.enabled)
+                }
+
+                Button {
+                    objectName: "fxUnitSwitch" + slot.index
+                    Layout.preferredWidth: 46
+                    text: slot.patch.enabled ? qsTr("ON") : qsTr("OFF")
+                    onClicked: panel.send(slot.index, slot.patch.kind, slot.patch.amount,
+                                          !slot.patch.enabled)
+                }
+            }
+        }
+    }
+}

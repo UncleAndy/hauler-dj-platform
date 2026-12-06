@@ -697,6 +697,9 @@ public:
     /// The whole patch travels on every change, so the engine never has to guess which field the hand moved.
     Q_INVOKABLE int setDeckFx(const QString &deck, const QString &kind, double amount, bool enabled);
 
+    /// Set one of the four master units: the whole patch, addressed by the unit's own number.
+    Q_INVOKABLE int setUnitFx(int unit, const QString &kind, double amount, bool enabled);
+
     // One band of a channel's three-band EQ (A14): "low", "mid" or "high", in decibels. Sent as one
     // command per band, because each knob has its own slot in the engine's queue.
     Q_INVOKABLE int setChannelEq(const QString &deck, const QString &band, double gain_db);

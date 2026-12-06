@@ -901,6 +901,27 @@ Pane {
                 }
             }
 
+            // The master units hang over the corner rather than sit in the column: the strips' room is measured, and
+            // a row here would take its height from a fader. The block is a popup, closed by Escape or a click away.
+            FxUnitsPanel {
+                id: fxUnitsPanel
+                parent: mixer
+                x: 8
+                y: 26
+            }
+
+            Button {
+                objectName: "fxUnitsButton"
+                parent: mixer
+                x: 8
+                y: 6
+                z: 6
+                width: 34
+                height: 18
+                text: qsTr("FX")
+                onClicked: fxUnitsPanel.visible ? fxUnitsPanel.close() : fxUnitsPanel.open()
+            }
+
             // The engine has answered: from here the snapshot is the truth again.
             Connections {
                 target: Bridge

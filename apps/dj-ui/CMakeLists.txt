@@ -69,6 +69,7 @@ qt_add_qml_module(dj-ui
         qml/mixer/CurveGlyph.qml
         qml/mixer/MasterKnob.qml
         qml/mixer/MasterMeter.qml
+        qml/mixer/FxUnitsPanel.qml
         qml/mixer/MixerPanel.qml
         qml/settings/SettingsWindow.qml
         qml/settings/SettingRow.qml
