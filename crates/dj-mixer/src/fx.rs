@@ -10,7 +10,10 @@
 //! never forgives.
 
 use dj_domain::{FxKind, FxPatch};
-use dj_fx::{Bitcrusher, DjFilter, Echo, Flanger, FxUnit, Noise, Phaser, Roll};
+use dj_fx::{
+    BeatDelay, Bitcrusher, DjFilter, Echo, FilteredDelay, Flanger, FxUnit, Noise, Phaser, PingPong,
+    Roll, StutterGate, Tape,
+};
 
 /// How long the switch takes to fade one way or the other.
 const SWITCH_SECONDS: f32 = 0.020;
@@ -29,6 +32,11 @@ enum Unit {
     Phaser(Phaser),
     Crusher(Bitcrusher),
     Noise(Noise),
+    PingPong(PingPong),
+    Tape(Tape),
+    Filtered(FilteredDelay),
+    Beat(BeatDelay),
+    Stutter(StutterGate),
 }
 
 fn index_of(kind: FxKind) -> usize {
@@ -40,6 +48,11 @@ fn index_of(kind: FxKind) -> usize {
         FxKind::Phaser => 4,
         FxKind::Bitcrusher => 5,
         FxKind::Noise => 6,
+        FxKind::PingPong => 7,
+        FxKind::Tape => 8,
+        FxKind::FilteredDelay => 9,
+        FxKind::BeatDelay => 10,
+        FxKind::StutterGate => 11,
     }
 }
 
@@ -53,6 +66,11 @@ impl Unit {
             Unit::Phaser(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Crusher(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Noise(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::PingPong(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Tape(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Filtered(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Beat(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Stutter(unit) => unit.prepare(sample_rate, max_frames),
         }
     }
 
@@ -65,6 +83,11 @@ impl Unit {
             Unit::Phaser(unit) => unit.reset(),
             Unit::Crusher(unit) => unit.reset(),
             Unit::Noise(unit) => unit.reset(),
+            Unit::PingPong(unit) => unit.reset(),
+            Unit::Tape(unit) => unit.reset(),
+            Unit::Filtered(unit) => unit.reset(),
+            Unit::Beat(unit) => unit.reset(),
+            Unit::Stutter(unit) => unit.reset(),
         }
     }
 
@@ -77,6 +100,11 @@ impl Unit {
             Unit::Phaser(unit) => unit.engage(on),
             Unit::Crusher(unit) => unit.engage(on),
             Unit::Noise(unit) => unit.engage(on),
+            Unit::PingPong(unit) => unit.engage(on),
+            Unit::Tape(unit) => unit.engage(on),
+            Unit::Filtered(unit) => unit.engage(on),
+            Unit::Beat(unit) => unit.engage(on),
+            Unit::Stutter(unit) => unit.engage(on),
         }
     }
 
@@ -89,6 +117,11 @@ impl Unit {
             Unit::Phaser(unit) => unit.set_amount(amount),
             Unit::Crusher(unit) => unit.set_amount(amount),
             Unit::Noise(unit) => unit.set_amount(amount),
+            Unit::PingPong(unit) => unit.set_amount(amount),
+            Unit::Tape(unit) => unit.set_amount(amount),
+            Unit::Filtered(unit) => unit.set_amount(amount),
+            Unit::Beat(unit) => unit.set_amount(amount),
+            Unit::Stutter(unit) => unit.set_amount(amount),
         }
     }
 
@@ -101,13 +134,18 @@ impl Unit {
             Unit::Phaser(unit) => unit.process(input, out, frames),
             Unit::Crusher(unit) => unit.process(input, out, frames),
             Unit::Noise(unit) => unit.process(input, out, frames),
+            Unit::PingPong(unit) => unit.process(input, out, frames),
+            Unit::Tape(unit) => unit.process(input, out, frames),
+            Unit::Filtered(unit) => unit.process(input, out, frames),
+            Unit::Beat(unit) => unit.process(input, out, frames),
+            Unit::Stutter(unit) => unit.process(input, out, frames),
         }
     }
 }
 
 /// One deck's effect slot.
 pub(crate) struct FxRack {
-    units: [Unit; 7],
+    units: [Unit; 12],
     patch: FxPatch,
     /// The kind the switch is moving towards, while the dry signal fades out.
     pending_kind: Option<FxKind>,
@@ -129,6 +167,11 @@ impl FxRack {
                 Unit::Phaser(Phaser::new()),
                 Unit::Crusher(Bitcrusher::new()),
                 Unit::Noise(Noise::new()),
+                Unit::PingPong(PingPong::new()),
+                Unit::Tape(Tape::new()),
+                Unit::Filtered(FilteredDelay::new()),
+                Unit::Beat(BeatDelay::new()),
+                Unit::Stutter(StutterGate::new()),
             ],
             patch: FxPatch::default(),
             pending_kind: None,

@@ -1448,6 +1448,16 @@ pub enum FxKind {
     Bitcrusher,
     /// Noise through a resonant band-pass, its centre on the knob: the sweep.
     Noise,
+    /// Delay whose repeats alternate between the channels (wave 1 of the catalogue).
+    PingPong,
+    /// Delay with the imperfections of tape: wow, flutter, saturation and a damped tail.
+    Tape,
+    /// Delay whose repeats come back through a band-pass, so the tail is a colour.
+    FilteredDelay,
+    /// Delay locked to a musical fraction of the beat, the fraction chosen by the knob.
+    BeatDelay,
+    /// A slice of the beat, caught and repeated behind a gate.
+    StutterGate,
 }
 
 impl FxKind {
@@ -1461,6 +1471,11 @@ impl FxKind {
             Self::Phaser => 4,
             Self::Bitcrusher => 5,
             Self::Noise => 6,
+            Self::PingPong => 7,
+            Self::Tape => 8,
+            Self::FilteredDelay => 9,
+            Self::BeatDelay => 10,
+            Self::StutterGate => 11,
         }
     }
 
@@ -1480,11 +1495,16 @@ impl FxKind {
             Self::Phaser => "PHS",
             Self::Bitcrusher => "BIT",
             Self::Noise => "NSE",
+            Self::PingPong => "PPG",
+            Self::Tape => "TAP",
+            Self::FilteredDelay => "FLQ",
+            Self::BeatDelay => "BDL",
+            Self::StutterGate => "STG",
         }
     }
 
     /// Every effect, in the order the shell offers them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 12] = [
         Self::Filter,
         Self::Echo,
         Self::Roll,
@@ -1492,6 +1512,11 @@ impl FxKind {
         Self::Phaser,
         Self::Bitcrusher,
         Self::Noise,
+        Self::PingPong,
+        Self::Tape,
+        Self::FilteredDelay,
+        Self::BeatDelay,
+        Self::StutterGate,
     ];
 }
 

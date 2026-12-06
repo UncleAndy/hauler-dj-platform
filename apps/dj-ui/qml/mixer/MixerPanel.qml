@@ -584,10 +584,19 @@ Pane {
             readonly property bool fxEnabled: strip.fx !== null && strip.fx.enabled !== undefined
                                               ? strip.fx.enabled : false
             /// The three letters the switch wears: the unit's own abbreviation, not a translated word.
+            ///
+            /// The table is the engine's catalogue, not a list kept here: a wave that adds a kind must not need the
+            /// mixer panel edited, and a kind this build does not know still wears the filter's letters rather than a
+            /// blank.
             readonly property string fxCode: {
-                const codes = { filter: "FLT", echo: "ECH", roll: "ROL", flanger: "FLG",
-                                phaser: "PHS", bitcrusher: "BIT", noise: "NSE" };
-                return codes[strip.fxKind] !== undefined ? codes[strip.fxKind] : "FLT";
+                const catalogue = Bridge.snapshot.fx_catalogue !== undefined
+                                  ? Bridge.snapshot.fx_catalogue : [];
+                for (let index = 0; index < catalogue.length; index += 1) {
+                    const entry = catalogue[index];
+                    if (entry.kind === strip.fxKind && entry.code !== undefined)
+                        return entry.code;
+                }
+                return "FLT";
             }
 
             /// Send the whole patch: the engine never has to guess which part of it moved.
