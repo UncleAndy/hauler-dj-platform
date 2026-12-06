@@ -2970,6 +2970,11 @@ void BridgeClient::note(const QString &message)
     uiLogAt(2, QStringLiteral("panel: ") + message);
 }
 
+void BridgeClient::warn(const QString &message)
+{
+    uiLogAt(1, QStringLiteral("panel: ") + message);
+}
+
 int BridgeClient::importPaths(const QStringList &paths, const QString &root, bool parallel)
 {
     QJsonArray list;

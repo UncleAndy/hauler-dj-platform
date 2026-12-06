@@ -558,6 +558,10 @@ public:
     // A word from the panel into the journal: a control that does nothing is otherwise indistinguishable from a
     // control that was never pressed, and the owner's machine has no terminal to watch.
     Q_INVOKABLE void note(const QString &message);
+
+    /// The same line as `note`, at the level of a warning: a message a person asked to see in the terminal must not
+    /// be hidden by the log level they happen to run with (owner's report, 06.12: the load debug never appeared).
+    Q_INVOKABLE void warn(const QString &message);
     Q_INVOKABLE int importPaths(const QStringList &paths, const QString &root, bool parallel);
     /// Stop the running import between files.
     Q_INVOKABLE int cancelImport();

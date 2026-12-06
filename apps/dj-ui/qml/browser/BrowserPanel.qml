@@ -1384,7 +1384,7 @@ Pane {
         const again = (browser.lastTapRow === index) && (now - browser.lastTapMs < 450);
         browser.choose(index, Qt.NoModifier);
         const entry = browser.showingRows[index];
-        Bridge.note('load-debug: row ' + index + ' tapped, cursorRow now ' + browser.cursorRow()
+        Bridge.warn('load-debug: row ' + index + ' tapped, cursorRow now ' + browser.cursorRow()
                     + ', selection ' + browser.selection.length
                     + ', path ' + (entry === undefined || entry === null ? 'none' : entry.path));
         if (entry !== undefined && entry !== null) {
@@ -1759,7 +1759,7 @@ Pane {
         // Every guard says what it saw, in the terminal: a load that answers "nothing to load" without naming the row,
         // the cursor and the link leaves the next reader guessing which of the three was empty (owner's request, 06.12).
         const debugRow = browser.cursorRow();
-        Bridge.note('load-debug: deck ' + deck
+        Bridge.warn('load-debug: deck ' + deck
                     + ' cursorRow ' + debugRow
                     + ' rows ' + browser.showingRows.length
                     + ' cursor [' + Browser.cursor + ']'
@@ -1768,19 +1768,19 @@ Pane {
                     + ' connected ' + Bridge.connected
                     + ' playing ' + browser.deckIsPlaying(deck));
         if (browser.selected === null || browser.selected.dir === true) {
-            Bridge.note('load-debug: refused — nothing to load (selected '
+            Bridge.warn('load-debug: refused — nothing to load (selected '
                         + (browser.selected === null ? 'null' : 'a folder: ' + browser.selected.path) + ')');
             browser.lastAction = "nothing to load";
             return false;
         }
         // No engine, no deck: saying "loaded" here would be the same lie the panel used to tell.
         if (!Bridge.connected) {
-            Bridge.note('load-debug: refused — the link is closed, so the command would go nowhere');
+            Bridge.warn('load-debug: refused — the link is closed, so the command would go nowhere');
             browser.lastAction = "no engine for " + deck;
             return false;
         }
         if (browser.deckIsPlaying(deck)) {
-            Bridge.note('load-debug: refused — deck ' + deck + ' is playing');
+            Bridge.warn('load-debug: refused — deck ' + deck + ' is playing');
             browser.lastAction = "deck " + deck + " is playing";
             return false;
         }
@@ -1788,7 +1788,7 @@ Pane {
         // would be a different row — and the panel would report a path it never sent.
         const path = browser.selected.path;
         browser.target = deck;
-        Bridge.note('load-debug: sending Load for deck ' + deck + ' path [' + path + ']');
+        Bridge.warn('load-debug: sending Load for deck ' + deck + ' path [' + path + ']');
         Bridge.load(deck, path);
         // A load is a request, not an outcome: the deck is the only witness. Until the engine shows the
         // track the panel says "loading", and if it never shows it the panel says that instead — a
@@ -2936,6 +2936,10 @@ Pane {
                         ToolTip.visible: hovered && browser.deckIsPlaying(modelData)
                         ToolTip.text: qsTr("deck %1 is playing").arg(modelData)
                         onClicked: {
+                            // The press is named before anything is decided: a button that blinks and says nothing
+                            // in the log could be a button whose handler never ran, and that is a different fault
+                            // from a load that was refused.
+                            Bridge.warn('load-debug: the deck button ' + modelData + ' was pressed');
                             if (!browser.loadInto(modelData)) {
                                 refuse();
                             }
