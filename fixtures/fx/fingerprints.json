@@ -3,11 +3,12 @@
     {
       "code": "FLT",
       "finite": true,
+      "four_decks": 227.9,
       "kind": "filter",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.499315,
-      "realtime": 1777.0,
+      "realtime": 1811.2,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 683
@@ -15,11 +16,12 @@
     {
       "code": "ECH",
       "finite": true,
+      "four_decks": 97.4,
       "kind": "echo",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 581.1,
+      "realtime": 649.7,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 192038
@@ -27,11 +29,12 @@
     {
       "code": "ROL",
       "finite": true,
+      "four_decks": 102.0,
       "kind": "roll",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 676.5,
+      "realtime": 668.5,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -39,11 +42,12 @@
     {
       "code": "FLG",
       "finite": true,
+      "four_decks": 109.4,
       "kind": "flanger",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.44766,
-      "realtime": 581.3,
+      "realtime": 565.5,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 646
@@ -51,11 +55,12 @@
     {
       "code": "PHS",
       "finite": true,
+      "four_decks": 74.3,
       "kind": "phaser",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.487292,
-      "realtime": 352.3,
+      "realtime": 349.7,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 590
@@ -63,11 +68,12 @@
     {
       "code": "BIT",
       "finite": true,
+      "four_decks": 289.5,
       "kind": "bitcrusher",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.500079,
-      "realtime": 3268.2,
+      "realtime": 3310.4,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 10
@@ -75,11 +81,12 @@
     {
       "code": "NSE",
       "finite": true,
+      "four_decks": 148.5,
       "kind": "noise",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.562783,
-      "realtime": 899.1,
+      "realtime": 886.3,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 1023999
@@ -87,11 +94,12 @@
     {
       "code": "PPG",
       "finite": true,
+      "four_decks": 117.8,
       "kind": "ping_pong",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 791.9,
+      "realtime": 844.1,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 204017
@@ -99,11 +107,12 @@
     {
       "code": "TAP",
       "finite": true,
+      "four_decks": 49.9,
       "kind": "tape",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 243.0,
+      "realtime": 240.5,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 720137
@@ -111,11 +120,12 @@
     {
       "code": "FLQ",
       "finite": true,
+      "four_decks": 102.4,
       "kind": "filtered_delay",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 631.2,
+      "realtime": 687.4,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 90200
@@ -123,11 +133,12 @@
     {
       "code": "BDL",
       "finite": true,
+      "four_decks": 115.3,
       "kind": "beat_delay",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 798.6,
+      "realtime": 827.3,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 225015
@@ -135,11 +146,12 @@
     {
       "code": "STG",
       "finite": true,
+      "four_decks": 151.2,
       "kind": "stutter_gate",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 1307.7,
+      "realtime": 1345.2,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -147,11 +159,12 @@
     {
       "code": "BPF",
       "finite": true,
+      "four_decks": 230.1,
       "kind": "band_pass",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498596,
-      "realtime": 1744.2,
+      "realtime": 1731.2,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 158
@@ -159,11 +172,12 @@
     {
       "code": "CMB",
       "finite": true,
+      "four_decks": 144.7,
       "kind": "comb",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 792.0,
+      "realtime": 822.9,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 16184
@@ -171,11 +185,12 @@
     {
       "code": "TLT",
       "finite": true,
+      "four_decks": 172.6,
       "kind": "tilt",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.501489,
-      "realtime": 1074.2,
+      "realtime": 1079.1,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 235
@@ -183,11 +198,12 @@
     {
       "code": "CEQ",
       "finite": true,
+      "four_decks": 113.9,
       "kind": "channel_eq",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 594.8,
+      "realtime": 608.2,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 447
@@ -195,11 +211,12 @@
     {
       "code": "ISO",
       "finite": true,
+      "four_decks": 112.1,
       "kind": "isolator",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.4991,
-      "realtime": 584.5,
+      "realtime": 593.3,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 457
@@ -207,11 +224,12 @@
     {
       "code": "DRV",
       "finite": true,
+      "four_decks": 173.1,
       "kind": "drive",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.500339,
-      "realtime": 1069.6,
+      "realtime": 1074.7,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -219,11 +237,12 @@
     {
       "code": "SRR",
       "finite": true,
+      "four_decks": 290.6,
       "kind": "sample_rate_reducer",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 2919.4,
+      "realtime": 3181.1,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 18
@@ -231,11 +250,12 @@
     {
       "code": "WFL",
       "finite": true,
+      "four_decks": 149.9,
       "kind": "wavefolder",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.500009,
-      "realtime": 1181.4,
+      "realtime": 1201.3,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -243,11 +263,12 @@
     {
       "code": "CMP",
       "finite": true,
+      "four_decks": 255.7,
       "kind": "compressor",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 1290.4,
+      "realtime": 1290.7,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -255,11 +276,12 @@
     {
       "code": "GTE",
       "finite": true,
+      "four_decks": 269.8,
       "kind": "gate",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.499826,
-      "realtime": 2526.9,
+      "realtime": 2527.4,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -267,11 +289,12 @@
     {
       "code": "LIM",
       "finite": true,
+      "four_decks": 258.2,
       "kind": "channel_limiter",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.323594,
-      "realtime": 2351.1,
+      "realtime": 2302.5,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -279,11 +302,12 @@
     {
       "code": "CHO",
       "finite": true,
+      "four_decks": 65.6,
       "kind": "chorus",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498437,
-      "realtime": 304.1,
+      "realtime": 300.4,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 817
@@ -291,11 +315,12 @@
     {
       "code": "TRM",
       "finite": true,
+      "four_decks": 194.5,
       "kind": "tremolo",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.300118,
-      "realtime": 2005.6,
+      "realtime": 1990.7,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -303,11 +328,12 @@
     {
       "code": "PAN",
       "finite": true,
+      "four_decks": 141.1,
       "kind": "auto_pan",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.382853,
-      "realtime": 956.2,
+      "realtime": 956.0,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -315,11 +341,12 @@
     {
       "code": "VIB",
       "finite": true,
+      "four_decks": 65.9,
       "kind": "vibrato",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498437,
-      "realtime": 309.5,
+      "realtime": 304.2,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 211
@@ -327,11 +354,12 @@
     {
       "code": "RNG",
       "finite": true,
+      "four_decks": 149.9,
       "kind": "ring_modulator",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498639,
-      "realtime": 1610.4,
+      "realtime": 1594.8,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -339,11 +367,12 @@
     {
       "code": "FSH",
       "finite": true,
+      "four_decks": 44.0,
       "kind": "frequency_shifter",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.499629,
-      "realtime": 207.4,
+      "realtime": 201.5,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 330
@@ -351,11 +380,12 @@
     {
       "code": "FMT",
       "finite": true,
+      "four_decks": 114.7,
       "kind": "formant",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.500157,
-      "realtime": 603.7,
+      "realtime": 596.5,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 4199
@@ -363,11 +393,12 @@
     {
       "code": "TGT",
       "finite": true,
+      "four_decks": 191.6,
       "kind": "trance_gate",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.5,
-      "realtime": 2351.6,
+      "realtime": 2387.4,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 0
@@ -375,7 +406,47 @@
     {
       "code": "SLC",
       "finite": true,
+      "four_decks": 58.6,
       "kind": "beat_slicer",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "realtime": 390.4,
+      "silence_in_silence_out": true,
+      "subnormals": 0,
+      "tail": 0
+    },
+    {
+      "code": "REV",
+      "finite": true,
+      "four_decks": 52.6,
+      "kind": "reverse",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "realtime": 396.7,
+      "silence_in_silence_out": true,
+      "subnormals": 0,
+      "tail": 0
+    },
+    {
+      "code": "TSP",
+      "finite": true,
+      "four_decks": 54.2,
+      "kind": "tape_stop",
+      "latency": 0,
+      "off_is_dry": true,
+      "peak": 0.498437,
+      "realtime": 391.8,
+      "silence_in_silence_out": true,
+      "subnormals": 0,
+      "tail": 2
+    },
+    {
+      "code": "STJ",
+      "finite": true,
+      "four_decks": 56.9,
+      "kind": "stutter_jump",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498437,
@@ -385,49 +456,14 @@
       "tail": 0
     },
     {
-      "code": "REV",
-      "finite": true,
-      "kind": "reverse",
-      "latency": 0,
-      "off_is_dry": true,
-      "peak": 0.498437,
-      "realtime": 390.5,
-      "silence_in_silence_out": true,
-      "subnormals": 0,
-      "tail": 0
-    },
-    {
-      "code": "TSP",
-      "finite": true,
-      "kind": "tape_stop",
-      "latency": 0,
-      "off_is_dry": true,
-      "peak": 0.498437,
-      "realtime": 384.0,
-      "silence_in_silence_out": true,
-      "subnormals": 0,
-      "tail": 2
-    },
-    {
-      "code": "STJ",
-      "finite": true,
-      "kind": "stutter_jump",
-      "latency": 0,
-      "off_is_dry": true,
-      "peak": 0.498437,
-      "realtime": 391.0,
-      "silence_in_silence_out": true,
-      "subnormals": 0,
-      "tail": 0
-    },
-    {
       "code": "PLT",
       "finite": true,
+      "four_decks": 22.6,
       "kind": "plate",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498437,
-      "realtime": 94.2,
+      "realtime": 99.3,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 36437
@@ -435,11 +471,12 @@
     {
       "code": "HAL",
       "finite": true,
+      "four_decks": 22.3,
       "kind": "hall",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498437,
-      "realtime": 92.3,
+      "realtime": 99.0,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 78366
@@ -447,11 +484,12 @@
     {
       "code": "ROO",
       "finite": true,
+      "four_decks": 22.2,
       "kind": "room",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498437,
-      "realtime": 92.6,
+      "realtime": 99.9,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 15411
@@ -459,11 +497,12 @@
     {
       "code": "PSH",
       "finite": true,
+      "four_decks": 46.5,
       "kind": "pitch_shifter",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.498047,
-      "realtime": 206.4,
+      "realtime": 213.3,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 6065
@@ -471,11 +510,12 @@
     {
       "code": "OCT",
       "finite": true,
+      "four_decks": 221.4,
       "kind": "octaver",
       "latency": 0,
       "off_is_dry": true,
       "peak": 0.10129,
-      "realtime": 1669.8,
+      "realtime": 1701.6,
       "silence_in_silence_out": true,
       "subnormals": 0,
       "tail": 10161

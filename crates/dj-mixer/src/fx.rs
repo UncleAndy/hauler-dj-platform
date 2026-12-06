@@ -711,3 +711,46 @@ pub fn off_is_dry(kind: FxKind) -> bool {
         .zip(dry.iter())
         .all(|(out, dry)| (out - dry).abs() < 1.0e-6)
 }
+
+/// Four decks of one kind, measured rather than multiplied out: how many times faster than real time four racks of this
+/// kind run on one core.
+///
+/// The per-kind number in [`fx_report`] says what one deck costs; four decks of the worst kind are the real question,
+/// because that is what a mixer runs at once. Multiplying one deck's number by four would assume the caches behave, and
+/// they do not — a rack is a megabyte of delay lines, and four of them compete for the same cache.
+pub fn four_deck_realtime(kind: FxKind) -> f32 {
+    const RATE: f32 = 48_000.0;
+    const FRAMES: usize = 256;
+    const DECKS: usize = 4;
+    let mut racks: Vec<FxRack> = (0..DECKS)
+        .map(|_| {
+            let mut rack = FxRack::new();
+            rack.prepare(RATE, FRAMES);
+            rack.set_patch(FxPatch {
+                kind,
+                amount: 0.8,
+                enabled: true,
+            });
+            rack
+        })
+        .collect();
+
+    let mut blocks: Vec<Vec<f32>> = (0..DECKS).map(|_| vec![0.0f32; FRAMES * 2]).collect();
+    for block in &mut blocks {
+        for frame in 0..FRAMES {
+            let value = (std::f32::consts::TAU * 220.0 * frame as f32 / RATE).sin() * 0.4;
+            block[frame * 2] = value;
+            block[frame * 2 + 1] = value;
+        }
+    }
+
+    let rounds = (2.0 * RATE / FRAMES as f32) as usize;
+    let started = std::time::Instant::now();
+    for _ in 0..rounds {
+        for (rack, block) in racks.iter_mut().zip(blocks.iter_mut()) {
+            rack.process(block, FRAMES);
+        }
+    }
+    let elapsed = started.elapsed().as_secs_f32().max(1.0e-6);
+    2.0 / elapsed
+}

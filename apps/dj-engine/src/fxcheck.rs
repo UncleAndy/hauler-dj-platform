@@ -57,6 +57,7 @@ fn json_for(report: &dj_mixer::FxReport, code: &str) -> serde_json::Value {
         "finite": report.finite,
         "subnormals": report.subnormals,
         "realtime": (report.realtime as f64 * 10.0).round() / 10.0,
+        "four_decks": (dj_mixer::four_deck_realtime(report.kind) as f64 * 10.0).round() / 10.0,
     })
 }
 
@@ -87,7 +88,7 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
     for kind in FxKind::ALL {
         let report = dj_mixer::fx_report(kind);
         println!(
-            "{:<12} {:<4} latency {:>5} frames ({:>6.1} ms)  tail {:>6} frames ({:>7.1} ms)  peak {:>7.4}  x{:>5.0} realtime  silence {}  off {}",
+            "{:<12} {:<4} latency {:>5} frames ({:>6.1} ms)  tail {:>6} frames ({:>7.1} ms)  peak {:>7.4}  x{:>5.0} one deck, x{:>5.0} four  silence {}  off {}",
             format!("{kind:?}").to_lowercase(),
             kind.code(),
             report.latency,
@@ -96,6 +97,7 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
             report.tail as f32 / 48.0,
             report.peak,
             report.realtime,
+            dj_mixer::four_deck_realtime(kind),
             if dj_mixer::generates_sound(kind) {
                 "n/a (generator)"
             } else if report.silence_in_silence_out {
