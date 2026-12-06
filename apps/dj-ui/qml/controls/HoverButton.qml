@@ -50,7 +50,10 @@ Button {
         Bridge.warn('click-debug: ' + control.traceName + ' pressed ' + control.pressed);
     }
     onDownChanged: Bridge.warn('click-debug: ' + control.traceName + ' down ' + control.down)
-    onReleased: Bridge.warn('click-debug: ' + control.traceName + ' released')
+    onReleased: {
+        Bridge.warn('click-debug: ' + control.traceName + ' released');
+        control.settleClick();
+    }
     // What the button looked like at the moment it lost the press: a button that is being resized, hidden or re-laid out
     // under the hand is a button Quick has to cancel, and these numbers say which of those it was.
     onCanceled: {
@@ -67,8 +70,6 @@ Button {
     }
     onClicked: Bridge.warn('click-debug: ' + control.traceName + ' clicked')
 
-    // Отпускание приходит и после отмены — вторым cancel. Если отпускание всё-таки дошло, решаем по нему.
-    onReleased: control.settleClick()
 
     Rectangle {
         anchors.fill: parent
