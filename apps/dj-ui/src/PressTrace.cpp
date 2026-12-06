@@ -76,9 +76,10 @@ QStringList chainAt(QQuickWindow *window, const QPointF &scene)
 class PressTrace : public QObject
 {
 public:
-    explicit PressTrace(QQuickWindow *window)
+    explicit PressTrace(QQuickWindow *window, bool moves)
         : QObject(window)
         , m_window(window)
+        , m_moves(moves)
     {
     }
 
@@ -93,6 +94,9 @@ protected:
                          m_window->mouseGrabberItem() == nullptr
                              ? "none"
                              : qPrintable(describe(m_window->mouseGrabberItem())));
+            return QObject::eventFilter(watched, event);
+        }
+        if (type == QEvent::MouseMove && !m_moves) {
             return QObject::eventFilter(watched, event);
         }
         if (type == QEvent::MouseMove) {
@@ -129,6 +133,7 @@ protected:
 private:
     QQuickWindow *m_window = nullptr;
     QQuickItem *m_lastGrabber = nullptr;
+    bool m_moves = false;
 };
 
 } // namespace
@@ -139,10 +144,10 @@ void installPressTrace(QQuickWindow *window)
     if (installed || window == nullptr) {
         return;
     }
-    if (qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES")) {
-        return;
-    }
-    window->installEventFilter(new PressTrace(window));
+    // On by default for presses, releases and grabs: a press that is taken away is exactly the fault a person cannot
+    // describe, and asking them to set a variable first has already cost two rounds of guesswork (owner's report,
+    // 06.12). Mouse moves are the noisy ones and stay behind HAULER_TRACE_PRESSES=1.
+    window->installEventFilter(new PressTrace(window, !qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES")));
     // Activation is the other way a press dies without a thief: a window that becomes active on the first click
     // cancels the press it just received, and the second click works. That is worth a line of its own.
     QObject::connect(window, &QQuickWindow::activeChanged, window, [window]() {
@@ -153,5 +158,6 @@ void installPressTrace(QQuickWindow *window)
                          : qPrintable(describe(window->mouseGrabberItem())));
     });
     installed = true;
-    std::fprintf(stderr, "press-trace: watching presses — HAULER_TRACE_PRESSES is set\n");
+    std::fprintf(stderr, "press-trace: watching presses%s\n",
+                 qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES") ? "" : " and moves");
 }
