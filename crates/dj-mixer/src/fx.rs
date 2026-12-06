@@ -11,10 +11,10 @@
 
 use dj_domain::{FxKind, FxPatch};
 use dj_fx::{
-    AutoPan, BandPass, BeatDelay, Bitcrusher, ChannelEqUnit, ChannelLimiter, Chorus, Comb,
+    AutoPan, BandPass, BeatDelay, BeatSlicer, Bitcrusher, ChannelEqUnit, ChannelLimiter, Chorus, Comb,
     Compressor, DjFilter, Drive, Echo, FilteredDelay, Flanger, Formant, FrequencyShifter, FxUnit, Gate,
-    IsolatorUnit, Noise, Phaser, PingPong, RingModulator, Roll, SampleRateReducer, StutterGate, Tape,
-    Tilt, Tremolo, Vibrato, Wavefolder,
+    IsolatorUnit, Noise, Phaser, PingPong, Reverse, RingModulator, Roll, SampleRateReducer, StutterGate,
+    StutterJump, Tape, TapeStop, Tilt, TranceGate, Tremolo, Vibrato, Wavefolder,
 };
 
 /// How long the switch takes to fade one way or the other.
@@ -57,6 +57,11 @@ enum Unit {
     Ring(RingModulator),
     Shifter(FrequencyShifter),
     Formant(Formant),
+    Trance(TranceGate),
+    Slicer(BeatSlicer),
+    Reverse(Reverse),
+    Stop(TapeStop),
+    Jump(StutterJump),
 }
 
 fn index_of(kind: FxKind) -> usize {
@@ -91,6 +96,11 @@ fn index_of(kind: FxKind) -> usize {
         FxKind::RingModulator => 27,
         FxKind::FrequencyShifter => 28,
         FxKind::Formant => 29,
+        FxKind::TranceGate => 30,
+        FxKind::BeatSlicer => 31,
+        FxKind::Reverse => 32,
+        FxKind::TapeStop => 33,
+        FxKind::StutterJump => 34,
     }
 }
 
@@ -127,6 +137,11 @@ impl Unit {
             Unit::Ring(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Shifter(unit) => unit.prepare(sample_rate, max_frames),
             Unit::Formant(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Trance(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Slicer(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Reverse(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Stop(unit) => unit.prepare(sample_rate, max_frames),
+            Unit::Jump(unit) => unit.prepare(sample_rate, max_frames),
         }
     }
 
@@ -162,6 +177,11 @@ impl Unit {
             Unit::Ring(unit) => unit.reset(),
             Unit::Shifter(unit) => unit.reset(),
             Unit::Formant(unit) => unit.reset(),
+            Unit::Trance(unit) => unit.reset(),
+            Unit::Slicer(unit) => unit.reset(),
+            Unit::Reverse(unit) => unit.reset(),
+            Unit::Stop(unit) => unit.reset(),
+            Unit::Jump(unit) => unit.reset(),
         }
     }
 
@@ -197,6 +217,11 @@ impl Unit {
             Unit::Ring(unit) => unit.engage(on),
             Unit::Shifter(unit) => unit.engage(on),
             Unit::Formant(unit) => unit.engage(on),
+            Unit::Trance(unit) => unit.engage(on),
+            Unit::Slicer(unit) => unit.engage(on),
+            Unit::Reverse(unit) => unit.engage(on),
+            Unit::Stop(unit) => unit.engage(on),
+            Unit::Jump(unit) => unit.engage(on),
         }
     }
 
@@ -232,6 +257,11 @@ impl Unit {
             Unit::Ring(unit) => unit.set_amount(amount),
             Unit::Shifter(unit) => unit.set_amount(amount),
             Unit::Formant(unit) => unit.set_amount(amount),
+            Unit::Trance(unit) => unit.set_amount(amount),
+            Unit::Slicer(unit) => unit.set_amount(amount),
+            Unit::Reverse(unit) => unit.set_amount(amount),
+            Unit::Stop(unit) => unit.set_amount(amount),
+            Unit::Jump(unit) => unit.set_amount(amount),
         }
     }
 
@@ -267,13 +297,18 @@ impl Unit {
             Unit::Ring(unit) => unit.process(input, out, frames),
             Unit::Shifter(unit) => unit.process(input, out, frames),
             Unit::Formant(unit) => unit.process(input, out, frames),
+            Unit::Trance(unit) => unit.process(input, out, frames),
+            Unit::Slicer(unit) => unit.process(input, out, frames),
+            Unit::Reverse(unit) => unit.process(input, out, frames),
+            Unit::Stop(unit) => unit.process(input, out, frames),
+            Unit::Jump(unit) => unit.process(input, out, frames),
         }
     }
 }
 
 /// One deck's effect slot.
 pub(crate) struct FxRack {
-    units: [Unit; 30],
+    units: [Unit; 35],
     patch: FxPatch,
     /// The kind the switch is moving towards, while the dry signal fades out.
     pending_kind: Option<FxKind>,
@@ -318,6 +353,11 @@ impl FxRack {
                 Unit::Ring(RingModulator::new()),
                 Unit::Shifter(FrequencyShifter::new()),
                 Unit::Formant(Formant::new()),
+                Unit::Trance(TranceGate::new()),
+                Unit::Slicer(BeatSlicer::new()),
+                Unit::Reverse(Reverse::new()),
+                Unit::Stop(TapeStop::new()),
+                Unit::Jump(StutterJump::new()),
             ],
             patch: FxPatch::default(),
             pending_kind: None,
@@ -367,6 +407,10 @@ impl FxRack {
             match unit {
                 Unit::Echo(echo) => echo.set_beat(seconds_per_beat),
                 Unit::Roll(roll) => roll.set_beat(seconds_per_beat),
+                Unit::Trance(gate) => gate.set_beat(seconds_per_beat),
+                Unit::Slicer(slicer) => slicer.set_beat(seconds_per_beat),
+                Unit::Reverse(reverse) => reverse.set_beat(seconds_per_beat),
+                Unit::Jump(jump) => jump.set_beat(seconds_per_beat),
                 _ => {}
             }
         }

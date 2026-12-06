@@ -1494,6 +1494,16 @@ pub enum FxKind {
     FrequencyShifter,
     /// The resonances of a mouth, and the knob walks between vowels.
     Formant,
+    /// A fixed sixteen-step gate locked to the beat (wave 5).
+    TranceGate,
+    /// Slices of the beat, each heard twice before the head moves on.
+    BeatSlicer,
+    /// The newest window of the beat, played backwards.
+    Reverse,
+    /// The deck slowed to nothing, then let go again.
+    TapeStop,
+    /// Each slice twice, then the beat thrown forward by a slice.
+    StutterJump,
 }
 
 impl FxKind {
@@ -1530,6 +1540,11 @@ impl FxKind {
             Self::RingModulator => 27,
             Self::FrequencyShifter => 28,
             Self::Formant => 29,
+            Self::TranceGate => 30,
+            Self::BeatSlicer => 31,
+            Self::Reverse => 32,
+            Self::TapeStop => 33,
+            Self::StutterJump => 34,
         }
     }
 
@@ -1572,11 +1587,16 @@ impl FxKind {
             Self::RingModulator => "RNG",
             Self::FrequencyShifter => "FSH",
             Self::Formant => "FMT",
+            Self::TranceGate => "TGT",
+            Self::BeatSlicer => "SLC",
+            Self::Reverse => "REV",
+            Self::TapeStop => "TSP",
+            Self::StutterJump => "STJ",
         }
     }
 
     /// Every effect, in the order the shell offers them.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 35] = [
         Self::Filter,
         Self::Echo,
         Self::Roll,
@@ -1607,6 +1627,11 @@ impl FxKind {
         Self::RingModulator,
         Self::FrequencyShifter,
         Self::Formant,
+        Self::TranceGate,
+        Self::BeatSlicer,
+        Self::Reverse,
+        Self::TapeStop,
+        Self::StutterJump,
     ];
 }
 
