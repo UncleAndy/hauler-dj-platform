@@ -15,6 +15,7 @@
 #include <QQuickWindow>
 
 #include <cstdio>
+#include <functional>
 
 namespace {
 
@@ -76,11 +77,23 @@ QStringList chainAt(QQuickWindow *window, const QPointF &scene)
 class PressTrace : public QObject
 {
 public:
-    explicit PressTrace(QQuickWindow *window, bool moves)
+    PressTrace(QQuickWindow *window, bool moves, std::function<void(const QString &)> sink)
         : QObject(window)
         , m_window(window)
         , m_moves(moves)
+        , m_sink(std::move(sink))
     {
+    }
+
+    /// One line, through the shell's own log: stderr is not where a person looks, and the file is where the report
+    /// is read from (owner's report, 06.12: the trace was printed into the terminal and read from the log file).
+    void say(const QString &line) const
+    {
+        if (m_sink) {
+            m_sink(line);
+        } else {
+            std::fprintf(stderr, "%s\n", qPrintable(line));
+        }
     }
 
 protected:
@@ -88,12 +101,13 @@ protected:
     {
         const QEvent::Type type = event->type();
         if (type == QEvent::UngrabMouse || type == QEvent::Leave || type == QEvent::HoverLeave) {
-            std::fprintf(stderr, "press-trace: %s — grabber now [%s]\n",
-                         type == QEvent::UngrabMouse ? "ungrab"
-                         : (type == QEvent::Leave ? "pointer left the window" : "hover left"),
+            say(QStringLiteral("press-trace: %1 — grabber now [%2]")
+                    .arg(type == QEvent::UngrabMouse ? QStringLiteral("ungrab")
+                         : (type == QEvent::Leave ? QStringLiteral("pointer left the window")
+                                                  : QStringLiteral("hover left")),
                          m_window->mouseGrabberItem() == nullptr
-                             ? "none"
-                             : qPrintable(describe(m_window->mouseGrabberItem())));
+                             ? QStringLiteral("none")
+                             : describe(m_window->mouseGrabberItem())));
             return QObject::eventFilter(watched, event);
         }
         if (type == QEvent::MouseMove && !m_moves) {
@@ -104,8 +118,8 @@ protected:
             // new grabber between the press and the release, and that is the whole diagnosis.
             QQuickItem *now = m_window->mouseGrabberItem();
             if (now != m_lastGrabber) {
-                std::fprintf(stderr, "press-trace: grabber changed to [%s]\n",
-                             now == nullptr ? "none" : qPrintable(describe(now)));
+                say(QStringLiteral("press-trace: grabber changed to [%1]")
+                        .arg(now == nullptr ? QStringLiteral("none") : describe(now)));
                 m_lastGrabber = now;
             }
             return QObject::eventFilter(watched, event);
@@ -119,14 +133,16 @@ protected:
         const QStringList chain = chainAt(m_window, scene);
         QQuickItem *grabber = m_window->mouseGrabberItem();
         m_lastGrabber = grabber;
-        std::fprintf(stderr,
-                     "press-trace: %s at (%.0f, %.0f) button %d over [%s] grabber [%s]\n",
-                     type == QEvent::MouseButtonPress ? "press"
-                     : (type == QEvent::MouseButtonRelease ? "release" : "double"),
-                     scene.x(), scene.y(), static_cast<int>(mouse->button()),
-                     qPrintable(chain.isEmpty() ? QStringLiteral("nothing")
-                                                : chain.join(QStringLiteral(" > "))),
-                     grabber == nullptr ? "none" : qPrintable(describe(grabber)));
+        say(QStringLiteral("press-trace: %1 at (%2, %3) button %4 over [%5] grabber [%6]")
+                .arg(type == QEvent::MouseButtonPress
+                         ? QStringLiteral("press")
+                         : (type == QEvent::MouseButtonRelease ? QStringLiteral("release")
+                                                               : QStringLiteral("double")))
+                .arg(scene.x(), 0, 'f', 0)
+                .arg(scene.y(), 0, 'f', 0)
+                .arg(static_cast<int>(mouse->button()))
+                .arg(chain.isEmpty() ? QStringLiteral("nothing") : chain.join(QStringLiteral(" > ")))
+                .arg(grabber == nullptr ? QStringLiteral("none") : describe(grabber)));
         return QObject::eventFilter(watched, event);
     }
 
@@ -134,11 +150,12 @@ private:
     QQuickWindow *m_window = nullptr;
     QQuickItem *m_lastGrabber = nullptr;
     bool m_moves = false;
+    std::function<void(const QString &)> m_sink;
 };
 
 } // namespace
 
-void installPressTrace(QQuickWindow *window)
+void installPressTrace(QQuickWindow *window, std::function<void(const QString &)> sink)
 {
     static bool installed = false;
     if (installed || window == nullptr) {
@@ -147,17 +164,24 @@ void installPressTrace(QQuickWindow *window)
     // On by default for presses, releases and grabs: a press that is taken away is exactly the fault a person cannot
     // describe, and asking them to set a variable first has already cost two rounds of guesswork (owner's report,
     // 06.12). Mouse moves are the noisy ones and stay behind HAULER_TRACE_PRESSES=1.
-    window->installEventFilter(new PressTrace(window, !qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES")));
+    window->installEventFilter(
+        new PressTrace(window, !qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES"), std::move(sink)));
     // Activation is the other way a press dies without a thief: a window that becomes active on the first click
     // cancels the press it just received, and the second click works. That is worth a line of its own.
-    QObject::connect(window, &QQuickWindow::activeChanged, window, [window]() {
-        std::fprintf(stderr, "press-trace: the window is now %s, grabber [%s]\n",
-                     window->isActive() ? "active" : "inactive",
-                     window->mouseGrabberItem() == nullptr
-                         ? "none"
-                         : qPrintable(describe(window->mouseGrabberItem())));
+    const auto copy = sink;
+    QObject::connect(window, &QWindow::activeChanged, window, [window, copy]() {
+        if (copy) {
+            copy(QStringLiteral("press-trace: the window is now %1, grabber [%2]")
+                     .arg(window->isActive() ? QStringLiteral("active") : QStringLiteral("inactive"),
+                          window->mouseGrabberItem() == nullptr
+                              ? QStringLiteral("none")
+                              : describe(window->mouseGrabberItem())));
+        }
     });
     installed = true;
-    std::fprintf(stderr, "press-trace: watching presses%s\n",
-                 qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES") ? "" : " and moves");
+    if (sink) {
+        sink(QStringLiteral("press-trace: watching presses%1")
+                 .arg(qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES") ? QString()
+                                                                          : QStringLiteral(" and moves")));
+    }
 }
