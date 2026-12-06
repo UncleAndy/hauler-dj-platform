@@ -19,19 +19,56 @@ Button {
     // exactly what a person cannot describe and a log can.
     readonly property string traceName: objectName.length > 0 ? objectName : "unnamed button"
 
-    onPressedChanged: Bridge.warn('click-debug: ' + control.traceName + ' pressed ' + control.pressed)
+    // A click whose press was taken away while the finger never left the button is still a click by the DJ's hand.
+    //
+    // Quick cancels a button press for its own reasons — and on the owner's machine it does so in the same millisecond
+    // as the press, with no pointer movement, no ungrab event and a healthy button (logs of 06.12). The press is then
+    // gone and the release never becomes a click. So a cancel that arrives while the pointer still hovers the button is
+    // remembered, and the second cancel — the one the release produces — completes the click. This is a workaround for
+    // a cause still unnamed, and it is written here as one.
+    property bool pressLookedLost: false
+    property double pressAtMs: 0
+
+    function settleClick() {
+        if (!control.pressLookedLost) {
+            return;
+        }
+        control.pressLookedLost = false;
+        // A guard against a stray repeat: one press must not become two loads.
+        if (Date.now() - control.pressAtMs < 20) {
+            return;
+        }
+        Bridge.warn('click-debug: ' + control.traceName + ' completes a press that Quick had taken away');
+        control.clicked();
+    }
+
+    onPressedChanged: {
+        if (control.pressed) {
+            control.pressAtMs = Date.now();
+            control.pressLookedLost = false;
+        }
+        Bridge.warn('click-debug: ' + control.traceName + ' pressed ' + control.pressed);
+    }
     onDownChanged: Bridge.warn('click-debug: ' + control.traceName + ' down ' + control.down)
     onReleased: Bridge.warn('click-debug: ' + control.traceName + ' released')
     // What the button looked like at the moment it lost the press: a button that is being resized, hidden or re-laid out
     // under the hand is a button Quick has to cancel, and these numbers say which of those it was.
-    onCanceled: Bridge.warn('click-debug: ' + control.traceName + ' canceled — the press was taken away'
+    onCanceled: {
+        if (control.hovered) {
+            control.pressLookedLost = true;
+        }
+        Bridge.warn('click-debug: ' + control.traceName + ' canceled — the press was taken away'
                             + ' [width ' + control.width.toFixed(1)
                             + ' height ' + control.height.toFixed(1)
                             + ' visible ' + control.visible
                             + ' enabled ' + control.enabled
                             + ' font ' + control.font.pixelSize
-                            + ' parentWidth ' + (control.parent ? control.parent.width.toFixed(1) : 'none') + ']')
+                            + ' parentWidth ' + (control.parent ? control.parent.width.toFixed(1) : 'none') + ']');
+    }
     onClicked: Bridge.warn('click-debug: ' + control.traceName + ' clicked')
+
+    // Отпускание приходит и после отмены — вторым cancel. Если отпускание всё-таки дошло, решаем по нему.
+    onReleased: control.settleClick()
 
     Rectangle {
         anchors.fill: parent
