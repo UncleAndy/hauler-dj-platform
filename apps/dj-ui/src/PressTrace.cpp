@@ -10,6 +10,7 @@
 
 #include "PressTrace.h"
 
+#include <QCoreApplication>
 #include <QMouseEvent>
 #include <QTimer>
 #include <QQuickItem>
@@ -180,6 +181,35 @@ void installPressTrace(QQuickWindow *window, std::function<void(const QString &)
     // On by default for presses, releases and grabs: a press that is taken away is exactly the fault a person cannot
     // describe, and asking them to set a variable first has already cost two rounds of guesswork (owner's report,
     // 06.12). Mouse moves are the noisy ones and stay behind HAULER_TRACE_PRESSES=1.
+    // An ungrab that never reaches the window still reaches the item: the scene sends `QEvent::UngrabMouse` straight to
+    // it. Watching the application's events names the receiver, and that is the item whose press was taken away.
+    class UngrabWatch : public QObject
+    {
+    public:
+        explicit UngrabWatch(std::function<void(const QString &)> sink)
+            : m_sink(std::move(sink))
+        {
+        }
+
+    protected:
+        bool eventFilter(QObject *watched, QEvent *event) override
+        {
+            if (event->type() == QEvent::UngrabMouse && watched != nullptr && m_sink) {
+                m_sink(QStringLiteral("press-trace: ungrab delivered to [%1#%2]")
+                           .arg(QString::fromLatin1(watched->metaObject()->className()), watched->objectName()));
+            }
+            return QObject::eventFilter(watched, event);
+        }
+
+    private:
+        std::function<void(const QString &)> m_sink;
+    };
+
+    const auto ungrabSink = sink;
+    if (ungrabSink) {
+        qApp->installEventFilter(new UngrabWatch(ungrabSink));
+    }
+
     window->installEventFilter(
         new PressTrace(window, !qEnvironmentVariableIsEmpty("HAULER_TRACE_PRESSES"), std::move(sink)));
     // Activation is the other way a press dies without a thief: a window that becomes active on the first click
