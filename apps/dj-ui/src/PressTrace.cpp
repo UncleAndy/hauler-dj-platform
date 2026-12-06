@@ -143,6 +143,15 @@ void installPressTrace(QQuickWindow *window)
         return;
     }
     window->installEventFilter(new PressTrace(window));
+    // Activation is the other way a press dies without a thief: a window that becomes active on the first click
+    // cancels the press it just received, and the second click works. That is worth a line of its own.
+    QObject::connect(window, &QQuickWindow::activeChanged, window, [window]() {
+        std::fprintf(stderr, "press-trace: the window is now %s, grabber [%s]\n",
+                     window->isActive() ? "active" : "inactive",
+                     window->mouseGrabberItem() == nullptr
+                         ? "none"
+                         : qPrintable(describe(window->mouseGrabberItem())));
+    });
     installed = true;
     std::fprintf(stderr, "press-trace: watching presses — HAULER_TRACE_PRESSES is set\n");
 }
