@@ -42,6 +42,19 @@ pub use dj_dsp::MaximizerSettings as MasterMaximizerSettings;
 /// The number of master effect units (DJP-FX-002: four logical units).
 pub const FX_UNITS: usize = 4;
 
+/// Where a unit sits: on the master insert, or in one channel's strip.
+///
+/// A unit in a channel hears that deck's block and leaves the rest of the mix alone — that is the difference between a
+/// master effect and a deck effect, and the reason a DJ puts a stutter on one deck without touching the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FxTarget {
+    /// The sum of all channels, before the slow level and the processing.
+    #[default]
+    Master,
+    /// One channel's block, before its trim and fader — insert on that strip.
+    Channel(usize),
+}
+
 /// What the master bus runs through after its gain.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum MasterProcessing {
@@ -177,6 +190,10 @@ pub struct Mixer {
     /// slow level and the processing, so what the limiter holds is the mix the DJ built, effects and all. A unit is
     /// the same rack as a channel's slot — one kind, one knob, a switch — and any kind of the catalogue stands in it.
     units: Vec<FxRack>,
+    /// Where each unit sits, in the same order as `units`.
+    units_target: Vec<FxTarget>,
+    /// The channel block as the units left it: allocated in `prepare`, never on the render path.
+    units_scratch: Vec<f32>,
     /// One effect slot per channel: the deck's block goes through it before the trim (DJP-FX-003, insert).
     fx: Vec<FxRack>,
     /// One fall-back filter per metered signal: the channels, the master and the cue bus.
@@ -233,6 +250,8 @@ impl Mixer {
             cue_decay: PeakDecay::new(48_000, DEFAULT_FALL_SECONDS),
             fx: (0..channels.max(1)).map(|_| FxRack::new()).collect(),
             units: (0..FX_UNITS).map(|_| FxRack::new()).collect(),
+            units_target: vec![FxTarget::Master; FX_UNITS],
+            units_scratch: Vec::new(),
             meters: Meters {
                 channels: vec![Meter::default(); channels.max(1)],
                 master: Meter::default(),
@@ -258,6 +277,7 @@ impl Mixer {
         for unit in &mut self.units {
             unit.prepare(self.sample_rate as f32, max_block_frames);
         }
+        self.units_scratch = vec![0.0; max_block_frames * 2];
         self.master = vec![0.0; max_block_frames * 2];
         self.cue = vec![0.0; max_block_frames * 2];
         self.reference = vec![0.0; max_block_frames * 2];
@@ -497,6 +517,24 @@ impl Mixer {
         }
     }
 
+    /// Say where a unit sits: on the master or in one channel's strip. A unit that moves keeps its patch — the DJ
+    /// changes where an effect listens, not what it does.
+    pub fn set_unit_target(&mut self, unit: usize, target: FxTarget) {
+        if let Some(slot) = self.units_target.get_mut(unit) {
+            *slot = target;
+        }
+    }
+
+    /// Where a unit sits.
+    pub fn unit_target(&self, unit: usize) -> FxTarget {
+        self.units_target.get(unit).copied().unwrap_or_default()
+    }
+
+    /// The number of units.
+    pub fn unit_count(&self) -> usize {
+        self.units.len()
+    }
+
     /// What a master unit is set to, as the snapshot will publish it.
     pub fn unit_fx(&self, unit: usize) -> FxPatch {
         self.units.get(unit).map(FxRack::patch).unwrap_or_default()
@@ -562,6 +600,35 @@ impl Mixer {
         if frames == 0 {
             return;
         }
+
+        // A unit that sits in this channel processes the deck's block here, before the trim: what the headphones hear
+        // through the monitoring and what reaches the room are the same sound. The block is copied into the unit
+        // scratch, so the caller's buffer stays the deck's own.
+        let mut by_channel = false;
+        for target in &self.units_target {
+            if *target == FxTarget::Channel(index) {
+                by_channel = true;
+                break;
+            }
+        }
+        let mut processed = None;
+        if by_channel {
+            let needed = frames * 2;
+            if self.units_scratch.len() < needed {
+                self.units_scratch.resize(needed, 0.0);
+            }
+            self.units_scratch[..needed].copy_from_slice(&input[..needed]);
+            for (unit, target) in self.units.iter_mut().zip(self.units_target.iter()) {
+                if *target == FxTarget::Channel(index) {
+                    unit.process(&mut self.units_scratch[..needed], frames);
+                }
+            }
+            processed = Some(needed);
+        }
+        let input = match processed {
+            Some(needed) => &self.units_scratch[..needed],
+            None => input,
+        };
 
         let trim = db_to_gain(settings.trim_db);
         let cross_target = self.crossfader_gain(settings.assign);
@@ -672,8 +739,10 @@ impl Mixer {
         }
         // The four units sit on the master insert: after the gain (so a unit hears the mix at the level the DJ set)
         // and before the slow level and the processing (so the limiter holds what the units did, not the other way).
-        for unit in &mut self.units {
-            unit.process(&mut self.master[..frames * 2], frames);
+        for (unit, target) in self.units.iter_mut().zip(self.units_target.iter()) {
+            if *target == FxTarget::Master {
+                unit.process(&mut self.master[..frames * 2], frames);
+            }
         }
         // The slow level corrects the mix before the processing: what the limiter then holds is the
         // corrected mix, not the other way round.
