@@ -39,6 +39,9 @@ use dj_signalsmith_sys::{DEFAULT_FALL_SECONDS, LookaheadLimiter, PeakDecay};
 /// depend on the DSP crate for one struct.
 pub use dj_dsp::MaximizerSettings as MasterMaximizerSettings;
 
+/// The number of master effect units (DJP-FX-002: four logical units).
+pub const FX_UNITS: usize = 4;
+
 /// What the master bus runs through after its gain.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum MasterProcessing {
@@ -170,6 +173,10 @@ pub struct Mixer {
     /// mixing by ear must not hear the two buses a few milliseconds apart.
     cue_delay: Vec<f32>,
     cue_delay_pos: usize,
+    /// Four effect units of the master insert: the block goes through them after the master gain and before the
+    /// slow level and the processing, so what the limiter holds is the mix the DJ built, effects and all. A unit is
+    /// the same rack as a channel's slot — one kind, one knob, a switch — and any kind of the catalogue stands in it.
+    units: Vec<FxRack>,
     /// One effect slot per channel: the deck's block goes through it before the trim (DJP-FX-003, insert).
     fx: Vec<FxRack>,
     /// One fall-back filter per metered signal: the channels, the master and the cue bus.
@@ -225,6 +232,7 @@ impl Mixer {
             master_decay: PeakDecay::new(48_000, DEFAULT_FALL_SECONDS),
             cue_decay: PeakDecay::new(48_000, DEFAULT_FALL_SECONDS),
             fx: (0..channels.max(1)).map(|_| FxRack::new()).collect(),
+            units: (0..FX_UNITS).map(|_| FxRack::new()).collect(),
             meters: Meters {
                 channels: vec![Meter::default(); channels.max(1)],
                 master: Meter::default(),
@@ -244,9 +252,11 @@ impl Mixer {
         self.block_frames = 0;
         // Every effect of every strip is allocated here and only here: switching between them on the render path
         // moves an index and cannot fail (DJP-NFR-001).
-        for (index, rack) in self.fx.iter_mut().enumerate() {
+        for rack in &mut self.fx {
             rack.prepare(self.sample_rate as f32, max_block_frames);
-            let _ = index;
+        }
+        for unit in &mut self.units {
+            unit.prepare(self.sample_rate as f32, max_block_frames);
         }
         self.master = vec![0.0; max_block_frames * 2];
         self.cue = vec![0.0; max_block_frames * 2];
@@ -479,6 +489,26 @@ impl Mixer {
         }
     }
 
+    /// Set one of the four master units. The patch is whole, as for a channel: the shell never leaves a field for the
+    /// engine to guess.
+    pub fn set_unit_fx(&mut self, unit: usize, patch: FxPatch) {
+        if let Some(rack) = self.units.get_mut(unit) {
+            rack.set_patch(patch);
+        }
+    }
+
+    /// What a master unit is set to, as the snapshot will publish it.
+    pub fn unit_fx(&self, unit: usize) -> FxPatch {
+        self.units.get(unit).map(FxRack::patch).unwrap_or_default()
+    }
+
+    /// The master's beat in seconds of output, for the units that live on it.
+    pub fn set_unit_beat(&mut self, unit: usize, seconds_per_beat: f32) {
+        if let Some(rack) = self.units.get_mut(unit) {
+            rack.set_beat(seconds_per_beat);
+        }
+    }
+
     /// Set one channel's effect. The patch is whole: the shell sends what the snapshot says plus its own change, so
     /// no field is ever guessed.
     pub fn set_deck_fx(&mut self, index: usize, patch: FxPatch) {
@@ -639,6 +669,11 @@ impl Mixer {
 
         for sample in &mut self.master[..frames * 2] {
             *sample *= gain;
+        }
+        // The four units sit on the master insert: after the gain (so a unit hears the mix at the level the DJ set)
+        // and before the slow level and the processing (so the limiter holds what the units did, not the other way).
+        for unit in &mut self.units {
+            unit.process(&mut self.master[..frames * 2], frames);
         }
         // The slow level corrects the mix before the processing: what the limiter then holds is the
         // corrected mix, not the other way round.
