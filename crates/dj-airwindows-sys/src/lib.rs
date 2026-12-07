@@ -207,6 +207,32 @@ mod airwindows {
             frames: i32,
         );
 
+        pub fn aw_lowpass2_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_lowpass2_free(self_: *mut c_void);
+        pub fn aw_lowpass2_parameters() -> i32;
+        pub fn aw_lowpass2_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_lowpass2_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_highpass2_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_highpass2_free(self_: *mut c_void);
+        pub fn aw_highpass2_parameters() -> i32;
+        pub fn aw_highpass2_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_highpass2_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
     }
 
     /// One Airwindows effect, whatever its name: the four calls every one of them has.
@@ -413,6 +439,30 @@ mod airwindows {
                 aw_biquadplus_parameters,
                 aw_biquadplus_param,
                 aw_biquadplus_process,
+            )
+        }
+
+        /// Lowpass2 (Airwindows, MIT).
+        pub fn lowpass2(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_lowpass2_new,
+                aw_lowpass2_free,
+                aw_lowpass2_parameters,
+                aw_lowpass2_param,
+                aw_lowpass2_process,
+            )
+        }
+
+        /// Highpass2 (Airwindows, MIT).
+        pub fn highpass2(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_highpass2_new,
+                aw_highpass2_free,
+                aw_highpass2_parameters,
+                aw_highpass2_param,
+                aw_highpass2_process,
             )
         }
 
