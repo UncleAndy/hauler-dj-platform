@@ -551,6 +551,7 @@ version = "0.3.0"
 dependencies = [
  "dj-domain",
  "dj-dsp",
+ "dj-stretch-sys",
  "serde",
  "serde_json",
 ]
