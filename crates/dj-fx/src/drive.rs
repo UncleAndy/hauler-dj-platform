@@ -1,25 +1,40 @@
-//! Drive: the deck is pushed into a soft clipper, and the knob decides how hard.
+//! The drive unit: Airwindows `Drive`.
 //!
-//! The curve is `tanh` (Zölzer, *DAFX*, the non-linear processing chapter): it saturates without the fizz of a hard clip
-//! and it is bounded, so the master limiter never meets a surprise. The output is compensated by the gain that was put
-//! in, so turning the knob up adds harmonics and *not* loudness — a DJ rides the fader for loudness.
+//! Its knobs, read from the source: `A` is the drive (`driveone = (A*2)^2`), `B` a low-pass on the way in, `C` the output
+//! trim, `D` the mix. The platform's one knob is the drive, and the mix is opened fully — a drive that leaks the clean
+//! signal is a blend, not a drive.
+//!
+//! Measured, `PurestDrive` turned out not to have a drive amount on its first knob (its second harmonic stayed at 0.00135
+//! across the whole range). `Drive` does: the law is quadratic in the knob by construction.
 
 use crate::FxUnit;
-use crate::smooth::OnePole;
+use dj_airwindows_sys::AirwindowsEffect;
 
-/// How hard the input is pushed at the far end of the knob.
-const DRIVE_FROM: f32 = 1.0;
-const DRIVE_TO: f32 = 12.0;
-/// The compensation is smoothed so a hand on the knob is a ramp, not a step in level.
-const SMOOTH_SECONDS: f32 = 0.020;
+/// The tone knob and the output trim: the library's middles.
+const TONE: f32 = 0.50;
+const OUTPUT: f32 = 0.50;
 
-/// A soft-clipping drive.
-#[derive(Debug, Clone)]
+fn apply(effect: &mut AirwindowsEffect, travel: f32) {
+    effect.set_parameter(0, travel.clamp(0.0, 1.0));
+    effect.set_parameter(1, TONE);
+    effect.set_parameter(2, OUTPUT);
+    effect.set_parameter(3, 1.0);
+}
+
+/// A drive.
 pub struct Drive {
     rate: f32,
     amount: f32,
-    gain: OnePole,
-    wet: f32,
+    effect: AirwindowsEffect,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    seen_signal: bool,
+}
+
+impl std::fmt::Debug for Drive {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Drive").field("amount", &self.amount).finish_non_exhaustive()
+    }
 }
 
 impl Default for Drive {
@@ -33,8 +48,10 @@ impl Drive {
         Self {
             rate: 48_000.0,
             amount: 0.0,
-            gain: OnePole::new(),
-            wet: 0.0,
+            effect: AirwindowsEffect::drive(48_000.0),
+            left: Vec::new(),
+            right: Vec::new(),
+            seen_signal: false,
         }
     }
 
@@ -48,45 +65,57 @@ impl Drive {
         self.amount.abs()
     }
 
-    fn drive(&self) -> f32 {
-        DRIVE_FROM + (DRIVE_TO - DRIVE_FROM) * self.travel()
+    fn apply(&mut self) {
+        let travel = self.travel();
+        apply(&mut self.effect, travel);
     }
 }
 
 impl FxUnit for Drive {
-    fn prepare(&mut self, sample_rate: f32, _max_frames: usize) {
+    fn prepare(&mut self, sample_rate: f32, max_frames: usize) {
         self.rate = sample_rate.max(1.0);
-        self.gain.set_time(self.rate, SMOOTH_SECONDS);
-        self.gain.reset(self.drive());
-        self.wet = 0.0;
+        self.effect = AirwindowsEffect::drive(self.rate as f64);
+        self.left = vec![0.0; max_frames.max(1)];
+        self.right = vec![0.0; max_frames.max(1)];
+        self.reset();
     }
 
     fn reset(&mut self) {
-        self.gain.reset(self.drive());
-        self.wet = 0.0;
+        self.effect = AirwindowsEffect::drive(self.rate as f64);
+        self.apply();
+        self.seen_signal = false;
+        for sample in &mut self.left {
+            *sample = 0.0;
+        }
+        for sample in &mut self.right {
+            *sample = 0.0;
+        }
     }
 
     fn process(&mut self, input: &[f32], out: &mut [f32], frames: usize) {
         let samples = (frames * 2).min(input.len()).min(out.len());
-        if samples == 0 {
+        if samples == 0 || frames == 0 {
             return;
         }
-        let target = self.drive();
-        let wet_target = self.travel();
-        let wet_step = (wet_target - self.wet) / frames as f32;
-
-        for frame in 0..samples / 2 {
-            let gain = self.gain.process(target);
-            // Normalised tanh: the curve is divided by the value it gives at full scale, so the loudness stays and the
-            // shape changes. Dividing by the gain instead would quieten the deck as the knob turned (measured: a
-            // full-scale tone came out at 0.08 instead of staying at 1.0).
-            let norm = gain.tanh().max(1.0e-3);
-            let left = (input[frame * 2] * gain).tanh() / norm;
-            let right = (input[frame * 2 + 1] * gain).tanh() / norm;
-            self.wet += wet_step;
-            out[frame * 2] = input[frame * 2] * (1.0 - self.wet) + left * self.wet;
-            out[frame * 2 + 1] = input[frame * 2 + 1] * (1.0 - self.wet) + right * self.wet;
+        let frames = samples / 2;
+        if self.left.len() < frames {
+            self.left.resize(frames, 0.0);
+            self.right.resize(frames, 0.0);
         }
-        self.wet = wet_target;
+        self.apply();
+        for frame in 0..frames {
+            self.left[frame] = input[frame * 2];
+            self.right[frame] = input[frame * 2 + 1];
+            if input[frame * 2].abs() > 1.0e-6 || input[frame * 2 + 1].abs() > 1.0e-6 {
+                self.seen_signal = true;
+            }
+        }
+        self.effect.process(&mut self.left, &mut self.right, frames);
+        for frame in 0..frames {
+            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
+            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            out[frame * 2] = left;
+            out[frame * 2 + 1] = right;
+        }
     }
 }

@@ -1,34 +1,33 @@
-//! Compressor: the loud parts come down, so the deck sits in the mix instead of on top of it.
+//! The compressor unit: Airwindows `Pressure6`.
 //!
-//! A peak detector with separate attack and release, a threshold and a ratio (Zölzer, *DAFX*, the dynamics chapter;
-//! the same shape as the mixer's channel compressor). The knob decides how much gain is taken off above the threshold,
-//! and the makeup gain is deliberately not applied: a compressor that also makes things louder hides whether it is
-//! working, and the fader is right there.
+//! Two knobs, read from the source: `A` sets the threshold and the release together (`threshold = 1 - (A*0.9)^3`,
+//! `adjSpd = (A*92 + 92) * overallscale`), and `B` is the mix at nine tenths. The platform's one knob is that first
+//! knob, and the mix is held wide: a compressor that blends the dry signal back is not compressing.
+//!
+//! Measured before wiring, `ButterComp2` did not lower the crest of a bursting signal (2.788 out against 2.720 in).
 
 use crate::FxUnit;
+use dj_airwindows_sys::AirwindowsEffect;
 
-/// The threshold: fixed, because one knob cannot mean both "where" and "how much" without becoming two knobs.
-const THRESHOLD_DB: f32 = -18.0;
-/// The ratio at the ends of the knob: gentle, then firm.
-const RATIO_FROM: f32 = 1.5;
-const RATIO_TO: f32 = 8.0;
-/// Attack and release of the detector, in seconds.
-const ATTACK_SECONDS: f32 = 0.003;
-const RELEASE_SECONDS: f32 = 0.120;
-
-fn coefficient(seconds: f32, rate: f32) -> f32 {
-    1.0 - (-1.0 / (seconds * rate).max(1.0)).exp()
+fn apply(effect: &mut AirwindowsEffect, travel: f32) {
+    effect.set_parameter(0, travel.clamp(0.0, 1.0));
+    effect.set_parameter(1, 1.0);
 }
 
-/// A peak compressor.
-#[derive(Debug, Clone)]
+/// A compressor.
 pub struct Compressor {
     rate: f32,
     amount: f32,
-    attack: f32,
-    release: f32,
-    envelope: f32,
-    wet: f32,
+    effect: AirwindowsEffect,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    seen_signal: bool,
+}
+
+impl std::fmt::Debug for Compressor {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Compressor").field("amount", &self.amount).finish_non_exhaustive()
+    }
 }
 
 impl Default for Compressor {
@@ -42,10 +41,10 @@ impl Compressor {
         Self {
             rate: 48_000.0,
             amount: 0.0,
-            attack: coefficient(ATTACK_SECONDS, 48_000.0),
-            release: coefficient(RELEASE_SECONDS, 48_000.0),
-            envelope: 0.0,
-            wet: 0.0,
+            effect: AirwindowsEffect::pressure6(48_000.0),
+            left: Vec::new(),
+            right: Vec::new(),
+            seen_signal: false,
         }
     }
 
@@ -59,58 +58,57 @@ impl Compressor {
         self.amount.abs()
     }
 
-    fn ratio(&self) -> f32 {
-        RATIO_FROM + (RATIO_TO - RATIO_FROM) * self.travel()
+    fn apply(&mut self) {
+        let travel = self.travel();
+        apply(&mut self.effect, travel);
     }
 }
 
 impl FxUnit for Compressor {
-    fn prepare(&mut self, sample_rate: f32, _max_frames: usize) {
+    fn prepare(&mut self, sample_rate: f32, max_frames: usize) {
         self.rate = sample_rate.max(1.0);
-        self.attack = coefficient(ATTACK_SECONDS, self.rate);
-        self.release = coefficient(RELEASE_SECONDS, self.rate);
+        self.effect = AirwindowsEffect::pressure6(self.rate as f64);
+        self.left = vec![0.0; max_frames.max(1)];
+        self.right = vec![0.0; max_frames.max(1)];
         self.reset();
     }
 
     fn reset(&mut self) {
-        self.envelope = 0.0;
-        self.wet = 0.0;
+        self.effect = AirwindowsEffect::pressure6(self.rate as f64);
+        self.apply();
+        self.seen_signal = false;
+        for sample in &mut self.left {
+            *sample = 0.0;
+        }
+        for sample in &mut self.right {
+            *sample = 0.0;
+        }
     }
 
     fn process(&mut self, input: &[f32], out: &mut [f32], frames: usize) {
         let samples = (frames * 2).min(input.len()).min(out.len());
-        if samples == 0 {
+        if samples == 0 || frames == 0 {
             return;
         }
-        let threshold = 10f32.powf(THRESHOLD_DB / 20.0);
-        let ratio = self.ratio();
-        let wet_target = self.travel();
-        let wet_step = (wet_target - self.wet) / frames as f32;
-
-        for frame in 0..samples / 2 {
-            let left = input[frame * 2];
-            let right = input[frame * 2 + 1];
-            let peak = left.abs().max(right.abs());
-            // The detector follows a peak up quickly and lets it go slowly: the classic asymmetry, and the reason a
-            // compressor breathes instead of chattering.
-            let coeff = if peak > self.envelope {
-                self.attack
-            } else {
-                self.release
-            };
-            self.envelope += (peak - self.envelope) * coeff;
-
-            let gain = if self.envelope > threshold && self.envelope > 1.0e-6 {
-                // Above the threshold the level is divided by the ratio, in the linear domain: `p^((1−r)/r)`.
-                (self.envelope / threshold).powf((1.0 - ratio) / ratio)
-            } else {
-                1.0
-            };
-
-            self.wet += wet_step;
-            out[frame * 2] = left * (1.0 - self.wet) + left * gain * self.wet;
-            out[frame * 2 + 1] = right * (1.0 - self.wet) + right * gain * self.wet;
+        let frames = samples / 2;
+        if self.left.len() < frames {
+            self.left.resize(frames, 0.0);
+            self.right.resize(frames, 0.0);
         }
-        self.wet = wet_target;
+        self.apply();
+        for frame in 0..frames {
+            self.left[frame] = input[frame * 2];
+            self.right[frame] = input[frame * 2 + 1];
+            if input[frame * 2].abs() > 1.0e-6 || input[frame * 2 + 1].abs() > 1.0e-6 {
+                self.seen_signal = true;
+            }
+        }
+        self.effect.process(&mut self.left, &mut self.right, frames);
+        for frame in 0..frames {
+            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
+            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            out[frame * 2] = left;
+            out[frame * 2 + 1] = right;
+        }
     }
 }

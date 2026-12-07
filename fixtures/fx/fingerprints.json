@@ -228,11 +228,11 @@
       "kind": "drive",
       "latency": 0,
       "off_is_dry": true,
-      "peak": 0.500339,
+      "peak": 0.576481,
       "realtime": 1074.7,
       "silence_in_silence_out": true,
       "subnormals": 0,
-      "tail": 0
+      "tail": 162
     },
     {
       "code": "SRR",
@@ -267,7 +267,7 @@
       "kind": "compressor",
       "latency": 0,
       "off_is_dry": true,
-      "peak": 0.5,
+      "peak": 0.589429,
       "realtime": 1290.7,
       "silence_in_silence_out": true,
       "subnormals": 0,

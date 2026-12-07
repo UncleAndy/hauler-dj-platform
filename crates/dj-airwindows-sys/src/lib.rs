@@ -298,6 +298,32 @@ mod airwindows {
             frames: i32,
         );
 
+        pub fn aw_drive_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_drive_free(self_: *mut c_void);
+        pub fn aw_drive_parameters() -> i32;
+        pub fn aw_drive_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_drive_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_pressure6_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_pressure6_free(self_: *mut c_void);
+        pub fn aw_pressure6_parameters() -> i32;
+        pub fn aw_pressure6_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_pressure6_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
     }
 
     /// One Airwindows effect, whatever its name: the four calls every one of them has.
@@ -588,6 +614,30 @@ mod airwindows {
                 aw_bitglitter_parameters,
                 aw_bitglitter_param,
                 aw_bitglitter_process,
+            )
+        }
+
+        /// Drive (Airwindows, MIT).
+        pub fn drive(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_drive_new,
+                aw_drive_free,
+                aw_drive_parameters,
+                aw_drive_param,
+                aw_drive_process,
+            )
+        }
+
+        /// Pressure6 (Airwindows, MIT).
+        pub fn pressure6(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_pressure6_new,
+                aw_pressure6_free,
+                aw_pressure6_parameters,
+                aw_pressure6_param,
+                aw_pressure6_process,
             )
         }
 
