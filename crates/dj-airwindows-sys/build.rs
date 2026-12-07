@@ -6,14 +6,16 @@ fn main() {
     let vendor = crate_dir.join("../../vendor");
     let airwindows = vendor.join("airwindows/plugins/LinuxVST/src");
 
-    let effects = ["verbity"];
+    let effects = ["verbity", "galactic", "chamber"];
     let mut build = cc::Build::new();
     build.include(crate_dir.join("src/aw"));
     for effect in effects {
         build.file(crate_dir.join(format!("src/aw/{effect}.cpp")));
         // The effect's own sources are included by the wrapper, so only the include path changes.
         let name = match effect {
-            _ => "Verbity",
+            "verbity" => "Verbity",
+            "galactic" => "Galactic",
+            _ => "Chamber",
         };
         build.include(airwindows.join(name));
         println!("cargo:rerun-if-changed={}", airwindows.join(name).display());

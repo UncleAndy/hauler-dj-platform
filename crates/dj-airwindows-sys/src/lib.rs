@@ -25,6 +25,32 @@ mod airwindows {
             frames: i32,
         );
 
+        pub fn aw_galactic_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_galactic_free(self_: *mut c_void);
+        pub fn aw_galactic_parameters() -> i32;
+        pub fn aw_galactic_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_galactic_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_chamber_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_chamber_free(self_: *mut c_void);
+        pub fn aw_chamber_parameters() -> i32;
+        pub fn aw_chamber_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_chamber_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
     }
 
     /// One Airwindows effect, whatever its name: the four calls every one of them has.
@@ -63,6 +89,30 @@ mod airwindows {
                 aw_verbity_parameters,
                 aw_verbity_param,
                 aw_verbity_process,
+            )
+        }
+
+        /// Galactic: an Airwindows plate.
+        pub fn galactic(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_galactic_new,
+                aw_galactic_free,
+                aw_galactic_parameters,
+                aw_galactic_param,
+                aw_galactic_process,
+            )
+        }
+
+        /// Chamber: an Airwindows hall.
+        pub fn chamber(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_chamber_new,
+                aw_chamber_free,
+                aw_chamber_parameters,
+                aw_chamber_param,
+                aw_chamber_process,
             )
         }
 

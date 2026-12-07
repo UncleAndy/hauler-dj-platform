@@ -52,3 +52,13 @@ fn check(name: &str, mut effect: AirwindowsEffect) {
 fn verbity_carries_a_tail() {
     check("verbity", AirwindowsEffect::verbity(RATE as f64));
 }
+
+#[test]
+fn galactic_carries_a_tail() {
+    check("galactic", AirwindowsEffect::galactic(RATE as f64));
+}
+
+#[test]
+fn chamber_carries_a_tail() {
+    check("chamber", AirwindowsEffect::chamber(RATE as f64));
+}
