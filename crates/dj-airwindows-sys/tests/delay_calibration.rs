@@ -85,11 +85,13 @@ fn probe_delay_times() {
     }
 }
 
-/// Which of the remaining knobs is the feedback: hold the time knob and one other knob high, and see how many repeats
-/// come back and how loud the last one still is.
+/// Which of the remaining knobs is the feedback: hold the time knob, raise one other knob at a time, and see which one
+/// decides how loud the tail still is a second later. The unit sets feedback by number, so this number has to be
+/// measured rather than assumed.
 #[test]
-fn probe_which_knob_is_the_feedback() {
+fn the_feedback_is_the_second_knob() {
     const SECONDS: f32 = 6.0;
+    let mut tail_levels = Vec::new();
     for index in 1..6 {
         let mut effect = AirwindowsEffect::tapedelay2(RATE);
         let count = effect.parameters();
@@ -103,26 +105,31 @@ fn probe_which_knob_is_the_feedback() {
         left[0] = 0.5;
         right[0] = 0.5;
         let blocks = (SECONDS * RATE as f32 / FRAMES as f32) as usize;
-        let mut repeats = 0usize;
         let mut loudest_after_first_second = 0.0f32;
-        let mut quiet = false;
         for block in 0..blocks {
             effect.process(&mut left, &mut right, FRAMES);
             let peak = left.iter().chain(right.iter()).fold(0.0f32, |worst, s| worst.max(s.abs()));
-            if block > 0 && peak > 2.0e-3 && !quiet {
-                repeats += 1;
-            }
-            if peak <= 2.0e-3 {
-                quiet = true;
-            } else {
-                quiet = false;
-            }
             if (block as f32 * FRAMES as f32 / RATE as f32) > 1.0 {
                 loudest_after_first_second = loudest_after_first_second.max(peak);
             }
-            for sample in left.iter_mut() { *sample = 0.0; }
-            for sample in right.iter_mut() { *sample = 0.0; }
+            for sample in left.iter_mut() {
+                *sample = 0.0;
+            }
+            for sample in right.iter_mut() {
+                *sample = 0.0;
+            }
         }
-        println!("tapedelay2 param {index} at 0.90: {repeats} bursts, loudest after 1 s {loudest_after_first_second:.4}");
+        println!("tapedelay2 param {index} at 0.90: loudest after 1 s {loudest_after_first_second:.4}");
+        tail_levels.push(loudest_after_first_second);
     }
+    let loudest = tail_levels
+        .iter()
+        .enumerate()
+        .max_by(|left, right| left.1.total_cmp(right.1))
+        .map(|(index, _)| index + 1)
+        .unwrap_or(0);
+    assert_eq!(
+        loudest, 1,
+        "the knob that decides how loud the tail still is turned out to be {loudest}, not the second one: {tail_levels:?}"
+    );
 }
