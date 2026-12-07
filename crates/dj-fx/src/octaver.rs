@@ -21,6 +21,14 @@ const HIGHEST_HZ: f32 = 1_200.0;
 /// How much of a new measurement the period estimate takes: quick enough to follow a bass line, slow enough not to
 /// wobble on a noisy crossing.
 const PERIOD_SMOOTHING: f32 = 0.25;
+/// The detector listens below this: a sub follows the bass, and a crossing count taken through cymbals and vocals jumps
+/// from note to note, which is heard as the channel breaking up rather than as a sub. Two poles, not one: a single pole
+/// at 250 Hz leaves a kilohertz tone only 12 dB down, and on a bass with a piano over it the crossings still doubled
+/// (measured: 76 Hz read for a 55 Hz note).
+const DETECTOR_HZ: f32 = 200.0;
+/// How far the detector must swing past zero before a crossing counts, as a share of its own level. Ripple that stays
+/// inside this band is a piano, not a new note.
+const HYSTERESIS: f32 = 0.25;
 /// The sub sits this far below the dry signal: a sub is felt, and one as loud as the deck is a mistake.
 const SUB_LEVEL: f32 = 0.7;
 /// How fast the sub lets go of the deck: a divider left alone keeps a latched square, and a latched square is a step of
@@ -43,6 +51,11 @@ pub struct Octaver {
     period: f32,
     /// Where the sub stands in its own cycle, 0 … 1.
     phase: f32,
+    /// The bass-only copy of the input that the crossings are taken from: two poles, and the band its crossings must
+    /// clear.
+    detector: [f32; 2],
+    detector_coefficient: f32,
+    detector_level: f32,
     /// The level the square is allowed to speak at: no deck, no sub.
     envelope: f32,
     attack: f32,
@@ -65,6 +78,9 @@ impl Octaver {
             periods: 0,
             period: 0.0,
             phase: 0.0,
+            detector: [0.0; 2],
+            detector_coefficient: 1.0,
+            detector_level: 0.0,
             envelope: 0.0,
             attack: 1.0,
             release: 1.0,
@@ -87,6 +103,7 @@ impl FxUnit for Octaver {
         self.rate = sample_rate.max(1.0);
         self.attack = 1.0 - (-1.0 / (ATTACK_SECONDS * self.rate)).exp();
         self.release = 1.0 - (-1.0 / (RELEASE_SECONDS * self.rate)).exp();
+        self.detector_coefficient = 1.0 - (-std::f32::consts::TAU * DETECTOR_HZ / self.rate).exp();
         self.reset();
     }
 
@@ -96,6 +113,8 @@ impl FxUnit for Octaver {
         self.periods = 0;
         self.period = 0.0;
         self.phase = 0.0;
+        self.detector = [0.0; 2];
+        self.detector_level = 0.0;
         self.envelope = 0.0;
     }
 
@@ -110,10 +129,33 @@ impl FxUnit for Octaver {
             let left = input[frame * 2];
             let right = input[frame * 2 + 1];
             let mono = 0.5 * (left + right);
+            // The crossings and the level both come from the bass-only copy: what the sub follows is the note, not the
+            // whole mix.
+            self.detector[0] = dj_dsp::flush_denormal(
+                self.detector[0] + (mono - self.detector[0]) * self.detector_coefficient,
+            );
+            self.detector[1] = dj_dsp::flush_denormal(
+                self.detector[1] + (self.detector[0] - self.detector[1]) * self.detector_coefficient,
+            );
+            let bass = self.detector[1];
+            // The level comes from the deck itself, not from the filtered copy: the filter takes a couple of decibels off
+            // a bass line, and a sub that gets quieter as the note rises is a sub that follows the filter instead of the
+            // music.
+            let loudness = mono.abs();
+            let level_coefficient = if loudness > self.detector_level {
+                self.attack
+            } else {
+                self.release
+            };
+            self.detector_level = dj_dsp::flush_denormal(
+                self.detector_level + (loudness - self.detector_level) * level_coefficient,
+            );
 
             // A rising crossing of zero is one period of the deck: the frames since the last one are its length, and the
             // sub's phase starts again from it, so the two tones stay locked instead of beating against each other.
-            let now_positive = mono >= 0.0;
+            // A crossing has to clear the band first: ripple inside it is another instrument, not a new period.
+            let band = self.detector_level * HYSTERESIS;
+            let now_positive = if self.positive { bass > -band } else { bass >= band };
             let rising = now_positive && !self.positive;
             if rising {
                 let measured = self.since_crossing as f32;
@@ -146,14 +188,18 @@ impl FxUnit for Octaver {
             }
             let sub_wave = (std::f32::consts::TAU * self.phase).sin();
 
-            let level = mono.abs();
+            let level = self.detector_level.abs();
             let coefficient = if level > self.envelope {
                 self.attack
             } else {
                 self.release
             };
             self.envelope = dj_dsp::flush_denormal(self.envelope + (level - self.envelope) * coefficient);
-            let sub = sub_wave * SUB_LEVEL * (self.envelope * 4.0).min(1.0);
+            // Level from the source's own peak, measured, not corrected: the envelope's 30 ms release is long against the
+            // ripple of a tone, so it already sits at the peak of the rectified signal. The sub used to be ×2.5 the input
+            // at moderate levels and a flat 0.7 on loud material, which is what the owner heard as the channel
+            // overloading (measured: ×2.52 at 0.25, 0.7 flat at 0.6 and at 0.9 — one constant tone whatever the deck did).
+            let sub = sub_wave * SUB_LEVEL * self.envelope.min(1.0);
 
             out[frame * 2] = left * (1.0 - mix) + sub * mix;
             out[frame * 2 + 1] = right * (1.0 - mix) + sub * mix;
