@@ -1,4 +1,5 @@
-// One slot of a global section: a knob for its level, a switch, and a chooser that names the effect.
+// One slot of a global section: the same three things a deck's effect has — a knob, a switch and a chooser — made the
+// same way, so a hand that knows a deck's effect block finds this one at once (owner's request, 07.12).
 import QtQuick
 import QtQuick.Controls
 import "../controls"
@@ -14,9 +15,14 @@ Item {
     property var patch: ({ kind: "filter", amount: 0.0, enabled: false })
     /// The catalogue the chooser reads: kind, code and long name.
     property var catalogue: []
+    /// The same side a deck's effect knob has: the section uses the mixer's own measure, handed down from the bar.
+    property real knobSide: 30
+    property real buttonHeight: 14
 
-    implicitWidth: 64
-    implicitHeight: 94
+    /// The package's amount, −1 … 1: the centre is no effect at all.
+    readonly property real amount: patch.amount !== undefined ? patch.amount : 0.0
+    /// The knob's own position, 0 … 1, which is the amount stretched to the pointer's whole travel.
+    readonly property real position: (amount + 1.0) / 2.0
 
     function entryFor(kind) {
         for (let at = 0; at < catalogue.length; at += 1) {
@@ -27,48 +33,97 @@ Item {
     }
 
     readonly property var entry: entryFor(patch.kind)
-    readonly property string code: entry !== null && entry.code !== undefined ? entry.code : "—"
-    readonly property real amount: patch.amount !== undefined ? patch.amount : 0.0
+    readonly property string code: entry !== null && entry.code !== undefined ? entry.code : "FLT"
+    readonly property string name: entry !== null && entry.name !== undefined ? entry.name : qsTr("(unknown)")
+
+    implicitWidth: Math.max(knobSide + 8, 34)
+    implicitHeight: knobSide + buttonHeight * 2 + 6
+
+    function setSlot(kind, position, enabled) {
+        Bridge.setSectionSlot(slot.section, slot.place, kind, position * 2.0 - 1.0, enabled)
+    }
 
     Column {
         anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 2
+        spacing: 1
 
-        FxKnob {
-            objectName: "fxSlotKnob_" + slot.section + "_" + slot.place
-            anchors.horizontalCenter: parent.horizontalCenter
-            diameter: Math.min(38, slot.width - 8)
-            value: Math.max(0.0, Math.min(1.0, slot.amount))
-            letter: slot.code
-            onMoved: (level) => Bridge.setSectionSlot(slot.section, slot.place, slot.patch.kind,
-                                                      level, slot.patch.enabled)
+        // The deck's own knob, told only to talk instead of send: `sink: "fx"` makes it report how far it turned, and
+        // with no deck named it sends nothing itself. Drag and wheel both work, because they are the knob's, not ours.
+        TrimKnob {
+            itemName: "fxSlotKnob_" + slot.section + "_" + slot.place
+            deckId: ""
+            sink: "fx"
+            showNumber: false
+            capColor: UiSettings.themeSurface
+            diameter: slot.knobSide
+            negativeRangeDb: 6
+            gain: Math.pow(10.0, (slot.position * 6.0) / 20.0)
+            onFxAmountAsked: function (position) {
+                slot.setSlot(slot.patch.kind, position, slot.patch.enabled)
+            }
         }
 
-        HoverButton {
+        Rectangle {
             objectName: "fxSlotSwitch_" + slot.section + "_" + slot.place
-            width: 46
-            height: 14
-            text: slot.patch.enabled ? qsTr("ON") : qsTr("OFF")
-            onClicked: Bridge.setSectionSlot(slot.section, slot.place, slot.patch.kind,
-                                             slot.amount, !slot.patch.enabled)
+            readonly property bool lit: slot.patch.enabled
+            width: slot.knobSide
+            height: slot.buttonHeight
+            radius: 2
+            color: lit ? UiSettings.themeAccent : UiSettings.themeRaised
+            border.width: 1
+            border.color: UiSettings.themeBorder
+
+            Text {
+                anchors.centerIn: parent
+                text: slot.code
+                font.pixelSize: 8
+                color: parent.lit ? UiSettings.themeTextOnAccent : UiSettings.themeText
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: slot.setSlot(slot.patch.kind, slot.position, !slot.patch.enabled)
+            }
         }
 
-        HoverButton {
-            id: chooser
+        Rectangle {
+            id: pickButton
             objectName: "fxSlotChooser_" + slot.section + "_" + slot.place
-            width: 54
-            height: 14
-            text: slot.code
-            onClicked: list.visible ? list.close() : list.open()
+            width: slot.knobSide
+            height: slot.buttonHeight
+            radius: 2
+            color: UiSettings.themeSurface
+            border.width: 1
+            border.color: UiSettings.themeBorder
 
+            Text {
+                anchors.centerIn: parent
+                text: "\u25be"
+                font.pixelSize: 9
+                color: UiSettings.themeText
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: list.visible ? list.close() : list.open()
+            }
+
+            // The deck's chooser lists seven; a section has the whole catalogue to offer, so the list is as long as the
+            // catalogue and scrolls — the same three-letter code marks the one in use.
             Popup {
                 id: list
-                y: chooser.height
-                width: 200
-                height: Math.min(320, Math.max(64, slot.catalogue.length * 18 + 8))
+                objectName: "fxSlotList_" + slot.section + "_" + slot.place
+                y: pickButton.height
+                width: 210
+                height: Math.min(360, Math.max(64, slot.catalogue.length * 18 + 8))
                 modal: false
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                background: Rectangle { color: "#141418"; border.color: "#2a2a31" }
+                background: Rectangle {
+                    color: UiSettings.themePanel
+                    border.color: UiSettings.themeBorder
+                }
 
                 ListView {
                     anchors.fill: parent
@@ -79,22 +134,33 @@ Item {
                         required property var modelData
                         width: ListView.view.width
                         height: 18
-                        color: hover.containsMouse ? "#24242b" : "transparent"
+                        color: row.containsMouse ? UiSettings.themeRaised : "transparent"
+
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
                             anchors.leftMargin: 4
                             text: modelData.name !== undefined ? modelData.name : modelData.kind
-                            color: "#d8d8de"
+                            color: UiSettings.themeText
                             font.pixelSize: 11
                         }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            text: modelData.code !== undefined ? modelData.code : ""
+                            color: UiSettings.themeTextDim
+                            font.pixelSize: 10
+                        }
+
                         MouseArea {
-                            id: hover
+                            id: row
                             anchors.fill: parent
                             hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                Bridge.setSectionSlot(slot.section, slot.place, modelData.kind,
-                                                      slot.amount, slot.patch.enabled)
+                                slot.setSlot(modelData.kind, slot.position, slot.patch.enabled)
                                 list.close()
                             }
                         }

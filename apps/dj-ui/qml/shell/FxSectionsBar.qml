@@ -12,6 +12,8 @@ Rectangle {
     border.width: 1
 
     implicitHeight: 118
+    /// The same measure a deck's effect knob takes, so the two blocks look like one family (owner's request, 07.12).
+    readonly property real knobSide: Math.max(14, Math.min(30, height * 0.32))
 
     readonly property var catalogue: Bridge.snapshot.fx_catalogue !== undefined
                                      ? Bridge.snapshot.fx_catalogue : []
@@ -42,6 +44,7 @@ Rectangle {
             section: 0
             slots: bar.slotsOf(0)
             catalogue: bar.catalogue
+            knobSide: bar.knobSide
         }
 
         // The middle belongs to nothing yet: it is here so the two sections keep to their own edges as the window
@@ -57,6 +60,7 @@ Rectangle {
             section: 1
             slots: bar.slotsOf(1)
             catalogue: bar.catalogue
+            knobSide: bar.knobSide
         }
     }
 }

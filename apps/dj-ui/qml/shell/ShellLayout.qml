@@ -124,10 +124,13 @@ Item {
             return;
         }
         LayoutState.preset = "custom";
-        LayoutState.globalPercent = rows.itemAt(0).height / total * 100.0;
+        // By name, not by seat: the sections strip took the second seat, and a browser read from `itemAt(2)` was the
+        // deck area — every drop of the divider then wrote the decks' height as the browser's share, and the browser
+        // sprang back too tall (owner's report, 07.12).
+        LayoutState.globalPercent = globalBar.height / total * 100.0;
         // The deck area is the remainder by construction; only the two boundaries are choices.
-        const below = Math.max(1.0, total - rows.itemAt(0).height - sectionsHeight);
-        LayoutState.browserPercent = rows.itemAt(2).height / below * 100.0;
+        const below = Math.max(1.0, total - globalBar.height - sectionsHeight);
+        LayoutState.browserPercent = browserPanel.height / below * 100.0;
         LayoutState.save();
     }
 
