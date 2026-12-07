@@ -89,6 +89,15 @@ void dj_stretch_reset(void *raw)
     }
 }
 
+// The interval in semitones, with the length kept: a pitch shift, not a time stretch. The sub-octave is exactly this
+// call with -12, and the deck's key lock is the same call with whatever the two tracks differ by.
+void dj_stretch_transpose(void *raw, double semitones)
+{
+    if (auto *handle = static_cast<Handle *>(raw)) {
+        handle->stretch.setTransposeSemitones(static_cast<float>(semitones));
+    }
+}
+
 int dj_stretch_latency(void *raw)
 {
     if (auto *handle = static_cast<Handle *>(raw)) {

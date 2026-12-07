@@ -29,6 +29,7 @@ mod ffi {
         ) -> *mut c_void;
         pub fn dj_stretch_free(handle: *mut c_void);
         pub fn dj_stretch_reset(handle: *mut c_void);
+        pub fn dj_stretch_transpose(handle: *mut c_void, semitones: f64);
         pub fn dj_stretch_latency(handle: *mut c_void) -> i32;
         pub fn dj_stretch_input_latency(handle: *mut c_void) -> i32;
         pub fn dj_stretch_block(handle: *mut c_void) -> i32;
@@ -107,6 +108,14 @@ impl Stretch {
 
     /// Frames the library delays its output by: the deck's clock subtracts this, the deck's priming
     /// feeds it before the first sample is heard.
+    /// Move the pitch by an interval, keeping the length: −12 is an octave down.
+    pub fn set_semitones(&mut self, semitones: f64) {
+        if self.handle.is_null() || !semitones.is_finite() {
+            return;
+        }
+        unsafe { ffi::dj_stretch_transpose(self.handle, semitones) }
+    }
+
     pub fn latency(&self) -> usize {
         self.latency
     }
