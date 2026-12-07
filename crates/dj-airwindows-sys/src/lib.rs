@@ -168,6 +168,45 @@ mod airwindows {
             frames: i32,
         );
 
+        pub fn aw_lowpass_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_lowpass_free(self_: *mut c_void);
+        pub fn aw_lowpass_parameters() -> i32;
+        pub fn aw_lowpass_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_lowpass_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_highpass_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_highpass_free(self_: *mut c_void);
+        pub fn aw_highpass_parameters() -> i32;
+        pub fn aw_highpass_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_highpass_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_biquadplus_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_biquadplus_free(self_: *mut c_void);
+        pub fn aw_biquadplus_parameters() -> i32;
+        pub fn aw_biquadplus_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_biquadplus_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
     }
 
     /// One Airwindows effect, whatever its name: the four calls every one of them has.
@@ -338,6 +377,42 @@ mod airwindows {
                 aw_phasenudge_parameters,
                 aw_phasenudge_param,
                 aw_phasenudge_process,
+            )
+        }
+
+        /// Lowpass (Airwindows, MIT).
+        pub fn lowpass(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_lowpass_new,
+                aw_lowpass_free,
+                aw_lowpass_parameters,
+                aw_lowpass_param,
+                aw_lowpass_process,
+            )
+        }
+
+        /// Highpass (Airwindows, MIT).
+        pub fn highpass(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_highpass_new,
+                aw_highpass_free,
+                aw_highpass_parameters,
+                aw_highpass_param,
+                aw_highpass_process,
+            )
+        }
+
+        /// BiquadPlus (Airwindows, MIT).
+        pub fn biquadplus(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_biquadplus_new,
+                aw_biquadplus_free,
+                aw_biquadplus_parameters,
+                aw_biquadplus_param,
+                aw_biquadplus_process,
             )
         }
 
