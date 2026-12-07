@@ -549,6 +549,7 @@ dependencies = [
 name = "dj-fx"
 version = "0.3.0"
 dependencies = [
+ "dj-airwindows-sys",
  "dj-domain",
  "dj-dsp",
  "dj-stretch-sys",

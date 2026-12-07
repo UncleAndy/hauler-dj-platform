@@ -8,6 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+dj-airwindows-sys = { path = "../dj-airwindows-sys" }
 dj-stretch-sys = { path = "../dj-stretch-sys" }
 dj-domain = { path = "../dj-domain" }
 dj-dsp = { path = "../dj-dsp" }
