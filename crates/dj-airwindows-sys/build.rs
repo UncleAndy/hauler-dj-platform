@@ -6,7 +6,7 @@ fn main() {
     let vendor = crate_dir.join("../../vendor");
     let airwindows = vendor.join("airwindows/plugins/LinuxVST/src");
 
-    let effects = ["verbity", "galactic", "chamber", "purestecho", "echojam", "tapedelay2", "chorus", "tremolo", "vibrato", "autopan", "ringmodulator", "phasenudge", "lowpass", "highpass", "biquadplus", "lowpass2", "highpass2"];
+    let effects = ["verbity", "galactic", "chamber", "purestecho", "echojam", "tapedelay2", "chorus", "tremolo", "vibrato", "autopan", "ringmodulator", "phasenudge", "lowpass", "highpass", "biquadplus", "lowpass2", "highpass2", "purestdrive", "gatelope", "buttercomp2", "adclip8", "bitglitter"];
     let mut build = cc::Build::new();
     build.include(crate_dir.join("src/aw"));
     for effect in effects {
@@ -30,6 +30,11 @@ fn main() {
             "biquadplus" => "BiquadPlus",
             "lowpass2" => "Lowpass2",
             "highpass2" => "Highpass2",
+            "purestdrive" => "PurestDrive",
+            "gatelope" => "Gatelope",
+            "buttercomp2" => "ButterComp2",
+            "adclip8" => "ADClip8",
+            "bitglitter" => "BitGlitter",
             _ => "Chorus",
         };
         build.include(airwindows.join(name));

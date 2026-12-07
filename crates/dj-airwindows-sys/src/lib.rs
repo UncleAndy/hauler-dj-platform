@@ -233,6 +233,71 @@ mod airwindows {
             frames: i32,
         );
 
+        pub fn aw_purestdrive_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_purestdrive_free(self_: *mut c_void);
+        pub fn aw_purestdrive_parameters() -> i32;
+        pub fn aw_purestdrive_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_purestdrive_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_gatelope_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_gatelope_free(self_: *mut c_void);
+        pub fn aw_gatelope_parameters() -> i32;
+        pub fn aw_gatelope_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_gatelope_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_buttercomp2_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_buttercomp2_free(self_: *mut c_void);
+        pub fn aw_buttercomp2_parameters() -> i32;
+        pub fn aw_buttercomp2_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_buttercomp2_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_adclip8_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_adclip8_free(self_: *mut c_void);
+        pub fn aw_adclip8_parameters() -> i32;
+        pub fn aw_adclip8_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_adclip8_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_bitglitter_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_bitglitter_free(self_: *mut c_void);
+        pub fn aw_bitglitter_parameters() -> i32;
+        pub fn aw_bitglitter_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_bitglitter_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
     }
 
     /// One Airwindows effect, whatever its name: the four calls every one of them has.
@@ -463,6 +528,66 @@ mod airwindows {
                 aw_highpass2_parameters,
                 aw_highpass2_param,
                 aw_highpass2_process,
+            )
+        }
+
+        /// PurestDrive (Airwindows, MIT).
+        pub fn purestdrive(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_purestdrive_new,
+                aw_purestdrive_free,
+                aw_purestdrive_parameters,
+                aw_purestdrive_param,
+                aw_purestdrive_process,
+            )
+        }
+
+        /// Gatelope (Airwindows, MIT).
+        pub fn gatelope(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_gatelope_new,
+                aw_gatelope_free,
+                aw_gatelope_parameters,
+                aw_gatelope_param,
+                aw_gatelope_process,
+            )
+        }
+
+        /// ButterComp2 (Airwindows, MIT).
+        pub fn buttercomp2(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_buttercomp2_new,
+                aw_buttercomp2_free,
+                aw_buttercomp2_parameters,
+                aw_buttercomp2_param,
+                aw_buttercomp2_process,
+            )
+        }
+
+        /// ADClip8 (Airwindows, MIT).
+        pub fn adclip8(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_adclip8_new,
+                aw_adclip8_free,
+                aw_adclip8_parameters,
+                aw_adclip8_param,
+                aw_adclip8_process,
+            )
+        }
+
+        /// BitGlitter (Airwindows, MIT).
+        pub fn bitglitter(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_bitglitter_new,
+                aw_bitglitter_free,
+                aw_bitglitter_parameters,
+                aw_bitglitter_param,
+                aw_bitglitter_process,
             )
         }
 
