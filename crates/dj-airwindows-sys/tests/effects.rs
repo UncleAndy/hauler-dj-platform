@@ -31,7 +31,7 @@ fn energy(samples: &[f32]) -> f32 {
 }
 
 fn check(name: &str, mut effect: AirwindowsEffect) {
-    assert!(effect.parameters() >= 3, "{name} reported {} parameters", effect.parameters());
+    assert!(effect.parameters() >= 1, "{name} reported {} parameters", effect.parameters());
     // Every parameter at a third: a room that is neither shut nor open, which is where a reverb still has a tail.
     for index in 0..effect.parameters() {
         effect.set_parameter(index, 0.35);

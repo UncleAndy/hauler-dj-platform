@@ -18,7 +18,10 @@ void *aw_chamber_new(double sample_rate) {
 
 void aw_chamber_free(void *self) { delete static_cast<Chamber *>(self); }
 
-int aw_chamber_parameters() { return 4; }
+// The effect's own count, not a number written here: asking an Airwindows effect for a parameter it does not
+// have reaches a bare `throw;` in its setParameter, and a bare throw terminates the process (measured with
+// AtmosphereBuss, whose one parameter was reported as five).
+int aw_chamber_parameters() { return kNumParameters; }
 
 void aw_chamber_param(void *self, int index, float value) {
     static_cast<Chamber *>(self)->setParameter(index, value);
