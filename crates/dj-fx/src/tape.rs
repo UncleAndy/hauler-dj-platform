@@ -1,43 +1,73 @@
-//! Tape: a delay that is not perfect on purpose — the repeats drift, saturate and lose their top.
+//! The tape unit: Airwindows `TapeDelay2` with its time taken from the beat.
 //!
-//! The three faults are the effect (Zölzer, *DAFX*, tape-delay models): wow is a slow drift of the read pointer
-//! (0.4 Hz, about two and a half milliseconds), flutter is a fast, shallow one (6 Hz, a quarter of a millisecond), and
-//! the feedback path soft-clips and loses its highs. The read is fractional — a tape head between two samples — so the
-//! line is interpolated rather than stepped; a stepped pointer would click where the tape should wobble.
+//! The library's delay is not tempo-aware — its first knob is a time, and it runs backwards (1.83 s at 0.10 down to
+//! 0.07 s at 1.00). A DJ delay has to land on the grid, so the knob is computed from the beat through a table measured
+//! on the effect itself (`crates/dj-airwindows-sys/tests/delay_calibration.rs` keeps that table honest).
+//!
+//! The second knob is the feedback: with the time knob held and one knob raised at a time, only that one changed how
+//! loud the tail was a second later (0.049 against 0.008 or less for the others).
 
 use crate::FxUnit;
-use crate::delay::DelayLine;
-use crate::smooth::OnePole;
+use dj_airwindows_sys::AirwindowsEffect;
 
-const BUFFER_SECONDS: f32 = 2.0;
-const DEFAULT_BEAT: f32 = 0.5;
+/// The measured pairs: knob position, and the delay it gives in seconds.
+const TIMES: [(f32, f32); 10] = [
+    (0.10, 1.8312),
+    (0.20, 1.7652),
+    (0.30, 1.5266),
+    (0.40, 1.1194),
+    (0.50, 0.7164),
+    (0.60, 0.4330),
+    (0.70, 0.2621),
+    (0.80, 0.1633),
+    (0.90, 0.1055),
+    (1.00, 0.0706),
+];
+
+/// Which way the knob turns for a delay of `seconds`: the table runs backwards, so the search does too.
+fn knob_for(seconds: f32) -> f32 {
+    let seconds = seconds.clamp(TIMES[TIMES.len() - 1].1, TIMES[0].1);
+    for pair in TIMES.windows(2) {
+        let (longer_knob, longer_time) = pair[0];
+        let (shorter_knob, shorter_time) = pair[1];
+        if seconds <= longer_time && seconds >= shorter_time {
+            let span = longer_time - shorter_time;
+            let share = if span > 0.0 { (longer_time - seconds) / span } else { 0.0 };
+            return longer_knob + (shorter_knob - longer_knob) * share;
+        }
+    }
+    TIMES[TIMES.len() - 1].0
+}
+
+/// The knob that decides how much comes back.
+const FEEDBACK_KNOB: i32 = 1;
+/// The tape's own character, left where the library ships it: these were not measured to do anything else.
+const CHARACTER: [f32; 4] = [0.50, 0.50, 0.50, 0.50];
+/// How much of the beat a tap is, either side of the middle of the knob.
 const SHORT_BEAT_SHARE: f32 = 0.25;
 const LONG_BEAT_SHARE: f32 = 0.5;
-const FEEDBACK_FROM: f32 = 0.15;
-const FEEDBACK_TO: f32 = 0.55;
-/// Wow: depth in seconds and the rate of the drift.
-const WOW_SECONDS: f32 = 0.0025;
-const WOW_HZ: f32 = 0.4;
-/// Flutter: a fast, shallow wobble on top of the wow.
-const FLUTTER_SECONDS: f32 = 0.00025;
-const FLUTTER_HZ: f32 = 6.0;
-/// Where the repeats stop keeping their top end.
-const DAMP_HZ: f32 = 3_500.0;
-/// How hard the feedback path is pushed before it clips.
-const SATURATION: f32 = 1.8;
+const DEFAULT_BEAT: f32 = 0.5;
 
 /// A delay with the imperfections of tape.
-#[derive(Debug, Clone)]
 pub struct Tape {
     rate: f32,
     amount: f32,
     beat: f32,
-    delay: DelayLine,
-    damp: [OnePole; 2],
+    effect: AirwindowsEffect,
     wet: f32,
-    feedback: f32,
-    wow_phase: f32,
-    flutter_phase: f32,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    seen_signal: bool,
+}
+
+impl std::fmt::Debug for Tape {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Tape")
+            .field("amount", &self.amount)
+            .field("beat", &self.beat)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Tape {
@@ -52,12 +82,11 @@ impl Tape {
             rate: 48_000.0,
             amount: 0.0,
             beat: DEFAULT_BEAT,
-            delay: DelayLine::with_capacity(1),
-            damp: [OnePole::new(), OnePole::new()],
+            effect: AirwindowsEffect::tapedelay2(48_000.0),
             wet: 0.0,
-            feedback: FEEDBACK_FROM,
-            wow_phase: 0.0,
-            flutter_phase: 0.0,
+            left: Vec::new(),
+            right: Vec::new(),
+            seen_signal: false,
         }
     }
 
@@ -77,90 +106,75 @@ impl Tape {
         self.amount.abs()
     }
 
-    fn base_tap(&self) -> f32 {
-        let share = if self.amount < 0.0 {
-            SHORT_BEAT_SHARE
-        } else {
-            LONG_BEAT_SHARE
-        };
-        (self.beat * share * self.rate).max(1.0)
+    /// The tap for the current beat: the left half of the knob is a shorter note than the right half.
+    fn tap_seconds(&self) -> f32 {
+        let share = if self.amount < 0.0 { SHORT_BEAT_SHARE } else { LONG_BEAT_SHARE };
+        self.beat * share
     }
 
-    /// A fractional read: the tape head stands between two samples.
-    fn read(&self, delay_frames: f32, channel: usize) -> f32 {
-        let cap = self.delay.capacity();
-        let clamped = delay_frames.clamp(1.0, (cap.saturating_sub(1)) as f32);
-        let whole = clamped.floor();
-        let fraction = clamped - whole;
-        let first = self.delay.read_back(whole as usize, channel);
-        let next = self.delay.read_back((whole as usize + 1).min(cap - 1), channel);
-        first * (1.0 - fraction) + next * fraction
+    fn apply(&mut self) {
+        self.effect.set_parameter(0, knob_for(self.tap_seconds()));
+        // More travel means more of what came back returns again.
+        self.effect.set_parameter(FEEDBACK_KNOB, 0.30 + 0.55 * self.travel());
+        for (offset, value) in CHARACTER.iter().enumerate() {
+            self.effect.set_parameter(FEEDBACK_KNOB + 1 + offset as i32, *value);
+        }
     }
 }
 
 impl FxUnit for Tape {
-    fn prepare(&mut self, sample_rate: f32, _max_frames: usize) {
+    fn prepare(&mut self, sample_rate: f32, max_frames: usize) {
         self.rate = sample_rate.max(1.0);
-        self.delay.prepare(sample_rate, BUFFER_SECONDS);
-        // A one-pole at this corner: the time constant of a six-decibel-per-octave knee.
-        let seconds = 1.0 / (std::f32::consts::TAU * DAMP_HZ);
-        self.damp[0].set_time(self.rate, seconds);
-        self.damp[1].set_time(self.rate, seconds);
+        self.effect = AirwindowsEffect::tapedelay2(self.rate as f64);
+        self.left = vec![0.0; max_frames.max(1)];
+        self.right = vec![0.0; max_frames.max(1)];
         self.reset();
     }
 
     fn reset(&mut self) {
-        self.delay.clear();
-        self.damp[0].reset(0.0);
-        self.damp[1].reset(0.0);
+        self.effect = AirwindowsEffect::tapedelay2(self.rate as f64);
+        self.apply();
         self.wet = 0.0;
-        self.feedback = FEEDBACK_FROM;
-        self.wow_phase = 0.0;
-        self.flutter_phase = 0.0;
+        self.seen_signal = false;
+        for sample in &mut self.left {
+            *sample = 0.0;
+        }
+        for sample in &mut self.right {
+            *sample = 0.0;
+        }
     }
 
     fn process(&mut self, input: &[f32], out: &mut [f32], frames: usize) {
         let samples = (frames * 2).min(input.len()).min(out.len());
-        if samples == 0 {
+        if samples == 0 || frames == 0 {
             return;
         }
-        let wet_target = self.travel();
-        let feedback_target = FEEDBACK_FROM + (FEEDBACK_TO - FEEDBACK_FROM) * self.travel();
-        let wet_step = (wet_target - self.wet) / frames as f32;
-        let feedback_step = (feedback_target - self.feedback) / frames as f32;
-        let base = self.base_tap();
-        let wow_step = WOW_HZ / self.rate;
-        let flutter_step = FLUTTER_HZ / self.rate;
-
-        for frame in 0..samples / 2 {
-            let left = input[frame * 2];
-            let right = input[frame * 2 + 1];
-
-            self.wow_phase = (self.wow_phase + wow_step).fract();
-            self.flutter_phase = (self.flutter_phase + flutter_step).fract();
-            let wow = (self.wow_phase * std::f32::consts::TAU).sin() * WOW_SECONDS * self.rate;
-            let flutter =
-                (self.flutter_phase * std::f32::consts::TAU).sin() * FLUTTER_SECONDS * self.rate;
-            let tap = base + wow + flutter;
-
-            let delayed_left = self.read(tap, 0);
-            let delayed_right = self.read(tap, 1);
-
-            // The feedback path is the tape: it soft-clips and it loses its top with every pass.
-            let saturated_left = (delayed_left * SATURATION).tanh() / SATURATION.tanh();
-            let saturated_right = (delayed_right * SATURATION).tanh() / SATURATION.tanh();
-            let damped_left = self.damp[0].process(saturated_left);
-            let damped_right = self.damp[1].process(saturated_right);
-
-            self.delay
-                .push(left + damped_left * self.feedback, right + damped_right * self.feedback);
-
-            self.wet += wet_step;
-            self.feedback += feedback_step;
-            out[frame * 2] = left + delayed_left * self.wet;
-            out[frame * 2 + 1] = right + delayed_right * self.wet;
+        let frames = samples / 2;
+        if self.left.len() < frames {
+            self.left.resize(frames, 0.0);
+            self.right.resize(frames, 0.0);
         }
-        self.wet = wet_target;
-        self.feedback = feedback_target;
+        // The time and the feedback follow the beat and the knob, so they are set once per block rather than per sample.
+        self.apply();
+        for frame in 0..frames {
+            self.left[frame] = input[frame * 2];
+            self.right[frame] = input[frame * 2 + 1];
+            if input[frame * 2].abs() > 1.0e-6 || input[frame * 2 + 1].abs() > 1.0e-6 {
+                self.seen_signal = true;
+            }
+        }
+        self.effect.process(&mut self.left, &mut self.right, frames);
+
+        let target = self.travel();
+        let step = (target - self.wet) / frames as f32;
+        for frame in 0..frames {
+            self.wet += step;
+            let wet = self.wet.clamp(0.0, 1.0);
+            let tape_left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
+            let tape_right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            out[frame * 2] = input[frame * 2] * (1.0 - wet) + tape_left * wet;
+            out[frame * 2 + 1] = input[frame * 2 + 1] * (1.0 - wet) + tape_right * wet;
+        }
+        self.wet = target;
     }
 }
