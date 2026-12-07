@@ -19,14 +19,13 @@ Item {
     property real knobSide: 30
     property real buttonHeight: 14
 
-    /// The slot's own level, 0 … 1: zero is no effect at all, one is the whole of it.
+    /// The patch's amount, −1 … 1: no effect at all in the middle, which is where a fresh slot starts.
+    readonly property real amount: patch.amount !== undefined ? patch.amount : 0.0
+    /// The knob's own position, 0 … 1: the amount stretched over the pointer's whole travel, the middle at the top.
     ///
-    /// The knob's travel runs from the bottom-left to the bottom-right (owner's request, 07.12), and the pointer stands
-    /// at the bottom-left when the slot is set to nothing, which is where a fresh slot starts.
-    readonly property real level: {
-        const amount = patch.amount !== undefined ? patch.amount : 0.0;
-        return Math.max(0.0, Math.min(1.0, amount));
-    }
+    /// A section's knob behaves like a deck's (owner's decision, 07.12): the pointer stands upright at nothing, turns
+    /// left for one half of the effect and right for the other, and the ends of the travel are the ends of the amount.
+    readonly property real position: Math.max(0.0, Math.min(1.0, (amount + 1.0) / 2.0))
 
     function entryFor(kind) {
         for (let at = 0; at < catalogue.length; at += 1) {
@@ -43,8 +42,9 @@ Item {
     implicitWidth: Math.max(knobSide + 8, 34)
     implicitHeight: knobSide + buttonHeight * 2 + 6
 
-    function setSlot(kind, level, enabled) {
-        Bridge.setSectionSlot(slot.section, slot.place, kind, level, enabled)
+    function setSlot(kind, position, enabled) {
+        // The knob speaks its own 0 … 1 position; the engine speaks −1 … 1 with the middle at nothing.
+        Bridge.setSectionSlot(slot.section, slot.place, kind, position * 2.0 - 1.0, enabled)
     }
 
     Column {
@@ -60,12 +60,12 @@ Item {
             showNumber: false
             capColor: UiSettings.themeSurface
             diameter: slot.knobSide
-            // Six decibels each side of the middle make the travel even: the pointer's left end is the slot at nothing,
-            // its right end the slot at everything, and twelve decibels between them is the whole of the travel.
+            // Six decibels each side of the top: the pointer upright is no effect, one end of the travel is one half of
+            // the effect and the other end the other half — the same arrangement a deck's effect knob has.
             negativeRangeDb: 6
-            gain: Math.pow(10.0, (slot.level * 12.0 - 6.0) / 20.0)
-            onFxAmountAsked: function (level) {
-                slot.setSlot(slot.patch.kind, level, slot.patch.enabled)
+            gain: Math.pow(10.0, (slot.position * 6.0) / 20.0)
+            onFxAmountAsked: function (position) {
+                slot.setSlot(slot.patch.kind, position, slot.patch.enabled)
             }
         }
 
@@ -89,7 +89,7 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: slot.setSlot(slot.patch.kind, slot.level, !slot.patch.enabled)
+                onClicked: slot.setSlot(slot.patch.kind, slot.position, !slot.patch.enabled)
             }
         }
 
@@ -166,7 +166,7 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                slot.setSlot(modelData.kind, slot.level, slot.patch.enabled)
+                                slot.setSlot(modelData.kind, slot.position, slot.patch.enabled)
                                 list.close()
                             }
                         }
