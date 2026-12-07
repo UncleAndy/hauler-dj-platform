@@ -63,7 +63,10 @@ Item {
             // Six decibels each side of the top: the pointer upright is no effect, one end of the travel is one half of
             // the effect and the other end the other half — the same arrangement a deck's effect knob has.
             negativeRangeDb: 6
-            gain: Math.pow(10.0, (slot.position * 6.0) / 20.0)
+            // The knob is fed the amount itself, −1 … 1, not its stretched position: that is what puts −1 at the bottom
+            // left, 0 upright and +1 at the bottom right. Feeding it the 0 … 1 position put −1 upright and sent the
+            // whole travel off to the right (owner's report, 07.12).
+            gain: Math.pow(10.0, (slot.amount * 6.0) / 20.0)
             onFxAmountAsked: function (position) {
                 slot.setSlot(slot.patch.kind, position, slot.patch.enabled)
             }
