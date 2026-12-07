@@ -31,6 +31,7 @@ fn the_catalogue_carries_every_kind_in_the_order_it_is_offered() {
         .map(|kind| FxCatalogueEntry {
             kind: *kind,
             code: String::from(kind.code()),
+            name: String::from(kind.name()),
             latency_frames: 0,
             tail_frames: 0,
         })
@@ -49,6 +50,7 @@ fn an_empty_catalogue_stays_off_the_wire() {
     let entry = FxCatalogueEntry {
         kind: FxKind::Echo,
         code: String::from("ECH"),
+        name: String::from("Echo"),
         latency_frames: 0,
         tail_frames: 192_038,
     };

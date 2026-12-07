@@ -40,20 +40,31 @@ use dj_signalsmith_sys::{DEFAULT_FALL_SECONDS, LookaheadLimiter, PeakDecay};
 /// depend on the DSP crate for one struct.
 pub use dj_dsp::MaximizerSettings as MasterMaximizerSettings;
 
-/// The number of master effect units (DJP-FX-002: four logical units).
-pub const FX_UNITS: usize = 4;
-
-/// Where a unit sits: on the master insert, or in one channel's strip.
+/// One global effect section: four slots, applied in parallel to the section's bus.
 ///
-/// A unit in a channel hears that deck's block and leaves the rest of the mix alone — that is the difference between a
-/// master effect and a deck effect, and the reason a DJ puts a stutter on one deck without touching the other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FxTarget {
-    /// The sum of all channels, before the slow level and the processing.
-    #[default]
-    Master,
-    /// One channel's block, before its trim and fader — insert on that strip.
-    Channel(usize),
+/// Parallel on purpose (owner's decision, 06.12): every slot hears the same bus, so a filter in one slot and a drive in
+/// another do not stand in each other's way. The price is that the dry signal travels through all four racks, so what
+/// reaches the master is each slot's *contribution* — its output minus its input — and the dry signal is never counted
+/// twice.
+pub(crate) struct FxSection {
+    slots: Vec<FxRack>,
+    /// The sum of the channels that send here, post-fader.
+    bus: Vec<f32>,
+    /// One slot's output while its contribution is being computed.
+    scratch: Vec<f32>,
+    /// What the section's return is worth against the mix: 1.0 until a listening test says otherwise.
+    return_gain: f32,
+}
+
+impl FxSection {
+    fn new() -> Self {
+        Self {
+            slots: (0..dj_domain::FX_SLOTS).map(|_| FxRack::new()).collect(),
+            bus: Vec::new(),
+            scratch: Vec::new(),
+            return_gain: 1.0,
+        }
+    }
 }
 
 /// What the master bus runs through after its gain.
@@ -187,14 +198,11 @@ pub struct Mixer {
     /// mixing by ear must not hear the two buses a few milliseconds apart.
     cue_delay: Vec<f32>,
     cue_delay_pos: usize,
-    /// Four effect units of the master insert: the block goes through them after the master gain and before the
-    /// slow level and the processing, so what the limiter holds is the mix the DJ built, effects and all. A unit is
-    /// the same rack as a channel's slot — one kind, one knob, a switch — and any kind of the catalogue stands in it.
-    units: Vec<FxRack>,
-    /// Where each unit sits, in the same order as `units`.
-    units_target: Vec<FxTarget>,
-    /// The channel block as the units left it: allocated in `prepare`, never on the render path.
-    units_scratch: Vec<f32>,
+    /// Two global sections, each four slots. The bus is filled by the channels that send here, and the contribution of
+    /// each slot is added to the master before the processing.
+    sections: Vec<FxSection>,
+    /// How far each channel is sent into each section, in the channels' order.
+    sends: Vec<[f32; 2]>,
     /// One effect slot per channel: the deck's block goes through it before the trim (DJP-FX-003, insert).
     fx: Vec<FxRack>,
     /// One fall-back filter per metered signal: the channels, the master and the cue bus.
@@ -250,9 +258,8 @@ impl Mixer {
             master_decay: PeakDecay::new(48_000, DEFAULT_FALL_SECONDS),
             cue_decay: PeakDecay::new(48_000, DEFAULT_FALL_SECONDS),
             fx: (0..channels.max(1)).map(|_| FxRack::new()).collect(),
-            units: (0..FX_UNITS).map(|_| FxRack::new()).collect(),
-            units_target: vec![FxTarget::Master; FX_UNITS],
-            units_scratch: Vec::new(),
+            sections: (0..dj_domain::FX_SECTIONS).map(|_| FxSection::new()).collect(),
+            sends: vec![[0.0; 2]; channels.max(1)],
             meters: Meters {
                 channels: vec![Meter::default(); channels.max(1)],
                 master: Meter::default(),
@@ -275,10 +282,13 @@ impl Mixer {
         for rack in &mut self.fx {
             rack.prepare(self.sample_rate as f32, max_block_frames);
         }
-        for unit in &mut self.units {
-            unit.prepare(self.sample_rate as f32, max_block_frames);
+        for section in &mut self.sections {
+            section.bus = vec![0.0; max_block_frames * 2];
+            section.scratch = vec![0.0; max_block_frames * 2];
+            for slot in &mut section.slots {
+                slot.prepare(self.sample_rate as f32, max_block_frames);
+            }
         }
-        self.units_scratch = vec![0.0; max_block_frames * 2];
         self.master = vec![0.0; max_block_frames * 2];
         self.cue = vec![0.0; max_block_frames * 2];
         self.reference = vec![0.0; max_block_frames * 2];
@@ -510,41 +520,62 @@ impl Mixer {
         }
     }
 
-    /// Set one of the four master units. The patch is whole, as for a channel: the shell never leaves a field for the
+    /// Set one slot of a global section. The patch is whole, as for a channel: the shell never leaves a field for the
     /// engine to guess.
-    pub fn set_unit_fx(&mut self, unit: usize, patch: FxPatch) {
-        if let Some(rack) = self.units.get_mut(unit) {
+    pub fn set_section_slot(&mut self, section: usize, slot: usize, patch: FxPatch) {
+        if let Some(rack) = self
+            .sections
+            .get_mut(section)
+            .and_then(|section| section.slots.get_mut(slot))
+        {
             rack.set_patch(patch);
         }
     }
 
-    /// Say where a unit sits: on the master or in one channel's strip. A unit that moves keeps its patch — the DJ
-    /// changes where an effect listens, not what it does.
-    pub fn set_unit_target(&mut self, unit: usize, target: FxTarget) {
-        if let Some(slot) = self.units_target.get_mut(unit) {
-            *slot = target;
+    /// What a slot is set to, as the snapshot will publish it.
+    pub fn section_slot(&self, section: usize, slot: usize) -> FxPatch {
+        self.sections
+            .get(section)
+            .and_then(|section| section.slots.get(slot))
+            .map(FxRack::patch)
+            .unwrap_or_default()
+    }
+
+    /// The number of sections and the number of slots in one.
+    pub fn section_count(&self) -> usize {
+        self.sections.len()
+    }
+
+    /// Slots in a section.
+    pub fn slot_count(&self) -> usize {
+        self.sections.first().map_or(0, |section| section.slots.len())
+    }
+
+    /// Route a channel into a section: 0.0 is out, 1.0 is the whole post-fader signal.
+    pub fn set_channel_send(&mut self, channel: usize, section: usize, level: f32) {
+        let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
+        if let Some(sends) = self.sends.get_mut(channel) {
+            if let Some(slot) = sends.get_mut(section) {
+                *slot = level;
+            }
         }
     }
 
-    /// Where a unit sits.
-    pub fn unit_target(&self, unit: usize) -> FxTarget {
-        self.units_target.get(unit).copied().unwrap_or_default()
+    /// How far a channel is sent into a section.
+    pub fn channel_send(&self, channel: usize, section: usize) -> f32 {
+        self.sends
+            .get(channel)
+            .and_then(|sends| sends.get(section))
+            .copied()
+            .unwrap_or(0.0)
     }
 
-    /// The number of units.
-    pub fn unit_count(&self) -> usize {
-        self.units.len()
-    }
-
-    /// What a master unit is set to, as the snapshot will publish it.
-    pub fn unit_fx(&self, unit: usize) -> FxPatch {
-        self.units.get(unit).map(FxRack::patch).unwrap_or_default()
-    }
-
-    /// The master's beat in seconds of output, for the units that live on it.
-    pub fn set_unit_beat(&mut self, unit: usize, seconds_per_beat: f32) {
-        if let Some(rack) = self.units.get_mut(unit) {
-            rack.set_beat(seconds_per_beat);
+    /// The beat in seconds of output, for the slots that live on it.
+    pub fn set_section_beat(&mut self, section: usize, seconds_per_beat: f32) {
+        if let Some(section) = self.sections.get_mut(section) {
+            for rack in &mut section.slots {
+                rack.set_beat(seconds_per_beat);
+            }
         }
     }
 
@@ -602,35 +633,6 @@ impl Mixer {
             return;
         }
 
-        // A unit that sits in this channel processes the deck's block here, before the trim: what the headphones hear
-        // through the monitoring and what reaches the room are the same sound. The block is copied into the unit
-        // scratch, so the caller's buffer stays the deck's own.
-        let mut by_channel = false;
-        for target in &self.units_target {
-            if *target == FxTarget::Channel(index) {
-                by_channel = true;
-                break;
-            }
-        }
-        let mut processed = None;
-        if by_channel {
-            let needed = frames * 2;
-            if self.units_scratch.len() < needed {
-                self.units_scratch.resize(needed, 0.0);
-            }
-            self.units_scratch[..needed].copy_from_slice(&input[..needed]);
-            for (unit, target) in self.units.iter_mut().zip(self.units_target.iter()) {
-                if *target == FxTarget::Channel(index) {
-                    unit.process(&mut self.units_scratch[..needed], frames);
-                }
-            }
-            processed = Some(needed);
-        }
-        let input = match processed {
-            Some(needed) => &self.units_scratch[..needed],
-            None => input,
-        };
-
         let trim = db_to_gain(settings.trim_db);
         let cross_target = self.crossfader_gain(settings.assign);
         // The fader rides the block the same way the crossfader does: from where it stood to where it is now,
@@ -663,6 +665,8 @@ impl Mixer {
         let cross_step = (cross_target - cross_from) / frames as f32;
         let ramped = (cross_target - cross_from).abs() > f32::EPSILON;
 
+        // The strip's own number: the frame loop below shadows `index` with the sample index.
+        let strip = index;
         let mut meter = Meter::default();
         let mut sum_squares = 0.0f64;
 
@@ -692,6 +696,13 @@ impl Mixer {
 
                 let m = &mut self.master[index];
                 *m += to_master;
+                // The send is taken after the fader and the crossfader, so a channel that is pulled down stops feeding
+                // the section with it — a send that keeps feeding a silent channel is a reverb tail nobody asked for.
+                for (section, send) in self.sends[strip].iter().enumerate() {
+                    if *send > 0.0 {
+                        self.sections[section].bus[index] += to_master * *send;
+                    }
+                }
                 if to_master.abs() >= 1.0 {
                     self.meters.clipped_samples += 1;
                 }
@@ -722,6 +733,35 @@ impl Mixer {
         }
     }
 
+    /// Add every section's contribution to the master.
+    ///
+    /// Each slot hears the section's bus; what the mix gets is the slot's output minus that bus, so four bypassed slots
+    /// add up to nothing and four active ones add four effects rather than four copies of the dry signal.
+    fn process_sections(&mut self, frames: usize) {
+        let samples = frames * 2;
+        for section in &mut self.sections {
+            let active: Vec<usize> = section
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(_, rack)| rack.patch().enabled)
+                .map(|(index, _)| index)
+                .collect();
+            for slot in active {
+                section.scratch[..samples].copy_from_slice(&section.bus[..samples]);
+                section.slots[slot].process(&mut section.scratch[..samples], frames);
+                let gain = section.return_gain;
+                for index in 0..samples {
+                    let contribution = (section.scratch[index] - section.bus[index]) * gain;
+                    self.master[index] += contribution;
+                }
+            }
+            for sample in &mut section.bus[..samples] {
+                *sample = 0.0;
+            }
+        }
+    }
+
     /// Apply master gain and the limiter, then measure the buses.
     pub fn finish_block(&mut self) {
         let frames = self.block_frames;
@@ -738,13 +778,9 @@ impl Mixer {
         for sample in &mut self.master[..frames * 2] {
             *sample *= gain;
         }
-        // The four units sit on the master insert: after the gain (so a unit hears the mix at the level the DJ set)
-        // and before the slow level and the processing (so the limiter holds what the units did, not the other way).
-        for (unit, target) in self.units.iter_mut().zip(self.units_target.iter()) {
-            if *target == FxTarget::Master {
-                unit.process(&mut self.master[..frames * 2], frames);
-            }
-        }
+        // The sections join the mix before the master gain: the DJ's master knob is the only level after them, and the
+        // limiter holds what the sections did, not the other way round.
+        self.process_sections(frames);
         // The slow level corrects the mix before the processing: what the limiter then holds is the
         // corrected mix, not the other way round.
         self.meters.auto_gain_db = self

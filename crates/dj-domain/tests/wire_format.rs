@@ -151,7 +151,7 @@ fn acks_report_applied_sample_and_rejection_reason() {
 #[test]
 fn a_snapshot_is_self_describing_enough_to_be_refused() {
     let snapshot = Snapshot {
-        fx_units: Vec::new(),
+        fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
@@ -191,6 +191,7 @@ fn a_snapshot_is_self_describing_enough_to_be_refused() {
             end_warning: false,
             auto_gain_correction_db: None,
             fx: dj_domain::FxPatch::default(),
+            sends: [0.0; 2],
             underruns: 0,
             waveform: None,
             deck: DeckId::A,
@@ -598,7 +599,7 @@ fn the_payload_of_an_auto_mix_is_a_command_the_engine_knows() {
 #[test]
 fn a_snapshot_without_the_player_still_reads() {
     let mut snapshot = Snapshot {
-        fx_units: Vec::new(),
+        fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),

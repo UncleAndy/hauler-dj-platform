@@ -3004,6 +3004,7 @@ impl Deck {
         let beat = self.grid.as_ref().map(|grid| grid.beat_at(heard, rate));
         let local_bpm = self.grid.as_ref().map(|grid| grid.bpm_at(heard));
         DeckSnapshot {
+            sends: [0.0; 2],
             end_warning: false,
             // The hand's fader is the mixer's, not the deck's: whoever publishes with a mixer behind it fills
             // these in, and a deck alone describes a fader the hand owns.

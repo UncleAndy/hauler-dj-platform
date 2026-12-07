@@ -264,7 +264,7 @@ fn the_beat_reaches_units_that_live_on_it() {
 /// The shell draws four slots and writes one patch into one of them; if the engine took the patch but the snapshot
 /// kept saying «fresh», the block would show an empty unit while the effect was already in the path — the worst kind of
 /// lie a UI can tell. So both halves are checked here: the answer to the command and the published patch.
-fn unit_patch_of(cells: &StateCells, unit: usize) -> FxPatch {
+fn slot_patch_of(cells: &StateCells, section: usize, slot: usize) -> FxPatch {
     let statics = [dj_engine::DeckStatic {
         deck: DeckId::A,
         load: dj_domain::DeckLoad::Empty,
@@ -282,26 +282,35 @@ fn unit_patch_of(cells: &StateCells, unit: usize) -> FxPatch {
     }];
     let snapshot = cells.read(&statics, RATE, 1, 1);
     assert_eq!(
-        snapshot.fx_units.len(),
-        dj_mixer::FX_UNITS,
-        "the snapshot carries one entry per unit"
+        snapshot.fx_sections.len(),
+        dj_domain::FX_SECTIONS * dj_domain::FX_SLOTS,
+        "the snapshot carries one entry per section slot"
     );
     snapshot
-        .fx_units
-        .get(unit)
+        .fx_sections
+        .iter()
+        .find(|entry| entry.section as usize == section && entry.slot as usize == slot)
         .map(|entry| entry.patch)
         .unwrap_or_default()
 }
 
 #[test]
-fn a_unit_patch_reaches_the_mixer_and_the_snapshot() {
+fn a_slot_patch_reaches_the_mixer_and_the_snapshot() {
     let (mut graph, submissions, cells) = graph();
     let patch = FxPatch {
         kind: FxKind::Bitcrusher,
         amount: 0.75,
         enabled: true,
     };
-    let answers = queue(&submissions, 1, DjCommand::SetFxUnit { unit: 2, patch });
+    let answers = queue(
+        &submissions,
+        1,
+        DjCommand::SetSectionSlot {
+            section: 1,
+            slot: 2,
+            patch,
+        },
+    );
     let _ = render(&mut graph, 2);
     match answers.try_recv().expect("an answer for the unit patch") {
         Ack {
@@ -310,11 +319,15 @@ fn a_unit_patch_reaches_the_mixer_and_the_snapshot() {
         } => {}
         other => panic!("the unit patch was refused: {other:?}"),
     }
-    assert_eq!(unit_patch_of(&cells, 2), patch, "unit 2 does not hold the patch");
     assert_eq!(
-        unit_patch_of(&cells, 0),
+        slot_patch_of(&cells, 1, 2),
+        patch,
+        "the second slot of the right section does not hold the patch"
+    );
+    assert_eq!(
+        slot_patch_of(&cells, 0, 2),
         FxPatch::default(),
-        "unit 0 was written by a patch meant for unit 2"
+        "the left section was written by a patch meant for the right one"
     );
 
     // Switched out: the snapshot says so, so the block cannot keep showing the effect as live.
@@ -322,20 +335,33 @@ fn a_unit_patch_reaches_the_mixer_and_the_snapshot() {
         enabled: false,
         ..patch
     };
-    let answers = queue(&submissions, 2, DjCommand::SetFxUnit { unit: 2, patch: off });
+    let answers = queue(
+        &submissions,
+        2,
+        DjCommand::SetSectionSlot {
+            section: 1,
+            slot: 2,
+            patch: off,
+        },
+    );
     let _ = render(&mut graph, 2);
     let _ = answers.try_recv();
-    assert_eq!(unit_patch_of(&cells, 2), off, "the switch did not come back");
+    assert_eq!(
+        slot_patch_of(&cells, 1, 2),
+        off,
+        "the switch did not come back"
+    );
 }
 
 #[test]
-fn a_unit_number_the_engine_does_not_have_is_refused() {
+fn a_section_number_the_engine_does_not_have_is_refused() {
     let (mut graph, submissions, _cells) = graph();
     let answers = queue(
         &submissions,
         1,
-        DjCommand::SetFxUnit {
-            unit: dj_mixer::FX_UNITS as u8,
+        DjCommand::SetSectionSlot {
+            section: dj_domain::FX_SECTIONS as u8,
+            slot: 0,
             patch: FxPatch {
                 kind: FxKind::Filter,
                 amount: 0.5,
@@ -344,12 +370,12 @@ fn a_unit_number_the_engine_does_not_have_is_refused() {
         },
     );
     let _ = render(&mut graph, 2);
-    match answers.try_recv().expect("an answer for the out-of-range unit") {
+    match answers.try_recv().expect("an answer for the out-of-range section") {
         Ack {
             status: AckStatus::Rejected(reason),
             ..
         } => assert_eq!(reason, dj_domain::RejectReason::InvalidValue),
-        other => panic!("an out-of-range unit was not refused: {other:?}"),
+        other => panic!("an out-of-range section was not refused: {other:?}"),
     }
 }
 

@@ -149,11 +149,24 @@ impl DeckId {
     }
 }
 
+/// Sections of global effects: left and right (owner's decision, 06.12).
+pub const FX_SECTIONS: usize = 2;
+
+/// Effect slots in one section. Slots are applied in parallel: each hears the section's bus, and what reaches the
+/// master is the sum of their contributions.
+pub const FX_SLOTS: usize = 4;
+
 /// One coalesced slot per continuous control per deck, plus one per EQ band per deck.
 ///
 /// The EQ needs its own block: a band is a separate knob, and with one slot per channel two knobs
 /// moving at once would overwrite each other, so one of them would silently stop following the hand.
-pub const COALESCE_SLOTS: usize =
+pub const COALESCE_SLOTS: usize = (CoalesceKey::COUNT - 1) * DeckId::COUNT
+    + EqBand::COUNT * DeckId::COUNT
+    + FX_SECTIONS * FX_SLOTS;
+
+/// First slot of the section-slot block, which follows the EQ block: a slot of a global section is a knob of its own,
+/// and eight of them cannot share the four deck slots.
+pub const SECTION_SLOT_BASE: usize =
     (CoalesceKey::COUNT - 1) * DeckId::COUNT + EqBand::COUNT * DeckId::COUNT;
 
 /// Position in the *source* material, in frames.
@@ -859,16 +872,30 @@ pub enum DjCommand {
         /// The whole patch.
         patch: FxPatch,
     },
-    /// Set one of the four master effect units (DJP-FX-002): which kind, how much of it, and whether it is in the path.
+    /// Set one slot of a global effect section: which kind, how much of it, and whether it is in the path.
     ///
-    /// Separate from a deck's patch because the unit is not a deck's: it sits on the master insert or in one channel's
-    /// strip, and the shell addresses it by its own number. The patch travels whole, for the same reason it does on a
-    /// deck — a partial patch makes the engine guess, and a guess that is wrong is a knob that springs back.
-    SetFxUnit {
-        /// Unit number, 0 … 3.
-        unit: u8,
+    /// A slot is addressed by its section and its place in it, because that is what the window shows: two sections of
+    /// four. The patch travels whole, for the same reason it does on a deck — a partial patch makes the engine guess,
+    /// and a guess that is wrong is a knob that springs back.
+    SetSectionSlot {
+        /// Section number, 0 (left) … 1 (right).
+        section: u8,
+        /// Slot in the section, 0 … 3.
+        slot: u8,
         /// The whole patch.
         patch: FxPatch,
+    },
+    /// Route one channel into a global effect section, or take it out.
+    ///
+    /// The level is a fraction rather than a switch even though the window sends only 0 and 1 today: the wire format
+    /// will not have to change the day a send becomes a knob.
+    SetChannelSend {
+        /// Target channel.
+        channel: u8,
+        /// Section number, 0 (left) … 1 (right).
+        section: u8,
+        /// Send level, 0.0 … 1.0.
+        level: f32,
     },
     /// Activate, move or clear a loop.
     SetLoop {
@@ -1013,8 +1040,9 @@ impl DjCommand {
             | DjCommand::SetChannelGain { .. }
             | DjCommand::SetChannelFader { .. }
             | DjCommand::SetChannelCue { .. }
+            | DjCommand::SetChannelSend { .. }
             | DjCommand::SetDeckFx { .. }
-            | DjCommand::SetFxUnit { .. }
+            | DjCommand::SetSectionSlot { .. }
             | DjCommand::SetCueGain { .. }
             | DjCommand::SetCueMix { .. }
             | DjCommand::SetChannelEq { .. }
@@ -1039,7 +1067,9 @@ impl DjCommand {
             | DjCommand::SetChannelCue { deck, .. }
             | DjCommand::SetDeckFx { deck, .. }
             | DjCommand::SetChannelEq { deck, .. } => deck.index(),
-            DjCommand::SetFxUnit { unit, .. } => *unit as usize,
+            DjCommand::SetSectionSlot { section, slot, .. } => {
+                *section as usize * FX_SLOTS + *slot as usize
+            }
             _ => 0,
         };
         Some(match self {
@@ -1047,6 +1077,8 @@ impl DjCommand {
             DjCommand::SetChannelEq { band, .. } => {
                 CoalesceKey::EQ_SLOT_BASE + deck * EqBand::COUNT + band.index()
             }
+            // The section slots live in their own block after the EQ: eight knobs cannot share four deck slots.
+            DjCommand::SetSectionSlot { .. } => SECTION_SLOT_BASE + deck,
             _ => key.index() * DeckId::COUNT + deck,
         })
     }
@@ -1062,7 +1094,7 @@ impl DjCommand {
             DjCommand::SetChannelGain { .. } => Some(CoalesceKey::ChannelGain),
             DjCommand::SetChannelFader { .. } => Some(CoalesceKey::ChannelFader),
             DjCommand::SetDeckFx { .. } => Some(CoalesceKey::DeckFx),
-            DjCommand::SetFxUnit { .. } => Some(CoalesceKey::UnitFx),
+            DjCommand::SetSectionSlot { .. } => Some(CoalesceKey::UnitFx),
             DjCommand::SetChannelCue { .. } => Some(CoalesceKey::ChannelCue),
             DjCommand::SetCueGain { .. } => Some(CoalesceKey::CueGain),
             DjCommand::SetCueMix { .. } => Some(CoalesceKey::CueMix),
@@ -1383,6 +1415,11 @@ fn is_zero_f32(value: &f32) -> bool {
     value.abs() < 1e-6
 }
 
+/// A channel that sends to no section: nothing to say on the wire.
+fn sends_nowhere(sends: &[f32; 2]) -> bool {
+    sends.iter().all(|level| *level == 0.0)
+}
+
 fn is_zero_count(value: &u64) -> bool {
     *value == 0
 }
@@ -1615,6 +1652,53 @@ impl FxKind {
         }
     }
 
+    /// The name the chooser shows. The code is three letters for a strip; a list of forty codes is not a list a DJ can
+    /// read, so the long name lives here, next to the code, and travels with the catalogue.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Filter => "Filter",
+            Self::Echo => "Echo",
+            Self::Roll => "Loop roll",
+            Self::Flanger => "Flanger",
+            Self::Phaser => "Phaser",
+            Self::Bitcrusher => "Bitcrusher",
+            Self::Noise => "Noise sweep",
+            Self::PingPong => "Ping-pong delay",
+            Self::Tape => "Tape echo",
+            Self::FilteredDelay => "Filtered delay",
+            Self::BeatDelay => "Beat delay",
+            Self::StutterGate => "Stutter gate",
+            Self::BandPass => "Band-pass",
+            Self::Comb => "Comb filter",
+            Self::Tilt => "Tilt EQ",
+            Self::ChannelEq => "Channel EQ",
+            Self::Isolator => "Isolator",
+            Self::Drive => "Drive",
+            Self::SampleRateReducer => "Sample-rate reducer",
+            Self::Wavefolder => "Wavefolder",
+            Self::Compressor => "Compressor",
+            Self::Gate => "Gate",
+            Self::ChannelLimiter => "Channel limiter",
+            Self::Chorus => "Chorus",
+            Self::Tremolo => "Tremolo",
+            Self::AutoPan => "Auto-pan",
+            Self::Vibrato => "Vibrato",
+            Self::RingModulator => "Ring modulator",
+            Self::FrequencyShifter => "Frequency shifter",
+            Self::Formant => "Formant",
+            Self::TranceGate => "Trance gate",
+            Self::BeatSlicer => "Beat slicer",
+            Self::Reverse => "Reverse",
+            Self::TapeStop => "Tape stop",
+            Self::StutterJump => "Stutter jump",
+            Self::Plate => "Plate reverb",
+            Self::Hall => "Hall reverb",
+            Self::Room => "Room reverb",
+            Self::PitchShifter => "Pitch shifter",
+            Self::Octaver => "Sub-octaver",
+        }
+    }
+
     /// Every effect, in the order the shell offers them.
     pub const ALL: [Self; 40] = [
         Self::Filter,
@@ -1729,6 +1813,11 @@ pub struct DeckSnapshot {
     /// The deck's effect as the engine has it. Defaulted, so a snapshot from a build without effects still parses.
     #[serde(default)]
     pub fx: FxPatch,
+    /// How far this channel is sent into each global section, left then right. Defaulted and left off the wire when it
+    /// sends nowhere: a snapshot from a build without sections still parses, and the frozen document of an older client
+    /// stays byte-identical.
+    #[serde(default, skip_serializing_if = "sends_nowhere")]
+    pub sends: [f32; 2],
     /// Active loop region, if any.
     pub loop_region: Option<FrameRange>,
     /// Presses of the panel's Loop button, counted. The window's own button and the hardware one are the same press, so
@@ -2549,6 +2638,9 @@ pub struct FxCatalogueEntry {
     pub kind: FxKind,
     /// The code the strip shows, three letters.
     pub code: String,
+    /// The name the chooser shows: the code is for the strip, and a list of three letters is not a list a DJ can read.
+    #[serde(default)]
+    pub name: String,
     /// How far the effect moves the deck in time, in frames: what the DJ has a right to see before choosing it.
     #[serde(default)]
     pub latency_frames: u32,
@@ -2561,8 +2653,12 @@ pub struct FxCatalogueEntry {
 /// One of the four master effect units as the engine has it (DJP-FX-002).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FxUnitSnapshot {
-    /// Unit number, 0 … 3.
-    pub unit: u8,
+    /// Section number, 0 (left) … 1 (right).
+    #[serde(default)]
+    pub section: u8,
+    /// Slot in the section, 0 … 3.
+    #[serde(default)]
+    pub slot: u8,
     /// What the unit holds: kind, amount, switch.
     pub patch: FxPatch,
 }
@@ -2682,7 +2778,7 @@ pub struct Snapshot {
     /// The four master units, in order. Skipped when empty, so a client from a build without units still reads a
     /// snapshot and a wire without units stays byte-identical to what it was.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub fx_units: Vec<FxUnitSnapshot>,
+    pub fx_sections: Vec<FxUnitSnapshot>,
     /// The effects the engine can put in a slot, in the order it offers them. Skipped when empty, so an engine from
     /// a build without a catalogue keeps the wire it had.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -246,7 +246,8 @@ impl Engine {
             | DjCommand::SetMasterGain { .. }
             | DjCommand::SetChannelEq { .. }
             | DjCommand::SetDeckFx { .. }
-            | DjCommand::SetFxUnit { .. }
+            | DjCommand::SetSectionSlot { .. }
+            | DjCommand::SetChannelSend { .. }
             | DjCommand::SetChannelFader { .. } => {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
@@ -353,9 +354,10 @@ impl Engine {
             master_gain_reduction_db: 0.0,
             cue: dj_domain::Levels::default(),
             headphones: dj_domain::HeadphoneLevels::default(),
-            fx_units: Vec::new(),
+            fx_sections: Vec::new(),
             fx_catalogue: Vec::new(),
             decks: vec![DeckSnapshot {
+                sends: [0.0; 2],
                 end_warning: false,
                 auto_gain_correction_db: None,
                 fx: dj_domain::FxPatch::default(),

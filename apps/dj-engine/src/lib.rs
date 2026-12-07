@@ -324,16 +324,29 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
             mixer.set_deck_fx(deck.index(), *patch);
             Ack::applied(id, at)
         }
-        DjCommand::SetFxUnit { unit, patch } => {
-            // A unit number this engine does not have is refused, not clamped: a shell from a build with four units
-            // talking to an engine with fewer must hear about it rather than write over a unit that is not there.
-            if (*unit as usize) >= mixer.unit_count() {
+        DjCommand::SetSectionSlot { section, slot, patch } => {
+            // A section or a slot this engine does not have is refused, not clamped: a shell from a build with a different
+            // layout must hear about it rather than write over a slot that is not there.
+            if (*section as usize) >= mixer.section_count() || (*slot as usize) >= mixer.slot_count() {
                 return Ack {
                     command_id: id,
                     status: AckStatus::Rejected(RejectReason::InvalidValue),
                 };
             }
-            mixer.set_unit_fx(*unit as usize, *patch);
+            mixer.set_section_slot(*section as usize, *slot as usize, *patch);
+            Ack::applied(id, at)
+        }
+        DjCommand::SetChannelSend { channel, section, level } => {
+            if (*channel as usize) >= mixer.channel_count()
+                || (*section as usize) >= mixer.section_count()
+                || !level.is_finite()
+            {
+                return Ack {
+                    command_id: id,
+                    status: AckStatus::Rejected(RejectReason::InvalidValue),
+                };
+            }
+            mixer.set_channel_send(*channel as usize, *section as usize, *level);
             Ack::applied(id, at)
         }
         DjCommand::SetMasterGain { linear_gain } => {
@@ -490,7 +503,7 @@ pub fn snapshot(
     let mut published_decks: Vec<DeckSnapshot> = decks.iter().map(Deck::snapshot).collect();
     fill_phase_errors(&mut published_decks, beats_per_bar(decks));
     Snapshot {
-            fx_units: Vec::new(),
+            fx_sections: Vec::new(),
             fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
@@ -1275,10 +1288,12 @@ pub struct StateCells {
     cue_gain: AtomicU32,
     /// Proportion between monitoring and the main mix.
     cue_mix: AtomicU32,
-    /// The four master units as the mixer has them: kind, amount and switch, one entry per unit, in order.
-    unit_kind: [AtomicU8; dj_mixer::FX_UNITS],
-    unit_amount: [AtomicU32; dj_mixer::FX_UNITS],
-    unit_enabled: [AtomicBool; dj_mixer::FX_UNITS],
+    /// The eight section slots as the mixer has them: kind, amount and switch, section order then slot order.
+    slot_kind: [AtomicU8; dj_domain::FX_SECTIONS * dj_domain::FX_SLOTS],
+    slot_amount: [AtomicU32; dj_domain::FX_SECTIONS * dj_domain::FX_SLOTS],
+    slot_enabled: [AtomicBool; dj_domain::FX_SECTIONS * dj_domain::FX_SLOTS],
+    /// How far each deck is sent into each global section, left then right (bits of f32).
+    sends: [[AtomicU32; dj_domain::FX_SECTIONS]; MAX_DECKS],
     count: AtomicUsize,
     /// Bytes the whole-track cache may hold: the whole a deck's cost is a fraction of.
     cache_budget: AtomicU64,
@@ -1666,9 +1681,10 @@ impl StateCells {
             master_gain: AtomicU32::new(1.0f32.to_bits()),
             cue_gain: AtomicU32::new(1.0f32.to_bits()),
             cue_mix: AtomicU32::new(1.0f32.to_bits()),
-            unit_kind: std::array::from_fn(|_| AtomicU8::new(0)),
-            unit_amount: std::array::from_fn(|_| AtomicU32::new(0.5f32.to_bits())),
-            unit_enabled: std::array::from_fn(|_| AtomicBool::new(false)),
+            slot_kind: std::array::from_fn(|_| AtomicU8::new(0)),
+            slot_amount: std::array::from_fn(|_| AtomicU32::new(0.5f32.to_bits())),
+            slot_enabled: std::array::from_fn(|_| AtomicBool::new(false)),
+            sends: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(0u32))),
             count: AtomicUsize::new(0),
             cache_budget: AtomicU64::new(0),
             end_warning_seconds: AtomicU32::new(0.0f32.to_bits()),
@@ -1828,12 +1844,19 @@ impl StateCells {
         );
         self.master_gain
             .store(mixer.master_gain().to_bits(), Ordering::Relaxed);
-        // The master units, in order: the shell draws four slots from the engine's state, not from its own last click.
-        for unit in 0..dj_mixer::FX_UNITS {
-            let patch = mixer.unit_fx(unit);
-            self.unit_kind[unit].store(patch.kind.index(), Ordering::Relaxed);
-            self.unit_amount[unit].store(patch.amount.to_bits(), Ordering::Relaxed);
-            self.unit_enabled[unit].store(patch.enabled, Ordering::Relaxed);
+        // The section slots, in order: the shell draws eight slots from the engine's state, not from its own last click.
+        for section in 0..dj_domain::FX_SECTIONS {
+            for slot in 0..dj_domain::FX_SLOTS {
+                let index = section * dj_domain::FX_SLOTS + slot;
+                let patch = mixer.section_slot(section, slot);
+                self.slot_kind[index].store(patch.kind.index(), Ordering::Relaxed);
+                self.slot_amount[index].store(patch.amount.to_bits(), Ordering::Relaxed);
+                self.slot_enabled[index].store(patch.enabled, Ordering::Relaxed);
+            }
+            for deck in 0..MAX_DECKS {
+                self.sends[deck][section]
+                    .store(mixer.channel_send(deck, section).to_bits(), Ordering::Relaxed);
+            }
         }
         let count = decks.len().min(MAX_DECKS);
         self.count.store(count, Ordering::Release);
@@ -2034,6 +2057,9 @@ impl StateCells {
                     amount: f32::from_bits(cells.fx_amount.load(Ordering::Relaxed)),
                     enabled: cells.fx_enabled.load(Ordering::Relaxed),
                 },
+                sends: std::array::from_fn(|section| {
+                    f32::from_bits(self.sends[index][section].load(Ordering::Relaxed))
+                }),
                 underruns: cells.underruns.load(Ordering::Relaxed),
                 deck: fixed.deck,
                 cue: cells.cue.load(Ordering::Relaxed),
@@ -2163,16 +2189,17 @@ impl StateCells {
             key_reference,
             // The four units as the mixer has them: read from the cells the publisher filled, so the shell shows the
             // engine's state and not its own last click.
-            fx_units: (0..dj_mixer::FX_UNITS)
-                .map(|unit| dj_domain::FxUnitSnapshot {
-                    unit: unit as u8,
+            fx_sections: (0..dj_domain::FX_SECTIONS * dj_domain::FX_SLOTS)
+                .map(|index| dj_domain::FxUnitSnapshot {
+                    section: (index / dj_domain::FX_SLOTS) as u8,
+                    slot: (index % dj_domain::FX_SLOTS) as u8,
                     patch: dj_domain::FxPatch {
                         kind: dj_domain::FxKind::from_index(
-                            self.unit_kind[unit].load(Ordering::Relaxed),
+                            self.slot_kind[index].load(Ordering::Relaxed),
                         )
                         .unwrap_or_default(),
-                        amount: f32::from_bits(self.unit_amount[unit].load(Ordering::Relaxed)),
-                        enabled: self.unit_enabled[unit].load(Ordering::Relaxed),
+                        amount: f32::from_bits(self.slot_amount[index].load(Ordering::Relaxed)),
+                        enabled: self.slot_enabled[index].load(Ordering::Relaxed),
                     },
                 })
                 .collect(),
@@ -2189,6 +2216,7 @@ impl StateCells {
                     dj_domain::FxCatalogueEntry {
                         kind: *kind,
                         code: String::from(kind.code()),
+                        name: String::from(kind.name()),
                         latency_frames: latency,
                         tail_frames: tail,
                     }
