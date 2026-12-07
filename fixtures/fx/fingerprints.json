@@ -284,7 +284,7 @@
       "realtime": 2527.4,
       "silence_in_silence_out": true,
       "subnormals": 0,
-      "tail": 0
+      "tail": 216
     },
     {
       "code": "LIM",

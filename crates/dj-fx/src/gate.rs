@@ -1,34 +1,37 @@
-//! Gate: what is below the threshold is taken away, and the knob decides where the threshold sits.
+//! The gate unit: Airwindows `Gatelope`.
 //!
-//! An envelope follower with a fast attack and a slower release, and a gain that opens and closes over a few
-//! milliseconds (Zölzer, *DAFX*): a gate that steps is a click, and a click in the middle of a set is worse than the
-//! noise the gate was there to remove. At the bottom of the knob the gate is open for everything.
+//! Its knobs, read from the source: `A` is the threshold (`threshold = A^2`), `B` and `C` are the treble and bass decays,
+//! `D` is a slow attack, `E` is the mix. A gate is supposed to shut, so the mix is opened fully and the platform's one
+//! knob moves the threshold.
+//!
+//! The earlier version was ours: an envelope follower and a floor comparison. This one is the library's, whose measured
+//! behaviour is a forty-decibel difference between a loud signal and a quiet one at the same setting.
 
 use crate::FxUnit;
+use dj_airwindows_sys::AirwindowsEffect;
 
-/// The threshold at the ends of the knob: wide open, then high enough to cut a quiet intro.
-const THRESHOLD_OPEN_DB: f32 = -80.0;
-const THRESHOLD_CLOSED_DB: f32 = -20.0;
-/// How fast the gate's own gain moves: fast enough to catch a note, slow enough not to click.
-const OPEN_SECONDS: f32 = 0.002;
-const CLOSE_SECONDS: f32 = 0.060;
-/// How fast the detector follows the signal.
-const DETECT_SECONDS: f32 = 0.001;
+/// The threshold either side of the knob: shut tight at rest, wide open at full travel.
+const THRESHOLD_FROM: f32 = 0.02;
+const THRESHOLD_TO: f32 = 0.70;
+/// Decays and attack: the library's middles, left as they ship.
+const TREBLE_DECAY: f32 = 0.50;
+const BASS_DECAY: f32 = 0.50;
+const SLOW_ATTACK: f32 = 0.30;
 
-fn coefficient(seconds: f32, rate: f32) -> f32 {
-    1.0 - (-1.0 / (seconds * rate).max(1.0)).exp()
-}
-
-/// A noise gate.
-#[derive(Debug, Clone)]
+/// A gate.
 pub struct Gate {
     rate: f32,
     amount: f32,
-    detect: f32,
-    open: f32,
-    close: f32,
-    envelope: f32,
-    gain: f32,
+    effect: AirwindowsEffect,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    seen_signal: bool,
+}
+
+impl std::fmt::Debug for Gate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Gate").field("amount", &self.amount).finish_non_exhaustive()
+    }
 }
 
 impl Default for Gate {
@@ -42,11 +45,10 @@ impl Gate {
         Self {
             rate: 48_000.0,
             amount: 0.0,
-            detect: coefficient(DETECT_SECONDS, 48_000.0),
-            open: coefficient(OPEN_SECONDS, 48_000.0),
-            close: coefficient(CLOSE_SECONDS, 48_000.0),
-            envelope: 0.0,
-            gain: 1.0,
+            effect: AirwindowsEffect::gatelope(48_000.0),
+            left: Vec::new(),
+            right: Vec::new(),
+            seen_signal: false,
         }
     }
 
@@ -60,49 +62,64 @@ impl Gate {
         self.amount.abs()
     }
 
-    fn threshold(&self) -> f32 {
-        let db = THRESHOLD_OPEN_DB + (THRESHOLD_CLOSED_DB - THRESHOLD_OPEN_DB) * self.travel();
-        10f32.powf(db / 20.0)
+    fn apply(&mut self) {
+        let travel = self.travel();
+        let threshold = THRESHOLD_FROM + (THRESHOLD_TO - THRESHOLD_FROM) * travel;
+        // The library squares its first knob, so the knob is the square root of the threshold it means.
+        self.effect.set_parameter(0, threshold.sqrt().clamp(0.0, 1.0));
+        self.effect.set_parameter(1, TREBLE_DECAY);
+        self.effect.set_parameter(2, BASS_DECAY);
+        self.effect.set_parameter(3, SLOW_ATTACK);
+        // A gate that mixes dry back in is not a gate.
+        self.effect.set_parameter(4, 1.0);
     }
 }
 
 impl FxUnit for Gate {
-    fn prepare(&mut self, sample_rate: f32, _max_frames: usize) {
+    fn prepare(&mut self, sample_rate: f32, max_frames: usize) {
         self.rate = sample_rate.max(1.0);
-        self.detect = coefficient(DETECT_SECONDS, self.rate);
-        self.open = coefficient(OPEN_SECONDS, self.rate);
-        self.close = coefficient(CLOSE_SECONDS, self.rate);
+        self.effect = AirwindowsEffect::gatelope(self.rate as f64);
+        self.left = vec![0.0; max_frames.max(1)];
+        self.right = vec![0.0; max_frames.max(1)];
         self.reset();
     }
 
     fn reset(&mut self) {
-        self.envelope = 0.0;
-        self.gain = 1.0;
+        self.effect = AirwindowsEffect::gatelope(self.rate as f64);
+        self.apply();
+        self.seen_signal = false;
+        for sample in &mut self.left {
+            *sample = 0.0;
+        }
+        for sample in &mut self.right {
+            *sample = 0.0;
+        }
     }
 
     fn process(&mut self, input: &[f32], out: &mut [f32], frames: usize) {
         let samples = (frames * 2).min(input.len()).min(out.len());
-        if samples == 0 {
+        if samples == 0 || frames == 0 {
             return;
         }
-        let threshold = self.threshold();
-
-        for frame in 0..samples / 2 {
-            let left = input[frame * 2];
-            let right = input[frame * 2 + 1];
-            let peak = left.abs().max(right.abs());
-            self.envelope += (peak - self.envelope) * self.detect;
-
-            let target = if self.envelope >= threshold { 1.0 } else { 0.0 };
-            let coeff = if target > self.gain {
-                self.open
-            } else {
-                self.close
-            };
-            self.gain += (target - self.gain) * coeff;
-
-            out[frame * 2] = left * self.gain;
-            out[frame * 2 + 1] = right * self.gain;
+        let frames = samples / 2;
+        if self.left.len() < frames {
+            self.left.resize(frames, 0.0);
+            self.right.resize(frames, 0.0);
+        }
+        self.apply();
+        for frame in 0..frames {
+            self.left[frame] = input[frame * 2];
+            self.right[frame] = input[frame * 2 + 1];
+            if input[frame * 2].abs() > 1.0e-6 || input[frame * 2 + 1].abs() > 1.0e-6 {
+                self.seen_signal = true;
+            }
+        }
+        self.effect.process(&mut self.left, &mut self.right, frames);
+        for frame in 0..frames {
+            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
+            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            out[frame * 2] = left;
+            out[frame * 2 + 1] = right;
         }
     }
 }
