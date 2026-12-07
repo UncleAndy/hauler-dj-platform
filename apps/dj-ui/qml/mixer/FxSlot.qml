@@ -19,10 +19,14 @@ Item {
     property real knobSide: 30
     property real buttonHeight: 14
 
-    /// The package's amount, −1 … 1: the centre is no effect at all.
-    readonly property real amount: patch.amount !== undefined ? patch.amount : 0.0
-    /// The knob's own position, 0 … 1, which is the amount stretched to the pointer's whole travel.
-    readonly property real position: (amount + 1.0) / 2.0
+    /// The slot's own level, 0 … 1: zero is no effect at all, one is the whole of it.
+    ///
+    /// The knob's travel runs from the bottom-left to the bottom-right (owner's request, 07.12), and the pointer stands
+    /// at the bottom-left when the slot is set to nothing, which is where a fresh slot starts.
+    readonly property real level: {
+        const amount = patch.amount !== undefined ? patch.amount : 0.0;
+        return Math.max(0.0, Math.min(1.0, amount));
+    }
 
     function entryFor(kind) {
         for (let at = 0; at < catalogue.length; at += 1) {
@@ -39,8 +43,8 @@ Item {
     implicitWidth: Math.max(knobSide + 8, 34)
     implicitHeight: knobSide + buttonHeight * 2 + 6
 
-    function setSlot(kind, position, enabled) {
-        Bridge.setSectionSlot(slot.section, slot.place, kind, position * 2.0 - 1.0, enabled)
+    function setSlot(kind, level, enabled) {
+        Bridge.setSectionSlot(slot.section, slot.place, kind, level, enabled)
     }
 
     Column {
@@ -56,10 +60,12 @@ Item {
             showNumber: false
             capColor: UiSettings.themeSurface
             diameter: slot.knobSide
+            // Six decibels each side of the middle make the travel even: the pointer's left end is the slot at nothing,
+            // its right end the slot at everything, and twelve decibels between them is the whole of the travel.
             negativeRangeDb: 6
-            gain: Math.pow(10.0, (slot.position * 6.0) / 20.0)
-            onFxAmountAsked: function (position) {
-                slot.setSlot(slot.patch.kind, position, slot.patch.enabled)
+            gain: Math.pow(10.0, (slot.level * 12.0 - 6.0) / 20.0)
+            onFxAmountAsked: function (level) {
+                slot.setSlot(slot.patch.kind, level, slot.patch.enabled)
             }
         }
 
@@ -83,7 +89,7 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: slot.setSlot(slot.patch.kind, slot.position, !slot.patch.enabled)
+                onClicked: slot.setSlot(slot.patch.kind, slot.level, !slot.patch.enabled)
             }
         }
 
@@ -160,7 +166,7 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                slot.setSlot(modelData.kind, slot.position, slot.patch.enabled)
+                                slot.setSlot(modelData.kind, slot.level, slot.patch.enabled)
                                 list.close()
                             }
                         }

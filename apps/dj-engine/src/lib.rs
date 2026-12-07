@@ -1687,7 +1687,8 @@ impl StateCells {
             cue_gain: AtomicU32::new(1.0f32.to_bits()),
             cue_mix: AtomicU32::new(1.0f32.to_bits()),
             slot_kind: std::array::from_fn(|_| AtomicU8::new(0)),
-            slot_amount: std::array::from_fn(|_| AtomicU32::new(0.5f32.to_bits())),
+            // A fresh slot is at nothing: the knob stands at its bottom-left until a hand turns it (owner's decision).
+            slot_amount: std::array::from_fn(|_| AtomicU32::new(0.0f32.to_bits())),
             slot_enabled: std::array::from_fn(|_| AtomicBool::new(false)),
             sends: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(0u32))),
             count: AtomicUsize::new(0),

@@ -114,7 +114,7 @@ Item {
     // The sections strip is fixed, so the deck/browser split is of what is left below the two top strips, not of the
     // whole window. Reading it against the window wrote a browser share that grew by the strip every time a divider was
     // dropped (the layout check caught the build-time half of the same mistake: decks 40 % against a wanted 47).
-    readonly property real sectionsHeight: 118
+    readonly property real sectionsHeight: 96
     readonly property real freeHeight: Math.max(160, height - height * LayoutState.globalPercent / 100.0
                                                - sectionsHeight)
 

@@ -11,7 +11,7 @@ Rectangle {
     border.color: "#2a2a31"
     border.width: 1
 
-    implicitHeight: 118
+    implicitHeight: 96
     /// The same measure a deck's effect knob takes, so the two blocks look like one family (owner's request, 07.12).
     readonly property real knobSide: Math.max(14, Math.min(30, height * 0.32))
 
