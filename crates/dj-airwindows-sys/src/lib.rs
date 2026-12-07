@@ -51,6 +51,45 @@ mod airwindows {
             frames: i32,
         );
 
+        pub fn aw_purestecho_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_purestecho_free(self_: *mut c_void);
+        pub fn aw_purestecho_parameters() -> i32;
+        pub fn aw_purestecho_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_purestecho_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_echojam_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_echojam_free(self_: *mut c_void);
+        pub fn aw_echojam_parameters() -> i32;
+        pub fn aw_echojam_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_echojam_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_tapedelay2_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_tapedelay2_free(self_: *mut c_void);
+        pub fn aw_tapedelay2_parameters() -> i32;
+        pub fn aw_tapedelay2_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_tapedelay2_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
     }
 
     /// One Airwindows effect, whatever its name: the four calls every one of them has.
@@ -113,6 +152,42 @@ mod airwindows {
                 aw_chamber_parameters,
                 aw_chamber_param,
                 aw_chamber_process,
+            )
+        }
+
+        /// PurestEcho: four taps at quarters of a time.
+        pub fn purestecho(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_purestecho_new,
+                aw_purestecho_free,
+                aw_purestecho_parameters,
+                aw_purestecho_param,
+                aw_purestecho_process,
+            )
+        }
+
+        /// Echojam: a single echo with a jam control.
+        pub fn echojam(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_echojam_new,
+                aw_echojam_free,
+                aw_echojam_parameters,
+                aw_echojam_param,
+                aw_echojam_process,
+            )
+        }
+
+        /// TapeDelay2: a tape echo.
+        pub fn tapedelay2(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_tapedelay2_new,
+                aw_tapedelay2_free,
+                aw_tapedelay2_parameters,
+                aw_tapedelay2_param,
+                aw_tapedelay2_process,
             )
         }
 

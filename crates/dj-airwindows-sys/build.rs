@@ -6,7 +6,7 @@ fn main() {
     let vendor = crate_dir.join("../../vendor");
     let airwindows = vendor.join("airwindows/plugins/LinuxVST/src");
 
-    let effects = ["verbity", "galactic", "chamber"];
+    let effects = ["verbity", "galactic", "chamber", "purestecho", "echojam", "tapedelay2"];
     let mut build = cc::Build::new();
     build.include(crate_dir.join("src/aw"));
     for effect in effects {
@@ -15,7 +15,10 @@ fn main() {
         let name = match effect {
             "verbity" => "Verbity",
             "galactic" => "Galactic",
-            _ => "Chamber",
+            "chamber" => "Chamber",
+            "purestecho" => "PurestEcho",
+            "echojam" => "Echojam",
+            _ => "TapeDelay2",
         };
         build.include(airwindows.join(name));
         println!("cargo:rerun-if-changed={}", airwindows.join(name).display());
