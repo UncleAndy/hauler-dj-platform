@@ -90,6 +90,84 @@ mod airwindows {
             frames: i32,
         );
 
+        pub fn aw_chorus_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_chorus_free(self_: *mut c_void);
+        pub fn aw_chorus_parameters() -> i32;
+        pub fn aw_chorus_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_chorus_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_tremolo_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_tremolo_free(self_: *mut c_void);
+        pub fn aw_tremolo_parameters() -> i32;
+        pub fn aw_tremolo_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_tremolo_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_vibrato_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_vibrato_free(self_: *mut c_void);
+        pub fn aw_vibrato_parameters() -> i32;
+        pub fn aw_vibrato_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_vibrato_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_autopan_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_autopan_free(self_: *mut c_void);
+        pub fn aw_autopan_parameters() -> i32;
+        pub fn aw_autopan_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_autopan_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_ringmodulator_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_ringmodulator_free(self_: *mut c_void);
+        pub fn aw_ringmodulator_parameters() -> i32;
+        pub fn aw_ringmodulator_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_ringmodulator_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+        pub fn aw_phasenudge_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_phasenudge_free(self_: *mut c_void);
+        pub fn aw_phasenudge_parameters() -> i32;
+        pub fn aw_phasenudge_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_phasenudge_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
     }
 
     /// One Airwindows effect, whatever its name: the four calls every one of them has.
@@ -188,6 +266,78 @@ mod airwindows {
                 aw_tapedelay2_parameters,
                 aw_tapedelay2_param,
                 aw_tapedelay2_process,
+            )
+        }
+
+        /// Chorus (Airwindows, MIT).
+        pub fn chorus(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_chorus_new,
+                aw_chorus_free,
+                aw_chorus_parameters,
+                aw_chorus_param,
+                aw_chorus_process,
+            )
+        }
+
+        /// Tremolo (Airwindows, MIT).
+        pub fn tremolo(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_tremolo_new,
+                aw_tremolo_free,
+                aw_tremolo_parameters,
+                aw_tremolo_param,
+                aw_tremolo_process,
+            )
+        }
+
+        /// Vibrato (Airwindows, MIT).
+        pub fn vibrato(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_vibrato_new,
+                aw_vibrato_free,
+                aw_vibrato_parameters,
+                aw_vibrato_param,
+                aw_vibrato_process,
+            )
+        }
+
+        /// AutoPan (Airwindows, MIT).
+        pub fn autopan(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_autopan_new,
+                aw_autopan_free,
+                aw_autopan_parameters,
+                aw_autopan_param,
+                aw_autopan_process,
+            )
+        }
+
+        /// RingModulator (Airwindows, MIT).
+        pub fn ringmodulator(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_ringmodulator_new,
+                aw_ringmodulator_free,
+                aw_ringmodulator_parameters,
+                aw_ringmodulator_param,
+                aw_ringmodulator_process,
+            )
+        }
+
+        /// PhaseNudge (Airwindows, MIT).
+        pub fn phasenudge(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_phasenudge_new,
+                aw_phasenudge_free,
+                aw_phasenudge_parameters,
+                aw_phasenudge_param,
+                aw_phasenudge_process,
             )
         }
 

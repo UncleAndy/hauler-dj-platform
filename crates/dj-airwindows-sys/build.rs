@@ -6,7 +6,7 @@ fn main() {
     let vendor = crate_dir.join("../../vendor");
     let airwindows = vendor.join("airwindows/plugins/LinuxVST/src");
 
-    let effects = ["verbity", "galactic", "chamber", "purestecho", "echojam", "tapedelay2"];
+    let effects = ["verbity", "galactic", "chamber", "purestecho", "echojam", "tapedelay2", "chorus", "tremolo", "vibrato", "autopan", "ringmodulator", "phasenudge"];
     let mut build = cc::Build::new();
     build.include(crate_dir.join("src/aw"));
     for effect in effects {
@@ -18,7 +18,14 @@ fn main() {
             "chamber" => "Chamber",
             "purestecho" => "PurestEcho",
             "echojam" => "Echojam",
-            _ => "TapeDelay2",
+            "tapedelay2" => "TapeDelay2",
+            "chorus" => "Chorus",
+            "tremolo" => "Tremolo",
+            "vibrato" => "Vibrato",
+            "autopan" => "AutoPan",
+            "ringmodulator" => "RingModulator",
+            "phasenudge" => "PhaseNudge",
+            _ => "Chorus",
         };
         build.include(airwindows.join(name));
         println!("cargo:rerun-if-changed={}", airwindows.join(name).display());

@@ -62,3 +62,45 @@ fn galactic_carries_a_tail() {
 fn chamber_carries_a_tail() {
     check("chamber", AirwindowsEffect::chamber(RATE as f64));
 }
+
+/// A modulation effect has to do something to the signal: same input, a different output, finite, in range.
+fn touched(name: &str, mut effect: AirwindowsEffect) {
+    const FRAMES: usize = 256;
+    let mut left = vec![0.0f32; FRAMES];
+    let mut right = vec![0.0f32; FRAMES];
+    let mut worst = 0.0f32;
+    let mut difference = 0.0f32;
+    for index in 0..effect.parameters() {
+        effect.set_parameter(index, 0.60);
+    }
+    for block in 0..200 {
+        for frame in 0..FRAMES {
+            let phase = (block * FRAMES + frame) as f32 * 0.0576;
+            left[frame] = 0.25 * phase.sin();
+            right[frame] = 0.25 * phase.cos();
+        }
+        let before = left.clone();
+        effect.process(&mut left, &mut right, FRAMES);
+        for (index, sample) in left.iter().enumerate() {
+            assert!(sample.is_finite(), "{name} went non-finite");
+            worst = worst.max(sample.abs());
+            difference = difference.max((sample - before[index]).abs());
+        }
+    }
+    assert!(worst > 1.0e-4, "{name} left the signal at zero");
+    assert!(worst < 4.0, "{name} ran away to {worst}");
+    assert!(
+        difference > 1.0e-4,
+        "{name} passed the signal through untouched: the largest change was {difference}"
+    );
+}
+
+#[test]
+fn a_modulation_changes_the_signal() {
+    touched("...", AirwindowsEffect::chorus(RATE as f64));
+    touched("...", AirwindowsEffect::tremolo(RATE as f64));
+    touched("...", AirwindowsEffect::vibrato(RATE as f64));
+    touched("...", AirwindowsEffect::autopan(RATE as f64));
+    touched("...", AirwindowsEffect::ringmodulator(RATE as f64));
+    touched("...", AirwindowsEffect::phasenudge(RATE as f64));
+}
