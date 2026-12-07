@@ -365,6 +365,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dj-airwindows-sys"
+version = "0.3.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "dj-analysis"
 version = "0.3.0"
 dependencies = [

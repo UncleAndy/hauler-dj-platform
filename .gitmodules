@@ -1,3 +1,9 @@
 [submodule "third_party/ableton-link"]
 	path = third_party/ableton-link
 	url = https://github.com/Ableton/link.git
+[submodule "vendor/signalsmith-stretch"]
+	path = vendor/signalsmith-stretch
+	url = https://github.com/Signalsmith-Audio/signalsmith-stretch
+[submodule "vendor/airwindows"]
+	path = vendor/airwindows
+	url = https://github.com/airwindows/airwindows

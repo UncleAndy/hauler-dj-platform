@@ -1,0 +1,116 @@
+//! Airwindows effects behind a C ABI, and nothing else: Signalsmith Stretch already lives in `dj-stretch-sys`.
+//!
+//! The effects are MIT and compiled here by `cc` from `vendor/airwindows` (a git submodule), hidden behind C so that the
+//! rest of the platform never sees C++: an effect here is a handle, a few numbers and a stereo block.
+//!
+//! The Airwindows sources are VST2 plugins. They are not hosted as plugins — `src/aw/audioeffectx.h` stands in for the
+//! two headers their DSP was written against, and each effect gets a small wrapper that constructs it, sets a parameter
+//! by number and pushes a block of audio through `processReplacing`.
+
+/// Every Airwindows effect takes its parameters as plain floats between zero and one, and so does this wrapper.
+mod airwindows {
+    use std::ffi::c_void;
+
+    unsafe extern "C" {
+        pub fn aw_verbity_new(sample_rate: f64) -> *mut c_void;
+        pub fn aw_verbity_free(self_: *mut c_void);
+        pub fn aw_verbity_parameters() -> i32;
+        pub fn aw_verbity_param(self_: *mut c_void, index: i32, value: f32);
+        pub fn aw_verbity_process(
+            self_: *mut c_void,
+            in_left: *const f32,
+            in_right: *const f32,
+            out_left: *mut f32,
+            out_right: *mut f32,
+            frames: i32,
+        );
+
+    }
+
+    /// One Airwindows effect, whatever its name: the four calls every one of them has.
+    pub struct Effect {
+        handle: *mut c_void,
+        new_fn: unsafe extern "C" fn(f64) -> *mut c_void,
+        free_fn: unsafe extern "C" fn(*mut c_void),
+        param_fn: unsafe extern "C" fn(*mut c_void, i32, f32),
+        process_fn: unsafe extern "C" fn(*mut c_void, *const f32, *const f32, *mut f32, *mut f32, i32),
+        parameters: i32,
+    }
+
+    // The handle is owned by this struct and never shared; the effect is not thread safe, and neither is this.
+    unsafe impl Send for Effect {}
+
+    impl Effect {
+        fn make(
+            sample_rate: f64,
+            new_fn: unsafe extern "C" fn(f64) -> *mut c_void,
+            free_fn: unsafe extern "C" fn(*mut c_void),
+            parameters_fn: unsafe extern "C" fn() -> i32,
+            param_fn: unsafe extern "C" fn(*mut c_void, i32, f32),
+            process_fn: unsafe extern "C" fn(*mut c_void, *const f32, *const f32, *mut f32, *mut f32, i32),
+        ) -> Self {
+            let handle = unsafe { new_fn(sample_rate) };
+            let parameters = unsafe { parameters_fn() };
+            Self { handle, new_fn, free_fn, param_fn, process_fn, parameters }
+        }
+
+        /// Verbity: an Airwindows room.
+        pub fn verbity(sample_rate: f64) -> Self {
+            Self::make(
+                sample_rate,
+                aw_verbity_new,
+                aw_verbity_free,
+                aw_verbity_parameters,
+                aw_verbity_param,
+                aw_verbity_process,
+            )
+        }
+
+        pub fn parameters(&self) -> i32 {
+            self.parameters
+        }
+
+        /// One parameter, zero to one: what the effect's own knob would say.
+        pub fn set_parameter(&mut self, index: i32, value: f32) {
+            if index < 0 || index >= self.parameters {
+                return;
+            }
+            let value = if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
+            unsafe { (self.param_fn)(self.handle, index, value) }
+        }
+
+        /// A block of stereo audio, in place: the effect writes over what it was given.
+        pub fn process(&mut self, left: &mut [f32], right: &mut [f32], frames: usize) {
+            if self.handle.is_null() || frames == 0 {
+                return;
+            }
+            let frames = frames.min(left.len()).min(right.len());
+            if frames == 0 {
+                return;
+            }
+            let input_left = left.as_ptr();
+            let input_right = right.as_ptr();
+            unsafe {
+                (self.process_fn)(
+                    self.handle,
+                    input_left,
+                    input_right,
+                    left.as_mut_ptr(),
+                    right.as_mut_ptr(),
+                    frames as i32,
+                )
+            }
+        }
+    }
+
+    impl Drop for Effect {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe { (self.free_fn)(self.handle) };
+                self.handle = std::ptr::null_mut();
+            }
+        }
+    }
+}
+
+pub use airwindows::Effect as AirwindowsEffect;
