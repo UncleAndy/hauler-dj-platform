@@ -466,7 +466,7 @@
       "realtime": 99.3,
       "silence_in_silence_out": true,
       "subnormals": 0,
-      "tail": 36437
+      "tail": 48575
     },
     {
       "code": "HAL",
@@ -479,7 +479,7 @@
       "realtime": 99.0,
       "silence_in_silence_out": true,
       "subnormals": 0,
-      "tail": 78366
+      "tail": 105566
     },
     {
       "code": "ROO",
@@ -492,7 +492,7 @@
       "realtime": 99.9,
       "silence_in_silence_out": true,
       "subnormals": 0,
-      "tail": 15411
+      "tail": 20801
     },
     {
       "code": "PSH",
