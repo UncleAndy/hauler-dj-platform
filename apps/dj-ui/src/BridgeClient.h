@@ -708,7 +708,8 @@ public:
     Q_INVOKABLE int setDeckFx(const QString &deck, const QString &kind, double amount, bool enabled);
 
     /// Set one of the four master units: the whole patch, addressed by the unit's own number.
-    Q_INVOKABLE int setUnitFx(int unit, const QString &kind, double amount, bool enabled);
+    Q_INVOKABLE int setSectionSlot(int section, int slot, const QString &kind, double amount, bool enabled);
+    Q_INVOKABLE int setChannelSend(const QString &deck, int section, double level);
 
     // One band of a channel's three-band EQ (A14): "low", "mid" or "high", in decibels. Sent as one
     // command per band, because each knob has its own slot in the engine's queue.

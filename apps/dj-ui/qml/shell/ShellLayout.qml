@@ -111,6 +111,13 @@ Item {
     }
 
     // The splitter writes percentages back so the next start has the same proportions.
+    // The sections strip is fixed, so the deck/browser split is of what is left below the two top strips, not of the
+    // whole window. Reading it against the window wrote a browser share that grew by the strip every time a divider was
+    // dropped (the layout check caught the build-time half of the same mistake: decks 40 % against a wanted 47).
+    readonly property real sectionsHeight: 118
+    readonly property real freeHeight: Math.max(160, height - height * LayoutState.globalPercent / 100.0
+                                               - sectionsHeight)
+
     function publishRowSizes() {
         const total = rows.height;
         if (total <= 0) {
@@ -119,7 +126,8 @@ Item {
         LayoutState.preset = "custom";
         LayoutState.globalPercent = rows.itemAt(0).height / total * 100.0;
         // The deck area is the remainder by construction; only the two boundaries are choices.
-        LayoutState.browserPercent = rows.itemAt(2).height / total * 100.0;
+        const below = Math.max(1.0, total - rows.itemAt(0).height - sectionsHeight);
+        LayoutState.browserPercent = rows.itemAt(2).height / below * 100.0;
         LayoutState.save();
     }
 
@@ -152,6 +160,16 @@ Item {
             objectName: "globalBar"
             SplitView.preferredHeight: shell.height * LayoutState.globalPercent / 100.0
             SplitView.minimumHeight: 34
+        }
+
+        // The global effects live above the decks, across the whole window: two blocks at the edges and room between
+        // them (owner's decision, 06.12). The height is fixed — a section is four knobs and their switches, and the
+        // splitter below hands the rest of the room to the decks.
+        FxSectionsBar {
+            objectName: "fxSectionsBar"
+            SplitView.preferredHeight: shell.sectionsHeight
+            SplitView.minimumHeight: shell.sectionsHeight
+            SplitView.maximumHeight: shell.sectionsHeight
         }
 
         SplitView {
@@ -245,7 +263,7 @@ Item {
             visible: shell.browserOpen
             target: shell.targetDeck
             shownDecks: shell.shownDeckIds
-            SplitView.preferredHeight: shell.height * LayoutState.browserPercent / 100.0
+            SplitView.preferredHeight: shell.freeHeight * LayoutState.browserPercent / 100.0
             SplitView.minimumHeight: 90
         }
 

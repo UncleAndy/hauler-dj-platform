@@ -1,0 +1,62 @@
+// The global sections: a strip across the whole window, one block at each end and room in the middle for what comes
+// next (owner's decision, 06.12).
+import QtQuick
+import QtQuick.Layouts
+import "../controls"
+import "../mixer"
+
+Rectangle {
+    id: bar
+    color: "#101013"
+    border.color: "#2a2a31"
+    border.width: 1
+
+    implicitHeight: 118
+
+    readonly property var catalogue: Bridge.snapshot.fx_catalogue !== undefined
+                                     ? Bridge.snapshot.fx_catalogue : []
+    /// Every published slot, section order then slot order.
+    readonly property var slots: Bridge.snapshot.fx_sections !== undefined
+                                  ? Bridge.snapshot.fx_sections : []
+
+    function slotsOf(section) {
+        const list = []
+        for (let at = 0; at < bar.slots.length; at += 1) {
+            if (bar.slots[at].section === section)
+                list.push(bar.slots[at])
+        }
+        // Four places, filled or not: a slot the engine does not mention is an empty one, not a missing column.
+        while (list.length < 4)
+            list.push({ section: section, slot: list.length, patch: { kind: "filter", amount: 0.0, enabled: false } })
+        return list
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.margins: 6
+        spacing: 6
+
+        FxSection {
+            objectName: "fxSection0"
+            Layout.alignment: Qt.AlignLeft | Qt.AlignTop
+            section: 0
+            slots: bar.slotsOf(0)
+            catalogue: bar.catalogue
+        }
+
+        // The middle belongs to nothing yet: it is here so the two sections keep to their own edges as the window
+        // grows, and so the space has a name when something is put in it.
+        Item {
+            objectName: "fxSectionsMiddle"
+            Layout.fillWidth: true
+        }
+
+        FxSection {
+            objectName: "fxSection1"
+            Layout.alignment: Qt.AlignRight | Qt.AlignTop
+            section: 1
+            slots: bar.slotsOf(1)
+            catalogue: bar.catalogue
+        }
+    }
+}

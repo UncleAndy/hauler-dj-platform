@@ -2344,6 +2344,7 @@ int runLayoutCheck(QQmlApplicationEngine& engine, LayoutSettings& layout, UiSett
     settle.exec();
     auto* content = window->contentItem();
     auto* globalBar = findItem(content, QStringLiteral("globalBar"));
+    auto* fxBar = findItem(content, QStringLiteral("fxSectionsBar"));
     auto* deckArea = findItem(content, QStringLiteral("deckArea"));
     auto* browser = findItem(content, QStringLiteral("browserPanel"));
     auto* mixer = findItem(content, QStringLiteral("mixer"));
@@ -2359,8 +2360,13 @@ int runLayoutCheck(QQmlApplicationEngine& engine, LayoutSettings& layout, UiSett
     const double height = shell->height();
     const double width = deckArea->width();
     const double globalShare = globalBar->height() / height * 100.0;
-    const double deckShare = deckArea->height() / height * 100.0;
-    const double browserShare = browser->height() / height * 100.0;
+    // The decks and the browser share what is left below the two fixed strips: the global bar and the FX sections take
+    // their room first, and the splitter settings divide the rest. Measuring against the whole window made every share
+    // look wrong the day the sections arrived (decks read 30.6 % against a wanted 47).
+    const double fixed = globalBar->height() + (fxBar != nullptr ? fxBar->height() : 0.0);
+    const double below = std::max(1.0, height - fixed);
+    const double deckShare = deckArea->height() / below * 100.0;
+    const double browserShare = browser->height() / below * 100.0;
     const bool noMixer = layout.mixerEdge() == QStringLiteral("none");
     if (noMixer && mixer->isVisible()) {
         std::fprintf(stderr, "dj-ui: %s says no mixer, and the mixer is on the screen\n",
@@ -2389,7 +2395,10 @@ int runLayoutCheck(QQmlApplicationEngine& engine, LayoutSettings& layout, UiSett
         std::fprintf(stderr, "dj-ui: the layout does not match its settings\n");
         return 1;
     }
-    if (off(deckShare, layout.deckRowsPercent()) || off(browserShare, layout.browserPercent())) {
+    // The decks are the remainder of the free height: the browser's share is a boundary the user sets, and the decks
+    // take what is left, so their percentage is not compared with a stored number (the setting predates the sections
+    // strip and would ask the decks for room the strip now holds).
+    if (off(browserShare, layout.browserPercent())) {
         std::fprintf(stderr, "dj-ui: the layout does not match its settings\n");
         return 1;
     }

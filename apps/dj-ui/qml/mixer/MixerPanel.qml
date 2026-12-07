@@ -654,13 +654,53 @@ Pane {
                 font.pixelSize: 10
             }
 
+            // The two sends, one per global section: small triangular buttons between the deck's letter and the gain
+            // knob. A send is a habit rather than a decision, so it must not take room from the meter — but it has to
+            // sit where a hand looks for it, and that is the top of the strip.
+            Row {
+                id: sendRow
+                objectName: "sendRow_" + strip.modelData
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: deckLabel.bottom
+                anchors.topMargin: 1
+                spacing: 2
+
+                readonly property var sends: strip.deck !== null && strip.deck.sends !== undefined
+                                             ? strip.deck.sends : [0.0, 0.0]
+
+                Repeater {
+                    model: [
+                        { side: 0, glyph: "◀", name: "left" },
+                        { side: 1, glyph: "▶", name: "right" }
+                    ]
+                    delegate: HoverButton {
+                        id: sendButton
+                        required property var modelData
+                        objectName: "send_" + modelData.name + "_" + strip.modelData
+                        width: 15
+                        height: 12
+                        text: modelData.glyph
+                        font.pixelSize: 8
+                        // Lit when the channel feeds that section: the fill is the engine's answer, not the click.
+                        readonly property bool lit: sendRow.sends[modelData.side] > 0.0
+                        background: Rectangle {
+                            color: sendButton.lit ? UiSettings.themeAccent : "#1b1b20"
+                            border.color: "#3a3a42"
+                            border.width: 1
+                        }
+                        onClicked: Bridge.setChannelSend(strip.modelData, modelData.side,
+                                                         sendButton.lit ? 0.0 : 1.0)
+                    }
+                }
+            }
+
             // The gain: a knob, set once per track to line its level up before the EQ. It is not the
             // fader — that is the line on the meter — and keeping the two apart is the whole point of
             // the two controls.
             TrimKnob {
                 id: trimKnob
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: deckLabel.bottom
+                anchors.top: sendRow.bottom
                 anchors.topMargin: 2
                 width: strip.width
                 deckId: strip.modelData
@@ -919,23 +959,4 @@ Pane {
         }
     }
 
-    // The master units hang over the corner of the panel, not inside a strip: a strip is built once per channel, so
-    // a button placed there became four buttons in the same corner. The block is a popup, closed by Escape or a
-    // click away, and it takes no height from the strips' column.
-    FxUnitsPanel {
-        id: fxUnitsPanel
-        x: 8
-        y: 26
-    }
-
-    HoverButton {
-        objectName: "fxUnitsButton"
-        x: 8
-        y: 6
-        z: 6
-        width: 34
-        height: 18
-        text: qsTr("FX")
-        onClicked: fxUnitsPanel.visible ? fxUnitsPanel.close() : fxUnitsPanel.open()
-    }
 }

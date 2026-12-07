@@ -336,17 +336,22 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
             mixer.set_section_slot(*section as usize, *slot as usize, *patch);
             Ack::applied(id, at)
         }
-        DjCommand::SetChannelSend { channel, section, level } => {
-            if (*channel as usize) >= mixer.channel_count()
-                || (*section as usize) >= mixer.section_count()
-                || !level.is_finite()
-            {
+        DjCommand::SetChannelSend { deck, section, level } => {
+            // A deck this engine does not have, or a section that is not there, is refused: a shell from another build
+            // must hear about it rather than route a channel into nothing.
+            let Some(index) = decks.iter().position(|candidate| candidate.id() == *deck) else {
+                return Ack {
+                    command_id: id,
+                    status: AckStatus::Rejected(RejectReason::InvalidValue),
+                };
+            };
+            if (*section as usize) >= mixer.section_count() || !level.is_finite() {
                 return Ack {
                     command_id: id,
                     status: AckStatus::Rejected(RejectReason::InvalidValue),
                 };
             }
-            mixer.set_channel_send(*channel as usize, *section as usize, *level);
+            mixer.set_channel_send(index, *section as usize, *level);
             Ack::applied(id, at)
         }
         DjCommand::SetMasterGain { linear_gain } => {

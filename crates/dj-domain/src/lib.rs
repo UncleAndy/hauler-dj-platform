@@ -890,8 +890,8 @@ pub enum DjCommand {
     /// The level is a fraction rather than a switch even though the window sends only 0 and 1 today: the wire format
     /// will not have to change the day a send becomes a knob.
     SetChannelSend {
-        /// Target channel.
-        channel: u8,
+        /// Target deck: a channel is a deck's strip, and the shell knows its decks by name.
+        deck: DeckId,
         /// Section number, 0 (left) … 1 (right).
         section: u8,
         /// Send level, 0.0 … 1.0.

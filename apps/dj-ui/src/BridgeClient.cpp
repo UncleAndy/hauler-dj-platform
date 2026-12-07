@@ -3714,18 +3714,30 @@ int BridgeClient::setDeckFx(const QString &deck, const QString &kind, double amo
     return sendCommand(deck, command);
 }
 
-int BridgeClient::setUnitFx(int unit, const QString &kind, double amount, bool enabled)
+int BridgeClient::setSectionSlot(int section, int slot, const QString &kind, double amount, bool enabled)
 {
     QJsonObject patch;
     patch.insert(QStringLiteral("kind"), kind);
     patch.insert(QStringLiteral("amount"), amount);
     patch.insert(QStringLiteral("enabled"), enabled);
     QJsonObject options;
-    options.insert(QStringLiteral("unit"), unit);
+    options.insert(QStringLiteral("section"), section);
+    options.insert(QStringLiteral("slot"), slot);
     options.insert(QStringLiteral("patch"), patch);
     QJsonObject command;
-    command.insert(QStringLiteral("SetFxUnit"), options);
+    command.insert(QStringLiteral("SetSectionSlot"), options);
     return sendCommand(QStringLiteral("fx"), command);
+}
+
+int BridgeClient::setChannelSend(const QString &deck, int section, double level)
+{
+    QJsonObject options;
+    options.insert(QStringLiteral("deck"), deck);
+    options.insert(QStringLiteral("section"), section);
+    options.insert(QStringLiteral("level"), level);
+    QJsonObject command;
+    command.insert(QStringLiteral("SetChannelSend"), options);
+    return sendCommand(deck, command);
 }
 
 int BridgeClient::setChannelEq(const QString &deck, const QString &band, double gainDb)
