@@ -345,11 +345,11 @@
       "kind": "vibrato",
       "latency": 0,
       "off_is_dry": true,
-      "peak": 0.498437,
+      "peak": 0.226734,
       "realtime": 304.2,
       "silence_in_silence_out": true,
       "subnormals": 0,
-      "tail": 211
+      "tail": 50607
     },
     {
       "code": "RNG",
