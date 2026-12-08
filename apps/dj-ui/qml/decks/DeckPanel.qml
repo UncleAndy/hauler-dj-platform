@@ -1218,10 +1218,74 @@ Pane {
                 Layout.fillWidth: true
                 spacing: 3
 
+            // The Start point of the track: where a load puts the playhead.
+            // The gestures are the pads': click sets an empty point or jumps to a set one, shift-click clears it.
+            Rectangle {
+                objectName: "rangestart_" + panel.deckId
+                readonly property var frame: rangePointFrame("start")
+                Layout.preferredWidth: 24
+                Layout.preferredHeight: 20
+                radius: 2
+                color: frame !== null ? panel.cuePalette[0] : UiSettings.themeRaised
+                border.width: 1
+                border.color: UiSettings.themeBorder
+                opacity: frame !== null ? 1.0 : 0.7
+
+                Text {
+                    anchors.fill: parent
+                    text: qsTr("STA")
+                    font.pixelSize: 8
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: frame !== null ? "#101010" : UiSettings.themeTextDim
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
+                    onClicked: function (mouse) {
+                        rangePointClicked("start", mouse);
+                    }
+                }
+            }
+
                 Repeater {
                     model: 8
                     delegate: padDelegate
                 }
+
+            // The Stop point of the track: the finish AutoMix counts back from.
+            // The gestures are the pads': click sets an empty point or jumps to a set one, shift-click clears it.
+            Rectangle {
+                objectName: "rangestop_" + panel.deckId
+                readonly property var frame: rangePointFrame("stop")
+                Layout.preferredWidth: 24
+                Layout.preferredHeight: 20
+                radius: 2
+                color: frame !== null ? panel.cuePalette[7] : UiSettings.themeRaised
+                border.width: 1
+                border.color: UiSettings.themeBorder
+                opacity: frame !== null ? 1.0 : 0.7
+
+                Text {
+                    anchors.fill: parent
+                    text: qsTr("STO")
+                    font.pixelSize: 8
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: frame !== null ? "#101010" : UiSettings.themeTextDim
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
+                    onClicked: function (mouse) {
+                        rangePointClicked("stop", mouse);
+                    }
+                }
+            }
             }
             // The lock of the grid, in the first row and to the right of the pads: it is the one grid control
             // that has to survive the folded panel, because from a locked deck it is the way back (owner's decision).
@@ -1965,6 +2029,30 @@ Pane {
                     }
                 }
             }
+        }
+    }
+
+    /// The frame of a range point, or `null` when the DJ has not set it. A snapshot leaves the field out entirely
+    /// when the point is absent, so `undefined` and `null` mean the same thing here.
+    function rangePointFrame(pointName) {
+        if (panel.deck === null || panel.deck === undefined) {
+            return null;
+        }
+        const frame = pointName === "start" ? panel.deck.start_point : panel.deck.stop_point;
+        return frame === undefined ? null : frame;
+    }
+
+    /// A click on Start or Stop: set an empty point, jump to a set one, shift-click clears it — the pad's gestures.
+    function rangePointClicked(pointName, mouse) {
+        if (!panel.live) {
+            return;
+        }
+        if (mouse.modifiers & Qt.ShiftModifier) {
+            Bridge.setRangePoint(panel.deckId, pointName, "delete");
+        } else if (rangePointFrame(pointName) !== null) {
+            Bridge.setRangePoint(panel.deckId, pointName, "jump");
+        } else {
+            Bridge.setRangePoint(panel.deckId, pointName, "set");
         }
     }
 

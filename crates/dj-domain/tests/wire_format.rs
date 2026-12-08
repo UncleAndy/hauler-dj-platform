@@ -238,6 +238,8 @@ fn a_snapshot_is_self_describing_enough_to_be_refused() {
                 None,
                 None,
             ],
+            start_point: None,
+            stop_point: None,
             // A named and coloured pad, and a loop on another pad: the wire format covers the whole
             // record, not only the frames.
             pad_loops: vec![

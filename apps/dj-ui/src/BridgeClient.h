@@ -499,6 +499,8 @@ public:
     // The click on every beat of a deck's grid: a reference beside the mix, not part of it.
     Q_INVOKABLE int metronome(const QString &deck, bool enabled);
     Q_INVOKABLE int cue(const QString &deck, const QString &action, int slot);
+    /// Start or stop point of a track: the same three gestures a hotcue has, on a point that is not a pad.
+    Q_INVOKABLE int setRangePoint(const QString &deck, const QString &point, const QString &action);
     // Prepare a file into a deck. Acknowledged as accepted, not applied: the deck is playable when
     // a snapshot reports `Ready` (ADR-0008).
     Q_INVOKABLE int load(const QString &deck, const QString &path);

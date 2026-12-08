@@ -12,6 +12,7 @@
 
 use dj_codec::Prefetcher;
 use dj_domain::{
+    RangePoint,
     BeatGrid, DeckId, DeckLoad, DeckSnapshot, EqGains, FrameRange, HOTCUE_SLOTS, Levels,
     SourceFrame, SyncMode, TrackMeta,
 };
@@ -348,6 +349,10 @@ pub struct Deck {
     /// render, which must not allocate.
     armed: Vec<FrameRange>,
     hotcues: [Option<u64>; HOTCUE_SLOTS],
+    /// Where the track starts for a hand: a load puts the playhead here (RangePoint::Start).
+    start_point: Option<u64>,
+    /// The virtual finish AutoMix counts back from (RangePoint::Stop).
+    stop_point: Option<u64>,
     /// Loops stored on pads: a pad holds either a point or a loop (DJP-DECK-003/004).
     pad_loops: [Option<FrameRange>; HOTCUE_SLOTS],
     /// Names and colours of the hotcues: what a pad shows besides its position (DJP-DECK-003).
@@ -541,6 +546,8 @@ impl Deck {
             master: false,
             armed: Vec::new(),
             hotcues: [None; HOTCUE_SLOTS],
+            start_point: None,
+            stop_point: None,
             pad_loops: [None; HOTCUE_SLOTS],
             cue_labels: std::array::from_fn(|_| None),
             cue_colors: std::array::from_fn(|_| None),
@@ -1601,6 +1608,44 @@ impl Deck {
         }
         self.hotcues[slot] = Some(self.position());
         true
+    }
+
+    /// Store the current position as one of the two range points of the track.
+    pub fn store_range_point(&mut self, point: RangePoint) -> bool {
+        self.store_range_point_at(point, self.position())
+    }
+
+    /// Store one of the two range points at a frame: how a point comes back from the track's metadata.
+    pub fn store_range_point_at(&mut self, point: RangePoint, frame: u64) -> bool {
+        match point {
+            RangePoint::Start => self.start_point = Some(frame),
+            RangePoint::Stop => self.stop_point = Some(frame),
+        }
+        true
+    }
+
+    /// Remove one of the two range points.
+    pub fn delete_range_point(&mut self, point: RangePoint) -> bool {
+        match point {
+            RangePoint::Start => self.start_point = None,
+            RangePoint::Stop => self.stop_point = None,
+        }
+        true
+    }
+
+    /// The frame a range point holds, when the DJ has set it.
+    pub fn range_point(&self, point: RangePoint) -> Option<u64> {
+        match point {
+            RangePoint::Start => self.start_point,
+            RangePoint::Stop => self.stop_point,
+        }
+    }
+
+    /// Move the playhead to a range point. The decoder moves with it, as it does for a hotcue: setting the frame
+    /// alone would leave the sound where it was while the marker jumped.
+    pub fn jump_range_point(&mut self, point: RangePoint) -> Option<u64> {
+        let frame = self.range_point(point)?;
+        Some(self.seek(frame))
     }
 
     /// Store a loop on a pad, or clear it. A pad holds one thing: a loop replaces the point in it.
@@ -3005,6 +3050,8 @@ impl Deck {
         let local_bpm = self.grid.as_ref().map(|grid| grid.bpm_at(heard));
         DeckSnapshot {
             sends: [0.0; 2],
+            start_point: self.start_point.map(SourceFrame),
+            stop_point: self.stop_point.map(SourceFrame),
             end_warning: false,
             // The hand's fader is the mixer's, not the deck's: whoever publishes with a mixer behind it fills
             // these in, and a deck alone describes a fader the hand owns.

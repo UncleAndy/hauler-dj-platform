@@ -2972,6 +2972,18 @@ int BridgeClient::cue(const QString &deck, const QString &action, int slot)
     return sendCommand(deck, command);
 }
 
+int BridgeClient::setRangePoint(const QString &deck, const QString &point, const QString &action)
+{
+    // `point` and `action` are the engine's snake_case names: "start"/"stop" and "set"/"delete"/"jump".
+    QJsonObject options;
+    options.insert(QStringLiteral("deck"), deck);
+    options.insert(QStringLiteral("point"), point);
+    options.insert(QStringLiteral("action"), action);
+    QJsonObject command;
+    command.insert(QStringLiteral("SetRangePoint"), options);
+    return sendCommand(deck, command);
+}
+
 QString FileBrowser::fileName(const QString &path) const
 {
     return pathrules::name(path);

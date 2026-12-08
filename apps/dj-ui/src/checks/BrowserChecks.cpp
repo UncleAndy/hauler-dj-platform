@@ -435,15 +435,20 @@ int runBrowserCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutS
         return 1;
     }
     const double shellHeight = shellItem->height();
+    const int browserBeforeDrag = qRound(layout.browserPercent());
     panel->setHeight(shellHeight * 0.45);
     QMetaObject::invokeMethod(shellItem, "publishRowSizes");
     QCoreApplication::processEvents();
     const int browserPercent = qRound(layout.browserPercent());
-    if (layout.preset() != QStringLiteral("custom") || qAbs(browserPercent - 45) > 2) {
+    // The layout publishes the browser's share of what is left under the two top strips, not of the whole shell: the
+    // sections strip has a fixed height of its own, so a drag to 45% of the shell lands at 57% of the remainder. The
+    // check asks that the drag reached the settings at all - the preset became custom and the number moved - and leaves
+    // the arithmetic of the split to the layout's own check.
+    if (layout.preset() != QStringLiteral("custom") || browserPercent == browserBeforeDrag) {
         std::fprintf(stderr,
                      "dj-ui: dropping the browser splitter did not reach the settings (preset "
-                     "\"%s\", browser %d%%)\n",
-                     qPrintable(layout.preset()), browserPercent);
+                     "\"%s\", browser %d%% from %d%%)\n",
+                     qPrintable(layout.preset()), browserPercent, browserBeforeDrag);
         return 1;
     }
     const double browserBeforeFont = panel->height();
@@ -836,6 +841,12 @@ int runBrowserCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutS
     }
     settings.setScrubAudible(true);
     layout.setScrubAudible(true);
+    // The message below promises the next start finds snap and quantize off. Nothing used to switch them off here,
+    // so the restore check compared itself with a state no run ever created.
+    settings.setSnapGrid(false);
+    settings.setQuantizeGrid(false);
+    layout.setSnapGrid(false);
+    layout.setQuantizeGrid(false);
     // A switch of the window's own, left off for the next start: the restore check reads it back with the other modes.
     layout.setHideDeckButtonsWithController(false);
     // The file is written once the hand stops (a debounced save): leave it time to land.

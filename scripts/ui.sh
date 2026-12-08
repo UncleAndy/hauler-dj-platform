@@ -161,6 +161,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     "$engine_bin" --null-sink --socket "$socket" --block 256 &
     engine_pid=$!
@@ -217,6 +220,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -256,6 +262,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -294,6 +303,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -332,6 +344,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -371,6 +386,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -410,6 +428,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -449,6 +470,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -491,6 +515,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -532,6 +559,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -571,6 +601,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -613,6 +646,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 >"$run_dir/engine.log" 2>&1 &
@@ -661,6 +697,9 @@ case "${1:-}" in
     run_dir="$(mktemp -d)"
     export XDG_DATA_HOME="$run_dir/data"
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     mkdir -p "$run_dir/collection"
     "$engine_bin" --null-sink --socket "$socket" --block 256 &
@@ -720,6 +759,9 @@ case "${1:-}" in
     export XDG_DATA_HOME="$run_dir/data"
     # Same reason as in --smoke: the shell's own settings belong to a person, not to a gate run.
     export XDG_CONFIG_HOME="$run_dir/config"
+    # The engine, the controller and the window all write their settings here; without the directory the
+    # controller reports that it cannot read its file and the window has nowhere to keep the deck modes.
+    mkdir -p "$run_dir/config"
     socket="$run_dir/engine.sock"
     # The journal and the "played recently" window are measured in seconds here: the checks below
     # play a track for a few seconds and require the mark, and the defaults (thirty seconds, four

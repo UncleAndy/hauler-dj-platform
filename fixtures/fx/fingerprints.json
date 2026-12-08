@@ -76,7 +76,7 @@
       "realtime": 3310.4,
       "silence_in_silence_out": true,
       "subnormals": 0,
-      "tail": 10
+      "tail": 3
     },
     {
       "code": "NSE",
@@ -267,7 +267,7 @@
       "kind": "compressor",
       "latency": 0,
       "off_is_dry": true,
-      "peak": 0.589429,
+      "peak": 0.824969,
       "realtime": 1290.7,
       "silence_in_silence_out": true,
       "subnormals": 0,

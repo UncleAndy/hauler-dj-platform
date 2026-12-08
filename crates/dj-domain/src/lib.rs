@@ -224,6 +224,28 @@ pub enum CueAction {
     Jump(u8),
 }
 
+/// Which of the two range points of a track a command touches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RangePoint {
+    /// Where the track begins for a hand: a load puts the playhead here.
+    Start,
+    /// Where the track ends for AutoMix: the virtual finish, not the end of the file.
+    Stop,
+}
+
+/// What a range-point command asks for: the same three gestures a hotcue has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointAction {
+    /// Store the point at the current position.
+    Set,
+    /// Remove the point.
+    Delete,
+    /// Move playback to the point.
+    Jump,
+}
+
 /// Crossfader law: how the two sides trade level as the handle moves.
 ///
 /// The law travels in the protocol rather than living in the engine, because a client has to show
@@ -692,6 +714,21 @@ pub enum DjCommand {
         /// What to do with the slot.
         action: CueAction,
     },
+    /// Start or stop point of a track: the same three gestures, on a point that is not a hotcue slot.
+    SetRangePoint {
+        /// Target deck.
+        deck: DeckId,
+        /// Which point.
+        point: RangePoint,
+        /// What to do with it.
+        action: PointAction,
+        /// Where to put the point; `None` means the position the deck is at now.
+        ///
+        /// Restoring a track reads its points back from the file, and a saved point is not the position the deck
+        /// happens to stand at when the restore runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<SourceFrame>,
+    },
     /// Seek the source position.
     SeekFrames {
         /// Target deck.
@@ -989,6 +1026,7 @@ impl DjCommand {
             | DjCommand::SetLoopMode { .. }
             | DjCommand::SetCueMeta { .. }
             | DjCommand::Cue { .. }
+            | DjCommand::SetRangePoint { .. }
             | DjCommand::SeekFrames { .. }
             | DjCommand::SetLoop { .. }
             | DjCommand::LoopBeats { .. }
@@ -1827,6 +1865,12 @@ pub struct DeckSnapshot {
     pub loop_press_seq: u64,
     /// Stored hotcues; slot order is stable across snapshots.
     pub hotcues: Vec<Option<SourceFrame>>,
+    /// Where the track starts, when the DJ put a Start point; a load puts the playhead here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_point: Option<SourceFrame>,
+    /// The virtual finish AutoMix counts back from; `None` means the end of the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_point: Option<SourceFrame>,
     /// Loops stored on pads; a pad holds a point or a loop, never both.
     #[serde(default)]
     pub pad_loops: Vec<Option<FrameRange>>,

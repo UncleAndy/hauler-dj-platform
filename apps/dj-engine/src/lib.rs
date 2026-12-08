@@ -14,7 +14,9 @@ use dj_codec::{PcmCache, PrefetchConfig, Prefetcher};
 use dj_deck::{Deck, DeckSource};
 use dj_domain::CommandId;
 use dj_domain::{
-    Ack, AckStatus, BeatGrid, BeatSegment, CueAction, DeckId, DeckLoad, DeckSnapshot, DjCommand,
+    Ack, AckStatus, BeatGrid, BeatSegment, CueAction,
+    PointAction,
+    RangePoint, DeckId, DeckLoad, DeckSnapshot, DjCommand,
     EqGains, FrameRange, GridEdit, Levels, RejectReason, ScheduledCommand, Snapshot, SourceFrame,
     TrackMeta,
 };
@@ -146,6 +148,26 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
                         true
                     }
                     CueAction::Jump(slot) => target.jump_pad(usize::from(slot)).is_some(),
+                };
+                if done {
+                    Ack::applied(id, at)
+                } else {
+                    Ack {
+                        command_id: id,
+                        status: AckStatus::Rejected(RejectReason::InvalidValue),
+                    }
+                }
+            }
+            DjCommand::SetRangePoint {
+                point, action, frame, ..
+            } => {
+                let done = match *action {
+                    PointAction::Set => match *frame {
+                        Some(frame) => target.store_range_point_at(*point, frame.0),
+                        None => target.store_range_point(*point),
+                    },
+                    PointAction::Delete => target.delete_range_point(*point),
+                    PointAction::Jump => target.jump_range_point(*point).is_some(),
                 };
                 if done {
                     Ack::applied(id, at)
@@ -731,6 +753,10 @@ struct DeckCells {
     /// Presses of the panel's Loop button: counted here so the publisher can carry the count to the shell.
     loop_press_seq: AtomicU64,
     hotcues: [AtomicU64; HOTCUE_SLOTS],
+    /// Where the track starts, when the DJ set a Start point; `EMPTY` means there is none.
+    range_start: AtomicU64,
+    /// The virtual finish AutoMix counts back from; `EMPTY` means the end of the file.
+    range_stop: AtomicU64,
     // The three band gains as applied, so the publisher can say what the strip should draw without
     // borrowing the deck.
     eq_low: AtomicU32,
@@ -790,6 +816,8 @@ impl DeckCells {
             loop_end: AtomicU64::new(EMPTY),
             loop_press_seq: AtomicU64::new(0),
             hotcues: std::array::from_fn(|_| AtomicU64::new(EMPTY)),
+            range_start: AtomicU64::new(EMPTY),
+            range_stop: AtomicU64::new(EMPTY),
             eq_low: AtomicU32::new(0),
             eq_mid: AtomicU32::new(0),
             eq_high: AtomicU32::new(0),
@@ -1944,6 +1972,12 @@ impl StateCells {
             }
             for (slot, cue) in deck.hotcues().iter().enumerate() {
                 cells.hotcues[slot].store(cue.unwrap_or(EMPTY), Ordering::Relaxed);
+            cells
+                .range_start
+                .store(deck.range_point(RangePoint::Start).unwrap_or(EMPTY), Ordering::Relaxed);
+            cells
+                .range_stop
+                .store(deck.range_point(RangePoint::Stop).unwrap_or(EMPTY), Ordering::Relaxed);
             }
             cells.fader.store(
                 mixer
@@ -2064,6 +2098,11 @@ impl StateCells {
                 _ => (None, None),
             };
             decks.push(DeckSnapshot {
+                // A range point is `None` until the DJ sets one: `EMPTY` is the absence, not a frame.
+                start_point: (cells.range_start.load(Ordering::Relaxed) != EMPTY)
+                    .then(|| dj_domain::SourceFrame(cells.range_start.load(Ordering::Relaxed))),
+                stop_point: (cells.range_stop.load(Ordering::Relaxed) != EMPTY)
+                    .then(|| dj_domain::SourceFrame(cells.range_stop.load(Ordering::Relaxed))),
                 // Where the hand stands and whether it drives: the mixer's bank wrote these cells.
                 hardware_fader: Some(f32::from_bits(cells.hand.load(Ordering::Relaxed))),
                 fader_attached: cells.hand_attached.load(Ordering::Relaxed),

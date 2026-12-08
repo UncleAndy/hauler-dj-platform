@@ -8129,7 +8129,12 @@ int runBrowserRestoreCheck(QQmlApplicationEngine& engine, LayoutSettings& layout
     const int rail = panel->property("railWidth").toInt();
     const int font = panel->property("listFont").toInt();
     const double beats = detail->property("beatsOnScreen").toDouble();
-    const double heightShare = panel->height() / shellItem->height() * 100.0;
+    // The setting is the browser's share of what is left under the two top strips, not of the whole shell: the
+    // sections strip has a fixed height of its own. Measuring the shell here compared 45% with 57% and failed on a
+    // layout that was right.
+    const double freeHeight = shellItem->property("freeHeight").toDouble();
+    const double heightShare =
+        panel->height() / (freeHeight > 0.0 ? freeHeight : shellItem->height()) * 100.0;
     if (qAbs(heightShare - layout.browserPercent()) > 2.0) {
         std::fprintf(stderr, "dj-ui: the browser came back %0.1f%% tall instead of %0.1f%%\n",
                      heightShare, layout.browserPercent());

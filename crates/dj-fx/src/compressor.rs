@@ -10,8 +10,12 @@ use crate::FxUnit;
 use dj_airwindows_sys::AirwindowsEffect;
 
 fn apply(effect: &mut AirwindowsEffect, travel: f32) {
-    effect.set_parameter(0, travel.clamp(0.0, 1.0));
-    effect.set_parameter(1, 1.0);
+    let travel = travel.clamp(0.0, 1.0);
+    // The knob walks the threshold from almost nothing to a real squeeze. The library's own law was steep at the start
+    // and flat at the end, which on the ear read as "nothing, then a dip in volume".
+    effect.set_parameter(0, 0.35 + 0.6 * travel);
+    // Full wet: the library scales its own mix by 0.9, so 1 / 0.9 is the value that leaves no dry path behind.
+    effect.set_parameter(1, 1.0 / 0.9);
 }
 
 /// A compressor.
@@ -99,6 +103,9 @@ impl FxUnit for Compressor {
             self.right.resize(frames, 0.0);
         }
         self.apply();
+        // A compressor lowers the peaks; without making that level back up the effect reads as the volume dropping
+        // every now and then. Three decibels at the far end of the travel, none at the near end: six pushed the peaks past full scale.
+        let makeup = 10.0f32.powf((3.0 * self.travel()) / 20.0);
         for frame in 0..frames {
             self.left[frame] = input[frame * 2];
             self.right[frame] = input[frame * 2 + 1];
@@ -118,8 +125,8 @@ impl FxUnit for Compressor {
             } else {
                 0.0
             };
-            out[frame * 2] = left;
-            out[frame * 2 + 1] = right;
+            out[frame * 2] = left * makeup;
+            out[frame * 2 + 1] = right * makeup;
         }
     }
 }

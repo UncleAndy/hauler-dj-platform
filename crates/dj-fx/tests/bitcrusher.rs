@@ -34,20 +34,21 @@ fn run(amount: f32, input: &[f32]) -> Vec<f32> {
 
 #[test]
 fn the_step_is_the_quantum() {
-    // Four bits is a step of 2^-3 = 0.125, and a ramp through the whole scale must land on that grid.
+    // Six bits is a step of 2^-5 = 0.03125, and a ramp through the whole scale must land on that grid. The far end of
+    // the knob used to be four bits, which was rubble rather than an effect.
     let input = ramp(4_096);
     let out = run(1.0, &input);
     let left: Vec<f32> = out.iter().step_by(2).copied().collect();
     for value in &left[..left.len() - 1] {
-        let steps = value / 0.125;
+        let steps = value / 0.03125;
         assert!(
             (steps - steps.round()).abs() < 1e-3,
-            "{value} is not on the four-bit grid"
+            "{value} is not on the six-bit grid"
         );
     }
 
     // A knob at zero keeps sixteen bits: the same ramp lands on a much finer grid, so there are many more distinct
-    // levels in it than in the four-bit one.
+    // levels in it than in the six-bit one.
     let fine = run(0.0, &input);
     let distinct = |samples: &[f32]| {
         let mut values: Vec<i32> = samples

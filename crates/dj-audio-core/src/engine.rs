@@ -76,6 +76,7 @@ impl Engine {
     pub fn submit(&mut self, scheduled: ScheduledCommand) -> Ack {
         let ack = match &scheduled.command {
             DjCommand::Cue { .. }
+            | DjCommand::SetRangePoint { .. }
             | DjCommand::SetCueMeta { .. }
             | DjCommand::SetPadLoop { .. }
             | DjCommand::SetLoopMode { .. }
@@ -277,6 +278,7 @@ impl Engine {
                 }
             }
             DjCommand::Cue { .. }
+            | DjCommand::SetRangePoint { .. }
             | DjCommand::SetCueMeta { .. }
             | DjCommand::SetPadLoop { .. }
             | DjCommand::SetLoopMode { .. }
@@ -358,6 +360,8 @@ impl Engine {
             fx_catalogue: Vec::new(),
             decks: vec![DeckSnapshot {
                 sends: [0.0; 2],
+                start_point: None,
+                stop_point: None,
                 end_warning: false,
                 auto_gain_correction_db: None,
                 fx: dj_domain::FxPatch::default(),

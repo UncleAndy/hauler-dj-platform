@@ -14,11 +14,11 @@ use crate::smooth::OnePole;
 
 /// The quantiser at each end of the knob: sixteen bits is the signal, four is rubble.
 const BITS_FROM: f32 = 16.0;
-const BITS_TO: f32 = 4.0;
+const BITS_TO: f32 = 6.0;
 /// The floor on the other side of the centre: eight bits with the frames left alone — a gritty signal, not rubble.
 const BITS_LOFI: f32 = 8.0;
 /// How long each sample is held at the far end of the knob.
-const HOLD_MAX: f32 = 32.0;
+const HOLD_MAX: f32 = 12.0;
 
 /// Amplitude quantiser with sample-and-hold.
 #[derive(Debug, Clone)]
@@ -66,7 +66,8 @@ impl Bitcrusher {
         if self.amount < 0.0 {
             1.0
         } else {
-            1.0 + (HOLD_MAX - 1.0) * self.travel()
+            // The frames stay alone until the far end of the travel: holding early is what turned the crusher into a squeal.
+            1.0 + (HOLD_MAX - 1.0) * self.travel() * self.travel()
         }
     }
 
@@ -74,7 +75,8 @@ impl Bitcrusher {
     fn quantum(amount: f32) -> f32 {
         let travel = amount.abs().clamp(0.0, 1.0);
         let end = if amount < 0.0 { BITS_LOFI } else { BITS_TO };
-        let bits = BITS_FROM + (end - BITS_FROM) * travel;
+        // The bits fall first and gently; t**0.75 keeps the middle of the travel musical instead of already coarse.
+        let bits = BITS_FROM + (end - BITS_FROM) * travel.powf(0.75);
         // Two units across the full scale, `bits` steps in each: the step is 2 / 2^bits.
         2.0f32.powf(1.0 - bits)
     }

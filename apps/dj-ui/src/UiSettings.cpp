@@ -449,6 +449,10 @@ QJsonObject UiSettings::toJson() const
     out.insert(QStringLiteral("gain_curve_middle"), m_gainCurve.middle());
     out.insert(QStringLiteral("fader_curve"), m_faderCurve.kind());
     out.insert(QStringLiteral("fader_curve_middle"), m_faderCurve.middle());
+    // The deck's modes are settings too: the switches set them, and a restart has to find them as they were left.
+    out.insert(QStringLiteral("snap_grid"), m_snapGrid);
+    out.insert(QStringLiteral("quantize_grid"), m_quantizeGrid);
+    out.insert(QStringLiteral("scrub_audible"), m_scrubAudible);
     return out;
 }
 
@@ -462,6 +466,15 @@ bool UiSettings::fromJson(const QJsonObject &source)
             slot = value.toString();
         }
     };
+    const auto flag = [&source](const char *key, bool &slot) {
+        const QJsonValue value = source.value(QString::fromLatin1(key));
+        if (value.isBool()) {
+            slot = value.toBool();
+        }
+    };
+    flag("snap_grid", m_snapGrid);
+    flag("quantize_grid", m_quantizeGrid);
+    flag("scrub_audible", m_scrubAudible);
     colour("theme_background", m_themeBackground);
     colour("theme_surface", m_themeSurface);
     colour("theme_panel", m_themePanel);

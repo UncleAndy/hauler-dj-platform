@@ -10,11 +10,14 @@ use crate::delay::DelayLine;
 
 const DEFAULT_BEAT: f32 = 0.5;
 /// The slice is this share of a beat.
-const SLICE_BEAT_SHARE: f32 = 0.125;
+const SLICE_BEAT_SHARE: f32 = 0.25;
 /// How much of the slice is open: the rest of the gate is silence, which is what makes it a stutter.
-const DUTY: f32 = 0.85;
+/// The gate is open for this share of the slice: the knob takes it from open (the signal, untouched) to a long
+/// hold of silence. A fixed duty of 0.85 left only 15% of the slice silent, which nobody could hear in a mix.
+const DUTY_OPEN: f32 = 1.0;
+const DUTY_SHUT: f32 = 0.35;
 /// The gate's ramp, in seconds: short enough to be a rhythm, long enough not to click.
-const RAMP_SECONDS: f32 = 0.002;
+const RAMP_SECONDS: f32 = 0.005;
 /// The slice is caught in a delay line used as a loop: enough for the longest slice at the slowest tempo.
 const BUFFER_SECONDS: f32 = 2.0;
 
@@ -83,12 +86,13 @@ impl StutterGate {
     /// The gate's value at a phase inside the slice: open for `DUTY`, ramped at both edges.
     fn gate(&self, phase: f32) -> f32 {
         let ramp = (self.ramp / self.slice.max(1) as f32).max(1.0e-4);
+        let duty = DUTY_OPEN + (DUTY_SHUT - DUTY_OPEN) * self.amount.abs().clamp(0.0, 1.0);
         if phase < ramp {
             phase / ramp
-        } else if phase < DUTY - ramp {
+        } else if phase < duty - ramp {
             1.0
-        } else if phase < DUTY {
-            (DUTY - phase) / ramp
+        } else if phase < duty {
+            (duty - phase) / ramp
         } else {
             0.0
         }

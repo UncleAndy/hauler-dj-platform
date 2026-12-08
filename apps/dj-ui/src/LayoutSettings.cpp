@@ -613,6 +613,20 @@ void LayoutSettings::setFile(const QString &path)
     emit changed();
 }
 
+void LayoutSettings::setUiSettings(UiSettings *settings)
+{
+    m_ui = settings;
+    // The deck's modes live in this object: the file stores them at the top level and the QML switches write through
+    // here. The window's settings carry the same three names, so they are handed what was just read - otherwise the two
+    // disagree and a restart brings back defaults in one of them. This runs after load(), because the window's settings
+    // are attached later than the file is read.
+    if (m_ui != nullptr) {
+        m_ui->setSnapGrid(m_snapGrid);
+        m_ui->setQuantizeGrid(m_quantizeGrid);
+        m_ui->setScrubAudible(m_scrubAudible);
+    }
+}
+
 bool LayoutSettings::load()
 {
     QFile file(m_file);
