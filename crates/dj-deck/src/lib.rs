@@ -12,9 +12,8 @@
 
 use dj_codec::Prefetcher;
 use dj_domain::{
-    RangePoint,
     BeatGrid, DeckId, DeckLoad, DeckSnapshot, EqGains, FrameRange, HOTCUE_SLOTS, Levels,
-    SourceFrame, SyncMode, TrackMeta,
+    RangePoint, SourceFrame, SyncMode, TrackMeta,
 };
 use dj_dsp::ChannelEq;
 use dj_signalsmith_sys::{DEFAULT_FALL_SECONDS, Interpolation, PeakDecay, Resampler};

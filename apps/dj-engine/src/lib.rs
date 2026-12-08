@@ -14,11 +14,9 @@ use dj_codec::{PcmCache, PrefetchConfig, Prefetcher};
 use dj_deck::{Deck, DeckSource};
 use dj_domain::CommandId;
 use dj_domain::{
-    Ack, AckStatus, BeatGrid, BeatSegment, CueAction,
-    PointAction,
-    RangePoint, DeckId, DeckLoad, DeckSnapshot, DjCommand,
-    EqGains, FrameRange, GridEdit, Levels, RejectReason, ScheduledCommand, Snapshot, SourceFrame,
-    TrackMeta,
+    Ack, AckStatus, BeatGrid, BeatSegment, CueAction, DeckId, DeckLoad, DeckSnapshot, DjCommand,
+    EqGains, FrameRange, GridEdit, Levels, PointAction, RangePoint, RejectReason, ScheduledCommand,
+    Snapshot, SourceFrame, TrackMeta,
 };
 use dj_mixer::{ChannelSettings, CrossAssign, CrossfaderCurve, Mixer};
 use dj_sync::{DeckClock, Phase, PitchLimits, RateTrim, Reading, SyncMode, plan as plan_sync};
@@ -160,7 +158,10 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
                 }
             }
             DjCommand::SetRangePoint {
-                point, action, frame, ..
+                point,
+                action,
+                frame,
+                ..
             } => {
                 let done = match *action {
                     PointAction::Set => match *frame {
@@ -1973,12 +1974,14 @@ impl StateCells {
             }
             for (slot, cue) in deck.hotcues().iter().enumerate() {
                 cells.hotcues[slot].store(cue.unwrap_or(EMPTY), Ordering::Relaxed);
-            cells
-                .range_start
-                .store(deck.range_point(RangePoint::Start).unwrap_or(EMPTY), Ordering::Relaxed);
-            cells
-                .range_stop
-                .store(deck.range_point(RangePoint::Stop).unwrap_or(EMPTY), Ordering::Relaxed);
+                cells.range_start.store(
+                    deck.range_point(RangePoint::Start).unwrap_or(EMPTY),
+                    Ordering::Relaxed,
+                );
+                cells.range_stop.store(
+                    deck.range_point(RangePoint::Stop).unwrap_or(EMPTY),
+                    Ordering::Relaxed,
+                );
             }
             cells.fader.store(
                 mixer
@@ -3506,6 +3509,9 @@ impl EngineGraph {
             // A name or a colour is part of what the file remembers, so it is written the same way a
             // cue position is.
             DjCommand::Cue { deck, .. }
+            // A Start or Stop point is part of what the file remembers: without this the deck held it and the
+            // next load of the same track found nothing, which is exactly what the owner reported.
+            | DjCommand::SetRangePoint { deck, .. }
             | DjCommand::SetCueMeta { deck, .. }
             | DjCommand::SetPadLoop { deck, .. }
             | DjCommand::SetLoop { deck, .. } => *deck,
@@ -3702,8 +3708,7 @@ impl EngineGraph {
                         // beginning, so a deck loaded with an old record behaves as it always did.
                         match prepared.start {
                             Some(frame) => {
-                                self.decks[index]
-                                    .store_range_point_at(RangePoint::Start, frame);
+                                self.decks[index].store_range_point_at(RangePoint::Start, frame);
                             }
                             None => {
                                 self.decks[index].delete_range_point(RangePoint::Start);

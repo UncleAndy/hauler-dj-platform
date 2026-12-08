@@ -9,9 +9,8 @@
 
 use dj_deck::Deck;
 use dj_domain::{
-    PointAction, RangePoint,
-    AckStatus, CueAction, DeckId, DeckLoad, DjCommand, EqBand, RejectReason, ScheduledCommand,
-    SourceFrame,
+    AckStatus, CueAction, DeckId, DeckLoad, DjCommand, EqBand, PointAction, RangePoint,
+    RejectReason, ScheduledCommand, SourceFrame,
 };
 use dj_engine::Routed;
 use dj_engine::{
@@ -1780,4 +1779,59 @@ fn the_range_points_round_trip_through_the_command_path() {
     );
     let state = snapshot(&decks, &mixer, 1, 0, 48_000, 7);
     assert_eq!(state.decks[0].start_point, None, "a cleared point is gone");
+}
+
+#[test]
+fn a_range_point_asks_the_writer_to_save_it() {
+    let decks = vec![Deck::new(DeckId::A)];
+    let (submissions, submission_rx) = std::sync::mpsc::channel();
+    let (loads, load_rx) = std::sync::mpsc::channel();
+    let (edits, edit_rx) = std::sync::mpsc::channel();
+    let mut graph = EngineGraph::new(
+        decks,
+        mixer_for(48_000),
+        submission_rx,
+        Arc::new(StateCells::new()),
+        256,
+        load_rx,
+    )
+    .with_meta_sink(edits);
+    loads
+        .send(GraphLoad::Attach(Box::new(prepared_with(
+            DeckId::A,
+            Vec::new(),
+            None,
+        ))))
+        .expect("send");
+    let mut master = vec![0.0f32; 512];
+    let mut cue = vec![0.0f32; 512];
+    graph.render_pair(&mut master, &mut cue, 256);
+    while edit_rx.try_recv().is_ok() {}
+
+    let (reply, _answer) = std::sync::mpsc::channel();
+    submissions
+        .send(Submission {
+            command: command(
+                1,
+                DjCommand::SetRangePoint {
+                    deck: DeckId::A,
+                    point: RangePoint::Start,
+                    action: PointAction::Set,
+                    frame: Some(SourceFrame(4_800)),
+                },
+            ),
+            reply,
+        })
+        .expect("send");
+    graph.render_pair(&mut master, &mut cue, 256);
+
+    // The point must reach the file: without this the deck holds it and the next load of the same track finds
+    // nothing, which is exactly the report the owner made.
+    let edit = edit_rx.try_recv().expect("an edit for the writer");
+    assert_eq!(
+        edit.start,
+        Some(4_800),
+        "the Start point is what the writer is asked to save"
+    );
+    assert_eq!(edit.stop, None, "a Stop point nobody set is not invented");
 }
