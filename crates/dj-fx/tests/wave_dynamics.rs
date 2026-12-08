@@ -6,9 +6,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use dj_fx::{
-    ChannelLimiter, Compressor, Drive, FxUnit, Gate, SampleRateReducer, Wavefolder,
-};
+use dj_fx::{ChannelLimiter, Compressor, Drive, FxUnit, Gate, SampleRateReducer, Wavefolder};
 
 const RATE: f32 = 48_000.0;
 const FRAMES: usize = 4_096;
@@ -42,7 +40,9 @@ fn rms(block: &[f32]) -> f32 {
 }
 
 fn peak(block: &[f32]) -> f32 {
-    block.iter().fold(0.0f32, |held, sample| held.max(sample.abs()))
+    block
+        .iter()
+        .fold(0.0f32, |held, sample| held.max(sample.abs()))
 }
 
 #[test]
@@ -122,7 +122,8 @@ fn the_gate_takes_a_quiet_passage_away() {
     }
     assert!(
         heard < rms(&input) * 0.5,
-        "the gate left {heard} of a passage at {:.4}", rms(&input)
+        "the gate left {heard} of a passage at {:.4}",
+        rms(&input)
     );
 }
 

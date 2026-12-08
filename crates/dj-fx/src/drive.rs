@@ -33,7 +33,10 @@ pub struct Drive {
 
 impl std::fmt::Debug for Drive {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("Drive").field("amount", &self.amount).finish_non_exhaustive()
+        formatter
+            .debug_struct("Drive")
+            .field("amount", &self.amount)
+            .finish_non_exhaustive()
     }
 }
 
@@ -112,8 +115,16 @@ impl FxUnit for Drive {
         }
         self.effect.process(&mut self.left, &mut self.right, frames);
         for frame in 0..frames {
-            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
-            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            let left = if self.seen_signal {
+                dj_dsp::flush_denormal(self.left[frame])
+            } else {
+                0.0
+            };
+            let right = if self.seen_signal {
+                dj_dsp::flush_denormal(self.right[frame])
+            } else {
+                0.0
+            };
             out[frame * 2] = left;
             out[frame * 2 + 1] = right;
         }

@@ -23,8 +23,8 @@ use dj_sync::{DeckClock, Phase, PitchLimits, RateTrim, Reading, SyncMode, plan a
 
 pub mod automix;
 pub mod beatmodel;
-pub mod history;
 pub mod fxcheck;
+pub mod history;
 pub mod log;
 pub mod meta;
 pub mod metronome;
@@ -324,10 +324,16 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
             mixer.set_deck_fx(deck.index(), *patch);
             Ack::applied(id, at)
         }
-        DjCommand::SetSectionSlot { section, slot, patch } => {
+        DjCommand::SetSectionSlot {
+            section,
+            slot,
+            patch,
+        } => {
             // A section or a slot this engine does not have is refused, not clamped: a shell from a build with a different
             // layout must hear about it rather than write over a slot that is not there.
-            if (*section as usize) >= mixer.section_count() || (*slot as usize) >= mixer.slot_count() {
+            if (*section as usize) >= mixer.section_count()
+                || (*slot as usize) >= mixer.slot_count()
+            {
                 return Ack {
                     command_id: id,
                     status: AckStatus::Rejected(RejectReason::InvalidValue),
@@ -336,7 +342,11 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
             mixer.set_section_slot(*section as usize, *slot as usize, *patch);
             Ack::applied(id, at)
         }
-        DjCommand::SetChannelSend { deck, section, level } => {
+        DjCommand::SetChannelSend {
+            deck,
+            section,
+            level,
+        } => {
             // A deck this engine does not have, or a section that is not there, is refused: a shell from another build
             // must hear about it rather than route a channel into nothing.
             let Some(index) = decks.iter().position(|candidate| candidate.id() == *deck) else {
@@ -508,8 +518,8 @@ pub fn snapshot(
     let mut published_decks: Vec<DeckSnapshot> = decks.iter().map(Deck::snapshot).collect();
     fill_phase_errors(&mut published_decks, beats_per_bar(decks));
     Snapshot {
-            fx_sections: Vec::new(),
-            fx_catalogue: Vec::new(),
+        fx_sections: Vec::new(),
+        fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
         model: Default::default(),
@@ -1860,8 +1870,10 @@ impl StateCells {
                 self.slot_enabled[index].store(patch.enabled, Ordering::Relaxed);
             }
             for deck in 0..MAX_DECKS {
-                self.sends[deck][section]
-                    .store(mixer.channel_send(deck, section).to_bits(), Ordering::Relaxed);
+                self.sends[deck][section].store(
+                    mixer.channel_send(deck, section).to_bits(),
+                    Ordering::Relaxed,
+                );
             }
         }
         let count = decks.len().min(MAX_DECKS);

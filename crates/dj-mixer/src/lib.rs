@@ -29,9 +29,9 @@ pub enum CrossAssign {
     Thru,
 }
 
-/// Crossfader law, defined by the protocol so a client can name the one in force.
-pub use fx::{four_deck_realtime, fx_report, generates_sound, off_is_dry, FxReport};
 pub use dj_domain::CrossfaderCurve;
+/// Crossfader law, defined by the protocol so a client can name the one in force.
+pub use fx::{FxReport, four_deck_realtime, fx_report, generates_sound, off_is_dry};
 
 use dj_dsp::{Maximizer, MaximizerSettings, SlowLevel};
 use dj_signalsmith_sys::{DEFAULT_FALL_SECONDS, LookaheadLimiter, PeakDecay};
@@ -258,7 +258,9 @@ impl Mixer {
             master_decay: PeakDecay::new(48_000, DEFAULT_FALL_SECONDS),
             cue_decay: PeakDecay::new(48_000, DEFAULT_FALL_SECONDS),
             fx: (0..channels.max(1)).map(|_| FxRack::new()).collect(),
-            sections: (0..dj_domain::FX_SECTIONS).map(|_| FxSection::new()).collect(),
+            sections: (0..dj_domain::FX_SECTIONS)
+                .map(|_| FxSection::new())
+                .collect(),
             sends: vec![[0.0; 2]; channels.max(1)],
             meters: Meters {
                 channels: vec![Meter::default(); channels.max(1)],
@@ -548,17 +550,22 @@ impl Mixer {
 
     /// Slots in a section.
     pub fn slot_count(&self) -> usize {
-        self.sections.first().map_or(0, |section| section.slots.len())
+        self.sections
+            .first()
+            .map_or(0, |section| section.slots.len())
     }
 
     /// Route a channel into a section: 0.0 is out, 1.0 is the whole post-fader signal.
     pub fn set_channel_send(&mut self, channel: usize, section: usize, level: f32) {
-        let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
-        if let Some(sends) = self.sends.get_mut(channel) {
-            if let Some(slot) = sends.get_mut(section) {
+        let level = if level.is_finite() {
+            level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if let Some(sends) = self.sends.get_mut(channel)
+            && let Some(slot) = sends.get_mut(section) {
                 *slot = level;
             }
-        }
     }
 
     /// How far a channel is sent into a section.

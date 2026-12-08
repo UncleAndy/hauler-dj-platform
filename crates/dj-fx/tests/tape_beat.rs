@@ -1,7 +1,7 @@
 //! The tape has to land on the grid: the library's knob is a time, the unit turns it from the beat.
 
-use dj_fx::tape::Tape;
 use dj_fx::FxUnit;
+use dj_fx::tape::Tape;
 
 const RATE: f32 = 48_000.0;
 const FRAMES: usize = 512;

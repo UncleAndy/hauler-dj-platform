@@ -370,7 +370,10 @@ fn a_section_number_the_engine_does_not_have_is_refused() {
         },
     );
     let _ = render(&mut graph, 2);
-    match answers.try_recv().expect("an answer for the out-of-range section") {
+    match answers
+        .try_recv()
+        .expect("an answer for the out-of-range section")
+    {
         Ack {
             status: AckStatus::Rejected(reason),
             ..
@@ -408,7 +411,11 @@ fn the_snapshot_carries_the_catalogue_the_shell_draws() {
     );
     for (row, kind) in snapshot.fx_catalogue.iter().zip(FxKind::ALL.iter()) {
         assert_eq!(row.kind, *kind, "the catalogue is out of order");
-        assert_eq!(row.code, kind.code(), "a code travels differently from the kind");
+        assert_eq!(
+            row.code,
+            kind.code(),
+            "a code travels differently from the kind"
+        );
     }
 }
 
@@ -417,7 +424,8 @@ fn the_catalogue_carries_the_measured_tail_of_every_kind() {
     // The numbers in the snapshot come from `fixtures/fx/fingerprints.json` — the same file the gate compares against —
     // so the panel can show what was measured and not a number typed by hand. If this test fails because the file is
     // stale, the answer is `--fx-fingerprints --update`, not a constant in the test.
-    let numbers: Vec<(dj_domain::FxKind, u32, u32)> = dj_engine::fxcheck::catalogue_numbers().to_vec();
+    let numbers: Vec<(dj_domain::FxKind, u32, u32)> =
+        dj_engine::fxcheck::catalogue_numbers().to_vec();
     assert_eq!(
         numbers.len(),
         dj_domain::FxKind::ALL.len(),

@@ -11,11 +11,11 @@
 
 use dj_domain::{FxKind, FxPatch};
 use dj_fx::{
-    AutoPan, BandPass, BeatDelay, BeatSlicer, Bitcrusher, ChannelEqUnit, ChannelLimiter, Chorus, Comb,
-    Compressor, DjFilter, Drive, Echo, FilteredDelay, Flanger, Formant, FrequencyShifter, FxUnit, Gate,
-    IsolatorUnit, Noise, Octaver, Phaser, PingPong, PitchShifter, Reverse, Reverb, RingModulator, Roll,
-    Room, SampleRateReducer, StutterGate, StutterJump, Tape, TapeStop, Tilt, TranceGate, Tremolo,
-    Vibrato, Wavefolder,
+    AutoPan, BandPass, BeatDelay, BeatSlicer, Bitcrusher, ChannelEqUnit, ChannelLimiter, Chorus,
+    Comb, Compressor, DjFilter, Drive, Echo, FilteredDelay, Flanger, Formant, FrequencyShifter,
+    FxUnit, Gate, IsolatorUnit, Noise, Octaver, Phaser, PingPong, PitchShifter, Reverb, Reverse,
+    RingModulator, Roll, Room, SampleRateReducer, StutterGate, StutterJump, Tape, TapeStop, Tilt,
+    TranceGate, Tremolo, Vibrato, Wavefolder,
 };
 
 /// How long the switch takes to fade one way or the other.

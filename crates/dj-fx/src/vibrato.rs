@@ -31,7 +31,9 @@ fn speed_knob(hertz: f32, sample_rate: f32) -> f32 {
 fn depth_knob(seconds: f32, sample_rate: f32) -> f32 {
     let speed = std::f32::consts::TAU * RATE_HZ / sample_rate;
     let samples = seconds * sample_rate;
-    ((samples * speed.sqrt() / 4.0).max(0.0)).powf(1.0 / 3.0).clamp(0.0, 1.0)
+    ((samples * speed.sqrt() / 4.0).max(0.0))
+        .powf(1.0 / 3.0)
+        .clamp(0.0, 1.0)
 }
 
 /// A vibrato.
@@ -46,7 +48,10 @@ pub struct Vibrato {
 
 impl std::fmt::Debug for Vibrato {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("Vibrato").field("amount", &self.amount).finish_non_exhaustive()
+        formatter
+            .debug_struct("Vibrato")
+            .field("amount", &self.amount)
+            .finish_non_exhaustive()
     }
 }
 
@@ -81,7 +86,8 @@ impl Vibrato {
     fn apply(&mut self) {
         let travel = self.travel();
         self.effect.set_parameter(0, speed_knob(RATE_HZ, self.rate));
-        self.effect.set_parameter(1, depth_knob(DEPTH_SECONDS, self.rate));
+        self.effect
+            .set_parameter(1, depth_knob(DEPTH_SECONDS, self.rate));
         self.effect.set_parameter(2, SECOND_RATE);
         self.effect.set_parameter(3, SECOND_DEPTH);
         // Half is dry, one is fully wet: the knob travels between them.
@@ -130,8 +136,16 @@ impl FxUnit for Vibrato {
         }
         self.effect.process(&mut self.left, &mut self.right, frames);
         for frame in 0..frames {
-            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
-            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            let left = if self.seen_signal {
+                dj_dsp::flush_denormal(self.left[frame])
+            } else {
+                0.0
+            };
+            let right = if self.seen_signal {
+                dj_dsp::flush_denormal(self.right[frame])
+            } else {
+                0.0
+            };
             out[frame * 2] = left;
             out[frame * 2 + 1] = right;
         }

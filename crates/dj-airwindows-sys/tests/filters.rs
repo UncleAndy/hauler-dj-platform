@@ -6,11 +6,6 @@ use dj_airwindows_sys::AirwindowsEffect;
 const RATE: f32 = 48_000.0;
 const FRAMES: usize = 512;
 
-/// The level a steady tone comes out at, after the effect has settled.
-fn level_at(build: fn(f64) -> AirwindowsEffect, hertz: f32) -> f32 {
-    level_at_knob(build, 0.40, hertz)
-}
-
 /// The same at a chosen first knob.
 fn level_at_knob(build: fn(f64) -> AirwindowsEffect, knob: f32, hertz: f32) -> f32 {
     let mut effect = build(RATE as f64);
@@ -57,7 +52,10 @@ fn the_library_filters_cut_the_end_their_names_promise() {
     let low = level_at_knob(AirwindowsEffect::lowpass, 0.10, 100.0);
     let high = level_at_knob(AirwindowsEffect::lowpass, 0.10, 8_000.0);
     println!("lowpass at 0.10: 100 Hz {low:.4}, 8 kHz {high:.4}");
-    assert!(low > 1.0e-3, "the lowpass left nothing of the low tone: {low}");
+    assert!(
+        low > 1.0e-3,
+        "the lowpass left nothing of the low tone: {low}"
+    );
     assert!(
         high < low * 0.7,
         "at its lowest setting the lowpass let 8 kHz through at {high:.4} against {low:.4} at 100 Hz"
@@ -66,7 +64,10 @@ fn the_library_filters_cut_the_end_their_names_promise() {
     let low = level_at_knob(AirwindowsEffect::highpass, 0.90, 100.0);
     let high = level_at_knob(AirwindowsEffect::highpass, 0.90, 8_000.0);
     println!("highpass at 0.90: 100 Hz {low:.4}, 8 kHz {high:.4}");
-    assert!(high > 1.0e-3, "the highpass left nothing of the high tone: {high}");
+    assert!(
+        high > 1.0e-3,
+        "the highpass left nothing of the high tone: {high}"
+    );
     assert!(
         low < high * 0.8,
         "at its highest setting the highpass let 100 Hz through at {low:.4} against {high:.4} at 8 kHz"

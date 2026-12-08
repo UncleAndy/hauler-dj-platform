@@ -107,8 +107,16 @@ fn read(input: &[f32], output: &[f32]) -> Reading {
         }
         start += HOP;
     }
-    let valid_share = if total > 0 { delays.len() as f32 / total as f32 } else { 0.0 };
-    Reading { valid_share, delays, level }
+    let valid_share = if total > 0 {
+        delays.len() as f32 / total as f32
+    } else {
+        0.0
+    };
+    Reading {
+        valid_share,
+        delays,
+        level,
+    }
 }
 
 /// The period of a series, in hertz, from its own autocorrelation.
@@ -171,7 +179,10 @@ fn the_modulation_effects_do_not_delay_the_signal_the_way_a_chorus_does() {
     };
 
     for (name, build) in [
-        ("tremolo", AirwindowsEffect::tremolo as fn(f64) -> AirwindowsEffect),
+        (
+            "tremolo",
+            AirwindowsEffect::tremolo as fn(f64) -> AirwindowsEffect,
+        ),
         ("autopan", AirwindowsEffect::autopan),
     ] {
         for knob in [0.25f32, 0.50, 0.75] {

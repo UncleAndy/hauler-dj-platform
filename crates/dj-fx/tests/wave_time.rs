@@ -54,7 +54,9 @@ fn process(unit: &mut dyn FxUnit, input: &[f32]) -> Vec<f32> {
 }
 
 fn loudest(block: &[f32]) -> f32 {
-    block.iter().fold(0.0f32, |held, sample| held.max(sample.abs()))
+    block
+        .iter()
+        .fold(0.0f32, |held, sample| held.max(sample.abs()))
 }
 
 fn units() -> Vec<(&'static str, Box<dyn Controlled>)> {

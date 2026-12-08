@@ -36,7 +36,10 @@ impl BandPass {
         Self {
             rate: 48_000.0,
             amount: 0.0,
-            band: [Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)],
+            band: [
+                Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+                Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            ],
             centre: OnePole::new(),
             wet: 0.0,
         }
@@ -67,7 +70,14 @@ impl BandPass {
         let alpha = omega.sin() / (2.0 * f64::from(Q));
         // Constant skirt: b0 = alpha, b2 = −alpha, b1 = 0, a0 = 1 + alpha.
         for band in &mut self.band {
-            band.set_coefficients(alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * omega.cos(), 1.0 - alpha);
+            band.set_coefficients(
+                alpha,
+                0.0,
+                -alpha,
+                1.0 + alpha,
+                -2.0 * omega.cos(),
+                1.0 - alpha,
+            );
         }
     }
 }

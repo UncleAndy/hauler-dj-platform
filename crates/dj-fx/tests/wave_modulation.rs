@@ -6,9 +6,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use dj_fx::{
-    AutoPan, Chorus, Formant, FrequencyShifter, FxUnit, RingModulator, Tremolo, Vibrato,
-};
+use dj_fx::{AutoPan, Chorus, Formant, FrequencyShifter, FxUnit, RingModulator, Tremolo, Vibrato};
 
 const RATE: f32 = 48_000.0;
 const FRAMES: usize = 4_096;
@@ -113,7 +111,10 @@ fn the_pan_makes_the_two_sides_differ() {
         }
         widest = widest.max((rms(&left) - rms(&right)).abs());
     }
-    assert!(widest > 0.05, "the pan left the sides {widest} apart — that is mono");
+    assert!(
+        widest > 0.05,
+        "the pan left the sides {widest} apart — that is mono"
+    );
 }
 
 #[test]

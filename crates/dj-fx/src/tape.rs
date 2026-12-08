@@ -32,7 +32,11 @@ fn knob_for(seconds: f32) -> f32 {
         let (shorter_knob, shorter_time) = pair[1];
         if seconds <= longer_time && seconds >= shorter_time {
             let span = longer_time - shorter_time;
-            let share = if span > 0.0 { (longer_time - seconds) / span } else { 0.0 };
+            let share = if span > 0.0 {
+                (longer_time - seconds) / span
+            } else {
+                0.0
+            };
             return longer_knob + (shorter_knob - longer_knob) * share;
         }
     }
@@ -108,16 +112,22 @@ impl Tape {
 
     /// The tap for the current beat: the left half of the knob is a shorter note than the right half.
     fn tap_seconds(&self) -> f32 {
-        let share = if self.amount < 0.0 { SHORT_BEAT_SHARE } else { LONG_BEAT_SHARE };
+        let share = if self.amount < 0.0 {
+            SHORT_BEAT_SHARE
+        } else {
+            LONG_BEAT_SHARE
+        };
         self.beat * share
     }
 
     fn apply(&mut self) {
         self.effect.set_parameter(0, knob_for(self.tap_seconds()));
         // More travel means more of what came back returns again.
-        self.effect.set_parameter(FEEDBACK_KNOB, 0.30 + 0.55 * self.travel());
+        self.effect
+            .set_parameter(FEEDBACK_KNOB, 0.30 + 0.55 * self.travel());
         for (offset, value) in CHARACTER.iter().enumerate() {
-            self.effect.set_parameter(FEEDBACK_KNOB + 1 + offset as i32, *value);
+            self.effect
+                .set_parameter(FEEDBACK_KNOB + 1 + offset as i32, *value);
         }
     }
 }
@@ -170,8 +180,16 @@ impl FxUnit for Tape {
         for frame in 0..frames {
             self.wet += step;
             let wet = self.wet.clamp(0.0, 1.0);
-            let tape_left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
-            let tape_right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            let tape_left = if self.seen_signal {
+                dj_dsp::flush_denormal(self.left[frame])
+            } else {
+                0.0
+            };
+            let tape_right = if self.seen_signal {
+                dj_dsp::flush_denormal(self.right[frame])
+            } else {
+                0.0
+            };
             out[frame * 2] = input[frame * 2] * (1.0 - wet) + tape_left * wet;
             out[frame * 2 + 1] = input[frame * 2 + 1] * (1.0 - wet) + tape_right * wet;
         }

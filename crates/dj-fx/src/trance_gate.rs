@@ -9,7 +9,8 @@ use crate::FxUnit;
 
 /// The steps that stay open, one bar of sixteen.
 const PATTERN: [bool; 16] = [
-    true, false, true, true, false, true, false, true, true, false, true, false, true, true, false, true,
+    true, false, true, true, false, true, false, true, true, false, true, false, true, true, false,
+    true,
 ];
 /// How fast the gate opens and closes.
 const RAMP_SECONDS: f32 = 0.003;

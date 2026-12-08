@@ -62,7 +62,8 @@ fn json_for(report: &dj_mixer::FxReport, code: &str) -> serde_json::Value {
 }
 
 fn read_baseline(path: &PathBuf) -> Result<Vec<serde_json::Value>, String> {
-    let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let parsed: serde_json::Value =
         serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
     parsed
@@ -107,7 +108,9 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
             },
             if report.off_is_dry { "ok" } else { "BROKEN" },
         );
-        if (!report.silence_in_silence_out && !dj_mixer::generates_sound(kind)) || !report.off_is_dry {
+        if (!report.silence_in_silence_out && !dj_mixer::generates_sound(kind))
+            || !report.off_is_dry
+        {
             broken.push(format!("{kind:?}"));
         }
         if !report.finite {
@@ -124,11 +127,10 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
 
     if update {
         let document = serde_json::json!({ "rate": 48_000, "kinds": rows });
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty() {
                 let _ = std::fs::create_dir_all(parent);
             }
-        }
         let text = serde_json::to_string_pretty(&document).unwrap_or_default();
         for line in &broken {
             println!("BROKEN: {line}");
@@ -151,7 +153,10 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
         Ok(baseline) => {
             let mut drifted = Vec::new();
             for row in &rows {
-                let kind = row.get("kind").and_then(|value| value.as_str()).unwrap_or("");
+                let kind = row
+                    .get("kind")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
                 let Some(expected) = baseline
                     .iter()
                     .find(|entry| entry.get("kind").and_then(|value| value.as_str()) == Some(kind))
@@ -168,10 +173,18 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
                         ));
                     }
                 }
-                let now = row.get("peak").and_then(|value| value.as_f64()).unwrap_or(0.0);
-                let before = expected.get("peak").and_then(|value| value.as_f64()).unwrap_or(0.0);
+                let now = row
+                    .get("peak")
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.0);
+                let before = expected
+                    .get("peak")
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.0);
                 if (now - before).abs() > before.abs().max(1.0e-6) * 0.05 {
-                    drifted.push(format!("{kind}: peak is {now} against {before} in the fingerprint"));
+                    drifted.push(format!(
+                        "{kind}: peak is {now} against {before} in the fingerprint"
+                    ));
                 }
             }
             if drifted.is_empty() && broken.is_empty() {

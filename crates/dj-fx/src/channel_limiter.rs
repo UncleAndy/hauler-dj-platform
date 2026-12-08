@@ -82,7 +82,11 @@ impl FxUnit for ChannelLimiter {
             // The gain is what is wanted for this sample: the ceiling divided by the input peak. Dividing by the
             // *limited* peak instead made the limiter chase itself and let 0.61 through a ceiling of 0.25.
             let peak = left.abs().max(right.abs()).max(1.0e-9);
-            let wanted = if peak * self.gain > ceiling { ceiling / peak } else { 1.0 };
+            let wanted = if peak * self.gain > ceiling {
+                ceiling / peak
+            } else {
+                1.0
+            };
             if wanted < self.gain {
                 // Down at once: a limiter that waits is a limiter that lets the peak through.
                 self.gain = wanted;

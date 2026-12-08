@@ -68,7 +68,10 @@ pub struct Reverb {
 
 impl std::fmt::Debug for Reverb {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("Reverb").field("room", &self.room).finish_non_exhaustive()
+        formatter
+            .debug_struct("Reverb")
+            .field("room", &self.room)
+            .finish_non_exhaustive()
     }
 }
 
@@ -157,8 +160,16 @@ impl FxUnit for Reverb {
             let wet = self.wet.clamp(0.0, 1.0);
             // The library keeps a little state that never quite reaches zero; flushing it here is the same hygiene the
             // rest of the crate applies to its own filters, and it is what keeps "silence in, silence out" true.
-            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
-            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            let left = if self.seen_signal {
+                dj_dsp::flush_denormal(self.left[frame])
+            } else {
+                0.0
+            };
+            let right = if self.seen_signal {
+                dj_dsp::flush_denormal(self.right[frame])
+            } else {
+                0.0
+            };
             out[frame * 2] = input[frame * 2] * (1.0 - wet) + left * wet;
             out[frame * 2 + 1] = input[frame * 2 + 1] * (1.0 - wet) + right * wet;
         }

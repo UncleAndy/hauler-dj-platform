@@ -30,7 +30,10 @@ pub struct Gate {
 
 impl std::fmt::Debug for Gate {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("Gate").field("amount", &self.amount).finish_non_exhaustive()
+        formatter
+            .debug_struct("Gate")
+            .field("amount", &self.amount)
+            .finish_non_exhaustive()
     }
 }
 
@@ -66,7 +69,8 @@ impl Gate {
         let travel = self.travel();
         let threshold = THRESHOLD_FROM + (THRESHOLD_TO - THRESHOLD_FROM) * travel;
         // The library squares its first knob, so the knob is the square root of the threshold it means.
-        self.effect.set_parameter(0, threshold.sqrt().clamp(0.0, 1.0));
+        self.effect
+            .set_parameter(0, threshold.sqrt().clamp(0.0, 1.0));
         self.effect.set_parameter(1, TREBLE_DECAY);
         self.effect.set_parameter(2, BASS_DECAY);
         self.effect.set_parameter(3, SLOW_ATTACK);
@@ -116,8 +120,16 @@ impl FxUnit for Gate {
         }
         self.effect.process(&mut self.left, &mut self.right, frames);
         for frame in 0..frames {
-            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
-            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            let left = if self.seen_signal {
+                dj_dsp::flush_denormal(self.left[frame])
+            } else {
+                0.0
+            };
+            let right = if self.seen_signal {
+                dj_dsp::flush_denormal(self.right[frame])
+            } else {
+                0.0
+            };
             out[frame * 2] = left;
             out[frame * 2 + 1] = right;
         }

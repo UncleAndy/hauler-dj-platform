@@ -87,6 +87,8 @@ impl FxUnit for IsolatorUnit {
         let wanted = self.wanted_gains();
         let step = frames as f32 / (SMOOTH_SECONDS * self.rate).max(1.0);
         let mut moved = false;
+        // The index walks `gains` and `wanted` together: a plain range keeps the pairing visible.
+        #[allow(clippy::needless_range_loop)]
         for band in 0..3 {
             let next = self.gains[band] + (wanted[band] - self.gains[band]).clamp(-step, step);
             if (next - self.gains[band]).abs() > 1.0e-4 {
@@ -95,7 +97,8 @@ impl FxUnit for IsolatorUnit {
             }
         }
         if moved {
-            self.isolator.set_gains(self.gains[0], self.gains[1], self.gains[2]);
+            self.isolator
+                .set_gains(self.gains[0], self.gains[1], self.gains[2]);
         }
 
         out[..samples].copy_from_slice(&input[..samples]);

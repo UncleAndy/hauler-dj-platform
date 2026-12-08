@@ -83,6 +83,8 @@ impl Formant {
         }
 
         let rate = f64::from(self.rate);
+        // The index reads `centres` several times in one pass: a plain range is clearer than three zipped iterators.
+        #[allow(clippy::needless_range_loop)]
         for band in 0..3 {
             let omega = std::f64::consts::TAU * f64::from(centres[band]) / rate;
             let alpha = omega.sin() / (2.0 * f64::from(FORMANT_Q));

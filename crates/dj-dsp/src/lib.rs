@@ -24,7 +24,11 @@ const DENORMAL_FLOOR: f32 = 1.0e-25;
 /// of removing it.
 #[inline]
 pub fn flush_denormal(value: f32) -> f32 {
-    if value.abs() < DENORMAL_FLOOR { 0.0 } else { value }
+    if value.abs() < DENORMAL_FLOOR {
+        0.0
+    } else {
+        value
+    }
 }
 pub mod eq;
 pub mod isolator;

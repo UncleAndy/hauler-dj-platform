@@ -7,7 +7,13 @@ use dj_airwindows_sys::AirwindowsEffect;
 const RATE: f32 = 48_000.0;
 const FRAMES: usize = 512;
 
-fn through(build: fn(f64) -> AirwindowsEffect, knob: f32, hertz: f32, amplitude: f32, blocks: usize) -> Vec<f32> {
+fn through(
+    build: fn(f64) -> AirwindowsEffect,
+    knob: f32,
+    hertz: f32,
+    amplitude: f32,
+    blocks: usize,
+) -> Vec<f32> {
     let mut effect = build(RATE as f64);
     for index in 0..effect.parameters() {
         effect.set_parameter(index, if index == 0 { knob } else { 0.60 });
@@ -90,7 +96,8 @@ fn pitch_wander(samples: &[f32], hertz: f32) -> (f32, f32) {
         }
     }
     let mean = cents.iter().sum::<f32>() / cents.len() as f32;
-    let spread = cents.iter().cloned().fold(f32::MIN, f32::max) - cents.iter().cloned().fold(f32::MAX, f32::min);
+    let spread = cents.iter().cloned().fold(f32::MIN, f32::max)
+        - cents.iter().cloned().fold(f32::MAX, f32::min);
     (mean, spread)
 }
 
@@ -112,7 +119,10 @@ fn the_three_remaining_effects_do_what_their_names_say() {
     let deep = through(AirwindowsEffect::vibrato, 0.25, 1_000.0, 0.25, 40);
     let (closeness, _) = copy_closeness(&input, &deep, 200);
     let (_, deep_wander) = pitch_wander(&deep, 1_000.0);
-    assert!(closeness > 0.90, "the vibrato lost the signal: copy {closeness:.3}");
+    assert!(
+        closeness > 0.90,
+        "the vibrato lost the signal: copy {closeness:.3}"
+    );
     assert!(
         deep_wander > 50.0,
         "the vibrato did not move the pitch: {deep_wander:.1} cents of wander"

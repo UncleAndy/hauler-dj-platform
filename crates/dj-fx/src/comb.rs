@@ -54,8 +54,13 @@ impl Comb {
     }
 
     fn tap_frames(&self) -> usize {
-        let seconds =
-            SHORT_SECONDS + (LONG_SECONDS - SHORT_SECONDS) * (if self.amount < 0.0 { 1.0 - self.travel() } else { self.travel() });
+        let seconds = SHORT_SECONDS
+            + (LONG_SECONDS - SHORT_SECONDS)
+                * (if self.amount < 0.0 {
+                    1.0 - self.travel()
+                } else {
+                    self.travel()
+                });
         (seconds * self.rate) as usize
     }
 }
@@ -80,7 +85,9 @@ impl FxUnit for Comb {
         if samples == 0 {
             return;
         }
-        self.tap = self.tap_frames().clamp(1, self.delay.capacity().saturating_sub(1).max(1));
+        self.tap = self
+            .tap_frames()
+            .clamp(1, self.delay.capacity().saturating_sub(1).max(1));
         let wet_target = self.travel();
         let feedback_target = FEEDBACK_FROM + (FEEDBACK_TO - FEEDBACK_FROM) * self.travel();
         let wet_step = (wet_target - self.wet) / frames as f32;

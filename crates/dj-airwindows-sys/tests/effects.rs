@@ -31,19 +31,31 @@ fn energy(samples: &[f32]) -> f32 {
 }
 
 fn check(name: &str, mut effect: AirwindowsEffect) {
-    assert!(effect.parameters() >= 1, "{name} reported {} parameters", effect.parameters());
+    assert!(
+        effect.parameters() >= 1,
+        "{name} reported {} parameters",
+        effect.parameters()
+    );
     // Every parameter at a third: a room that is neither shut nor open, which is where a reverb still has a tail.
     for index in 0..effect.parameters() {
         effect.set_parameter(index, 0.35);
     }
     let (left, right) = render(&mut effect, 64);
-    assert!(left.iter().all(|sample| sample.is_finite()), "{name} produced a non-finite sample");
-    assert!(right.iter().all(|sample| sample.is_finite()), "{name} produced a non-finite sample");
+    assert!(
+        left.iter().all(|sample| sample.is_finite()),
+        "{name} produced a non-finite sample"
+    );
+    assert!(
+        right.iter().all(|sample| sample.is_finite()),
+        "{name} produced a non-finite sample"
+    );
     let tail = energy(&left[FRAMES * 8..]);
     assert!(tail > 1.0e-7, "{name} gave no tail at all: {tail}");
     assert!(tail < 1.0, "{name} is out of control: {tail}");
     assert!(
-        left.iter().fold(0.0f32, |worst, sample| worst.max(sample.abs())) <= 4.0,
+        left.iter()
+            .fold(0.0f32, |worst, sample| worst.max(sample.abs()))
+            <= 4.0,
         "{name} went well past full scale"
     );
 }

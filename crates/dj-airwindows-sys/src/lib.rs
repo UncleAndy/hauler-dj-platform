@@ -329,10 +329,14 @@ mod airwindows {
     /// One Airwindows effect, whatever its name: the four calls every one of them has.
     pub struct Effect {
         handle: *mut c_void,
+        /// Kept with the handle so that a rebuilt effect is made the same way it was first made; reading it is not
+        /// needed once the handle exists, which is why the field is allowed to look unused.
+        #[allow(dead_code)]
         new_fn: unsafe extern "C" fn(f64) -> *mut c_void,
         free_fn: unsafe extern "C" fn(*mut c_void),
         param_fn: unsafe extern "C" fn(*mut c_void, i32, f32),
-        process_fn: unsafe extern "C" fn(*mut c_void, *const f32, *const f32, *mut f32, *mut f32, i32),
+        process_fn:
+            unsafe extern "C" fn(*mut c_void, *const f32, *const f32, *mut f32, *mut f32, i32),
         parameters: i32,
     }
 
@@ -346,11 +350,25 @@ mod airwindows {
             free_fn: unsafe extern "C" fn(*mut c_void),
             parameters_fn: unsafe extern "C" fn() -> i32,
             param_fn: unsafe extern "C" fn(*mut c_void, i32, f32),
-            process_fn: unsafe extern "C" fn(*mut c_void, *const f32, *const f32, *mut f32, *mut f32, i32),
+            process_fn: unsafe extern "C" fn(
+                *mut c_void,
+                *const f32,
+                *const f32,
+                *mut f32,
+                *mut f32,
+                i32,
+            ),
         ) -> Self {
             let handle = unsafe { new_fn(sample_rate) };
             let parameters = unsafe { parameters_fn() };
-            Self { handle, new_fn, free_fn, param_fn, process_fn, parameters }
+            Self {
+                handle,
+                new_fn,
+                free_fn,
+                param_fn,
+                process_fn,
+                parameters,
+            }
         }
 
         /// Verbity: an Airwindows room.
@@ -650,7 +668,11 @@ mod airwindows {
             if index < 0 || index >= self.parameters {
                 return;
             }
-            let value = if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
+            let value = if value.is_finite() {
+                value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             unsafe { (self.param_fn)(self.handle, index, value) }
         }
 

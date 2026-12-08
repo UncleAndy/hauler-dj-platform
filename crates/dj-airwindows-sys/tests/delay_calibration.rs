@@ -25,8 +25,12 @@ fn arrival(knob: f32, rest: f32, build: fn(f64) -> AirwindowsEffect) -> Option<f
                 return Some(index as f32 / RATE as f32);
             }
         }
-        for sample in left.iter_mut() { *sample = 0.0; }
-        for sample in right.iter_mut() { *sample = 0.0; }
+        for sample in left.iter_mut() {
+            *sample = 0.0;
+        }
+        for sample in right.iter_mut() {
+            *sample = 0.0;
+        }
     }
     None
 }
@@ -38,7 +42,9 @@ fn arrival(knob: f32, rest: f32, build: fn(f64) -> AirwindowsEffect) -> Option<f
 /// a delay time; `PurestEcho` spreads four taps at quarters of a time and none of them reached this probe's floor.
 #[test]
 fn the_usable_delay_knob_runs_backwards_and_covers_dj_times() {
-    let grid = [0.10f32, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00];
+    let grid = [
+        0.10f32, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00,
+    ];
     let times: Vec<f32> = grid
         .iter()
         .map(|knob| {
@@ -72,11 +78,16 @@ fn the_usable_delay_knob_runs_backwards_and_covers_dj_times() {
 #[test]
 fn probe_delay_times() {
     for (name, build) in [
-        ("echojam", AirwindowsEffect::echojam as fn(f64) -> AirwindowsEffect),
+        (
+            "echojam",
+            AirwindowsEffect::echojam as fn(f64) -> AirwindowsEffect,
+        ),
         ("tapedelay2", AirwindowsEffect::tapedelay2),
         ("purestecho", AirwindowsEffect::purestecho),
     ] {
-        for knob in [0.10f32, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00] {
+        for knob in [
+            0.10f32, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00,
+        ] {
             match arrival(knob, 0.50, build) {
                 Some(seconds) => println!("{name} knob {knob:.2}: first repeat at {seconds:.4} s"),
                 None => println!("{name} knob {knob:.2}: no repeat"),
@@ -108,7 +119,10 @@ fn the_feedback_is_the_second_knob() {
         let mut loudest_after_first_second = 0.0f32;
         for block in 0..blocks {
             effect.process(&mut left, &mut right, FRAMES);
-            let peak = left.iter().chain(right.iter()).fold(0.0f32, |worst, s| worst.max(s.abs()));
+            let peak = left
+                .iter()
+                .chain(right.iter())
+                .fold(0.0f32, |worst, s| worst.max(s.abs()));
             if (block as f32 * FRAMES as f32 / RATE as f32) > 1.0 {
                 loudest_after_first_second = loudest_after_first_second.max(peak);
             }
@@ -119,7 +133,9 @@ fn the_feedback_is_the_second_knob() {
                 *sample = 0.0;
             }
         }
-        println!("tapedelay2 param {index} at 0.90: loudest after 1 s {loudest_after_first_second:.4}");
+        println!(
+            "tapedelay2 param {index} at 0.90: loudest after 1 s {loudest_after_first_second:.4}"
+        );
         tail_levels.push(loudest_after_first_second);
     }
     let loudest = tail_levels

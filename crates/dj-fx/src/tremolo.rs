@@ -40,7 +40,10 @@ pub struct Tremolo {
 
 impl std::fmt::Debug for Tremolo {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("Tremolo").field("amount", &self.amount).finish_non_exhaustive()
+        formatter
+            .debug_struct("Tremolo")
+            .field("amount", &self.amount)
+            .finish_non_exhaustive()
     }
 }
 
@@ -75,7 +78,8 @@ impl Tremolo {
     fn apply(&mut self) {
         let travel = self.travel();
         self.effect.set_parameter(0, speed_knob(RATE_HZ, self.rate));
-        self.effect.set_parameter(1, DEPTH_FROM + (DEPTH_TO - DEPTH_FROM) * travel);
+        self.effect
+            .set_parameter(1, DEPTH_FROM + (DEPTH_TO - DEPTH_FROM) * travel);
     }
 }
 
@@ -120,8 +124,16 @@ impl FxUnit for Tremolo {
         }
         self.effect.process(&mut self.left, &mut self.right, frames);
         for frame in 0..frames {
-            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
-            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            let left = if self.seen_signal {
+                dj_dsp::flush_denormal(self.left[frame])
+            } else {
+                0.0
+            };
+            let right = if self.seen_signal {
+                dj_dsp::flush_denormal(self.right[frame])
+            } else {
+                0.0
+            };
             out[frame * 2] = left;
             out[frame * 2 + 1] = right;
         }

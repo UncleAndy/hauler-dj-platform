@@ -6,7 +6,32 @@ fn main() {
     let vendor = crate_dir.join("../../vendor");
     let airwindows = vendor.join("airwindows/plugins/LinuxVST/src");
 
-    let effects = ["verbity", "galactic", "chamber", "purestecho", "echojam", "tapedelay2", "chorus", "tremolo", "vibrato", "autopan", "ringmodulator", "phasenudge", "lowpass", "highpass", "biquadplus", "lowpass2", "highpass2", "purestdrive", "gatelope", "buttercomp2", "adclip8", "bitglitter", "drive", "pressure6"];
+    let effects = [
+        "verbity",
+        "galactic",
+        "chamber",
+        "purestecho",
+        "echojam",
+        "tapedelay2",
+        "chorus",
+        "tremolo",
+        "vibrato",
+        "autopan",
+        "ringmodulator",
+        "phasenudge",
+        "lowpass",
+        "highpass",
+        "biquadplus",
+        "lowpass2",
+        "highpass2",
+        "purestdrive",
+        "gatelope",
+        "buttercomp2",
+        "adclip8",
+        "bitglitter",
+        "drive",
+        "pressure6",
+    ];
     let mut build = cc::Build::new();
     build.include(crate_dir.join("src/aw"));
     for effect in effects {
@@ -37,9 +62,7 @@ fn main() {
             "bitglitter" => "BitGlitter",
             "drive" => "Drive",
             "pressure6" => "Pressure6",
-            "drive" => "Drive",
-            "pressure6" => "Pressure6",
-            _ => "Chorus",
+            other => panic!("unknown effect in the build list: {other}"),
         };
         build.include(airwindows.join(name));
         println!("cargo:rerun-if-changed={}", airwindows.join(name).display());
@@ -47,6 +70,12 @@ fn main() {
     build.cpp(true).std("c++17").warnings(false);
     build.compile("dj_vendor_fx");
 
-    println!("cargo:rerun-if-changed={}", crate_dir.join("src/aw").display());
-    println!("cargo:rerun-if-changed={}", vendor.join("airwindows").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        crate_dir.join("src/aw").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        vendor.join("airwindows").display()
+    );
 }

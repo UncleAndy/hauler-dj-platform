@@ -76,7 +76,10 @@ fn harmonic_share(samples: &[f32], hertz: f32) -> f32 {
 fn the_drive_knob_turns_out_not_to_set_the_drive() {
     let mut shares = Vec::new();
     for knob in [0.10f32, 0.30, 0.50, 0.70, 0.90] {
-        let share = harmonic_share(&through(AirwindowsEffect::purestdrive, knob, 1_000.0, 0.25), 1_000.0);
+        let share = harmonic_share(
+            &through(AirwindowsEffect::purestdrive, knob, 1_000.0, 0.25),
+            1_000.0,
+        );
         println!("purestdrive knob {knob:.2}: second harmonic {share:.5}");
         shares.push(share);
     }

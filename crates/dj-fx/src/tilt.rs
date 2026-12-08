@@ -36,8 +36,14 @@ impl Tilt {
         Self {
             rate: 48_000.0,
             amount: 0.0,
-            low: [Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)],
-            high: [Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)],
+            low: [
+                Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+                Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            ],
+            high: [
+                Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+                Biquad::from_coefficients(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            ],
             tilt: OnePole::new(),
             wet: 0.0,
         }

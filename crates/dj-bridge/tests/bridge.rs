@@ -31,8 +31,8 @@ fn play_command(id: u64) -> ScheduledCommand {
 
 fn empty_snapshot(revision: u64) -> Snapshot {
     Snapshot {
-            fx_sections: Vec::new(),
-            fx_catalogue: Vec::new(),
+        fx_sections: Vec::new(),
+        fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
         model: Default::default(),
@@ -87,8 +87,8 @@ fn a_page_of_a_large_collection_fits_through_the_wire() {
     // the answer it has to carry.
     let rows = 30_000;
     let snapshot = Snapshot {
-            fx_sections: Vec::new(),
-            fx_catalogue: Vec::new(),
+        fx_sections: Vec::new(),
+        fx_catalogue: Vec::new(),
         collection: Some(dj_domain::CollectionPage {
             id: 9,
             total: rows,
@@ -341,8 +341,8 @@ fn a_split_connection_writes_while_its_reader_is_blocked() {
 
     // Meanwhile the writer must still be able to answer.
     let snapshot = ServerMessage::Snapshot(Box::new(dj_domain::Snapshot {
-            fx_sections: Vec::new(),
-            fx_catalogue: Vec::new(),
+        fx_sections: Vec::new(),
+        fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
         model: Default::default(),

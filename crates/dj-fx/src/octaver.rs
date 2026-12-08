@@ -148,7 +148,8 @@ impl FxUnit for Octaver {
             } else {
                 self.release
             };
-            self.envelope = dj_dsp::flush_denormal(self.envelope + (loudness - self.envelope) * coefficient);
+            self.envelope =
+                dj_dsp::flush_denormal(self.envelope + (loudness - self.envelope) * coefficient);
 
             let sub = self.lowpass[1] / SHIFTER_GAIN * SUB_LEVEL * self.envelope.min(1.0);
             out[frame * 2] = left * (1.0 - mix) + sub * mix;

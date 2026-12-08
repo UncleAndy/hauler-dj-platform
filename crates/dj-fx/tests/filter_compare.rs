@@ -1,8 +1,8 @@
 //! Throwaway: how steep is each filter at its closed setting, and is ours steeper than the library's.
 
 use dj_airwindows_sys::AirwindowsEffect;
-use dj_fx::filter::DjFilter;
 use dj_fx::FxUnit;
+use dj_fx::filter::DjFilter;
 
 const RATE: f32 = 48_000.0;
 const FRAMES: usize = 512;
@@ -86,7 +86,9 @@ fn the_house_filter_is_steeper_than_the_library_ones() {
         let ours = db(level_of_ours(-1.0, hertz));
         let library = db(level_of_requested(AirwindowsEffect::lowpass, 0.10, hertz));
         let second = db(level_of_requested(AirwindowsEffect::lowpass2, 0.10, hertz));
-        println!("{hertz:>6.0} Hz: ours {ours:>7.2} dB, lowpass {library:>7.2} dB, lowpass2 {second:>7.2} dB");
+        println!(
+            "{hertz:>6.0} Hz: ours {ours:>7.2} dB, lowpass {library:>7.2} dB, lowpass2 {second:>7.2} dB"
+        );
         assert!(
             ours < library - 15.0,
             "at {hertz:.0} Hz our filter is at {ours:.2} dB and the library's at {library:.2} dB: the gap that \
