@@ -9,6 +9,7 @@
 
 use dj_deck::Deck;
 use dj_domain::{
+    PointAction, RangePoint,
     AckStatus, CueAction, DeckId, DeckLoad, DjCommand, EqBand, RejectReason, ScheduledCommand,
     SourceFrame,
 };
@@ -1683,4 +1684,100 @@ fn the_browser_keeps_its_place_in_the_snapshot() {
     let again = cells.read(&[], 48_000, 1, 2);
     assert_eq!(again.browser.step, 0, "the nudges were handed over once");
     assert_eq!(again.browser.step_seq, 3, "the count stays");
+}
+
+#[test]
+fn the_range_points_round_trip_through_the_command_path() {
+    let mut decks = vec![deck_with_tone(DeckId::A, 48_000)];
+    let mut mixer = mixer_for(48_000);
+
+    // The point is not a hotcue: it is stored where the deck stands, and the state has to show it.
+    apply(
+        &mut decks,
+        &mut mixer,
+        &command(
+            41,
+            DjCommand::SeekFrames {
+                deck: DeckId::A,
+                frame: SourceFrame(4_800),
+            },
+        ),
+        0,
+    );
+    let stored = apply(
+        &mut decks,
+        &mut mixer,
+        &command(
+            42,
+            DjCommand::SetRangePoint {
+                deck: DeckId::A,
+                point: RangePoint::Start,
+                action: PointAction::Set,
+                frame: None,
+            },
+        ),
+        0,
+    );
+    assert!(
+        matches!(stored.status, AckStatus::Applied { .. }),
+        "setting a Start point must be applied, not refused"
+    );
+    let state = snapshot(&decks, &mixer, 1, 0, 48_000, 7);
+    assert_eq!(
+        state.decks[0].start_point,
+        Some(SourceFrame(4_800)),
+        "the point the DJ set must be in the state the window reads"
+    );
+
+    // A point with a frame comes back from the track's record, not from where the deck happens to stand.
+    apply(
+        &mut decks,
+        &mut mixer,
+        &command(
+            43,
+            DjCommand::SetRangePoint {
+                deck: DeckId::A,
+                point: RangePoint::Stop,
+                action: PointAction::Set,
+                frame: Some(SourceFrame(96_000)),
+            },
+        ),
+        0,
+    );
+    let state = snapshot(&decks, &mixer, 1, 0, 48_000, 7);
+    assert_eq!(state.decks[0].stop_point, Some(SourceFrame(96_000)));
+
+    // Jumping to Start moves the playhead; clearing takes the point out of the state.
+    apply(
+        &mut decks,
+        &mut mixer,
+        &command(
+            44,
+            DjCommand::SetRangePoint {
+                deck: DeckId::A,
+                point: RangePoint::Start,
+                action: PointAction::Jump,
+                frame: None,
+            },
+        ),
+        0,
+    );
+    assert_eq!(decks[0].position(), 4_800, "a jump goes where the point is");
+
+    apply(
+        &mut decks,
+        &mut mixer,
+        &command(
+            45,
+            DjCommand::SetRangePoint {
+                deck: DeckId::A,
+                point: RangePoint::Start,
+                action: PointAction::Delete,
+                frame: None,
+            },
+        ),
+        0,
+    );
+    let state = snapshot(&decks, &mixer, 1, 0, 48_000, 7);
+    assert_eq!(state.decks[0].start_point, None, "a cleared point is gone");
 }

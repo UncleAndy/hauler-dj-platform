@@ -54,6 +54,7 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
     let deck_id = match &command.command {
         DjCommand::Play { deck, .. }
         | DjCommand::Cue { deck, .. }
+        | DjCommand::SetRangePoint { deck, .. }
         | DjCommand::SetCueMeta { deck, .. }
         | DjCommand::SetPadLoop { deck, .. }
         | DjCommand::SetLoopMode { deck, .. }
