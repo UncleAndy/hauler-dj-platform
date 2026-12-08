@@ -103,6 +103,10 @@ pub fn restore(
                 .iter()
                 .map(|cue| (cue.slot, cue.label.clone(), cue.color.clone()))
                 .collect();
+            // The two ends of the track: Start is where a load puts the playhead, Stop is the finish AutoMix
+            // counts back from. A record written before they existed carries neither, and the deck keeps its own.
+            prepared.start = loaded.meta.start;
+            prepared.stop = loaded.meta.stop;
             // Loops come back on their pads, not as one active loop: which four bars were being played
             // when the file was closed is not something a track remembers.
             prepared.pad_loops = loaded
@@ -800,6 +804,10 @@ pub fn write_edit(store: &Store, volume: &str, root: &Path, edit: &MetaEdit) -> 
             (TrackMeta::new(print, now_ms), false)
         }
     };
+    // The two ends of the track travel with the record like the cues do: a point the DJ sets has to be
+    // there tomorrow, and a point he clears has to be gone.
+    meta.start = edit.start;
+    meta.stop = edit.stop;
     meta.cues = edit
         .cues
         .iter()

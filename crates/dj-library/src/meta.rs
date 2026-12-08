@@ -255,6 +255,13 @@ pub struct TrackMeta {
     /// way is not a duplicate on the next addition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
+    /// Where the track starts for a hand: a load puts the playhead here. A record written before the point
+    /// existed has no field, and the deck falls back to the start of the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<u64>,
+    /// The virtual finish AutoMix counts back from; `None` means the end of the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
     /// The tags the import read, so the browser can list a collection by artist, album and title
     /// (DJP-MEDIA-004). An older record has none: the file name still says most of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,6 +357,8 @@ impl TrackMeta {
     /// A fresh record for a file nobody has edited yet.
     pub fn new(fingerprint: Fingerprint, now_ms: u64) -> Self {
         Self {
+            start: None,
+            stop: None,
             schema: SCHEMA.to_owned(),
             revision: 1,
             updated_at_ms: now_ms,

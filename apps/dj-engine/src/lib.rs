@@ -2502,6 +2502,9 @@ pub struct PreparedTrack {
     /// that survives a changed share without a second decode (DJP-MEDIA-004).
     pub auto_gain_correction_db: Option<f32>,
     /// Cues recorded for this file, restored at attach.
+    /// Start and stop of the track as its file remembered them; `None` when the DJ never set one.
+    pub start: Option<u64>,
+    pub stop: Option<u64>,
     pub cues: Vec<(u8, u64)>,
     /// Beat grid from the analysis, in source frames, replaced by the stored one when the file
     /// carries it (DJP-SYNC-003).
@@ -2538,6 +2541,10 @@ pub struct MetaEdit {
     pub pad_loops: Vec<(u8, u64, u64)>,
     /// The active loop as `(start, end)` frames.
     pub loop_region: Option<(u64, u64)>,
+    /// Where the track starts for a hand, in source frames; `None` clears the point in the record.
+    pub start: Option<u64>,
+    /// The virtual finish AutoMix counts back from; `None` clears it.
+    pub stop: Option<u64>,
 }
 
 /// A beat grid: the tempo and where its first beat sits (B02, DJP-SYNC-003).
@@ -3281,6 +3288,9 @@ pub fn prepare_track_with_key(
     };
 
     Ok(PreparedTrack {
+        // Set by `restore` from the track's record once the file is read: a fresh path knows neither point.
+        start: None,
+        stop: None,
         deck: DeckId::A,
         auto_gain_correction_db: correction_db,
         source,
@@ -3537,12 +3547,16 @@ impl EngineGraph {
                 region.map(|region| (slot as u8, region.start.0, region.end.0))
             })
             .collect();
+        // The deck's own state is what goes to disk, and the points came to the deck from the record at load:
+        // writing them back here is what makes a set point survive the night and a cleared one stay cleared.
         let _ = sink.send(MetaEdit {
             path,
             cues,
             cue_meta,
             pad_loops,
             loop_region,
+            start: deck.range_point(RangePoint::Start),
+            stop: deck.range_point(RangePoint::Stop),
         });
     }
 
@@ -3681,6 +3695,30 @@ impl EngineGraph {
                                 label.clone(),
                                 color.clone(),
                             );
+                        }
+                        // The two ends of the track: Stop is where AutoMix will count back from, and Start is
+                        // where the playhead goes. A track whose file carries neither keeps the file's own
+                        // beginning, so a deck loaded with an old record behaves as it always did.
+                        match prepared.start {
+                            Some(frame) => {
+                                self.decks[index]
+                                    .store_range_point_at(RangePoint::Start, frame);
+                            }
+                            None => {
+                                self.decks[index].delete_range_point(RangePoint::Start);
+                            }
+                        }
+                        match prepared.stop {
+                            Some(frame) => {
+                                self.decks[index].store_range_point_at(RangePoint::Stop, frame);
+                            }
+                            None => {
+                                self.decks[index].delete_range_point(RangePoint::Stop);
+                            }
+                        }
+                        if prepared.start.is_some() {
+                            // The load puts the playhead on Start, and the decoder with it.
+                            let _ = self.decks[index].jump_range_point(RangePoint::Start);
                         }
                         let _ = self.decks[index].set_loop(prepared.loop_region);
                         // The track opens at its own level: a hot master and a quiet one then start
@@ -3997,7 +4035,12 @@ impl EngineGraph {
         let ready = matches!(self.decks[to].load_state(), dj_domain::DeckLoad::Ready)
             && !self.decks[to].is_playing();
         slot.mark_next_ready(ready);
-        let remaining = self.decks[from].remaining_frames().unwrap_or(u64::MAX);
+        // The virtual finish comes first: a track whose DJ put a Stop point ends there, and the fade is counted
+        // back from that point. A track without one ends where the file does, as it always has.
+        let remaining = match self.decks[from].range_point(RangePoint::Stop) {
+            Some(stop) => stop.saturating_sub(self.decks[from].position()),
+            None => self.decks[from].remaining_frames().unwrap_or(u64::MAX),
+        };
         slot.publish(from, remaining, self.clock);
         match slot.phase() {
             automix::Phase::Playing => {

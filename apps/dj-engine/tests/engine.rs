@@ -1086,6 +1086,8 @@ fn prepared_with(
         }
     }
     dj_engine::PreparedTrack {
+        start: None,
+        stop: None,
         deck: id,
         source: Box::new(Tone),
         track: None,
@@ -1274,6 +1276,8 @@ fn an_edit_survives_a_restart() {
     let store = dj_library::Store::new(dir.join("mirror"));
 
     let edit = dj_engine::MetaEdit {
+        start: None,
+        stop: None,
         path: track.clone(),
         cues: vec![(0, 4_800), (5, 96_000)],
         cue_meta: vec![(0, Some("Intro".to_string()), Some("#4a86c8".to_string()))],
@@ -1304,6 +1308,8 @@ fn an_edit_survives_a_restart() {
 
     // And a second edit keeps the fields it does not touch, because it starts from the file.
     let second = dj_engine::MetaEdit {
+        start: None,
+        stop: None,
         path: track.clone(),
         cues: vec![(0, 4_800)],
         // No name asked for this time: the one on disk must survive the rewrite.

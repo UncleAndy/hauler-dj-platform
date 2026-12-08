@@ -22,6 +22,8 @@ fn scratch(tag: &str) -> std::path::PathBuf {
 
 fn edit(track: &Path) -> MetaEdit {
     MetaEdit {
+        start: None,
+        stop: None,
         path: track.to_path_buf(),
         cues: vec![(2, 48_000)],
         cue_meta: Vec::new(),
