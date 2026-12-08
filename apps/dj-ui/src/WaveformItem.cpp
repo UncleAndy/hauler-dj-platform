@@ -48,6 +48,7 @@ void WaveformItem::paint(QPainter *painter)
         mark.ratio = ratio;
         mark.color = QColor(map.value(QStringLiteral("color")).toString());
         mark.label = map.value(QStringLiteral("label")).toString();
+        mark.labelShift = map.value(QStringLiteral("shift"), 3).toInt();
         cues.append(mark);
     }
 

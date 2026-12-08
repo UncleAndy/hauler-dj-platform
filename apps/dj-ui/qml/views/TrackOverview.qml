@@ -164,6 +164,23 @@ Item {
                 label: slot < labels.length && labels[slot] ? String(labels[slot]) : ""
             });
         }
+        // The two ends of the track belong on the whole-track strip as well as on the zoomed one: the overview is
+        // where a DJ looks to see how much of the record is left before the finish he set.
+        const points = [
+            {frame: overview.deckState.start_point, color: UiSettings.startPointColor, label: "↦", shift: 7},
+            {frame: overview.deckState.stop_point, color: UiSettings.stopPointColor, label: "↤", shift: -4}
+        ];
+        for (const point of points) {
+            if (point.frame === null || point.frame === undefined) {
+                continue;
+            }
+            marks.push({
+                ratio: Math.max(0.0, Math.min(1.0, point.frame / total)),
+                color: point.color,
+                label: point.label,
+                shift: point.shift
+            });
+        }
         return marks;
     }
 

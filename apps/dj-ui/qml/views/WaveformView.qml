@@ -279,11 +279,13 @@ Item {
         }
         // The two ends of the track carry the glyphs of their buttons: a strip that shows the start and the
         // finish without naming them is a strip the DJ has to guess at.
+        // The glyph of Start sits to the right of its line and the glyph of Stop to the left, so neither draws
+        // over the vertical mark that names the point.
         const points = [
             {frame: view.deckState !== undefined ? view.deckState.start_point : undefined,
-             color: "#d8a83a", label: "↦"},
+             color: UiSettings.startPointColor, label: "↦", shift: 7},
             {frame: view.deckState !== undefined ? view.deckState.stop_point : undefined,
-             color: "#4f86c6", label: "↤"}
+             color: UiSettings.stopPointColor, label: "↤", shift: -4}
         ];
         for (const point of points) {
             if (point.frame === null || point.frame === undefined) {
@@ -296,7 +298,8 @@ Item {
             marks.push({
                 ratio: Math.max(0.0, Math.min(1.0, ratio)),
                 color: point.color,
-                label: point.label
+                label: point.label,
+                shift: point.shift
             });
         }
         return marks;

@@ -555,8 +555,27 @@ Pane {
         if (!panel.gridReady || !(panel.localBpm > 0)) {
             return frame;
         }
-        const period = panel.gridRate * 60 / panel.localBpm;
-        const anchor = panel.track.grid.segments[0].frame;
+        // A track's grid can be built of several sections, each with its own tempo and its own first beat. The
+        // nearest marker is the one of the section the point falls in: anchoring on the first section put a Stop
+        // point where no beat of that stretch is, which is what the owner saw with Snap on.
+        const segments = panel.grid.segments !== undefined && panel.grid.segments !== null
+                       ? panel.grid.segments : [];
+        let anchor = 0;
+        let bpm = panel.localBpm;
+        for (let i = 0; i < segments.length; ++i) {
+            const section = segments[i];
+            if (section.frame === undefined || section.frame > frame) {
+                continue;
+            }
+            anchor = section.frame;
+            if (section.bpm !== undefined && section.bpm > 0) {
+                bpm = section.bpm;
+            }
+        }
+        if (!(bpm > 0)) {
+            return frame;
+        }
+        const period = panel.gridRate * 60 / bpm;
         return Math.round(anchor + Math.round((frame - anchor) / period) * period);
     }
 
@@ -1226,7 +1245,7 @@ Pane {
                 Layout.preferredWidth: 24
                 Layout.preferredHeight: 20
                 radius: 2
-                color: frame !== null ? panel.cuePalette[0] : UiSettings.themeRaised
+                color: frame !== null ? UiSettings.startPointColor : UiSettings.themeRaised
                 border.width: 1
                 border.color: UiSettings.themeBorder
                 opacity: frame !== null ? 1.0 : 0.7
@@ -1234,7 +1253,7 @@ Pane {
                 Text {
                     anchors.fill: parent
                     text: qsTr("↦")
-                    font.pixelSize: 8
+                    font.pixelSize: 14
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -1263,7 +1282,7 @@ Pane {
                 Layout.preferredWidth: 24
                 Layout.preferredHeight: 20
                 radius: 2
-                color: frame !== null ? panel.cuePalette[7] : UiSettings.themeRaised
+                color: frame !== null ? UiSettings.stopPointColor : UiSettings.themeRaised
                 border.width: 1
                 border.color: UiSettings.themeBorder
                 opacity: frame !== null ? 1.0 : 0.7
@@ -1271,7 +1290,7 @@ Pane {
                 Text {
                     anchors.fill: parent
                     text: qsTr("↤")
-                    font.pixelSize: 8
+                    font.pixelSize: 14
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter

@@ -266,6 +266,14 @@ bool UiSettings::setThemeColour(const QString &name, const QString &colour)
         applyColour(m_themeMeterRed, colour);
         return true;
     }
+    if (key == QLatin1String("startPointColor")) {
+        applyColour(m_startPointColor, colour);
+        return true;
+    }
+    if (key == QLatin1String("stopPointColor")) {
+        applyColour(m_stopPointColor, colour);
+        return true;
+    }
     if (key == QLatin1String("themeMarker")) {
         applyColour(m_themeMarker, colour);
         return true;
@@ -453,6 +461,8 @@ QJsonObject UiSettings::toJson() const
     out.insert(QStringLiteral("snap_grid"), m_snapGrid);
     out.insert(QStringLiteral("quantize_grid"), m_quantizeGrid);
     out.insert(QStringLiteral("scrub_audible"), m_scrubAudible);
+    out.insert(QStringLiteral("start_point_color"), m_startPointColor);
+    out.insert(QStringLiteral("stop_point_color"), m_stopPointColor);
     return out;
 }
 
@@ -475,6 +485,8 @@ bool UiSettings::fromJson(const QJsonObject &source)
     flag("snap_grid", m_snapGrid);
     flag("quantize_grid", m_quantizeGrid);
     flag("scrub_audible", m_scrubAudible);
+    colour("start_point_color", m_startPointColor);
+    colour("stop_point_color", m_stopPointColor);
     colour("theme_background", m_themeBackground);
     colour("theme_surface", m_themeSurface);
     colour("theme_panel", m_themePanel);

@@ -61,6 +61,10 @@ class UiSettings : public QObject
     Q_PROPERTY(QString themeMeterRed READ themeMeterRed WRITE setThemeMeterRed NOTIFY changed)
     // Метки: кью, хоткью, петля.
     Q_PROPERTY(QString themeMarker READ themeMarker WRITE setThemeMarker NOTIFY changed)
+    /// The colour of the Start point on the waveform and of its button.
+    Q_PROPERTY(QString startPointColor READ startPointColor WRITE setStartPointColor NOTIFY changed)
+    /// The colour of the Stop point on the waveform and of its button.
+    Q_PROPERTY(QString stopPointColor READ stopPointColor WRITE setStopPointColor NOTIFY changed)
     // Плейхед.
     Q_PROPERTY(QString themePlayhead READ themePlayhead WRITE setThemePlayhead NOTIFY changed)
     // Фон волновой полосы.
@@ -143,6 +147,8 @@ public:
     QString themeMeterYellow() const { return m_themeMeterYellow; }
     QString themeMeterRed() const { return m_themeMeterRed; }
     QString themeMarker() const { return m_themeMarker; }
+    QString startPointColor() const { return m_startPointColor; }
+    QString stopPointColor() const { return m_stopPointColor; }
     QString themePlayhead() const { return m_themePlayhead; }
     QString themeWaveBackground() const { return m_themeWaveBackground; }
     QString themeWaveOutline() const { return m_themeWaveOutline; }
@@ -219,6 +225,8 @@ public:
     void setThemeMeterYellow(const QString &colour) { applyColour(m_themeMeterYellow, colour); }
     void setThemeMeterRed(const QString &colour) { applyColour(m_themeMeterRed, colour); }
     void setThemeMarker(const QString &colour) { applyColour(m_themeMarker, colour); }
+    void setStartPointColor(const QString &colour) { applyColour(m_startPointColor, colour); }
+    void setStopPointColor(const QString &colour) { applyColour(m_stopPointColor, colour); }
     void setThemePlayhead(const QString &colour) { applyColour(m_themePlayhead, colour); }
     void setThemeWaveBackground(const QString &colour) { applyColour(m_themeWaveBackground, colour); }
     void setThemeWaveOutline(const QString &colour) { applyColour(m_themeWaveOutline, colour); }    void setWaveformLowColor(const QString &colour) { applyColour(m_waveformLowColor, colour); }
@@ -287,6 +295,8 @@ private:
     QString m_themeMeterYellow = QStringLiteral("#e0c020");
     QString m_themeMeterRed = QStringLiteral("#ff4438");
     QString m_themeMarker = QStringLiteral("#e2c07f");
+    QString m_startPointColor = QStringLiteral("#d8443a");
+    QString m_stopPointColor = QStringLiteral("#f2f2f2");
     QString m_themePlayhead = QStringLiteral("#f0f3f6");
     QString m_themeWaveBackground = QStringLiteral("#141414");
     QString m_themeWaveOutline = QStringLiteral("#5b636d");

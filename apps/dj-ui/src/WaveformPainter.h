@@ -20,6 +20,9 @@ struct CueMark
     double ratio = -1.0;
     QColor color;
     QString label;
+    /// Where the label sits relative to the mark, in pixels: positive to the right. A "stop" mark names a point
+    /// the sound leaves at, and its glyph belongs on the other side, or the two draw over each other.
+    int labelShift = 3;
 };
 
 /// One beat of the grid, as a fraction of the track: drawn as a line, thicker when it starts a bar.

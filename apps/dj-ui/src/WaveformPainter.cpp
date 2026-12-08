@@ -230,8 +230,16 @@ WaveformStats paintWaveform(QPainter &painter, const Waveform &waveform,
             QFont font = painter.font();
             font.setPixelSize(std::max(5, style.markFont));
             painter.setFont(font);
-            painter.drawText(x + 3, area.top() + std::max(5, style.markFont) + 1,
-                             cue.label.isEmpty() ? QString::number(slot + 1) : cue.label);
+            const QString text = cue.label.isEmpty() ? QString::number(slot + 1) : cue.label;
+            const int baseline = area.top() + std::max(5, style.markFont) + 1;
+            if (cue.labelShift >= 0) {
+                painter.drawText(x + cue.labelShift, baseline, text);
+            } else {
+                // A label on the left side ends where its shift says: drawing it leftwards from the line keeps the
+                // glyph clear of the mark instead of straddling it.
+                const int width = QFontMetrics(painter.font()).horizontalAdvance(text);
+                painter.drawText(x + cue.labelShift - width, baseline, text);
+            }
         }
 
         // The virtual play head of slip (DJP-DECK-007): where the track would be had the deck not jumped or
