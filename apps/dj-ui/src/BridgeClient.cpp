@@ -2972,13 +2972,19 @@ int BridgeClient::cue(const QString &deck, const QString &action, int slot)
     return sendCommand(deck, command);
 }
 
-int BridgeClient::setRangePoint(const QString &deck, const QString &point, const QString &action)
+int BridgeClient::setRangePoint(const QString &deck, const QString &point, const QString &action,
+                                qlonglong frame)
 {
     // `point` and `action` are the engine's snake_case names: "start"/"stop" and "set"/"delete"/"jump".
     QJsonObject options;
     options.insert(QStringLiteral("deck"), deck);
     options.insert(QStringLiteral("point"), point);
     options.insert(QStringLiteral("action"), action);
+    if (frame >= 0) {
+        // A point placed by the grid is not the position the deck happens to be at: Snap moves it to the marker,
+        // and the frame travels so the deck stores the marker rather than the playhead.
+        options.insert(QStringLiteral("frame"), frame);
+    }
     QJsonObject command;
     command.insert(QStringLiteral("SetRangePoint"), options);
     return sendCommand(deck, command);

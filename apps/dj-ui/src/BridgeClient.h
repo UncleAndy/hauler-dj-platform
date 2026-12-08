@@ -500,7 +500,10 @@ public:
     Q_INVOKABLE int metronome(const QString &deck, bool enabled);
     Q_INVOKABLE int cue(const QString &deck, const QString &action, int slot);
     /// Start or stop point of a track: the same three gestures a hotcue has, on a point that is not a pad.
-    Q_INVOKABLE int setRangePoint(const QString &deck, const QString &point, const QString &action);
+    /// Start or stop point of a track. `frame` places the point where the caller wants it — the grid's marker when
+    /// Snap is on — and a negative value means "where the deck stands now".
+    Q_INVOKABLE int setRangePoint(const QString &deck, const QString &point, const QString &action,
+                                  qlonglong frame = -1);
     // Prepare a file into a deck. Acknowledged as accepted, not applied: the deck is playable when
     // a snapshot reports `Ready` (ADR-0008).
     Q_INVOKABLE int load(const QString &deck, const QString &path);

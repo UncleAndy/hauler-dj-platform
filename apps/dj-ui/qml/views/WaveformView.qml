@@ -277,6 +277,28 @@ Item {
                 label: slot < labels.length && labels[slot] ? String(labels[slot]) : ""
             });
         }
+        // The two ends of the track carry the glyphs of their buttons: a strip that shows the start and the
+        // finish without naming them is a strip the DJ has to guess at.
+        const points = [
+            {frame: view.deckState !== undefined ? view.deckState.start_point : undefined,
+             color: "#d8a83a", label: "↦"},
+            {frame: view.deckState !== undefined ? view.deckState.stop_point : undefined,
+             color: "#4f86c6", label: "↤"}
+        ];
+        for (const point of points) {
+            if (point.frame === null || point.frame === undefined) {
+                continue;
+            }
+            const ratio = view.ratioOfFrame(point.frame);
+            if (ratio < 0) {
+                continue;
+            }
+            marks.push({
+                ratio: Math.max(0.0, Math.min(1.0, ratio)),
+                color: point.color,
+                label: point.label
+            });
+        }
         return marks;
     }
 

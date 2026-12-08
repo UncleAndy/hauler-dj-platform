@@ -1233,7 +1233,7 @@ Pane {
 
                 Text {
                     anchors.fill: parent
-                    text: qsTr("STA")
+                    text: qsTr("↦")
                     font.pixelSize: 8
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
@@ -1270,7 +1270,7 @@ Pane {
 
                 Text {
                     anchors.fill: parent
-                    text: qsTr("STO")
+                    text: qsTr("↤")
                     font.pixelSize: 8
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
@@ -2043,16 +2043,19 @@ Pane {
     }
 
     /// A click on Start or Stop: set an empty point, jump to a set one, shift-click clears it — the pad's gestures.
+    /// With Snap on, the point lands on the nearest beat-grid marker instead of wherever the playhead happens to be.
     function rangePointClicked(pointName, mouse) {
         if (!panel.live) {
             return;
         }
         if (mouse.modifiers & Qt.ShiftModifier) {
-            Bridge.setRangePoint(panel.deckId, pointName, "delete");
+            Bridge.setRangePoint(panel.deckId, pointName, "delete", -1);
         } else if (rangePointFrame(pointName) !== null) {
-            Bridge.setRangePoint(panel.deckId, pointName, "jump");
+            Bridge.setRangePoint(panel.deckId, pointName, "jump", -1);
         } else {
-            Bridge.setRangePoint(panel.deckId, pointName, "set");
+            const at = panel.deck !== null && panel.deck !== undefined ? panel.deck.source_frame : 0;
+            const frame = UiSettings.snapGrid ? panel.onTheGrid(at) : -1;
+            Bridge.setRangePoint(panel.deckId, pointName, "set", frame);
         }
     }
 
