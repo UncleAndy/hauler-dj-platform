@@ -45,18 +45,12 @@ fn run(mut effect: AirwindowsEffect, input: &[f32]) -> Vec<f32> {
     let mut right = vec![0.0f32; 512];
     for start in (0..total).step_by(512) {
         let frames = (start + 512).min(total) - start;
-        for frame in 0..frames {
-            left[frame] = input[start + frame];
-            right[frame] = input[start + frame];
-        }
-        for frame in frames..512 {
-            left[frame] = 0.0;
-            right[frame] = 0.0;
-        }
+        left[..frames].copy_from_slice(&input[start..start + frames]);
+        right[..frames].copy_from_slice(&left[..frames]);
+        left[frames..].fill(0.0);
+        right[frames..].fill(0.0);
         effect.process(&mut left, &mut right, 512);
-        for frame in 0..frames {
-            output[start + frame] = left[frame];
-        }
+        output[start..start + frames].copy_from_slice(&left[..frames]);
     }
     output
 }
@@ -64,20 +58,17 @@ fn run(mut effect: AirwindowsEffect, input: &[f32]) -> Vec<f32> {
 struct Reading {
     valid_share: f32,
     delays: Vec<f32>,
-    level: Vec<f32>,
 }
 
 fn read(input: &[f32], output: &[f32]) -> Reading {
     let slow_in = decimate(input);
     let slow_out = decimate(output);
     let mut delays = Vec::new();
-    let mut level = Vec::new();
     let mut total = 0usize;
     let mut start = WINDOW;
     while start + WINDOW <= slow_out.len() {
         total += 1;
         let output_energy: f32 = slow_out[start..start + WINDOW].iter().map(|s| s * s).sum();
-        level.push((output_energy / WINDOW as f32).sqrt());
         if output_energy <= 1.0e-12 {
             start += HOP;
             continue;
@@ -115,47 +106,7 @@ fn read(input: &[f32], output: &[f32]) -> Reading {
     Reading {
         valid_share,
         delays,
-        level,
     }
-}
-
-/// The period of a series, in hertz, from its own autocorrelation.
-fn rate(values: &[f32]) -> f32 {
-    if values.len() < 24 {
-        return 0.0;
-    }
-    let mean = values.iter().sum::<f32>() / values.len() as f32;
-    let centred: Vec<f32> = values.iter().map(|value| value - mean).collect();
-    let energy: f32 = centred.iter().map(|value| value * value).sum();
-    if energy <= 1.0e-12 {
-        return 0.0;
-    }
-    let seconds_per_window = HOP as f32 / SLOW_RATE;
-    let first = (0.15 / seconds_per_window) as usize;
-    let last = ((3.0 / seconds_per_window) as usize).min(centred.len() / 2);
-    let mut best_lag = 0usize;
-    let mut best = f32::MIN;
-    for lag in first..last {
-        let mut sum = 0.0f32;
-        for index in 0..centred.len() - lag {
-            sum += centred[index] * centred[index + lag];
-        }
-        let score = sum / energy;
-        if score > best {
-            best = score;
-            best_lag = lag;
-        }
-    }
-    if best_lag == 0 {
-        return 0.0;
-    }
-    1.0 / (best_lag as f32 * seconds_per_window)
-}
-
-fn span(values: &[f32]) -> f32 {
-    let low = values.iter().cloned().fold(f32::MAX, f32::min);
-    let high = values.iter().cloned().fold(f32::MIN, f32::max);
-    high - low
 }
 
 /// What the library's modulation effects actually do to the signal, measured with a threshold so that a wrong answer

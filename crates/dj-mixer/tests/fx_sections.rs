@@ -58,14 +58,6 @@ fn colour(enabled: bool) -> FxPatch {
 }
 
 /// A delay, for the one test that is about the tail outliving the channel that fed it.
-fn echo(enabled: bool) -> FxPatch {
-    FxPatch {
-        kind: FxKind::Echo,
-        amount: 0.8,
-        enabled,
-    }
-}
-
 /// Render the same material through the mixer for a few blocks and return the master, block by block.
 fn render(mixer: &mut Mixer, left: &[f32], right: &[f32]) -> Vec<Vec<f32>> {
     let mut out = Vec::with_capacity(BLOCKS);
