@@ -128,9 +128,10 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
     if update {
         let document = serde_json::json!({ "rate": 48_000, "kinds": rows });
         if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty() {
-                let _ = std::fs::create_dir_all(parent);
-            }
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(parent);
+        }
         let text = serde_json::to_string_pretty(&document).unwrap_or_default();
         for line in &broken {
             println!("BROKEN: {line}");

@@ -563,9 +563,10 @@ impl Mixer {
             0.0
         };
         if let Some(sends) = self.sends.get_mut(channel)
-            && let Some(slot) = sends.get_mut(section) {
-                *slot = level;
-            }
+            && let Some(slot) = sends.get_mut(section)
+        {
+            *slot = level;
+        }
     }
 
     /// How far a channel is sent into a section.
