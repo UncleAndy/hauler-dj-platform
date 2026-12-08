@@ -25,6 +25,11 @@ Popup {
 
     // The theme sets belong to UiSettings, which owns the palette; the model only routes writes.
     readonly property var themeNames: UiSettings.themeSets()
+    /// The colours a point can wear: the same names the controller lights use, so a colour is something a DJ can
+    /// say out loud rather than a hexadecimal number he has to copy.
+    readonly property var pointColourNames: ["red", "carrot", "orange", "honey", "yellow", "lime", "green",
+                                             "cyan", "deepskyblue", "blue", "violet", "magenta", "pink",
+                                             "white", "silver", "grey", "black"]
 
     // A dimmed field: the panels behind stay visible, so the DJ keeps his place, and a click on it closes the window.
     background: Rectangle {
@@ -539,6 +544,12 @@ Popup {
                   hint: qsTr("Dragging the waveform plays the audio under the hand instead of staying silent."), path: "layout:scrubAudible", kind: "switch" },
                 { label: qsTr("Theme"),
                   hint: qsTr("Colour set for the whole interface. The choice is stored with the layout, not with the engine."), path: "ui:themeSet", kind: "choice", values: window.themeNames },
+                { label: qsTr("Start point colour"),
+                  hint: qsTr("The colour of the Start mark on both waveforms and of its button. The mark names where a load puts the playhead."),
+                  path: "ui:startPointColor", kind: "choice", values: window.pointColourNames },
+                { label: qsTr("Stop point colour"),
+                  hint: qsTr("The colour of the Stop mark on both waveforms and of its button. The mark names the finish AutoMix counts back from."),
+                  path: "ui:stopPointColor", kind: "choice", values: window.pointColourNames },
                 { label: qsTr("Frames per second"),
                   hint: qsTr("How often the interface redraws. Higher is smoother and costs more CPU; audio never depends on it."), path: "ui:frameHz", kind: "number", from: 5, to: 240 },
                 { label: qsTr("Pitch range, percent"),

@@ -295,8 +295,8 @@ private:
     QString m_themeMeterYellow = QStringLiteral("#e0c020");
     QString m_themeMeterRed = QStringLiteral("#ff4438");
     QString m_themeMarker = QStringLiteral("#e2c07f");
-    QString m_startPointColor = QStringLiteral("#d8443a");
-    QString m_stopPointColor = QStringLiteral("#f2f2f2");
+    QString m_startPointColor = QStringLiteral("red");
+    QString m_stopPointColor = QStringLiteral("white");
     QString m_themePlayhead = QStringLiteral("#f0f3f6");
     QString m_themeWaveBackground = QStringLiteral("#141414");
     QString m_themeWaveOutline = QStringLiteral("#5b636d");
