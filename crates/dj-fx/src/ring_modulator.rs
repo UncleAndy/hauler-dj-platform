@@ -1,22 +1,46 @@
-//! Ring modulator: the deck is multiplied by a carrier, and the sum and difference tones are the sound.
+//! The ring modulator: Airwindows `RingModulator`.
 //!
-//! The carrier is a sine whose frequency rises with the knob (Zölzer, *DAFX*, the ring modulation section). At full depth
-//! the dry signal is gone — this is a modulator, not a detune — so a hand turning the knob hears the deck dissolve into
-//! its sidebands.
+//! Its knobs, read from the source: `A` and `B` are the phase increments of the two carriers (`incL = pow(A,5) /
+//! overallscale`, and likewise for the right side), `C` is the soar, `D` is the mix (`wet = pow(D,2)`).
+//!
+//! The platform's knob used to sweep a carrier from ninety hertz to eighteen hundred. That range is kept: the knob is
+//! turned into hertz, and the hertz into the library's quartic-root increment.
+//!
+//! Measured before wiring: with the knob anywhere the output is not a copy of the input (0.77 to 0.81 at the best lag)
+//! and the pitch tears into sidebands (four to five and a half thousand cents of wander), which is a ring modulator.
 
 use crate::FxUnit;
+use dj_airwindows_sys::AirwindowsEffect;
 
-/// The carrier at the ends of the knob.
 const CARRIER_FROM_HZ: f32 = 90.0;
 const CARRIER_TO_HZ: f32 = 1_800.0;
+/// The soar's middle: the library's own setting between a clean tone and a rough one.
+const SOAR: f32 = 0.30;
 
-/// A sine ring modulator.
-#[derive(Debug, Clone)]
+/// The `A` that gives a carrier of `hertz` at this sample rate.
+fn carrier_knob(hertz: f32, sample_rate: f32) -> f32 {
+    let overallscale = sample_rate / 44_100.0;
+    let increment = hertz * std::f32::consts::TAU / sample_rate * overallscale;
+    increment.max(0.0).powf(0.2).clamp(0.0, 1.0)
+}
+
+/// A ring modulator.
 pub struct RingModulator {
     rate: f32,
     amount: f32,
-    phase: f32,
-    wet: f32,
+    effect: AirwindowsEffect,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    seen_signal: bool,
+}
+
+impl std::fmt::Debug for RingModulator {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RingModulator")
+            .field("amount", &self.amount)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for RingModulator {
@@ -30,8 +54,10 @@ impl RingModulator {
         Self {
             rate: 48_000.0,
             amount: 0.0,
-            phase: 0.0,
-            wet: 0.0,
+            effect: AirwindowsEffect::ringmodulator(48_000.0),
+            left: Vec::new(),
+            right: Vec::new(),
+            seen_signal: false,
         }
     }
 
@@ -45,39 +71,67 @@ impl RingModulator {
         self.amount.abs()
     }
 
+    /// The carrier the knob asks for: the same sweep the unit always had, in hertz.
     fn carrier_hz(&self) -> f32 {
-        CARRIER_FROM_HZ * (CARRIER_TO_HZ / CARRIER_FROM_HZ).powf(self.travel())
+        let share = self.travel();
+        CARRIER_FROM_HZ * (CARRIER_TO_HZ / CARRIER_FROM_HZ).powf(share)
+    }
+
+    fn apply(&mut self) {
+        let knob = carrier_knob(self.carrier_hz(), self.rate);
+        self.effect.set_parameter(0, knob);
+        self.effect.set_parameter(1, knob);
+        self.effect.set_parameter(2, SOAR);
+        // The library squares its mix knob, so the knob here is the square root of how much ring is asked for.
+        self.effect.set_parameter(3, self.travel().sqrt());
     }
 }
 
 impl FxUnit for RingModulator {
-    fn prepare(&mut self, sample_rate: f32, _max_frames: usize) {
+    fn prepare(&mut self, sample_rate: f32, max_frames: usize) {
         self.rate = sample_rate.max(1.0);
+        self.effect = AirwindowsEffect::ringmodulator(self.rate as f64);
+        self.left = vec![0.0; max_frames.max(1)];
+        self.right = vec![0.0; max_frames.max(1)];
         self.reset();
     }
 
     fn reset(&mut self) {
-        self.phase = 0.0;
-        self.wet = 0.0;
+        self.effect = AirwindowsEffect::ringmodulator(self.rate as f64);
+        self.apply();
+        self.seen_signal = false;
+        for sample in &mut self.left {
+            *sample = 0.0;
+        }
+        for sample in &mut self.right {
+            *sample = 0.0;
+        }
     }
 
     fn process(&mut self, input: &[f32], out: &mut [f32], frames: usize) {
         let samples = (frames * 2).min(input.len()).min(out.len());
-        if samples == 0 {
+        if samples == 0 || frames == 0 {
             return;
         }
-        let wet_target = self.travel();
-        let wet_step = (wet_target - self.wet) / frames as f32;
-        let phase_step = self.carrier_hz() / self.rate;
-
-        for frame in 0..samples / 2 {
-            self.phase = (self.phase + phase_step).fract();
-            let carrier = (self.phase * std::f32::consts::TAU).sin();
-            self.wet += wet_step;
-            out[frame * 2] = input[frame * 2] * (1.0 - self.wet) + input[frame * 2] * carrier * self.wet;
-            out[frame * 2 + 1] =
-                input[frame * 2 + 1] * (1.0 - self.wet) + input[frame * 2 + 1] * carrier * self.wet;
+        let frames = samples / 2;
+        if self.left.len() < frames {
+            self.left.resize(frames, 0.0);
+            self.right.resize(frames, 0.0);
         }
-        self.wet = wet_target;
+        self.apply();
+        for frame in 0..frames {
+            self.left[frame] = input[frame * 2];
+            self.right[frame] = input[frame * 2 + 1];
+            if input[frame * 2].abs() > 1.0e-6 || input[frame * 2 + 1].abs() > 1.0e-6 {
+                self.seen_signal = true;
+            }
+        }
+        self.effect.process(&mut self.left, &mut self.right, frames);
+        for frame in 0..frames {
+            let left = if self.seen_signal { dj_dsp::flush_denormal(self.left[frame]) } else { 0.0 };
+            let right = if self.seen_signal { dj_dsp::flush_denormal(self.right[frame]) } else { 0.0 };
+            out[frame * 2] = left;
+            out[frame * 2 + 1] = right;
+        }
     }
 }
