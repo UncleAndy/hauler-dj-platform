@@ -33,6 +33,9 @@ fn main() {
         "pressure6",
     ];
     let mut build = cc::Build::new();
+    // Airwindows sources use M_PI, which glibc hands out for free and the mingw math header does not: there the
+    // constant appears only when this define is asked for. Without it the Windows build stops on TapeDelay2.
+    build.define("_USE_MATH_DEFINES", None);
     build.include(crate_dir.join("src/aw"));
     for effect in effects {
         build.file(crate_dir.join(format!("src/aw/{effect}.cpp")));
