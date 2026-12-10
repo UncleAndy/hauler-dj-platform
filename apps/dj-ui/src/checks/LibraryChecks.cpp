@@ -156,6 +156,9 @@ int runAnalyzeCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutS
     choose(0, Qt::NoModifier);
     choose(1, Qt::ControlModifier);
     choose(2, Qt::ControlModifier);
+    std::fprintf(stderr, "dj-ui: batch: %d rows listed, %d chosen\n",
+                 static_cast<int>(browser.entries().size()),
+                 static_cast<int>(panel->property("selection").toStringList().size()));
     if (!analyze()) {
         std::fprintf(stderr, "dj-ui: the selection did not start\n");
         return 1;
@@ -184,7 +187,17 @@ int runAnalyzeCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutS
     }
     // The state is published by the engine, a frame behind the click: the selection's own count
     // arrives one snapshot later, and reading it at once reads the batch that ran before.
-    wait([&]() { return state().value(QStringLiteral("total")).toInt() == 3; }, 5000);
+    // The engine measures one batch at a time: this one queues behind the single track above, and how long
+    // that queue waits is the engine's business — measured on the gate at five seconds once and forty-nine
+    // another time, so the five seconds this used to allow reported a correct queue as a batch of one.
+    if (!wait([&]() { return state().value(QStringLiteral("total")).toInt() == 3; }, 180000)) {
+        std::fprintf(stderr,
+                     "dj-ui: the three-track batch never appeared in the state: %s\n",
+                     QJsonDocument::fromVariant(QVariant(state()))
+                         .toJson(QJsonDocument::Compact)
+                         .constData());
+        return 1;
+    }
     const QVariantMap batch = state();
     std::fprintf(stderr, "dj-ui: batch: progress window, %d of %d\n",
                  batch.value(QStringLiteral("done")).toInt(),

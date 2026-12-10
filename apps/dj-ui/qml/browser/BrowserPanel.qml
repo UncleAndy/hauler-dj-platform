@@ -782,6 +782,8 @@ Pane {
             return true;
         }
         analyzeDialog.paths = chosen;
+        Bridge.note("analyze dialog opened with %1 paths, %2 locked of %3 chosen"
+                    .arg(chosen.length).arg(skipped).arg(browser.selection.length));
         analyzeDialog.open();
         return true;
     }
@@ -2102,6 +2104,8 @@ Pane {
                 onClicked: {
                     analyzeDialog.close();
                     browser.beginAnalyze();
+                    Bridge.note("analyze start: %1 paths, parallel %2"
+                                .arg(analyzeDialog.paths.length).arg(analyzeDialog.parallel));
                     Bridge.analyzePaths(analyzeDialog.paths, analyzeDialog.parallel);
                 }
             }
