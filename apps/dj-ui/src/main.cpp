@@ -2559,6 +2559,37 @@ int main(int argc, char *argv[])
             std::fprintf(stderr, "dj-ui: --key-check needs a running engine\n");
             return 1;
         }
+        // The key is measured where the product measures it. A load decodes nothing (DJP-MEDIA-004: tempo, key and
+        // loudness come from the record), so a check that loads a fresh file and waits for a key waits for something
+        // no path produces. What the check asks for first is the measurement the import or the Analyze button asks
+        // for; the record that measurement writes is what the load then reads. That keeps both promises: a load
+        // stays fast, and a key is measured once, stored beside the file and shown in the deck's header.
+        const QFileInfo forRecord(track);
+        const QString recordPath = forRecord.absolutePath() + QStringLiteral("/.djmeta/")
+                                   + forRecord.fileName() + QStringLiteral(".json");
+        bridge->analyzeTrack(QStringList{track});
+        QElapsedTimer measuring;
+        measuring.start();
+        bool measured = false;
+        while (measuring.elapsed() < 90000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            QFile record(recordPath);
+            if (record.open(QIODevice::ReadOnly)) {
+                const QJsonObject written = QJsonDocument::fromJson(record.readAll()).object();
+                if (!written.value(QStringLiteral("key")).toString().trimmed().isEmpty()) {
+                    measured = true;
+                    break;
+                }
+            }
+            QThread::msleep(50);
+        }
+        if (!measured) {
+            std::fprintf(stderr,
+                         "dj-ui: the engine wrote no key beside %s within 90 s of the analysis\n",
+                         qPrintable(track));
+            return 1;
+        }
+        std::fprintf(stdout, "dj-ui: the analysis wrote the key beside the track before the load\n");
         // The engine outlives one check: a deck that already holds a track would show the key of the
         // track before this one, and the check would read a stale answer as a fresh one. The wait is on
         // the deck's own state, not on the label: a label that has not been repainted yet is not a
