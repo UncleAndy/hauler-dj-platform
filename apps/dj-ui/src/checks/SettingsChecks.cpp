@@ -762,6 +762,7 @@ int runSettingsWindowCheck(
         {QStringLiteral("interface"), QStringLiteral("Interface")},
         {QStringLiteral("controller"), QStringLiteral("Controller")},
         {QStringLiteral("diagnostics"), QStringLiteral("Diagnostics")},
+        {QStringLiteral("keyboard"), QStringLiteral("Keyboard")},
         {QStringLiteral("about"), QStringLiteral("About")},
     };
     for (const auto &section : sections) {

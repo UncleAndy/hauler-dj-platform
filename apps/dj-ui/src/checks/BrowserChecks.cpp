@@ -1561,7 +1561,10 @@ int runSortCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSett
     // Probe: a track out of the collection into a deck — the gesture the DJ says stopped working.
     // The existing check loads from the files section only, which is why this went unnoticed.
     {
-        const QPointF point = list->mapToScene(QPointF(20.0, 5 * rowHeight + 9.0));
+        // The point is taken inside the list's own height: offscreen the list can be a few pixels tall, and a
+        // click aimed five rows down lands on the panel behind it, selects nothing and measures nothing.
+        const double aim = std::min(list->height() / 2.0, std::max(rowHeight / 2.0, 1.0));
+        const QPointF point = list->mapToScene(QPointF(20.0, aim));
         for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
             QMouseEvent event(type, point, window->mapToGlobal(point.toPoint()), Qt::LeftButton,
                               Qt::LeftButton, Qt::NoModifier);
@@ -1569,8 +1572,26 @@ int runSortCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSett
         }
         QCoreApplication::processEvents();
         const int clicked = list->property("currentIndex").toInt();
-        const QVariant selected = panel->property("selected");
-        const QString path = selected.toMap().value(QStringLiteral("path")).toString();
+        // The panel answers with the row it holds, through `selectedRow()`: the `selected` property this probe
+        // used to read was replaced by that function in cc54807b, and the probe went on answering "nothing"
+        // about every click — a check that failed on a healthy shell.
+        QVariant chosen;
+        if (!QMetaObject::invokeMethod(panel, "selectedRow", Q_RETURN_ARG(QVariant, chosen))) {
+            std::fprintf(stderr, "dj-ui: the panel does not answer selectedRow()\n");
+            return 1;
+        }
+        const QString path = chosen.toMap().value(QStringLiteral("path")).toString();
+        const QVariantList rows = browser.entries();
+        const QString expected =
+            clicked >= 0 && clicked < rows.size()
+                ? rows.at(clicked).toMap().value(QStringLiteral("path")).toString()
+                : QString();
+        if (path != expected) {
+            std::fprintf(stderr,
+                         "dj-ui: the click stands on row %d, and the panel answers «%s» instead of «%s»\n",
+                         clicked, qPrintable(path), qPrintable(expected));
+            return 1;
+        }
         panel->setProperty("lastAction", QString());
         QVariant returned;
         QMetaObject::invokeMethod(panel, "loadInto", Q_RETURN_ARG(QVariant, returned),

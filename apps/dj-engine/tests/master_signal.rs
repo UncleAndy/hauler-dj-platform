@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use dj_codec::{CacheConfig, CacheStorage, PcmCache, PcmSampleFormat, PrefetchConfig, Prefetcher};
-use dj_deck::{Deck, DeckSource};
-use dj_domain::{Ack, AckStatus, BeatGrid, DeckId, DjCommand, ScheduledCommand, TrackMeta};
+use dj_codec::{CacheConfig, CacheStorage, PcmCache, PcmSampleFormat};
+use dj_deck::Deck;
+use dj_domain::{Ack, AckStatus, DeckId, DjCommand, ScheduledCommand};
 use dj_engine::{EngineGraph, GraphLoad, StateCells, Submission, prepare_track};
 use dj_mixer::{ChannelSettings, CrossAssign, Mixer};
 
@@ -143,36 +143,6 @@ fn render(graph: &mut EngineGraph, blocks: usize) -> f32 {
         );
     }
     loudest
-}
-
-/// A deck built the way the stand's own loader builds it, for the tests that do not go through the graph.
-fn streamed_deck(path: &Path) -> Deck {
-    let prefetcher = Prefetcher::open(
-        path,
-        PrefetchConfig {
-            window_frames: 48_000,
-            block_frames: 1_024,
-        },
-    )
-    .unwrap_or_else(|err| panic!("open {}: {err}", path.display()));
-    let grid = BeatGrid::single(120.0, 0).expect("a grid of one tempo");
-    let mut deck = Deck::new(DeckId::A);
-    deck.attach(
-        Box::new(prefetcher),
-        Some(TrackMeta {
-            title: String::from("sine"),
-            artist: String::new(),
-            duration_frames: Some(FRAMES as u64),
-            bpm: Some(120.0),
-            first_beat_frame: Some(0),
-            grid: Some(grid),
-            key: None,
-            analysis_lock: false,
-        }),
-    );
-    deck.set_blocking(false);
-    deck.set_gain(1.0);
-    deck
 }
 
 #[test]
