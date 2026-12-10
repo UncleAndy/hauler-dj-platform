@@ -3552,9 +3552,74 @@ int runSearchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeCl
         return 1;
     }
 
-    // The DJ types: the list narrows.
-    browser.setFilter(QStringLiteral("Track 00"));
+    // The owner's report (10.12): a click on the search field takes the focus away at once, and a search cannot be
+    // typed at all. A filter that only answers `setFilter` is a filter the DJ cannot reach, so the field is clicked
+    // and typed into the way a hand does it — the keyboard's own events, aimed at the window.
+    QQuickItem* search = findItem(window->contentItem(), QStringLiteral("collectionSearch"));
+    if (search == nullptr) {
+        std::fprintf(stderr, "dj-ui: the collection header has no search field\n");
+        return 1;
+    }
+    // Offscreen the layout can leave the header row at zero size. A field given a size inside a row of no height
+    // sticks out under the list, and the click lands on the list instead: the row is given the size the layout
+    // would give it on screen, and the field is measured after that.
+    if (QQuickItem* row = findItem(window->contentItem(), QStringLiteral("collectionFilterRow"));
+        row != nullptr && (row->width() <= 0.0 || row->height() <= 0.0)) {
+        row->setWidth(700.0);
+        row->setHeight(24.0);
+        pump(60);
+    }
+    if (search->width() <= 0.0 || search->height() <= 0.0) {
+        search->setWidth(320.0);
+        search->setHeight(24.0);
+        pump(60);
+    }
+    const auto focusName = [&]() -> QString {
+        QQuickItem* item = window->activeFocusItem();
+        return item == nullptr ? QStringLiteral("<nothing>")
+                               : QStringLiteral("%1#%2")
+                                     .arg(QString::fromLatin1(item->metaObject()->className()),
+                                          item->objectName());
+    };
+    {
+        const QPointF at = search->mapToScene(QPointF(search->width() / 2.0, search->height() / 2.0));
+        for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent event(type, at, window->mapToGlobal(at.toPoint()), Qt::LeftButton, Qt::LeftButton,
+                              Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &event);
+            QCoreApplication::processEvents();
+        }
+        // The panel hands the keys back to the list when they went to something that does not type. That decision
+        // is taken a step after the focus moves, and that step is exactly what the owner's click ran into.
+        pump(300);
+    }
+    if (!search->hasActiveFocus()) {
+        std::fprintf(stderr, "dj-ui: the search field lost the focus after the click (it is on %s)\n",
+                     qPrintable(focusName()));
+        return 1;
+    }
+    // Typed, not assigned: the keyboard is what the DJ uses, and each letter has to land in the field.
+    const QString typed = QStringLiteral("Track 00");
+    for (const QChar& character : typed) {
+        QKeyEvent press(QEvent::KeyPress, character.unicode(), Qt::NoModifier, QString(character));
+        QCoreApplication::sendEvent(window, &press);
+        QKeyEvent release(QEvent::KeyRelease, character.unicode(), Qt::NoModifier, QString(character));
+        QCoreApplication::sendEvent(window, &release);
+    }
     pump(600);
+    const QString landed = search->property("text").toString();
+    if (landed != typed) {
+        std::fprintf(stderr, "dj-ui: typing \"%s\" put \"%s\" in the search field\n", qPrintable(typed),
+                     qPrintable(landed));
+        return 1;
+    }
+    if (browser.filter() != typed) {
+        std::fprintf(stderr, "dj-ui: the field says \"%s\", the collection filter says \"%s\"\n",
+                     qPrintable(typed), qPrintable(browser.filter()));
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: the click hands the keyboard to the search field, and \"%s\" lands in it\n",
+                 qPrintable(typed));
     const int narrowed = browser.entries().size();
     if (narrowed >= whole) {
         std::fprintf(stderr, "dj-ui: the search did not narrow the list (%d rows)\n", narrowed);

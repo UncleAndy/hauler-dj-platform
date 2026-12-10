@@ -105,10 +105,16 @@ Pane {
     }
 
     /// True when `item` sits inside a field the DJ is typing in: a field keeps the keys it needs.
+    ///
+    /// Asked by type, never by the name `toString()` prints: in Qt 6 that name is `TextField_QMLTYPE_4`, not
+    /// `QQuickTextField`, and a test against the old spelling answered "not a field" about a field — the list
+    /// then took the keys back from the search box on the same click that gave them to it (owner's report, 10.12).
+    /// The whole family that takes typed text is named, so a second field cannot be forgotten.
     function typingIn(item) {
         let node = item;
         while (node) {
-            if (node.toString().indexOf("QQuickTextField") === 0) {
+            if (node instanceof TextField || node instanceof TextArea || node instanceof TextInput
+                    || node instanceof TextEdit || node instanceof SpinBox) {
                 return true;
             }
             node = node.parent;
@@ -141,7 +147,10 @@ Pane {
         if (!visible) {
             return;
         }
-        const item = Window.activeFocusItem;
+        // The window itself, not the type of the same name: `Window.window` is the window the panel stands in,
+        // and its `activeFocusItem` is where the keys are right now.
+        const win = Window.window;
+        const item = win ? win.activeFocusItem : null;
         if (item && (typingIn(item) || insidePopup(item))) {
             return;
         }
@@ -3009,6 +3018,10 @@ Pane {
                     Layout.preferredHeight: browser.headerButtonHeight
                     font.pixelSize: browser.listFont
                     selectByMouse: true
+                    // A click hands the field the keys. Qt 6 leaves a TextField on TabFocus, where a press
+                    // moves nothing and the DJ types into the list while the field stands empty (owner's
+                    // report, 10.12).
+                    focusPolicy: Qt.StrongFocus
                     placeholderText: qsTr("search artist or title")
                     // Typing stays typing; the keys that walk a list walk it from here too, because the hand on the
                     // keyboard should not have to move to the list first.
