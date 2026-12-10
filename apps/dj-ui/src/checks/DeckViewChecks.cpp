@@ -5683,6 +5683,7 @@ int runMasterCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSettin
         // whether the master is silent because nothing plays or because nothing is routed.
         bool playingA = false;
         double deckPeak = 0.0;
+        QVariantMap deckA;
         const QVariantList decks = bridge->snapshot().value(QStringLiteral("decks")).toList();
         for (const QVariant& entry : decks) {
             const QVariantMap deck = entry.toMap();
@@ -5692,7 +5693,15 @@ int runMasterCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSettin
                                .toMap()
                                .value(QStringLiteral("peak_left"))
                                .toDouble();
+                deckA = deck;
             }
+        }
+        // Name the fields, do not guess them: the whole map says what the deck is doing at the moment the meter
+        // reports silence, and that is the difference between a deck that is not playing, a deck at the end of its
+        // track and a deck that plays while the mixer stays shut.
+        if (!deckA.isEmpty()) {
+            const QByteArray deckText = QJsonDocument::fromVariant(deckA).toJson(QJsonDocument::Compact);
+            std::fprintf(stdout, "dj-ui: deck A at the read: %s\n", deckText.constData());
         }
         std::fprintf(stdout, "dj-ui: deck A playing %s, its own peak %.3f, master peak %.3f\n",
                      playingA ? "yes" : "no", deckPeak, peak);
