@@ -5763,23 +5763,43 @@ int runMasterCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSettin
             const int y = static_cast<int>((origin.y() + downFromTop) * ratio);
             return frame.pixelColor(x, y);
         };
+        // The picture itself, read as a column rather than three fractions. A gradient runs top-down while
+        // the thresholds are measured from the bottom, so the colours can be logical in the properties and
+        // upside down on the screen — and that is what this reads. Three fixed fractions could not say it on
+        // an eighteen-pixel band, where a zone is a pixel or two and both ends belong to the widget's border
+        // (measured: 0 % #383838, 10 % #ff4438, 20–30 % #383838, 40–80 % #3fbf5f, 90 % #101010). The order of
+        // the zones can be read at any height, and the order is the promise.
         const double height = meter->height();
-        const QColor head = sample(height * 0.03);
-        const QColor middle = sample(height * 0.12);
-        const QColor foot = sample(height * 0.90);
-        std::fprintf(stdout,
-                     "dj-ui: at full scale the master meter reads %s at the top, %s under "
-                     "it and %s at the foot\n",
-                     qPrintable(head.name()), qPrintable(middle.name()), qPrintable(foot.name()));
-        if (!(head.red() > head.green() + 40 && head.red() > head.blue() + 40)) {
+        const auto zone = [](const QColor& colour) -> char {
+            if (colour.red() > colour.green() + 40 && colour.red() > colour.blue() + 40) {
+                return 'R';
+            }
+            if (colour.red() > 150 && colour.green() > 120 && colour.blue() < 100) {
+                return 'Y';
+            }
+            if (colour.green() > colour.red() + 20) {
+                return 'G';
+            }
+            return '.';
+        };
+        QString column;
+        for (int pixel = 0; pixel < static_cast<int>(height); ++pixel) {
+            column.append(QLatin1Char(zone(sample(pixel))));
+        }
+        std::fprintf(stdout, "dj-ui: the master meter reads %s down its column, top to foot\n",
+                     qPrintable(column));
+        const int redAt = column.indexOf(QLatin1Char('R'));
+        const int yellowAt = column.indexOf(QLatin1Char('Y'));
+        const int greenAt = column.indexOf(QLatin1Char('G'));
+        if (redAt < 0) {
             std::fprintf(stderr, "dj-ui: the master meter is not red at the top\n");
             return 1;
         }
-        if (!(middle.red() > 150 && middle.green() > 120 && middle.blue() < 100)) {
+        if (yellowAt < 0 || yellowAt < redAt) {
             std::fprintf(stderr, "dj-ui: the master meter is not yellow under the red\n");
             return 1;
         }
-        if (!(foot.green() > foot.red() + 20)) {
+        if (greenAt < 0 || greenAt < yellowAt) {
             std::fprintf(stderr, "dj-ui: the master meter is not green at the bottom\n");
             return 1;
         }
