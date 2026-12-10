@@ -442,6 +442,10 @@ pub struct Deck {
     /// until the playhead moves: flipping the path every time the fader crosses the file's own speed
     /// is what a listener hears as a click.
     keylock_engaged: bool,
+    /// Whether the stretcher's pre-roll has run for the material the deck holds now. Taking the path and
+    /// being ready to play from it are two different things: a stage that entered the path with empty
+    /// buffers plays silence for as long as it stays there, which a deck calling itself playing hides.
+    keylock_primed: bool,
     /// Whether the material is walked backwards from the playhead (DJP-DECK-007).
     /// Speed of the record under the hand, in source frames per output frame; zero when hands are off.
     ///
@@ -590,6 +594,7 @@ impl Deck {
             stretch_in: vec![0.0; MAX_TEMPO_BLOCK_FRAMES * 2],
             stretch_carry: 0.0,
             keylock_engaged: false,
+            keylock_primed: false,
             hand_rate: 0.0,
             hand_pos: 0.0,
             hand_engaged: false,
@@ -997,6 +1002,13 @@ impl Deck {
         // a click. The price is the stretcher's delay, which `position()` pays back.
         self.stretcher.reset();
         self.keylock_engaged = self.keylock;
+        // The pre-roll runs here, while the load is still being put on the deck: the material is already
+        // there and the position is about to be handed to the DJ. A load that brought no material (no
+        // source yet, or no delay to fill) leaves the flag clear and the first playing block asks again.
+        self.keylock_primed = false;
+        if self.keylock_engaged {
+            self.prime_keylock();
+        }
         // A new track carries its own pads, names and colours; the last track's are not part of it.
         // Leaving them behind put the previous file's cue on an empty pad, and a click on that pad
         // jumped into a position the new track never had.
@@ -1919,6 +1931,9 @@ impl Deck {
             // at any tempo, including the file's own: leaving it and coming back on every pass through
             // unity is audible.
             self.enter_keylock();
+            if !self.keylock_primed {
+                self.prime_keylock();
+            }
             self.render_keylocked(out);
         }
 
@@ -2405,8 +2420,18 @@ impl Deck {
     /// costs a few hundred frames once per entry, leaves the head exactly where it was, and makes the
     /// stretcher's first output the sample the listener was already about to hear.
     fn prime_keylock(&mut self) {
+        if self.keylock_primed {
+            return;
+        }
         let latency = self.keylock_latency();
-        if latency == 0 || self.source.is_none() {
+        if self.source.is_none() {
+            // Nothing to prime yet: a load that arrives later asks again.
+            return;
+        }
+        if latency == 0 {
+            // Nothing to fill: the stage is ready as it stands. Measured on the stand: treating a zero delay
+            // as "not ready yet" left the deck silent in three runs out of five, the opposite of the intent.
+            self.keylock_primed = true;
             return;
         }
         let head = self.position;
@@ -2421,6 +2446,7 @@ impl Deck {
         // The pre-roll ends where the head was: the stretcher's buffers now hold the material that leads
         // into it, and its next sample is the one the listener expects.
         self.position = head.max(self.position);
+        self.keylock_primed = true;
     }
 
     /// Key lock: the tempo moves, the pitch does not (DJP-DECK-008).
