@@ -5669,8 +5669,14 @@ int runMasterCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSettin
         bridge->play(QStringLiteral("A"), true);
         QElapsedTimer playing;
         playing.start();
+        // A level that counts as sound. Zero is the wrong floor: a deck warming its stretcher emits denormals
+        // (measured on the stand: 3e-8), and `> 0.0` is satisfied by them a few milliseconds after the play —
+        // so the loop stopped on noise, sometimes before the first real block, and the same binary passed or
+        // failed by where its first snapshot landed. −40 dB is below anything the fixture has and above any
+        // denormal, so this waits for the signal the check is about.
+        constexpr double kAudible = 0.01;
         double peak = 0.0;
-        while (playing.elapsed() < 3000 && peak <= 0.0) {
+        while (playing.elapsed() < 3000 && peak < kAudible) {
             QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
             peak = bridge->snapshot()
                        .value(QStringLiteral("master"))
