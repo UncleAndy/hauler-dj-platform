@@ -83,8 +83,10 @@ fn the_effect_sits_before_the_fader_and_under_the_monitoring() {
     assert!(rms(&cue) > 0.0, "the monitoring does not hear the effect");
 
     // The room is at half the fader and the crusher has put the signal on a coarse grid: the master's samples land
-    // on that grid times the fader, which is what "before the fader" means.
-    let quantum = 0.125 * 0.5;
+    // on that grid times the fader, which is what "before the fader" means. The grid is the law's own: since the knob
+    // became signed (4d4e50f5, 0 = the deck as it is), the far end of the positive travel is six bits — 2^(1-6) — and
+    // not the four the knob used to give at full travel.
+    let quantum: f32 = 2.0f32.powf(1.0 - 6.0) * 0.5;
     let on_grid = master
         .iter()
         .step_by(2)

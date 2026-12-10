@@ -4,6 +4,8 @@
 
 #include "Checks.h"
 
+#include <QTest>
+
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -3756,10 +3758,11 @@ int runEndCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClien
         QCoreApplication::sendEvent(window, &event);
     }
     pump(200);
-    for (const QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease}) {
-        QKeyEvent event(type, Qt::Key_End, Qt::ControlModifier);
-        QCoreApplication::sendEvent(window, &event);
-    }
+    // The key travels the way the platform sends it, not as a bare `sendEvent` to the window: Ctrl+End is a
+    // window shortcut, and the shortcut map is consulted before any item sees the key. A synthetic event
+    // posted straight to the window skips that map, so the combination would "fail" on a healthy shell
+    // (measured, 10.12 — the same key sent to the focused row read the whole list).
+    QTest::keyClick(window, Qt::Key_End, Qt::ControlModifier);
     QElapsedTimer wait;
     wait.start();
     while (wait.elapsed() < 25000 && browser.entries().size() < kTracks) {

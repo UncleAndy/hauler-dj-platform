@@ -104,6 +104,48 @@ Pane {
         }
     }
 
+    /// The list's own keys, wherever in the list the focus stands: on the view, or on the row a click left the
+    /// focus on. A clicked row is the active focus item, and `Keys.onPressed` of the view is then not called at
+    /// all — every key without a handler of its own (Home, End, PageUp, PageDown, the deck digits) went dead after
+    /// the first click (measured, 10.12). Callers accept the key when this answers true.
+    function listKeys(event) {
+        // A page moves the cursor, not just the picture: PgUp/PgDown are the same step as an
+        // arrow, only longer, and with Shift they carry the selection with them.
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+        const control = (event.modifiers & Qt.ControlModifier) !== 0;
+        if (!control && event.key === Qt.Key_PageUp) {
+            moveCursorRow(cursorRow() - pageRows(), shift);
+            return true;
+        }
+        if (!control && event.key === Qt.Key_PageDown) {
+            moveCursorRow(cursorRow() + pageRows(), shift);
+            return true;
+        }
+        // Home and End are the same jump with and without Shift: the cursor goes to the first
+        // (last) row, and with Shift the run goes with it from the anchor.
+        if (!control && event.key === Qt.Key_Home) {
+            moveCursorRow(0, shift);
+            return true;
+        }
+        if (event.key === Qt.Key_End) {
+            // Ctrl+End is the end of the collection, not the end of the page that happens to be
+            // read: the shell reads the rest first, then stands on the last row. End alone stays
+            // the end of what has arrived (owner's decision, 02.12).
+            if (control) {
+                Browser.jumpToLast();
+            } else {
+                moveCursorRow(showingRows.length - 1, shift);
+            }
+            return true;
+        }
+        const deck = ["1", "2", "3", "4"].indexOf(event.text);
+        if (deck >= 0) {
+            loadInto(deckIds[deck]);
+            return true;
+        }
+        return false;
+    }
+
     /// True when `item` sits inside a field the DJ is typing in: a field keeps the keys it needs.
     ///
     /// Asked by type, never by the name `toString()` prints: in Qt 6 that name is `TextField_QMLTYPE_4`, not
@@ -275,6 +317,16 @@ Pane {
         sequence: "Ctrl+Down"
         enabled: Browser.inPlaylists
         onActivated: browser.moveCurrentRow(1)
+    }
+
+    // Ctrl+End reads the rest of the collection and stands on its last row. A shortcut for the same reason the
+    // row moves above are shortcuts: the combination belongs to the window, not to whichever row happens to
+    // hold the focus — and a focused row is exactly where the key stops being delivered (measured, 10.12).
+    Shortcut {
+        objectName: "browserEndOfList"
+        sequence: "Ctrl+End"
+        enabled: browser.visible
+        onActivated: Browser.jumpToLast()
     }
 
     // The rows the DJ picked: a list of paths, so a folder and a file can travel to the collection
@@ -3336,42 +3388,7 @@ Pane {
                 Keys.onReturnPressed: browser.activateRow(list.currentIndex)
                 Keys.onEnterPressed: browser.activateRow(list.currentIndex)
                 Keys.onPressed: function (event) {
-                    // A page moves the cursor, not just the picture: PgUp/PgDown are the same step as an
-                    // arrow, only longer, and with Shift they carry the selection with them.
-                    const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
-                    const control = (event.modifiers & Qt.ControlModifier) !== 0;
-                    if (!control && event.key === Qt.Key_PageUp) {
-                        browser.moveCursorRow(browser.cursorRow() - browser.pageRows(), shift);
-                        event.accepted = true;
-                        return;
-                    }
-                    if (!control && event.key === Qt.Key_PageDown) {
-                        browser.moveCursorRow(browser.cursorRow() + browser.pageRows(), shift);
-                        event.accepted = true;
-                        return;
-                    }
-                    // Home and End are the same jump with and without Shift: the cursor goes to the first
-                    // (last) row, and with Shift the run goes with it from the anchor.
-                    if (!control && event.key === Qt.Key_Home) {
-                        browser.moveCursorRow(0, shift);
-                        event.accepted = true;
-                        return;
-                    }
-                    if (event.key === Qt.Key_End) {
-                        // Ctrl+End is the end of the collection, not the end of the page that happens to be
-                        // read: the shell reads the rest first, then stands on the last row. End alone stays
-                        // the end of what has arrived (owner's decision, 02.12).
-                        if (control) {
-                            Browser.jumpToLast();
-                        } else {
-                            browser.moveCursorRow(browser.showingRows.length - 1, shift);
-                        }
-                        event.accepted = true;
-                        return;
-                    }
-                    const deck = ["1", "2", "3", "4"].indexOf(event.text);
-                    if (deck >= 0) {
-                        browser.loadInto(browser.deckIds[deck]);
+                    if (browser.listKeys(event)) {
                         event.accepted = true;
                     }
                 }
@@ -3398,6 +3415,13 @@ Pane {
                     required property int index
                     width: list.width
                     height: browser.rowHeight
+                    // The clicked row is the focus item, so the list's keys are answered here too: the view's
+                    // `Keys.onPressed` never runs while a row has the focus.
+                    Keys.onPressed: function (event) {
+                        if (browser.listKeys(event)) {
+                            event.accepted = true;
+                        }
+                    }
                     readonly property bool isFolder: row.modelData.dir === true
                     readonly property bool isParent: row.modelData.parent === true
                     readonly property bool current: browser.cursorRow() === row.index

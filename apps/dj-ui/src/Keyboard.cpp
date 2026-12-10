@@ -142,9 +142,10 @@ void Keyboard::load()
     m_byAction.clear();
     QFile file(m_file);
     if (!file.exists()) {
-        // The three combinations that used to be compiled into the window: an update that took them away would take
-        // away what the DJ already uses.
-        m_byAction.insert(QStringLiteral("browser_last"), KeyboardShortcut::fromString(QStringLiteral("ctrl+end")));
+        // Nothing is bound before the DJ binds it. Ctrl+End used to be seeded here as `browser_last`, and that was a
+        // dead end: the window's own shortcut map answers the combination first, and the seeded action asked the
+        // engine for a command it refused ("the command does not fit what is loaded"), so the key did nothing at
+        // all (measured, 10.12). The browser's last row belongs to the shell, not to the engine's vocabulary.
         save();
         return;
     }

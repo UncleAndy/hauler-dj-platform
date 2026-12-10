@@ -4,9 +4,11 @@
 //! holding each sample for several frames — the second is what folds the spectrum back and gives the sound its
 //! metallic edge. There is no filter here on purpose: the aliasing is the effect.
 //!
-//! The knob drives both together, and its law is written here so the sound is predictable: sixteen bits and a hold
-//! of one frame at the bottom of the travel (the signal, bit for bit), four bits and thirty-two frames at the top,
-//! ten bits and sixteen frames halfway. The two are one control because a crusher is one idea — coarser steps in
+//! The knob drives both together, and its law is written here so the sound is predictable. The knob is signed: the
+//! centre is the deck as it is — sixteen bits and a hold of one frame, the signal bit for bit — and each side of it
+//! is its own effect. The positive travel falls to six bits and twelve held frames; the negative one stops at eight
+//! bits and leaves the frames alone, a gritty signal rather than rubble. The two are one control because a crusher is
+//! one idea — coarser steps in
 //! level *and* in time.
 
 use crate::FxUnit;
