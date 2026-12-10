@@ -36,6 +36,44 @@ trap stop_started_engines EXIT
 # repository-local build/ then belongs to whoever ran the build first.
 build_dir="${BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dj-platform-ui-build}"
 
+# The battery's checks, one after another, and none of them ends the run: a red check is named, its
+# exit code kept, and the list comes at the end. A gate that stops at the first red hides every
+# fault behind it, and one cycle of the owner's time buys ONE answer instead of all of them
+# (owner's request, 10.12).
+check_ran=0
+check_failed=()
+run_check() {
+  local name="?"
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --*-check|--smoke|--self-check|--sync-soak) name="$a" ;;
+    esac
+  done
+  check_ran=$((check_ran + 1))
+  # `|| code=$?` — не «просто вызов»: под `set -e` упавшая проверка убила бы весь прогон, а она
+  # должна лишь попасть в список.
+  local code=0
+  QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" "$@" || code=$?
+  if [ "$code" -ne 0 ]; then
+    check_failed+=("$name (exit $code)")
+    echo "dj-ui: RED $name (exit $code)" >&2
+  fi
+  return 0
+}
+print_check_summary() {
+  if [ "${#check_failed[@]}" -eq 0 ]; then
+    echo "engine-check: все проверки прошли ($check_ran вызовов)"
+    return 0
+  fi
+  echo "engine-check: $check_ran вызовов, красных ${#check_failed[@]}:" >&2
+  local one
+  for one in "${check_failed[@]}"; do
+    echo "   RED $one" >&2
+  done
+  return 1
+}
+
 # If someone points BUILD_DIR at a cache from a different checkout, throw the cache away rather
 # than fail with a CMake error that says nothing about what to do.
 if [ -f "$build_dir/CMakeCache.txt" ] \
@@ -777,16 +815,7 @@ case "${1:-}" in
     }
     # Строк проверок много, и без итога человек не понимает, читать ему дальше или уже всё. Итог печатается всегда:
     # на успехе — одной фразой, на падении — с указанием, где причина.
-    report_engine_check() {
-      local code=$?
-      if [ "$code" -eq 0 ]; then
-        echo "engine-check: все проверки прошли (код 0)"
-      else
-        echo "engine-check: остановился на ошибке (код $code)" >&2
-        echo "   причина — последняя строка «dj-ui:» выше; ниже неё ничего не выполнялось" >&2
-      fi
-    }
-    trap 'report_engine_check; cleanup' EXIT
+    trap cleanup EXIT
     for _ in $(seq 1 100); do
       [ -S "$socket" ] && break
       sleep 0.05
@@ -806,13 +835,13 @@ case "${1:-}" in
       "$headless_bin" sine --frames 288000 --rate 48000 --out "$second" >/dev/null
     fi
     if [ -f "$fixture" ] && [ -f "$second" ]; then
-      QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --self-check \
+      run_check --connect "$socket" --self-check \
         --load "$fixture" --load-b "$second"
     elif [ -f "$fixture" ]; then
-      QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --self-check \
+      run_check --connect "$socket" --self-check \
         --load "$fixture"
     else
-      QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --self-check
+      run_check --connect "$socket" --self-check
     fi
     # Shutting down: the window closed while the first snapshots arrive. The socket's destructor used
     # to deliver disconnected() into a half-destroyed client and a scene that was already gone, which
@@ -820,7 +849,7 @@ case "${1:-}" in
     # check closes early and often.
     for delay in 120 200 400 900; do
       for _ in 1 2 3; do
-        QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+        run_check --connect "$socket" \
             --fps 144 --exit-after "$delay" > "${TMPDIR:-/tmp}/dj-shutdown.log" 2>&1
         if grep -qE "corrupted|free\(\)|Aborted|double free|unaligned" \
                 "${TMPDIR:-/tmp}/dj-shutdown.log"; then
@@ -834,7 +863,7 @@ case "${1:-}" in
 
     # The picture, end to end: the envelope the engine published must reach the strip that draws
     # it. A waveform that never arrives looks exactly like a track that never loaded.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --strip-check \
+    run_check --connect "$socket" --strip-check \
       --load "$fixture"
 
     # A track whose tempo could not be measured has no grid, and that is the track whose grid a person
@@ -846,7 +875,7 @@ case "${1:-}" in
       "$headless_bin" sine --frames 72000 --rate 48000 --out "$grid_track" >/dev/null
       "$headless_bin" sine --frames 60000 --rate 48000 --out "$grid_track_b" >/dev/null
     fi
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --grid-create-check \
+    run_check --connect "$socket" --grid-create-check \
       --load "$grid_track" --load-b "$grid_track_b"
     # The key: measured on load, written beside the file, shown in the deck's header. A key that never
     # reaches the file is a key the next load forgets, so the check reads both. It runs after a check
@@ -858,11 +887,11 @@ case "${1:-}" in
     if [ -x "$headless_bin" ]; then
       "$headless_bin" sine --frames 96000 --rate 48000 --out "$key_track" >/dev/null
     fi
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --key-check \
+    run_check --connect "$socket" --key-check \
       --load "$key_track"
     # The master knob and meter: the knob must move the published gain, the meter must see the
     # signal, and the knob must sit above a shorter meter in the middle of the mixer.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --master-check \
+    run_check --connect "$socket" --master-check \
         --load "$fixture"
     # Adding to the collection from the browser: two rows picked with Ctrl, the confirmation window,
     # the progress window, the question about the copy and its answer. The engine does the work, so
@@ -873,7 +902,7 @@ case "${1:-}" in
     if [ -x "$headless_bin" ]; then
       "$headless_bin" sine --frames 960000 --rate 48000 --out "$import_track" >/dev/null
     fi
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --collection-root "$run_dir/collection" --import-check --import-fixture "$import_track" \
         --layout-file "$run_dir/import-layout.json"
     # The collection's Analyze…: one track gets a progress window, a selection gets the parallel box
@@ -884,31 +913,31 @@ case "${1:-}" in
       ffmpeg -v error -y -stream_loop 7 -c:a pcm_s16le \
         -i crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$analyze_track"
     fi
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --collection-root "$run_dir/analyze-collection" --analyze-check \
         --import-fixture "$analyze_track" --layout-file "$run_dir/analyze-layout.json"
     # The collection's sort and the rail's order: a click on a column sorts by it, a second click turns
     # it around, a Shift click adds the next key; and Collection sits above Files.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --collection-root "$run_dir/sort-collection" --sort-check \
         --import-fixture "$analyze_track" --layout-file "$run_dir/sort-layout.json"
     # Monitoring: the headphone switch stands under each deck's meter and the engine answers it — the button
     # is pressed twice and the snapshot has to say cued, then not cued (owner's decision, 20.11).
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --cue-check \
+    run_check --connect "$socket" --cue-check \
         --layout-file "$run_dir/cue-layout.json"
     # The effect block's place in the strip: measured before the controls exist, so the height it costs the
     # meter is a number in the report and not an opinion in the plan (owner's decision, 21.11).
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --fx-check \
+    run_check --connect "$socket" --fx-check \
         --layout-file "$run_dir/fx-layout.json"
     # The settings window: opens from its gear, holds the eight sections, turns its pages, writes through two lines
     # into the engine's file and the layout's file, and closes (owner's decision, 21.11).
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --settings-window-check \
+    run_check --connect "$socket" --settings-window-check \
         --engine "$engine_bin" \
         --settings-file "$run_dir/settings/config.toml" --layout-file "$run_dir/settings-layout.json"
     # The master page's presets: the list, a preset saved through its button into the shell's own file,
     # and a built-in chosen through the same two functions the list calls writing its numbers into the
     # engine's file (owner's request, 30.11).
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --master-page-check \
+    run_check --connect "$socket" --master-page-check \
         --engine "$engine_bin" --presets-file "$run_dir/master-presets.json" \
         --settings-file "$run_dir/preset-settings/config.toml" --layout-file "$run_dir/preset-layout.json"
     # The Use switch of a controller: a registered, switched-off device in the file, the window's press, and the
@@ -917,7 +946,7 @@ case "${1:-}" in
     mkdir -p "$run_dir/device-use"
     printf '[controller]\nenabled = true\n\n[[controller.devices]]\nname = "s4mk3"\nfamily = "s4_mk3"\nphysical = ""\nprofile = "default"\nenabled = false\n' \
         > "$run_dir/device-use/config.toml"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --device-use-check \
+    run_check --connect "$socket" --device-use-check \
         --engine "$engine_bin" \
         --settings-file "$run_dir/device-use/config.toml" --layout-file "$run_dir/device-use-layout.json"
     # The profile manager of the chosen controller: a new profile and a copy become that controller's own at once,
@@ -932,11 +961,11 @@ case "${1:-}" in
         --engine "$engine_bin" \
         --settings-file "$run_dir/profile-use/config.toml" --layout-file "$run_dir/profile-use-layout.json"
     # And the round trip through the model alone, on both files, for a run that cannot open a window.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --settings-check --engine "$engine_bin" \
+    run_check --settings-check --engine "$engine_bin" \
         --settings-file "$run_dir/settings-round/config.toml" --layout-file "$run_dir/settings-round-layout.json"
     # The lock is one switch in two places: the deck's button and the column in the collection, and the
     # collection has to say so the moment it is pressed.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --collection-root "$run_dir/lock-collection" --lock-check \
         --import-fixture "$analyze_track" --layout-file "$run_dir/lock-layout.json"
     # The lock asks the collection again, and the answer replaces every row: the list must keep the DJ's
@@ -950,7 +979,7 @@ case "${1:-}" in
       [ -S "$scroll_socket" ] && break
       sleep 0.05
     done
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$scroll_socket" \
+    run_check --connect "$scroll_socket" \
         --collection-root "$run_dir/scroll-collection" --scroll-check \
         --layout-file "$run_dir/scroll-layout.json"
     kill "$scroll_pid" 2>/dev/null || true
@@ -970,7 +999,7 @@ case "${1:-}" in
       sleep 0.05
     done
     XDG_DATA_HOME="$run_dir/selection-data" XDG_CONFIG_HOME="$run_dir/selection-config" \
-        QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$selection_socket" \
+        run_check --connect "$selection_socket" \
         --collection-root "$run_dir/selection-collection" --selection-check \
         --import-fixture "$fixture" --layout-file "$run_dir/selection-layout.json"
     kill "$selection_pid" 2>/dev/null || true
@@ -989,7 +1018,7 @@ case "${1:-}" in
       sleep 0.05
     done
     XDG_DATA_HOME="$run_dir/whole-data" XDG_CONFIG_HOME="$run_dir/whole-config" \
-        QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$whole_socket" \
+        run_check --connect "$whole_socket" \
         --collection-root "$run_dir/whole-collection" --whole-list-check \
         --import-fixture "$fixture" --layout-file "$run_dir/whole-layout.json"
     kill "$whole_pid" 2>/dev/null || true
@@ -1009,7 +1038,7 @@ case "${1:-}" in
       sleep 0.05
     done
     XDG_DATA_HOME="$run_dir/batch-data" XDG_CONFIG_HOME="$run_dir/batch-config" \
-        QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$analyze_batch_socket" \
+        run_check --connect "$analyze_batch_socket" \
         --collection-root "$run_dir/batch-collection" --analyze-batch-check \
         --layout-file "$run_dir/batch-layout.json"
     kill "$batch_pid" 2>/dev/null || true
@@ -1020,12 +1049,12 @@ case "${1:-}" in
     # playlist names a track by its fingerprint and two copies of one file are one fingerprint.
     playlist_second="$run_dir/playlist-second.flac"
     cp crates/dj-codec/tests/fixtures/audio/silence-then-tone-2s-44100.flac "$playlist_second"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --collection-root "$run_dir/playlist-collection" --playlist-check \
         --import-fixture "$analyze_track" --load-b "$playlist_second" \
         --layout-file "$run_dir/playlist-layout.json"
     # The end of a track: the deck stands still on the last frame and takes the next one.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --end-check --load "$analyze_track"
     # The genre chips: the records say how many tracks each genre has, a chip narrows the list, two
     # chips are a union, and reset brings everything back. The chips are clicked, not the function.
@@ -1035,55 +1064,55 @@ case "${1:-}" in
     : # bash scripts/ui.sh --genre-check (needs --collection-root and --import-fixture)
     # Every crossfader law must reach the engine and come back in the snapshot, and the selector must
     # show the one in force — a selector that lights up on the click is a selector that lies.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --curve-check
+    run_check --connect "$socket" --curve-check
     # The wheel trims a channel, and the engine has to hear it.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --wheel-check
     # Space belongs to the browser, not to playback: it folds the browser and leaves the decks
     # alone. The fixture is eight seconds, not three: the blink ends when the track does, and a short
     # file ends during the blink on a loaded machine — the colour then belongs to a stopped deck.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --space-check --load crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav
     # And the refusal must be visible: pressing the deck's button on a playing deck blinks it
     # red instead of doing nothing.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --refusal-check --load "$fixture"
     # The transport, end to end: Play moves the playhead, Stop puts it back on the cue point, and the
     # hand can scrub the overview — three gestures the deck is asked for by name (DJP-DECK-002).
     pads_copy="$run_dir/pads-$(basename "$fixture")"
     cp "$fixture" "$pads_copy"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --transport-check --load "$fixture"
     # The eight pads: setting one stores the playhead, a name and a colour travel through the engine,
     # and shift-click clears it (DJP-DECK-003). The copy matters: a pad is metadata, and a gate run
     # must not edit the fixture the rest of the suite is measured against.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --pads-check --load "$pads_copy"
     # The Loop button: a soft start, a second press that closes and activates the loop, a third that
     # clears it, and shift on the second press cancelling the pair (DJP-DECK-004).
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --loop-check --load "$pads_copy"
     # The user stories: loops, cue points, mode switching, saving and deleting, each one driven through
     # the widgets and compared with the engine's own state.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --scenario-check --load "$pads_copy"
     # A playing deck must refuse a load, and say so: cutting the track is the one mistake a DJ
     # never forgives.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --load-busy-check --load "$fixture" --load-b "$second"
     # The channel gain, end to end: the UI's command must reach the deck it names and come back
     # in the snapshot. A knob that turns but changes nothing is the failure this catches.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --gain-check
+    run_check --connect "$socket" --gain-check
     # The law of the level knobs, both ways round: the curved law has to be soft around unity and steeper
     # at the end, and the straight law has to be exactly the numbers the knobs had before the curve
     # existed — a switch nobody can verify is a switch that lies.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --gain-curve cubic --gain-curve-check
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --gain-curve linear --gain-curve-check
+    run_check --gain-curve cubic --gain-curve-check
+    run_check --gain-curve linear --gain-curve-check
     # The faders have their own shape and their own middle, and a setting nobody exercises is a setting
     # that can rot: the B-taper, the cubic and the straight law all get a turn.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --fader-curve cubic \
+    run_check --fader-curve cubic \
         --fader-curve-middle 0.5 --gain-curve-check
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --fader-curve linear --gain-curve-check
+    run_check --fader-curve linear --gain-curve-check
     # The channel EQ, end to end: three knobs per channel must reach the deck they name, come back in
     # the snapshot already applied, and show the engine's number rather than a local model.
     # B02: the engine measures the tempo on load, the deck shows it, and the number is the one the
@@ -1093,14 +1122,14 @@ case "${1:-}" in
     # A copy, never the fixture: the analysis stores the grid beside the file (DJP-MEDIA-006).
     tempo_file="$run_dir/grid-track.wav"
     cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$tempo_file"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --tempo-check --load "$tempo_file"
     # The same measurement, asked for by hand: the button must put a question between the click and the
     # work, the deck must say it is working, and the answer must replace the grid the load wrote — both
     # in the file and on the strip. To see the strip change, it first has to be wrong: the stored grid is
     # what the deck shows, so the file is given a number the measurement cannot return.
     sed -i -E 's/"bpm": [0-9.eE+-]+/"bpm": 100.0/' "$run_dir/.djmeta/grid-track.wav.json"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --tempo-recheck --load "$tempo_file"
     # The grid editor: the DJ's ear outranks the detector. Each edit must reach the deck *and* the file,
     # and the file must come back locked against the next automatic measurement.
@@ -1111,18 +1140,18 @@ case "${1:-}" in
     # The same music as a different file: one sample changed by a bit, so the fingerprint differs and
     # the tap check starts from no grid at all instead of the one the editor check just wrote.
     printf '\x01' | dd of="$tap_file" bs=1 seek=1044 conv=notrunc status=none
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --grid-check --load "$grid_file"
     # A client that reconnects to the running engine never loads the track, so nothing tells the engine
     # its tempo base: the buttons have to work on the deck as they find it.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --grid-reconnect-check
+    run_check --connect "$socket" --grid-reconnect-check
     # The grid has to be visible on the strip, not only in the snapshot: beat lines, a bar every fourth,
     # and a spacing that follows the tempo — the same file, so the second run starts from a locked grid.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --grid-lines-check --load "$grid_file"
     # Taps are beats, not just a tempo: the grid has to come out on the line through the tap moments,
     # and a grid put on the play head instead fails this by most of a beat.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --tap-check --load "$tap_file"
     # The metronome: the button has to reach the engine, the state has to come back and light the
     # button, and the click has to be played on the beats — a flag is not a click, so the engine's own
@@ -1135,14 +1164,14 @@ case "${1:-}" in
     # same file name as the next one leaves the next one reading the stale grid of the reload in flight.
     loop_file="$run_dir/loop-track.wav"
     cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$loop_file"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --loop-beats-check --load "$loop_file"
     # Jumps, the platter and slip: a jump lands on a beat of the grid, a held nudge reaches the deck
     # and lets go, and slip carries a virtual head the state can draw (DJP-DECK-006/007). Its own copy
     # again: the checks share one engine and one deck.
     jump_file="$run_dir/jump-track.wav"
     cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$jump_file"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --transport-extras-check --load "$jump_file"
     # The journal of plays needs its own engine: the rule is counted in the engine's audio clock, and a
     # deck that slips under the load of the whole suite (the null sink on a busy machine reports the deck
@@ -1167,7 +1196,7 @@ TOML
       [ -S "$history_socket" ] && break
       sleep 0.05
     done
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$history_socket" \
+    run_check --connect "$history_socket" \
         --history-check --load "$history_file"
     kill "$history_pid" 2>/dev/null || true
     wait "$history_pid" 2>/dev/null || true
@@ -1188,7 +1217,7 @@ TOML
       [ -S "$sync_socket" ] && break
       sleep 0.05
     done
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$sync_socket" \
+    run_check --connect "$sync_socket" \
         --sync-check --load "$sync_a" --load-b "$sync_b"
     kill "$sync_pid" 2>/dev/null || true
     wait "$sync_pid" 2>/dev/null || true
@@ -1204,7 +1233,7 @@ TOML
     done
     four_file="$run_dir/four-decks.wav"
     cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$four_file"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$four_socket" \
+    run_check --connect "$four_socket" \
         --four-deck-check --load "$four_file"
     kill "$four_pid" 2>/dev/null || true
     wait "$four_pid" 2>/dev/null || true
@@ -1218,31 +1247,31 @@ TOML
       [ -S "$soak_socket" ] && break
       sleep 0.05
     done
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$soak_socket" \
+    run_check --connect "$soak_socket" \
         --sync-soak --soak-seconds 60
     kill "$soak_pid" 2>/dev/null || true
     wait "$soak_pid" 2>/dev/null || true
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --grid-here-check --load "$metronome_file"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --metronome-check --load "$metronome_file"
     # The waveform is the record: a drag on it takes the deck in hand, the material follows the hand and
     # stops with it, and letting go gives the record back to the motor.
     scratch_file="$run_dir/scratch-track.wav"
     cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$scratch_file"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --scratch-check --load "$scratch_file"
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --eq-check
+    run_check --connect "$socket" --eq-check
     # A double click is the way back to neutral on every mouse-driven control, and each control has its
     # own neutral: a gain or a band goes flat, a fader opens, the master stands at three quarters of its
     # level and the crossfader centres.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --neutral-check
+    run_check --connect "$socket" --neutral-check
     # The pitch fader, end to end: the hand's drag has to reach the engine as a rate, and a double click
     # has to bring the deck back to the file's own speed.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" --pitch-check
+    run_check --connect "$socket" --pitch-check
     # A13: a cue and a loop are decisions about a file, so they must outlive the engine process. One
     # run stores them, a second engine reads them with no cue command of its own.
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+    run_check --connect "$socket" \
         --cue-write-check --load "$fixture"
     cue_socket="$run_dir/engine-cue.sock"
     kill "$engine_pid" 2>/dev/null || true
@@ -1254,7 +1283,7 @@ TOML
       [ -S "$cue_socket" ] && break
       sleep 0.05
     done
-    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$cue_socket" \
+    run_check --connect "$cue_socket" \
         --cue-read-check --load "$fixture"
 
     # A13: the headless render is reproducible byte for byte, which is what makes a fixture a
@@ -1292,11 +1321,12 @@ TOML
         [ -S "$second_socket" ] && break
         sleep 0.05
       done
-      QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$second_socket" \
+      run_check --connect "$second_socket" \
         --self-check --load "$drums_copy" --waveform-expect-spread
       kill "$second_pid" 2>/dev/null || true
       wait "$second_pid" 2>/dev/null || true
     fi
+    print_check_summary || exit 1
     ;;
   *)
     # The application is a launcher, not a shell. Started as a bare shell, nothing starts the engine's companion — the
