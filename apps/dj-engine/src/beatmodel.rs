@@ -137,6 +137,12 @@ pub fn seed_device(configured: &str) {
     );
 }
 
+/// Оставить GPU навсегда: сессия забывается, следующий замер идёт на CPU того же `.onnx`.
+fn fall_back_to_cpu() {
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner()) = dj_beatmodel::Device::Cpu;
+    invalidate();
+}
+
 /// Что просили для этой сессии.
 fn wanted() -> dj_beatmodel::Device {
     *DEVICE.lock().unwrap_or_else(|error| error.into_inner())
@@ -355,17 +361,32 @@ pub fn analyse(path: &Path) -> Option<Tempo> {
         }
     };
     // Один проход по модели: из одних активаций и уровень, и доли. Два прохода стоили вдвое.
-    let (guess, model_beats) =
-        with_model(
-            |model| match prior_and_beats(model, &mono, rate, &DbnConfig::default()) {
-                Ok(decoded) => decoded,
-                Err(error) => {
+    //
+    // Модель может не посчитать и после удачной загрузки: на 5060 Ti сессия с CUDA отказала в памяти посреди
+    // MatMul (замер владельца, 11.12), и тогда весь трек уходил к классическому детектору. Теперь отказ пробует
+    // тот же `.onnx` на CPU один раз и остаётся там до конца процесса: видеокарта, которая отказала, — не повод
+    // мерить хуже, и не повод спрашивать её на каждом треке.
+    let run_once =
+        || with_model(|model| prior_and_beats(model, &mono, rate, &DbnConfig::default()));
+    let (guess, model_beats) = match run_once() {
+        Some(Ok(decoded)) => decoded,
+        Some(Err(error)) => {
+            crate::log::error(format!(
+                "{}: {error}; the rest of the run counts on CPU",
+                path.display()
+            ));
+            fall_back_to_cpu();
+            match run_once() {
+                Some(Ok(decoded)) => decoded,
+                Some(Err(error)) => {
                     crate::log::error(format!("{}: {error}", path.display()));
                     (None, Vec::new())
                 }
-            },
-        )
-        .unwrap_or((None, Vec::new()));
+                None => (None, Vec::new()),
+            }
+        }
+        None => (None, Vec::new()),
+    };
     let prior = guess.map(|guess| LevelPrior {
         bpm: guess.bpm,
         tolerance: 0.02,

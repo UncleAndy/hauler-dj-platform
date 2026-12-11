@@ -122,8 +122,14 @@ impl BeatModel {
         let mut builder = ort::session::Session::builder(environment)
             .map_err(|error| ModelError::Load(error.to_string()))?;
         if cuda {
+            // `SameAsRequested`: по умолчанию арена удваивает блок при каждом расширении, и на 5060 Ti это
+            // кончилось отказом в 288 МБ посреди MatMul (замер владельца, 11.12). Рост ровно по запросу — то,
+            // что нужно одной сессии одного трека.
             builder = builder
-                .with_execution_providers([ort::ep::CUDA::default().build().error_on_failure()])
+                .with_execution_providers([ort::ep::CUDA::default()
+                    .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested)
+                    .build()
+                    .error_on_failure()])
                 .map_err(|error| {
                     ModelError::Load(format!(
                         "провайдер CUDA не встал на библиотеке {}: {error}",
