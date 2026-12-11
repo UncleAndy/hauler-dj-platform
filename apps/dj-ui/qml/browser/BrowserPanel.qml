@@ -3405,8 +3405,51 @@ Pane {
                     width: list.width
                     height: 2
                     color: UiSettings.themeAccent
+                    // Explicitly a child of the view's CONTENT: a child of a Flickable belongs to the viewport, which
+                    // never scrolls, so the plate stood where the row would be with the list at its beginning and
+                    // vanished once the list was scrolled (owner's report, 11.12).
+                    parent: list.contentItem
                     // Content coordinates: the rows stand at `originY + place * rowHeight`.
                     y: list.originY + browser.playlistInsertAt * browser.rowHeight
+                }
+
+                // A carried row that reaches the top or the bottom of the view scrolls it: the hand keeps the row and
+                // the list follows, as it does in every list a person drags in (owner's report, 11.12). The pointer's
+                // place is kept as it last was, because a hand held still at the edge sends no moves — and a timer
+                // that ran off the moves alone would stop scrolling the moment the hand stopped.
+                property point dragScene: Qt.point(-1, -1)
+                readonly property int dragEdgeZone: 24
+                readonly property int dragScrollStep: 6
+                readonly property bool dragAtEdge: {
+                    if (browser.playlistDragRow < 0 || dragScene.x < 0) {
+                        return false;
+                    }
+                    const place = list.mapFromItem(null, dragScene.x, dragScene.y);
+                    if (place.y < 0 || place.y > list.height) {
+                        return false;
+                    }
+                    return place.y < list.dragEdgeZone || place.y > list.height - list.dragEdgeZone;
+                }
+
+                Timer {
+                    objectName: "playlistDragScroll"
+                    interval: 30
+                    repeat: true
+                    running: list.dragAtEdge
+                    onTriggered: {
+                        const place = list.mapFromItem(null, list.dragScene.x, list.dragScene.y);
+                        const lowest = list.originY + Math.max(0, list.contentHeight - list.height);
+                        if (place.y < list.dragEdgeZone) {
+                            list.contentY = Math.max(list.originY, list.contentY - list.dragScrollStep);
+                        } else {
+                            list.contentY = Math.min(lowest, list.contentY + list.dragScrollStep);
+                        }
+                        // The boundary under the pointer moved with the content, so the plate moves with it.
+                        const at = browser.playlistInsertIndexAt(list.dragScene.x, list.dragScene.y);
+                        if (at >= 0) {
+                            browser.playlistInsertAt = at;
+                        }
+                    }
                 }
 
                 delegate: Rectangle {
@@ -3467,8 +3510,12 @@ Pane {
                             if (active) {
                                 browser.playlistDragRow = row.index;
                                 browser.playlistInsertAt = row.index;
+                                // The hand's place from the first moment: the plate follows it before the first move,
+                                // and the edge the row was taken from is known to the timer at once.
+                                list.dragScene = Qt.point(centroid.scenePosition.x, centroid.scenePosition.y);
                                 return;
                             }
+                            list.dragScene = Qt.point(-1, -1);
                             if (browser.playlistDragRow < 0) {
                                 return;
                             }
@@ -3493,6 +3540,7 @@ Pane {
                                 return;
                             }
                             const place = centroid.scenePosition;
+                            list.dragScene = Qt.point(place.x, place.y);
                             const at = browser.playlistInsertIndexAt(place.x, place.y);
                             if (at >= 0) {
                                 browser.playlistInsertAt = at;
