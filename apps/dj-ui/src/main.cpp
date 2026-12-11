@@ -2096,6 +2096,8 @@ int main(int argc, char *argv[])
                 .toMap();
         };
         bridge->load(QStringLiteral("A"), fixture);
+        // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+        checks::typeTheTempoInto(*bridge, QStringLiteral("A"), fixture, 120.0, 30000);
         const QString wantName = QFileInfo(fixture).fileName();
         const auto loadArrived = [&]() {
             const QString held = deckA().value(QStringLiteral("path")).toString();

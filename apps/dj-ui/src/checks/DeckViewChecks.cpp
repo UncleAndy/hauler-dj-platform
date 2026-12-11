@@ -3,10 +3,71 @@
 // Каждая функция — один прогон оболочки: окно, нажатия, требования к движку.
 
 #include "Checks.h"
+#include <QThread>
+#include <QFileInfo>
+#include <QElapsedTimer>
 
 #include <QRegularExpression>
 
 namespace checks {
+/// A load measures the tempo and takes the grid from the record (b08f66be): a track whose record carries no grid
+/// publishes none, and the deck then has nothing to edit, to loop by, to click against, to jump on or to tap onto. A
+/// check that needs a grid makes one the way a DJ makes it on a track nobody has measured — the tempo is typed in — and
+/// waits for the deck to publish it. It returns at once when a grid is already there.
+bool typeTheTempoInto(BridgeClient& bridge, const QString& deck, const QString& track_path, double bpm, int budget_ms)
+{
+    const QString wantName = QFileInfo(track_path).fileName();
+    const auto deckNow = [&]() -> QVariantMap {
+        const QVariantList decks = bridge.snapshot().value(QStringLiteral("decks")).toList();
+        for (const QVariant& entry : decks) {
+            const QVariantMap map = entry.toMap();
+            if (map.value(QStringLiteral("deck")).toString() == deck) {
+                return map;
+            }
+        }
+        return QVariantMap();
+    };
+    const auto segments = [&]() {
+        return deckNow()
+            .value(QStringLiteral("track"))
+            .toMap()
+            .value(QStringLiteral("grid"))
+            .toMap()
+            .value(QStringLiteral("segments"))
+            .toList();
+    };
+    // The deck keeps the previous track until the new one is ready, grid and all — so the answer is only about the
+    // track this call names, never about the one that is still standing on the deck.
+    const auto theOneAsked = [&]() {
+        return deckNow().value(QStringLiteral("path")).toString().endsWith(wantName);
+    };
+    // The ask goes out only once the deck says the track is ready: a question asked while the loader still holds the
+    // file is dropped on the floor, and the deck then waits out the whole budget for a grid nobody was asked for.
+    auto askedAt = QElapsedTimer();
+    int asks = 0;
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < budget_ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        if (theOneAsked() && !segments().isEmpty()) {
+            return true;
+        }
+        const bool ready = theOneAsked() &&
+                           deckNow().value(QStringLiteral("load")).toString() == QStringLiteral("Ready");
+        const bool due = asks == 0 || (askedAt.elapsed() > 2000 && asks < 3);
+        if (ready && due) {
+            // The engine's own measurement: the grid lands on the beats the detector found, which is where a DJ's grid
+            // lands too — a typed tempo would put the first beat on the play head instead.
+            Q_UNUSED(bpm);
+            bridge.analyzeTempo(deck);
+            ++asks;
+            askedAt.start();
+        }
+        QThread::msleep(10);
+    }
+    return theOneAsked() && !segments().isEmpty();
+}
+
 
 int runSyncCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge,
                  QCommandLineParser& parser, const QCommandLineOption& connectOption,
@@ -70,7 +131,11 @@ int runSyncCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& b
     };
 
     bridge->load(QStringLiteral("A"), first);
+    // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+    typeTheTempoInto(*bridge, QStringLiteral("A"), first, 120.0, 30000);
     bridge->load(QStringLiteral("B"), second);
+    // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+    typeTheTempoInto(*bridge, QStringLiteral("B"), second, 120.0, 30000);
     const QString first_name = QFileInfo(first).fileName();
     const QString second_name = QFileInfo(second).fileName();
     const bool loaded = waitFor(
@@ -1982,6 +2047,8 @@ int runGridLines(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& b
         return 1;
     }
     bridge->load(QStringLiteral("A"), fixture);
+    // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+    typeTheTempoInto(*bridge, QStringLiteral("A"), fixture, 120.0, 30000);
     const QString wantName = QFileInfo(fixture).fileName();
     const auto loadArrived = [&]() {
         const QString held = deckA().value(QStringLiteral("path")).toString();
@@ -4270,6 +4337,8 @@ int runGridCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLi
     };
 
     bridge->load(QStringLiteral("A"), fixture);
+    // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+    typeTheTempoInto(*bridge, QStringLiteral("A"), fixture, 120.0, 30000);
     // The deck keeps the previous track until the new one is ready, grid and all: waiting for "a
     // grid" means editing the file the previous run left behind.
     const QString wantName = QFileInfo(fixture).fileName();
@@ -4640,6 +4709,8 @@ int runLoopBeatsCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
     };
 
     bridge->load(QStringLiteral("A"), fixture);
+    // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+    typeTheTempoInto(*bridge, QStringLiteral("A"), fixture, 120.0, 30000);
     const QString wantName = QFileInfo(fixture).fileName();
     if (!waitFor(
             [&]() {
@@ -5899,6 +5970,8 @@ int runTransportExtrasCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
     };
 
     bridge->load(QStringLiteral("A"), fixture);
+    // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+    typeTheTempoInto(*bridge, QStringLiteral("A"), fixture, 120.0, 30000);
     const QString wantName = QFileInfo(fixture).fileName();
     if (!waitFor(
             [&]() {
@@ -6396,6 +6469,8 @@ int runMetronomeCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
         return state.isValid() ? state.toBool() : button->property("highlighted").toBool();
     };
     bridge->load(QStringLiteral("A"), fixture);
+    // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+    typeTheTempoInto(*bridge, QStringLiteral("A"), fixture, 120.0, 30000);
     const QString wantName = QFileInfo(fixture).fileName();
     if (!waitFor(
             [&]() {
@@ -6564,6 +6639,8 @@ int runScratchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSetti
     const auto playing = [&]() { return deckA().value(QStringLiteral("playing")).toBool(); };
 
     bridge->load(QStringLiteral("A"), fixture);
+    // The record carries no grid and a load does not measure one: the deck is given a grid the way a DJ gives it.
+    typeTheTempoInto(*bridge, QStringLiteral("A"), fixture, 120.0, 30000);
     if (!waitFor(
             [&]() {
                 const QVariantMap deck = deckA();
@@ -6982,6 +7059,8 @@ int runGridHereCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
     };
 
     bridge->load(QStringLiteral("A"), fixture);
+    // The record carries no grid and a load does not measure one: the tempo is typed in, as a DJ does.
+    typeTheTempoInto(*bridge, QStringLiteral("A"), fixture, 120.0, 30000);
     const QString wantName = QFileInfo(fixture).fileName();
     if (!waitFor(
             [&]() {

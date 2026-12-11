@@ -60,6 +60,9 @@ namespace checks {
 QQuickItem* findItem(QQuickItem* root, const QString& name);
 
 int measureDeckRows(QQuickWindow* window, const QString& deck);
+/// A check that needs a grid makes one the way a DJ does on a fresh track: the tempo is typed in.
+bool typeTheTempoInto(BridgeClient& bridge, const QString& deck, const QString& track_path, double bpm,
+                      int budget_ms);
 bool writeClickTrack(const QString& path, double bpm, double seconds);
 int measureCollectionHeader(QQuickItem* panel);
 

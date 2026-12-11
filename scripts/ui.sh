@@ -1120,8 +1120,16 @@ case "${1:-}" in
     # fixture is a click track at a known tempo: a sine has no beats, and a check on it would only
     # prove that the detector refuses, which `cargo test` already covers.
     # A copy, never the fixture: the analysis stores the grid beside the file (DJP-MEDIA-006).
+    # Copies of one recording share one fingerprint, and a fingerprint shares one record: a grid measured for one check
+    # is the grid the next check finds, and a locked one cannot be edited at all — which is how eight checks came to
+    # demand a grid that was never theirs (measured 11.12). Each copy gets a bit of its own, as the tap fixture already
+    # did, so every check starts from its own music and its own record.
+    own_music() {  # own_music <destination> <byte offset>
+      cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$1"
+      printf '\x01' | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
+    }
     tempo_file="$run_dir/grid-track.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$tempo_file"
+        own_music "$tempo_file" 1100
     run_check --connect "$socket" \
         --tempo-check --load "$tempo_file"
     # The same measurement, asked for by hand: the button must put a question between the click and the
@@ -1134,12 +1142,9 @@ case "${1:-}" in
     # The grid editor: the DJ's ear outranks the detector. Each edit must reach the deck *and* the file,
     # and the file must come back locked against the next automatic measurement.
     grid_file="$run_dir/grid-edit.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$grid_file"
+        own_music "$grid_file" 1200
     tap_file="$run_dir/tap-grid.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$tap_file"
-    # The same music as a different file: one sample changed by a bit, so the fingerprint differs and
-    # the tap check starts from no grid at all instead of the one the editor check just wrote.
-    printf '\x01' | dd of="$tap_file" bs=1 seek=1044 conv=notrunc status=none
+        own_music "$tap_file" 1044
     run_check --connect "$socket" \
         --grid-check --load "$grid_file"
     # A client that reconnects to the running engine never loads the track, so nothing tells the engine
@@ -1157,20 +1162,20 @@ case "${1:-}" in
     # button, and the click has to be played on the beats — a flag is not a click, so the engine's own
     # count is what the check reads. Its own copy of the fixture, so the grid it clicks is this track's.
     metronome_file="$run_dir/metronome-track.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$metronome_file"
+        own_music "$metronome_file" 1300
     # The button between the arrows: the grid is put where the play head is, and the file keeps it.
     # A loop of the music: four beats of the grid, and the arrow moves it by a beat without shortening it.
     # Its own copy of the fixture: the checks share one engine and one deck, and a check that loads the
     # same file name as the next one leaves the next one reading the stale grid of the reload in flight.
     loop_file="$run_dir/loop-track.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$loop_file"
+        own_music "$loop_file" 1400
     run_check --connect "$socket" \
         --loop-beats-check --load "$loop_file"
     # Jumps, the platter and slip: a jump lands on a beat of the grid, a held nudge reaches the deck
     # and lets go, and slip carries a virtual head the state can draw (DJP-DECK-006/007). Its own copy
     # again: the checks share one engine and one deck.
     jump_file="$run_dir/jump-track.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$jump_file"
+        own_music "$jump_file" 1500
     run_check --connect "$socket" \
         --transport-extras-check --load "$jump_file"
     # The journal of plays needs its own engine: the rule is counted in the engine's audio clock, and a
@@ -1179,7 +1184,7 @@ case "${1:-}" in
     # shorter than the threshold. Its own engine, its own threshold: below it, above it, and two short
     # listens with a pause between them (DJP-MEDIA-004).
     history_file="$run_dir/history.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$history_file"
+        own_music "$history_file" 1600
     history_socket="$run_dir/engine-history.sock"
     history_settings="$run_dir/history-settings.toml"
     cat > "$history_settings" <<TOML
@@ -1204,8 +1209,8 @@ TOML
     # where the engine says the beats are (DJP-SYNC-001/002). Two decks, two copies of the same music.
     sync_a="$run_dir/sync-a.wav"
     sync_b="$run_dir/sync-b.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$sync_a"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$sync_b"
+        own_music "$sync_a" 1700
+        own_music "$sync_b" 1800
     # Its own engine: this check loads two decks and plays them, and reconnecting to the engine that has
     # just been playing a two-deck load raced the loader thread — the deck came up without music, and the
     # follower had nothing to stand on. Same reason as the colour check below.
@@ -1232,7 +1237,7 @@ TOML
       sleep 0.05
     done
     four_file="$run_dir/four-decks.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$four_file"
+        own_music "$four_file" 1900
     run_check --connect "$four_socket" \
         --four-deck-check --load "$four_file"
     kill "$four_pid" 2>/dev/null || true
@@ -1258,7 +1263,7 @@ TOML
     # The waveform is the record: a drag on it takes the deck in hand, the material follows the hand and
     # stops with it, and letting go gives the record back to the motor.
     scratch_file="$run_dir/scratch-track.wav"
-    cp crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav "$scratch_file"
+        own_music "$scratch_file" 2000
     run_check --connect "$socket" \
         --scratch-check --load "$scratch_file"
     run_check --connect "$socket" --eq-check
