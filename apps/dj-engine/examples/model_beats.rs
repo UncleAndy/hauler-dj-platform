@@ -31,13 +31,14 @@ fn main() {
             return;
         }
     };
-    let mut model = match dj_beatmodel::BeatModel::load(&library, &model_path) {
-        Ok(model) => model,
-        Err(error) => {
-            eprintln!("model: {error}");
-            return;
-        }
-    };
+    let mut model =
+        match dj_beatmodel::BeatModel::load(&library, &model_path, dj_beatmodel::Device::Auto) {
+            Ok(model) => model,
+            Err(error) => {
+                eprintln!("model: {error}");
+                return;
+            }
+        };
     match dj_beatmodel::beats(&mut model, &mono, rate, &dj_beatmodel::DbnConfig::default()) {
         Ok(beats) => {
             for (index, beat) in beats.iter().enumerate() {

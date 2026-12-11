@@ -446,12 +446,17 @@ fn an_installed_model_status_carries_its_licence() {
     let status = ModelStatus {
         variant: "small".to_string(),
         license: "MIT".to_string(),
+        device: "cuda".to_string(),
         busy: false,
         error: String::new(),
     };
     let text = serde_json::to_string(&status).unwrap_or_else(|error| panic!("{error}"));
     assert!(text.contains("\"variant\":\"small\""), "{text}");
     assert!(text.contains("\"license\":\"MIT\""), "{text}");
+    assert!(
+        text.contains("\"device\":\"cuda\""),
+        "the provider is carried: {text}"
+    );
     assert!(!text.contains("busy"), "rest is not written: {text}");
 }
 

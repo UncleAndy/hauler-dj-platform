@@ -281,7 +281,11 @@ fn main() {
     }
     let mut model = match (&beatmodel, &ort_library) {
         (Some(model_path), Some(library)) => {
-            match dj_beatmodel::BeatModel::load(Path::new(library), Path::new(model_path)) {
+            match dj_beatmodel::BeatModel::load(
+                Path::new(library),
+                Path::new(model_path),
+                dj_beatmodel::Device::Auto,
+            ) {
                 Ok(model) => Some(model),
                 Err(error) => {
                     eprintln!("модель {model_path}: {error}");

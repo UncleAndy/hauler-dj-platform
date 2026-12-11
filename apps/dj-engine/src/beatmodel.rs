@@ -76,6 +76,64 @@ fn library_names() -> &'static [&'static str] {
     }
 }
 
+/// Куда просить модель считать. Ставится один раз при старте: настройкой `analysis.beatmodel_device` или
+/// переменной `DJ_BEATMODEL` (переменная важнее файла — так прогоны и гейт форсируют нужный путь).
+static DEVICE: Mutex<dj_beatmodel::Device> = Mutex::new(dj_beatmodel::Device::Auto);
+
+/// Чем на самом деле считает загруженная сессия (`cuda`/`cpu`) и почему не CUDA.
+///
+/// Отдельно от `SESSION`: та блокировка держится всё время инференса, и спрашивать по ней статус из снапшота
+/// значило бы ждать шесть секунд на трек.
+static LOADED: Mutex<Option<(&'static str, Option<String>)>> = Mutex::new(None);
+
+/// Прочитать выбор из настроек и окружения: `DJ_BEATMODEL` (off|cpu|cuda|auto) важнее файла.
+pub fn seed_device(configured: &str) {
+    let value = std::env::var("DJ_BEATMODEL").unwrap_or_else(|_| configured.to_string());
+    let device = match value.trim().to_ascii_lowercase().as_str() {
+        "cpu" => dj_beatmodel::Device::Cpu,
+        "cuda" | "gpu" => dj_beatmodel::Device::Cuda,
+        _ => dj_beatmodel::Device::Auto,
+    };
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner()) = device;
+    // The choice is said out loud at start, even when no model is installed: a card that is not used is otherwise
+    // indistinguishable from a card that is used and slow.
+    eprintln!(
+        "dj-engine: beat model device: {} (from {})",
+        asked_for(),
+        if std::env::var("DJ_BEATMODEL").is_ok() {
+            "DJ_BEATMODEL"
+        } else {
+            "settings"
+        }
+    );
+}
+
+/// Что просили для этой сессии.
+fn wanted() -> dj_beatmodel::Device {
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// Что просили, словом: для журнала и статуса.
+fn asked_for() -> &'static str {
+    match wanted() {
+        dj_beatmodel::Device::Cpu => "cpu",
+        dj_beatmodel::Device::Cuda => "cuda",
+        dj_beatmodel::Device::Auto => "auto",
+    }
+}
+
+/// Чем считает загруженная модель: `cuda`, `cpu` или пусто, если ещё не грузили.
+fn loaded_device() -> Option<String> {
+    LOADED
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .as_ref()
+        .map(|(device, note)| match note {
+            Some(reason) => format!("{device} ({reason})"),
+            None => (*device).to_string(),
+        })
+}
+
 /// Состояние загрузки модели на процесс: загрузка стоит треть секунды, а треков за сеанс много.
 ///
 /// `tried` не даёт загружать заново на каждом треке, если модель не загрузилась. После скачивания
@@ -104,15 +162,32 @@ fn with_model<T>(work: impl FnOnce(&mut BeatModel) -> T) -> Option<T> {
     if !session.tried {
         session.tried = true;
         if let (Some(installed), Some(library)) = (installed(), library()) {
-            match BeatModel::load(&library, &installed.path) {
+            match BeatModel::load(&library, &installed.path, wanted()) {
                 Ok(model) => {
-                    eprintln!(
-                        "dj-engine: beat model ready: {} ({})",
-                        installed.entry.variant, installed.entry.license
-                    );
+                    // Which provider actually took the session, and why not CUDA if it did not: a card that is
+                    // present but unusable and a card that is absent look the same from outside otherwise.
+                    match model.note() {
+                        Some(reason) => eprintln!(
+                            "dj-engine: beat model ready: {} ({}) — device {}, CUDA refused: {reason}",
+                            installed.entry.variant,
+                            installed.entry.license,
+                            model.device()
+                        ),
+                        None => eprintln!(
+                            "dj-engine: beat model ready: {} ({}) — device {}",
+                            installed.entry.variant,
+                            installed.entry.license,
+                            model.device()
+                        ),
+                    }
+                    *LOADED.lock().unwrap_or_else(|error| error.into_inner()) =
+                        Some((model.device(), model.note().map(str::to_string)));
                     session.model = Some(model);
                 }
-                Err(error) => eprintln!("dj-engine: {error}; using the built-in detector"),
+                Err(error) => {
+                    *LOADED.lock().unwrap_or_else(|error| error.into_inner()) = None;
+                    eprintln!("dj-engine: {error}; using the built-in detector");
+                }
             }
         }
     }
@@ -139,10 +214,11 @@ pub fn announce() {
     }
     match library() {
         Some(path) => eprintln!(
-            "dj-engine: beat model {} ({}) from {}",
+            "dj-engine: beat model {} ({}) from {}, device asked for: {}",
             status.variant,
             status.license,
-            path.display()
+            path.display(),
+            asked_for()
         ),
         None => eprintln!(
             "dj-engine: beat model {} is installed but {} was not found — using the built-in detector \
@@ -178,6 +254,7 @@ pub fn installed_status_at(root: &Path) -> dj_domain::ModelStatus {
         Some(entry) => dj_domain::ModelStatus {
             variant: entry.variant.clone(),
             license: entry.license.clone(),
+            device: loaded_device().unwrap_or_default(),
             busy: false,
             error: String::new(),
         },

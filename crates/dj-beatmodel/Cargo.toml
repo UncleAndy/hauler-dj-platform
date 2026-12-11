@@ -11,7 +11,9 @@ authors.workspace = true
 rustfft = "6"
 # Исполнение модели: ONNX Runtime грузится динамически, библиотека ищется рядом с приложением или
 # по ORT_DYLIB_PATH. Без модели и без библиотеки крейт не нужен вызывающему коду.
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
+# `cuda` only teaches the crate that the provider exists: with `load-dynamic` nothing is linked to CUDA, and
+# which provider a session gets is decided at run time (see `Device`).
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "cuda"] }
 
 [lints]
 workspace = true

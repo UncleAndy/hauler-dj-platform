@@ -609,6 +609,12 @@ pub struct AnalysisSettings {
     /// whose RMS says it should not. Seven tenths puts the matched level about three decibels lower,
     /// which keeps the peaks out of the limiter; 1,0 is the matched level itself, 0,0 is silence.
     pub auto_gain_share: f32,
+    /// Где считать модель удара: `auto` (CUDA, если она есть, иначе CPU), `cpu` или `cuda`.
+    ///
+    /// Ключ читается один раз при старте и только выбирает провайдер ONNX Runtime: сама модель, её отсутствие и
+    /// `DJ_BEATMODEL` остаются как были. Одна сборка приложения обслуживает и машину с картой, и машину без неё
+    /// (решение владельца, 11.12).
+    pub beatmodel_device: String,
 }
 
 impl AnalysisSettings {
@@ -626,6 +632,7 @@ impl Default for AnalysisSettings {
     fn default() -> Self {
         Self {
             auto_gain_share: DEFAULT_AUTO_GAIN_SHARE,
+            beatmodel_device: "auto".to_string(),
         }
     }
 }
@@ -1579,6 +1586,15 @@ impl Config {
             return Err(ConfigError::Invalid(format!(
                 "version {} is not {CONFIG_VERSION}; write a new settings file",
                 self.version
+            )));
+        }
+        if !matches!(
+            self.analysis.beatmodel_device.as_str(),
+            "auto" | "cpu" | "cuda"
+        ) {
+            return Err(ConfigError::Invalid(format!(
+                "analysis.beatmodel_device {:?} is not auto, cpu or cuda",
+                self.analysis.beatmodel_device
             )));
         }
         if !(8_000..=384_000).contains(&self.audio.sample_rate) {

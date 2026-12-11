@@ -976,6 +976,8 @@ fn run(argv: &[String]) -> Result<(), String> {
     // Что уже стоит в хранилище — с первой публикации, а не после команды: иначе после рестарта
     // экран говорит «built-in» про установленную модель, пока её не скачают заново.
     dj_engine::beatmodel::seed_model(&cells, &dj_models::Store::default_root());
+    // Which provider the model may use: the DJ's setting, or `DJ_BEATMODEL` over it (a run forces one path).
+    dj_engine::beatmodel::seed_device(defaults.analysis.beatmodel_device.as_str());
     dj_engine::beatmodel::announce();
     // The playlists come back before anything else: the index says what this session has, the mirror says
     // what survived it, and the tree is published once so the panel opens on it (DJP-MEDIA-004).

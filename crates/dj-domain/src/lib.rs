@@ -2657,6 +2657,9 @@ pub struct ModelStatus {
     /// Лицензия установленной модели, SPDX.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub license: String,
+    /// Чем считает загруженная сессия: `cuda` либо `cpu`; пусто — модель ещё не загружалась.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device: String,
     /// Скачивание или удаление идёт прямо сейчас.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub busy: bool,

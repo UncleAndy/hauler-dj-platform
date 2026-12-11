@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use ort::ep::ExecutionProvider;
+
 use crate::dbn::{DbnConfig, decode_beats};
 use crate::mel::{MelConfig, log_mel};
 use crate::resample::resample;
@@ -43,28 +45,96 @@ impl std::fmt::Display for ModelError {
 
 impl std::error::Error for ModelError {}
 
+/// Где считать модель. `Auto` — CUDA, если она в этой системе работает, иначе CPU.
+///
+/// Выбор делается заново на каждой загрузке модели и ничего не значит при сборке: одна и та же сборка приложения
+/// идёт и на машину с картой, и на машину без неё (решение владельца, 11.12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Device {
+    /// CUDA, если получится; CPU, если нет.
+    #[default]
+    Auto,
+    /// Только CPU.
+    Cpu,
+    /// Только CUDA: отказ провайдера — ошибка, а не молчаливый откат.
+    Cuda,
+}
+
 /// Загруженная модель удара.
 pub struct BeatModel {
     /// Окружение держим живым: сессия создана из него, и оно обязано пережить её.
     _environment: ort::environment::Environment,
     session: ort::session::Session,
+    /// Чем считает эта сессия: `"cuda"` либо `"cpu"`.
+    device: &'static str,
+    /// Почему не CUDA, если её просили или если она есть: текст отказа провайдера, как его сказал ORT.
+    note: Option<String>,
 }
 
 impl BeatModel {
     /// Загрузить модель: `library` — путь к `libonnxruntime.so`, `model` — путь к `.onnx`.
-    pub fn load(library: &Path, model: &Path) -> Result<Self, ModelError> {
+    ///
+    /// Лестница: CUDA (если просили или если `Auto` и она отвечает) → CPU того же `.onnx` → ошибка, с которой
+    /// вызывающий уходит на классический детектор. Анализ трека не падает из-за видеокарты никогда.
+    pub fn load(library: &Path, model: &Path, wanted: Device) -> Result<Self, ModelError> {
         let environment = ort::init_from(library)
             .map_err(|error| ModelError::Load(error.to_string()))?
             .build()
             .map_err(|error| ModelError::Load(error.to_string()))?;
-        let session = ort::session::Session::builder(&environment)
-            .map_err(|error| ModelError::Load(error.to_string()))?
-            .commit_from_file(model)
-            .map_err(|error| ModelError::Load(error.to_string()))?;
+        let (session, device, note) = match wanted {
+            Device::Cpu => (Self::open(&environment, model, false)?, "cpu", None),
+            Device::Cuda => (Self::open(&environment, model, true)?, "cuda", None),
+            Device::Auto => match Self::open(&environment, model, true) {
+                Ok(session) => (session, "cuda", None),
+                Err(error) => (
+                    Self::open(&environment, model, false)?,
+                    "cpu",
+                    Some(error.to_string()),
+                ),
+            },
+        };
         Ok(BeatModel {
             _environment: environment,
             session,
+            device,
+            note,
         })
+    }
+
+    /// Открыть сессию: с провайдером CUDA или без него (тогда считает CPU-провайдер, он в ORT всегда).
+    fn open(
+        environment: &ort::environment::Environment,
+        model: &Path,
+        cuda: bool,
+    ) -> Result<ort::session::Session, ModelError> {
+        let mut builder = ort::session::Session::builder(environment)
+            .map_err(|error| ModelError::Load(error.to_string()))?;
+        if cuda {
+            // `is_available` отвечает только «библиотека собрана с этим провайдером»; работает ли он на этой
+            // машине, выясняется регистрацией. `error_on_failure` не даёт ORT проглотить отказ и тихо уйти на
+            // CPU — иначе «карта не подхватилась» выглядело бы как «всё хорошо, только медленно».
+            if !ort::ep::CUDA::is_available().unwrap_or(false) {
+                return Err(ModelError::Load(
+                    "ONNX Runtime собран без провайдера CUDA".to_string(),
+                ));
+            }
+            builder = builder
+                .with_execution_providers([ort::ep::CUDA::default().build().error_on_failure()])
+                .map_err(|error| ModelError::Load(error.to_string()))?;
+        }
+        builder
+            .commit_from_file(model)
+            .map_err(|error| ModelError::Load(error.to_string()))
+    }
+
+    /// Чем считает эта сессия: `"cuda"` либо `"cpu"`.
+    pub fn device(&self) -> &'static str {
+        self.device
+    }
+
+    /// Почему не CUDA, если её просили или если она есть. `None` — либо CUDA работает, либо её не просили.
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
     }
 
     /// Активации доли и сильной доли по спектрограмме (кадры × полосы).
