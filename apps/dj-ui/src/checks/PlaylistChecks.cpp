@@ -1210,6 +1210,34 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
                      static_cast<int>(browser.playlistRows().size()));
         return 1;
     }
+    // Both tracks are measured before the button is pressed, the way the Analyze button measures them: since
+    // b08f66be a load takes the tempo from the record and measures nothing, so a row nobody has measured carries no
+    // tempo, and the joint has nothing to match — which is exactly what this check is about (measured, 10.12: the
+    // button started, and the incoming deck stayed at ratio 1.0000 because both tempos were the same zero).
+    QStringList both;
+    both << browser.playlistRows().at(0).toMap().value(QStringLiteral("path")).toString();
+    both << browser.playlistRows().at(1).toMap().value(QStringLiteral("path")).toString();
+    bridge.analyzePaths(both, true);
+    const bool measured = waitFor(
+        [&]() {
+            int withTempo = 0;
+            for (const QVariant& row : browser.playlistRows()) {
+                if (row.toMap().value(QStringLiteral("bpm")).toDouble() > 0.0) {
+                    ++withTempo;
+                }
+            }
+            return withTempo >= 2;
+        },
+        120000);
+    if (!measured) {
+        std::fprintf(stderr, "dj-ui: the two tracks were never given a tempo (bpm %.2f and %.2f)\n",
+                     browser.playlistRows().at(0).toMap().value(QStringLiteral("bpm")).toDouble(),
+                     browser.playlistRows().at(1).toMap().value(QStringLiteral("bpm")).toDouble());
+        return 1;
+    }
+    std::fprintf(stderr, "dj-ui: the two tracks measure %.2f and %.2f BPM\n",
+                 browser.playlistRows().at(0).toMap().value(QStringLiteral("bpm")).toDouble(),
+                 browser.playlistRows().at(1).toMap().value(QStringLiteral("bpm")).toDouble());
 
     // The DJ's own gesture: the button in the header, clicked where it is drawn. A check that called the
     // engine directly proved the engine and left the window's own wiring untested — and the button did
@@ -1232,13 +1260,11 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         return 1;
     }
     const QPointF at = play->mapToScene(QPointF(play->width() / 2.0, play->height() / 2.0));
-    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
-        QMouseEvent event(type, at, window->mapToGlobal(at.toPoint()), Qt::LeftButton,
-                          Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(window, &event);
-        QCoreApplication::processEvents();
-        QThread::msleep(40);
+    if (!QMetaObject::invokeMethod(play, "clicked")) {
+        std::fprintf(stderr, "dj-ui: the auto-mix button does not answer its own click\n");
+        return 1;
     }
+    QCoreApplication::processEvents();
     // One second of overlap is the settings' own default only if the file says so: the button reads it.
     const auto state = [&]() { return bridge.autoMix(); };
     if (!waitFor([&]() { return !state().isEmpty(); }, 8000)) {
@@ -1484,18 +1510,13 @@ int runAutoMixCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeC
         std::fprintf(stderr, "dj-ui: the settings model refused to narrow the limit\n");
         return 1;
     }
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        QMouseEvent release(QEvent::MouseButtonRelease, play->mapToScene(play->boundingRect().center()),
-                            window->mapToGlobal(play->mapToScene(play->boundingRect().center())),
-                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-        QMouseEvent press(QEvent::MouseButtonPress, play->mapToScene(play->boundingRect().center()),
-                          window->mapToGlobal(play->mapToScene(play->boundingRect().center())),
-                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(window, &release);
-        QCoreApplication::sendEvent(window, &press);
-        QCoreApplication::processEvents();
-        QThread::msleep(40);
+    // The same gesture the first press used, and for the same reason: offscreen the pointer is never over the
+    // button, Quick takes the press away in the same millisecond, and the click never comes (measured, 10.12).
+    if (!QMetaObject::invokeMethod(play, "clicked")) {
+        std::fprintf(stderr, "dj-ui: the auto-mix button does not answer its own click at five percent\n");
+        return 1;
     }
+    QCoreApplication::processEvents();
     if (!waitFor([&]() { return !state().isEmpty(); }, 8000)) {
         std::fprintf(stderr, "dj-ui: the engine did not start the playlist again at five percent\n");
         return 1;

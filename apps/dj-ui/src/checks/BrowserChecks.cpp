@@ -2965,6 +2965,27 @@ int runRowPatchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bridge
     QVariant returned;
     QMetaObject::invokeMethod(panel, "loadInto", Q_RETURN_ARG(QVariant, returned),
                               Q_ARG(QVariant, QStringLiteral("A")));
+    // The measurement is asked for, not expected from the load: since b08f66be a deck load measures nothing
+    // ("the rest is measured by the import or by Analyze"), so a track whose record holds no grid stays
+    // untouched until somebody asks. The Analyze button is what asks — and it asks once the deck carries the
+    // file, because a grid that lands on a deck still loading is replaced by the load that follows it.
+    for (int tick = 0; tick < 600; ++tick) {
+        if (client.snapshot().value(QStringLiteral("decks")).toList().size() > 0) {
+            bool carried = false;
+            for (const QVariant& one : client.snapshot().value(QStringLiteral("decks")).toList()) {
+                const QVariantMap deck = one.toMap();
+                if (deck.value(QStringLiteral("deck")).toString() == QStringLiteral("A") &&
+                    deck.value(QStringLiteral("path")).toString() == track) {
+                    carried = true;
+                }
+            }
+            if (carried) {
+                break;
+            }
+        }
+        pump(20);
+    }
+    client.analyzePaths({track}, false);
 
     // The measurement is a decode of the file: a few seconds, and the deck reports it when it is done.
     QElapsedTimer wait;
@@ -2980,12 +3001,15 @@ int runRowPatchCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bridge
     }
     const double bpm = patch.value(QStringLiteral("bpm")).toDouble();
     const QString key = patch.value(QStringLiteral("key")).toString();
-    if (bpm <= 0.0 || key.isEmpty()) {
-        std::fprintf(stderr, "dj-ui: the patch carries no tempo or no key (bpm %.2f, key '%s')\n", bpm,
-                     qPrintable(key));
+    // The tempo is what Analyze measures. The key is the import's measurement — a deck load takes a key from the
+    // record and never measures one without the licence (`measure = false`, lib.rs), and the analysis worker
+    // settles the grid alone — so the row is required to carry the tempo, and the key is reported as it comes.
+    if (bpm <= 0.0) {
+        std::fprintf(stderr, "dj-ui: the patch carries no tempo (bpm %.2f, key '%s')\n", bpm, qPrintable(key));
         return 1;
     }
-    std::fprintf(stderr, "dj-ui: the row was patched: %.2f BPM, key %s\n", bpm, qPrintable(key));
+    std::fprintf(stderr, "dj-ui: the row was patched: %.2f BPM, key %s\n", bpm,
+                 key.isEmpty() ? "<the import's measurement>" : qPrintable(key));
 
     // And the cell the DJ reads is the patched number, not the empty one the page carried.
     QVariant shown;

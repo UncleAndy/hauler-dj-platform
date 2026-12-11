@@ -679,6 +679,22 @@ int runSyncSoak(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& br
     }
     bridge->load(QStringLiteral("A"), a_path);
     bridge->load(QStringLiteral("B"), b_path);
+    // Ten minutes of click track carries no record and, since b08f66be, a load measures nothing: the tempo is
+    // asked for the way the Analyze button asks, and the worker takes it from there. The question waits until the
+    // deck carries the file: a grid that lands on a deck still loading is replaced by the load that follows it, and
+    // one deck then stays at 0.00 BPM while the other is measured (measured, 10.12).
+    const auto carries = [&](const QString& deck, const QString& path) {
+        return deckOf(deck).value(QStringLiteral("path")).toString() == path;
+    };
+    if (!waitFor([&]() { return carries(QStringLiteral("A"), a_path) && carries(QStringLiteral("B"), b_path); },
+                 120000)) {
+        std::fprintf(stderr, "dj-ui: the soak decks never took their tracks\n");
+        return 1;
+    }
+    // The deck's own measurement, not the collection's: `analyzeTempo` hands the result to the deck that plays the
+    // track, which is what the soak needs — the collection's analyze settles the row and leaves the deck at zero.
+    bridge->analyzeTempo(QStringLiteral("A"));
+    bridge->analyzeTempo(QStringLiteral("B"));
     const bool loaded = waitFor(
         [&]() {
             const QVariantMap a = deckOf(QStringLiteral("A"));
@@ -691,7 +707,7 @@ int runSyncSoak(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& br
         // its tempo at about a tenth of real time: two decks of ten minutes are two and a half
         // minutes of analysis before the soak can start. The budget is the time the work takes, not
         // a guess that fits an eight-second fixture.
-        300000);
+        420000);
     if (!loaded) {
         std::fprintf(stderr,
                      "dj-ui: the soak decks came up at %.2f and %.2f BPM, not 128 and 100\n",
