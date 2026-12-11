@@ -305,6 +305,9 @@ Pane {
                 ColumnLayout {
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: knobsBlock.bottom
+                    // Ten pixels lower than the strips' knob block: at its foot the pair rode up into the MIX knob of the
+                    // phones (owner's report, 11.12), so it hangs below the line it was pinned to.
+                    anchors.bottomMargin: -10
                     spacing: 4
 
                     Rectangle {
