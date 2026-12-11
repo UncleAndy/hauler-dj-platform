@@ -700,6 +700,8 @@ Pane {
     /// Read the open list again after a batch: the collection and a playlist are both lists of the same
     /// rows, and a measurement that lands in one and not the other leaves the DJ looking at old numbers.
     function refreshAfterAnalysis() {
+        browser.resetInFlight = true;
+        browser.resetSettle.restart();
         if (Browser.inPlaylists) {
             Browser.refreshPlaylist();
             return;
@@ -922,7 +924,10 @@ Pane {
         repeat: false
         onTriggered: {
             // Each says nothing when its section is not the one open: `refreshCollection` is for the collection,
-            // `refreshPlaylist` for the playlist the DJ holds.
+            // `refreshPlaylist` for the playlist the DJ holds. Both replace every row, so the place is said to be
+            // the panel's own before either is asked.
+            browser.resetInFlight = true;
+            browser.resetSettle.restart();
             Browser.refreshCollection();
             Browser.refreshPlaylist();
         }
@@ -933,7 +938,12 @@ Pane {
             const revision = Bridge.snapshot !== undefined && Bridge.snapshot.library_revision !== undefined
                              ? Number(Bridge.snapshot.library_revision) : 0;
             if (browser.librarySeen >= 0 && revision > browser.librarySeen) {
-                libraryRefresh.restart();
+                // Every measured file moves the revision, and a read per file replaces every row under the DJ's eye
+                // (owner's report, 11.12). The end of the batch reads the list once; under it the cells take the
+                // patches the engine hands them.
+                if (!browser.batchRunning) {
+                    libraryRefresh.restart();
+                }
             }
             browser.librarySeen = revision;
         }
@@ -1128,11 +1138,24 @@ Pane {
     /// How many rows the list held the last time it changed: a list that is only longer is a page appended
     /// under the scroll, not a new list.
     property int seenRows: 0
+    /// A read of the list the panel asked for, whose rows have not arrived yet. Qt parks the view at the top while
+    /// it lays a new model out, and with the same number of rows that zero is indistinguishable from a scroll of the
+    /// DJ's — it was remembered as his place and the restore then put the window at the beginning (owner's report,
+    /// 11.12).
+    property bool resetInFlight: false
+    /// The guard that lifts the flag when no answer comes: a refresh of a section that is not open asks nothing.
+    readonly property var resetSettle: Timer {
+        interval: 1200
+        repeat: false
+        onTriggered: browser.resetInFlight = false
+    }
 
     function rememberScroll() {
         // A reset that lands together with new rows is the view being handed a new model, not the DJ
-        // scrolling: the offset worth keeping is the one from before the rows arrived.
-        if (browser.scrollingBack || Browser.entries.length !== browser.seenRows) {
+        // scrolling: the offset worth keeping is the one from before the rows arrived. A read of the *same* rows is
+        // the harder case — the count does not change, so the flag above is what tells them apart.
+        if (browser.scrollingBack || browser.resetInFlight
+                || Browser.entries.length !== browser.seenRows) {
             return;
         }
         browser.keptScrollY = list.contentY;
@@ -1255,6 +1278,8 @@ Pane {
             browser.clearAnchor();
         }
         function onChanged() {
+            // The rows a read asked for are here, so the reset it was allowed to cause has landed.
+            browser.resetInFlight = false;
             // Three different arrivals wear the same signal.
             //
             // A page appended under a scroll is the one the DJ never asked to see move: the collection gives
@@ -2106,14 +2131,10 @@ Pane {
     /// counting on as though the press had been lost.
     property bool batchStopping: false
     onBatchRunningChanged: {
-        if (browser.batchRunning) {
-            browser.batchStopping = false;
-        } else {
-            browser.batchStopping = false;
-            if (browser.section === "collection") {
-                Browser.refreshCollection();
-            }
-        }
+        browser.batchStopping = false;
+        // The list is read again by `refreshAfterAnalysis`, on this same transition and for a playlist as well:
+        // asking here too replaced every row twice within a moment, and the second reset landed on the window the
+        // first had just put back (owner's report, 11.12).
     }
 
     // The collection's batch: how many tracks, and whether to measure them at once. A single track
