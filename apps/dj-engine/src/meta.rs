@@ -358,43 +358,8 @@ pub fn set_analysis_lock(
 /// Without `force` only the missing half is measured — a stored grid or a key is a decision, and
 /// measuring it again would cost a decode and could answer differently.
 pub fn analyze_file(store: &Store, volume: &str, root: &Path, path: &Path, force: bool) -> bool {
-    let known = store
-        .load(volume, root, path)
-        .ok()
-        .map(|loaded| loaded.meta);
-    let needs_grid = force || known.as_ref().is_none_or(|meta| meta.beatgrid.is_none());
-    let needs_key = force || known.as_ref().is_none_or(|meta| meta.key.is_none());
-    let mut measured = false;
-    if needs_grid && let Some(found) = crate::beatmodel::analyse(path) {
-        let segments: Vec<BeatSegment> = found
-            .segments
-            .iter()
-            .map(|segment| BeatSegment {
-                frame: segment.first_beat_frame,
-                beat: segment.beat,
-                bpm: segment.bpm,
-            })
-            .collect();
-        if let Some(grid) =
-            BeatGrid::from_segments(segments).map(|grid| grid.with_beats_per_bar(found.metre))
-            && write_beatgrid(store, volume, root, path, &grid, force).is_ok()
-        {
-            measured = true;
-        }
-    }
-    if needs_key {
-        match dj_analysis::key::analyse(path) {
-            Ok(Some(key)) => {
-                if write_key(store, volume, root, path, &key.traktor(), force).is_ok() {
-                    measured = true;
-                }
-            }
-            Ok(None) => crate::log::info(format!("{}: no key found", path.display())),
-            Err(error) => crate::log::error(format!("{}: key: {error}", path.display())),
-        }
-    }
-    // The batch is over a track in a second and the list is what the DJ looks at: one line per file says what was
-    // measured and, when nothing was, which step said so.
+    let grid = measure_grid(store, volume, root, path, force);
+    let key = measure_key(store, volume, root, path, force);
     let kept = store
         .load(volume, root, path)
         .ok()
@@ -402,7 +367,7 @@ pub fn analyze_file(store: &Store, volume: &str, root: &Path, path: &Path, force
     crate::log::info(format!(
         "analysis of {}: measured {}, grid {}, key {}",
         path.display(),
-        measured,
+        grid || key,
         kept.as_ref()
             .and_then(|meta| meta.beatgrid.as_ref())
             .map(|grid| format!("{:.2}", grid.bpm))
@@ -411,7 +376,63 @@ pub fn analyze_file(store: &Store, volume: &str, root: &Path, path: &Path, force
             .and_then(|meta| meta.key.clone())
             .unwrap_or_else(|| "none".to_string())
     ));
-    measured
+    grid || key
+}
+
+/// Сетка и запись о ней: единственная половина измерения, которая берёт сессию модели.
+///
+/// Сессия одна на процесс и не может считаться из двух нитей сразу (`Session::run(&mut self)`), поэтому этот
+/// проход — узкое место батареи; ключ сюда не ходит (см. `measure_key`).
+pub fn measure_grid(store: &Store, volume: &str, root: &Path, path: &Path, force: bool) -> bool {
+    let known = store
+        .load(volume, root, path)
+        .ok()
+        .map(|loaded| loaded.meta);
+    if !force && known.as_ref().is_some_and(|meta| meta.beatgrid.is_some()) {
+        return false;
+    }
+    let Some(found) = crate::beatmodel::analyse(path) else {
+        return false;
+    };
+    let segments: Vec<BeatSegment> = found
+        .segments
+        .iter()
+        .map(|segment| BeatSegment {
+            frame: segment.first_beat_frame,
+            beat: segment.beat,
+            bpm: segment.bpm,
+        })
+        .collect();
+    let Some(grid) =
+        BeatGrid::from_segments(segments).map(|grid| grid.with_beats_per_bar(found.metre))
+    else {
+        return false;
+    };
+    write_beatgrid(store, volume, root, path, &grid, force).is_ok()
+}
+
+/// Ключ и запись о нём: полный декод, спектр и профили — чистая арифметика на CPU, без модели и без её замка.
+///
+/// Поэтому ключ живёт в своей очереди: он не ждёт, пока освободится сессия модели, и не заставляет её ждать.
+pub fn measure_key(store: &Store, volume: &str, root: &Path, path: &Path, force: bool) -> bool {
+    let known = store
+        .load(volume, root, path)
+        .ok()
+        .map(|loaded| loaded.meta);
+    if !force && known.as_ref().is_some_and(|meta| meta.key.is_some()) {
+        return false;
+    }
+    match dj_analysis::key::analyse(path) {
+        Ok(Some(key)) => write_key(store, volume, root, path, &key.traktor(), force).is_ok(),
+        Ok(None) => {
+            crate::log::info(format!("{}: no key found", path.display()));
+            false
+        }
+        Err(error) => {
+            crate::log::error(format!("{}: key: {error}", path.display()));
+            false
+        }
+    }
 }
 
 /// Whether the file has been left alone since its record was written: an older timestamp, and the same length.

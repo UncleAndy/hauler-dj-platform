@@ -2135,8 +2135,14 @@ pub struct ImportState {
 pub struct AnalyzeState {
     /// Files the batch will try.
     pub total: usize,
-    /// Files already measured.
+    /// Files already measured (both passes done).
     pub done: usize,
+    /// Files whose grid pass is finished.
+    #[serde(default)]
+    pub grids: usize,
+    /// Files whose key pass is finished — the pass that does not wait for the model.
+    #[serde(default)]
+    pub keys: usize,
     /// Files that got a tempo or a key written beside them.
     pub measured: usize,
     /// True while the batch is running.

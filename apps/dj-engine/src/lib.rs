@@ -4748,6 +4748,8 @@ pub fn run_analysis(
     let state = Arc::new(std::sync::Mutex::new(dj_domain::AnalyzeState {
         total,
         done: 0,
+        grids: 0,
+        keys: 0,
         measured: 0,
         running: true,
         current: None,
@@ -4770,89 +4772,192 @@ pub fn run_analysis(
     // (owner's report, Windows, 2026-11-20).
     let measured_paths: Arc<std::sync::Mutex<Vec<String>>> =
         Arc::new(std::sync::Mutex::new(Vec::new()));
-    let queue = std::sync::Mutex::new(paths.into_iter());
-    let workers = if parallel {
-        dj_library::queue::threads_for(0).min(total)
+    // The copy is for the one-queue path below: the two-queue path needs the list itself.
+    let queue = std::sync::Mutex::new(paths.clone().into_iter());
+    // Two queues are worth their complexity only where they buy something: the DJ ticked "parallel" and there is
+    // more than one file. One file, or "one at a time", keeps the old path — grid then key in one worker, in order
+    // (owner's instruction, 11.12).
+    if parallel && total > 1 {
+        let cores = dj_library::queue::threads_for(0).max(1);
+        // The grid pass is held by the model: one session, and `Session::run(&mut self)` means no two threads can
+        // ask it at once. More than a handful of workers there only queues them, so the rest of the cores go to the
+        // key pass, which touches no model and scales with the machine.
+        let grid_workers = (cores / 4).clamp(1, 4).min(total);
+        let key_workers = (cores - grid_workers).max(1).min(total);
+        crate::log::info(format!(
+            "analysis passes: {grid_workers} grid worker(s) and {key_workers} key worker(s)"
+        ));
+        let files = Arc::new(paths);
+        // Which pass has finished which file: 1 — the grid, 2 — the key, 3 — both, and `done` counts only 3.
+        let passes: Arc<std::sync::Mutex<Vec<u8>>> =
+            Arc::new(std::sync::Mutex::new(vec![0u8; total]));
+        let grid_cursor = std::sync::Mutex::new(0usize);
+        let key_cursor = std::sync::Mutex::new(0usize);
+        std::thread::scope(|scope| {
+            for _ in 0..grid_workers {
+                let files = Arc::clone(&files);
+                let passes = Arc::clone(&passes);
+                let state = &state;
+                let publish = &publish;
+                let cancel = Arc::clone(&cancel);
+                let target = target.clone();
+                let measured_paths = Arc::clone(&measured_paths);
+                let cursor = &grid_cursor;
+                scope.spawn(move || {
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let Some(index) = take(cursor, files.len()) else {
+                            break;
+                        };
+                        let path = files[index].clone();
+                        {
+                            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+                            guard.current = Some(path.clone());
+                        }
+                        publish();
+                        let started = std::time::Instant::now();
+                        let file = std::path::PathBuf::from(&path);
+                        let measured = guarded(|| {
+                            crate::meta::measure_grid(
+                                &target.store,
+                                &target.volume,
+                                &target.root,
+                                &file,
+                                true,
+                            )
+                        });
+                        crate::log::info(format!(
+                            "grid of {} took {} ms",
+                            file.display(),
+                            started.elapsed().as_millis()
+                        ));
+                        if measured && let Ok(mut list) = measured_paths.lock() {
+                            list.push(path);
+                        }
+                        finish(&passes, state, publish, index, 1, measured);
+                    }
+                });
+            }
+            for _ in 0..key_workers {
+                let files = Arc::clone(&files);
+                let passes = Arc::clone(&passes);
+                let state = &state;
+                let publish = &publish;
+                let cancel = Arc::clone(&cancel);
+                let target = target.clone();
+                let measured_paths = Arc::clone(&measured_paths);
+                let cursor = &key_cursor;
+                scope.spawn(move || {
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let Some(index) = take(cursor, files.len()) else {
+                            break;
+                        };
+                        let path = files[index].clone();
+                        let started = std::time::Instant::now();
+                        let file = std::path::PathBuf::from(&path);
+                        let measured = guarded(|| {
+                            crate::meta::measure_key(
+                                &target.store,
+                                &target.volume,
+                                &target.root,
+                                &file,
+                                true,
+                            )
+                        });
+                        crate::log::info(format!(
+                            "key of {} took {} ms",
+                            file.display(),
+                            started.elapsed().as_millis()
+                        ));
+                        if measured && let Ok(mut list) = measured_paths.lock() {
+                            list.push(path);
+                        }
+                        finish(&passes, state, publish, index, 2, measured);
+                    }
+                });
+            }
+        });
     } else {
-        1
-    }
-    .max(1);
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            let queue = &queue;
-            let state = &state;
-            let publish = &publish;
-            let cancel = Arc::clone(&cancel);
-            let target = target.clone();
-            let measured_paths = Arc::clone(&measured_paths);
-            scope.spawn(move || {
-                loop {
-                    if cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let next = queue
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .next();
-                    let Some(path) = next else {
-                        break;
-                    };
-                    {
-                        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-                        guard.current = Some(path.clone());
-                    }
-                    publish();
-                    let file = std::path::PathBuf::from(&path);
-                    let started = std::time::Instant::now();
-                    // One file that panics must not take the batch with it: the batch would keep `running` true for
-                    // ever, the window would stand still, and the next press would queue behind a dead worker
-                    // (owner's report, Windows, 2026-11-20).
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        crate::meta::analyze_file(
-                            &target.store,
-                            &target.volume,
-                            &target.root,
-                            &file,
-                            true,
-                        )
-                    }));
-                    let measured = match outcome {
-                        Ok(measured) => measured,
-                        Err(_) => {
-                            crate::log::error(format!(
-                                "analysis of {} panicked; the batch goes on",
-                                file.display()
-                            ));
-                            false
-                        }
-                    };
-                    crate::log::info(format!(
-                        "analysis of {} took {} ms",
-                        file.display(),
-                        started.elapsed().as_millis()
-                    ));
-                    if measured && let Ok(mut list) = measured_paths.lock() {
-                        list.push(path.clone());
-                    }
-                    {
-                        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-                        guard.done += 1;
-                        if measured {
-                            guard.measured += 1;
-                        }
-                    }
-                    publish();
-                }
-            });
+        let workers = if parallel {
+            dj_library::queue::threads_for(0).min(total)
+        } else {
+            1
         }
-    });
+        .max(1);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let queue = &queue;
+                let state = &state;
+                let publish = &publish;
+                let cancel = Arc::clone(&cancel);
+                let target = target.clone();
+                let measured_paths = Arc::clone(&measured_paths);
+                scope.spawn(move || {
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let next = queue
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .next();
+                        let Some(path) = next else {
+                            break;
+                        };
+                        {
+                            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+                            guard.current = Some(path.clone());
+                        }
+                        publish();
+                        let file = std::path::PathBuf::from(&path);
+                        let started = std::time::Instant::now();
+                        let measured = guarded(|| {
+                            crate::meta::analyze_file(
+                                &target.store,
+                                &target.volume,
+                                &target.root,
+                                &file,
+                                true,
+                            )
+                        });
+                        crate::log::info(format!(
+                            "analysis of {} took {} ms",
+                            file.display(),
+                            started.elapsed().as_millis()
+                        ));
+                        if measured && let Ok(mut list) = measured_paths.lock() {
+                            list.push(path.clone());
+                        }
+                        {
+                            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+                            guard.done += 1;
+                            guard.grids += 1;
+                            guard.keys += 1;
+                            if measured {
+                                guard.measured += 1;
+                            }
+                        }
+                        publish();
+                    }
+                });
+            }
+        });
+    }
 
     // The batch is over: what it measured goes into the index, which is what the list asks about. One thread, after
     // the workers have stopped, because the index takes one writer at a time.
-    let measured = measured_paths
+    // A file can be named twice here — the grid wrote a tempo and the key wrote a key — and the index wants it once.
+    let mut measured = measured_paths
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
+    measured.sort();
+    measured.dedup();
     if !measured.is_empty()
         && let Ok(mut index) = dj_library::Index::open_default()
     {
@@ -4881,6 +4986,61 @@ pub fn run_analysis(
     drop(guard);
     cells.set_analysis(Some(finished));
     running.store(false, Ordering::Relaxed);
+}
+
+/// The next file of a pass, or nothing when the list is through.
+fn take(cursor: &std::sync::Mutex<usize>, total: usize) -> Option<usize> {
+    let mut guard = cursor.lock().unwrap_or_else(|error| error.into_inner());
+    if *guard >= total {
+        return None;
+    }
+    let index = *guard;
+    *guard += 1;
+    Some(index)
+}
+
+/// One file that panics must not take the batch with it: the batch would keep `running` true for ever, the window
+/// would stand still, and the next press would queue behind a dead worker (owner's report, Windows, 2026-11-20).
+fn guarded(work: impl FnOnce() -> bool) -> bool {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(measured) => measured,
+        Err(_) => {
+            crate::log::error("a file panicked; the batch goes on");
+            false
+        }
+    }
+}
+
+/// Mark one pass of one file as finished and say so: a file is `done` only when both passes have landed, and it is
+/// `measured` once — however many of its passes wrote something.
+fn finish(
+    passes: &std::sync::Mutex<Vec<u8>>,
+    state: &std::sync::Mutex<dj_domain::AnalyzeState>,
+    publish: &impl Fn(),
+    index: usize,
+    pass: u8,
+    measured: bool,
+) {
+    // 1 — the grid is through, 2 — the key is through, 4 — one of them wrote something.
+    let (both, wrote) = {
+        let mut flags = passes.lock().unwrap_or_else(|error| error.into_inner());
+        flags[index] |= pass | if measured { 4 } else { 0 };
+        (flags[index] & 3 == 3, flags[index] & 4 != 0)
+    };
+    {
+        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        match pass {
+            1 => guard.grids += 1,
+            _ => guard.keys += 1,
+        }
+        if both {
+            guard.done += 1;
+            if wrote {
+                guard.measured += 1;
+            }
+        }
+    }
+    publish();
 }
 
 /// The DJ's answer, or nothing while the batch is stopped: a stop is not a decision about the file.
