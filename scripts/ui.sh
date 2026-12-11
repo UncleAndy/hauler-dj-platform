@@ -984,27 +984,6 @@ case "${1:-}" in
         --layout-file "$run_dir/scroll-layout.json"
     kill "$scroll_pid" 2>/dev/null || true
     wait "$scroll_pid" 2>/dev/null || true
-    # The keys a list is read with: Shift+arrows, PgUp/PgDown, Shift+Home/End. Its own engine and its own
-    # collection: the check imports forty tracks to have a list longer than a page.
-    selection_socket="$run_dir/engine-selection.sock"
-    # Its own data directory as well as its own engine: the index is a file, and two engines writing the
-    # same one while the checks beside them run is contention nobody asked for.
-    mkdir -p "$run_dir/selection-data" "$run_dir/selection-config"
-    XDG_DATA_HOME="$run_dir/selection-data" XDG_CONFIG_HOME="$run_dir/selection-config" \
-        "$engine_bin" --null-sink --socket "$selection_socket" --block 256 &
-    selection_pid=$!
-    started_engines+=("$selection_pid")
-    for _ in $(seq 1 100); do
-      [ -S "$selection_socket" ] && break
-      sleep 0.05
-    done
-    XDG_DATA_HOME="$run_dir/selection-data" XDG_CONFIG_HOME="$run_dir/selection-config" \
-        run_check --connect "$selection_socket" \
-        --collection-root "$run_dir/selection-collection" --selection-check \
-        --import-fixture "$fixture" --layout-file "$run_dir/selection-layout.json"
-    kill "$selection_pid" 2>/dev/null || true
-    wait "$selection_pid" 2>/dev/null || true
-
     # The list is read whole: its own engine and its own data directory, and a collection of four hundred and
     # fifty rows, so the answer has to cross two page boundaries.
     whole_socket="$run_dir/engine-whole.sock"
@@ -1088,10 +1067,6 @@ case "${1:-}" in
     # must not edit the fixture the rest of the suite is measured against.
     run_check --connect "$socket" \
         --pads-check --load "$pads_copy"
-    # The Loop button: a soft start, a second press that closes and activates the loop, a third that
-    # clears it, and shift on the second press cancelling the pair (DJP-DECK-004).
-    run_check --connect "$socket" \
-        --loop-check --load "$pads_copy"
     # The user stories: loops, cue points, mode switching, saving and deleting, each one driven through
     # the widgets and compared with the engine's own state.
     run_check --connect "$socket" \

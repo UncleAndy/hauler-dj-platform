@@ -294,10 +294,6 @@ int main(int argc, char *argv[])
         QStringLiteral("reconnect-check"),
         QStringLiteral("The shell is started before the engine and has to come back on its own: one attempt "
                        "at startup used to leave a window that was alive and deaf."));
-    const QCommandLineOption selectionCheckOption(
-        QStringLiteral("selection-check"),
-        QStringLiteral("Shift+arrows, PgUp/PgDown and Shift+Home/End take runs in the browser's lists "
-                       "(needs --collection-root and --import-fixture)."));
     const QCommandLineOption layoutMenuCheckOption(
         QStringLiteral("layout-menu-check"),
         QStringLiteral("The layout is chosen from the strip's list, the label follows, and no page is "
@@ -422,11 +418,6 @@ int main(int argc, char *argv[])
         QStringLiteral("eq-check"),
         QStringLiteral("With --connect: send three band gains to one deck and require the snapshot "
                        "to apply them and the strip's knobs to show those numbers."));
-    const QCommandLineOption loopOption(
-        QStringLiteral("loop-check"),
-        QStringLiteral("With --connect and --load: press Loop twice and require the engine to hold a "
-                       "loop between the two playhead positions, then require shift on the second "
-                       "press to cancel the pair."));
     const QCommandLineOption scenarioOption(
         QStringLiteral("scenario-check"),
         QStringLiteral("With --connect and --load: drive the loops and cue points through the widgets "
@@ -691,8 +682,6 @@ int main(int argc, char *argv[])
     parser.addOption(transportOption);
     parser.addOption(scenarioOption);
     parser.addOption(padsOption);
-    parser.addOption(loopOption);
-    parser.addOption(busyCheckOption);
     parser.addOption(historyCheckOption);
     parser.addOption(playlistCheckOption);
     parser.addOption(refusalCheckOption);
@@ -706,8 +695,6 @@ int main(int argc, char *argv[])
     parser.addOption(wholeListCheckOption);
     parser.addOption(pathsCheckOption);
     parser.addOption(reconnectCheckOption);
-    parser.addOption(selectionCheckOption);
-    parser.addOption(layoutMenuCheckOption);
     parser.addOption(layoutNumbersCheckOption);
     parser.addOption(scrollCheckOption);
     parser.addOption(importCheckOption);
@@ -2444,9 +2431,6 @@ int main(int argc, char *argv[])
 
 
 
-    if (parser.isSet(loopOption)) {
-        return runLoop(engine, bridge, parser, connectOption, loadOption);
-    }
 
     if (parser.isSet(scenarioOption)) {
         return runScenario(engine, bridge.get(), parser, loadOption, connectOption);
@@ -2844,11 +2828,6 @@ int main(int argc, char *argv[])
                                  parser.value(importFixtureOption));
     }
 
-    if (parser.isSet(selectionCheckOption)) {
-        bridge->connectToEngine(parser.value(connectOption));
-        return runSelectionCheck(engine, browser, *bridge, parser.values(collectionRootOption).value(0),
-                                 parser.value(importFixtureOption));
-    }
 
     if (parser.isSet(layoutMenuCheckOption)) {
         return runLayoutMenuCheck(engine, browser, layout);

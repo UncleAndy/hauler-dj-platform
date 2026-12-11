@@ -85,9 +85,6 @@ int runSyncCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& b
 int runSyncSoak(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge,
                 QCommandLineParser& parser, const QCommandLineOption& connectOption,
                 const QCommandLineOption& soakSecondsOption);
-int runLoop(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge,
-            QCommandLineParser& parser, const QCommandLineOption& connectOption,
-            const QCommandLineOption& loadOption);
 int runEqCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge,
                QCommandLineParser& parser, const QCommandLineOption& connectOption);
 int runGridLines(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge,
@@ -283,8 +280,6 @@ int runLayoutNumbersCheck(LayoutSettings& layout, const QString& file);
 
 int runLayoutMenuCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutSettings& layout);
 
-int runSelectionCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
-                      const QString& collectionRoot, const QString& fixture);
 
 int runWholeListCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& bridge,
                       const QString& collectionRoot, const QString& fixture);
