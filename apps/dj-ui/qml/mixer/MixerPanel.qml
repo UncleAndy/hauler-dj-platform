@@ -87,6 +87,11 @@ Pane {
     // label under the meter with its own margin. Measured on the built scene: the number has to come
     // out even, or the meter grows into the LO label by exactly the difference.
     readonly property real stripHeaderHeight: 14
+    // The line every gain knob stands on: a strip's label, one pixel, the send row and two pixels of air — the
+    // trim knob is anchored to exactly that, and the master knob has to skip the same three pieces, or a person
+    // reads four trims and a master that are not on one line (the EQ check measured the master thirteen pixels
+    // above the trims, 11.12).
+    readonly property real gainKnobTop: 27
     // The row under the meter belongs to the monitoring button: a square a finger can find (owner's decision,
     // 20.11). The fader's number moved onto the fader, and the master column keeps a row of the same height —
     // which is what holds both meters on one line.
@@ -206,7 +211,7 @@ Pane {
                     anchors.top: parent.top
                     // Level with the channels' gain knobs: the master is the gain of the whole mix,
                     // and one line across the mixer is how a person reads four trims and a master.
-                    anchors.topMargin: mixer.stripHeaderHeight
+                    anchors.topMargin: mixer.gainKnobTop
                     width: mixer.eqKnobSide
                     height: mixer.eqKnobSide
                     diameter: mixer.eqKnobSide
@@ -700,6 +705,7 @@ Pane {
             TrimKnob {
                 id: trimKnob
                 anchors.horizontalCenter: parent.horizontalCenter
+                // `mixer.gainKnobTop` is where this lands; the strip says it in the same number the master uses.
                 anchors.top: sendRow.bottom
                 anchors.topMargin: 2
                 width: strip.width
