@@ -699,14 +699,38 @@ Pane {
     property bool analysisWasRunning: false
     /// Read the open list again after a batch: the collection and a playlist are both lists of the same
     /// rows, and a measurement that lands in one and not the other leaves the DJ looking at old numbers.
+    /// Whether the order of the open list depends on a column a batch fills. Sorted by tempo, key or length the rows
+    /// have to move, and a read of the page is the only thing that moves them; sorted by artist, album, title, or in a
+    /// playlist, nothing the batch writes can move a row, and the numbers arrived in the patches already (owner's
+    /// question, 11.12: why touch the list at all when it is already showing the numbers).
+    function orderFollowsTheMeasure() {
+        if (Browser.inPlaylists) {
+            // A playlist is the DJ's own order, never sorted: the batch cannot move a row in it.
+            return false;
+        }
+        const keys = Browser.collectionSort;
+        if (keys === undefined || keys === null) {
+            return false;
+        }
+        for (let index = 0; index < keys.length; ++index) {
+            const column = keys[index] !== null && keys[index] !== undefined
+                           ? String(keys[index].column) : "";
+            if (column === "bpm" || column === "key" || column === "time") {
+                return true;
+            }
+        }
+        return false;
+    }
+
     function refreshAfterAnalysis() {
+        if (!browser.orderFollowsTheMeasure()) {
+            // Nothing to reorder: the rows in hand take the numbers, and the list is left where the DJ has it.
+            Browser.foldRows(Bridge.rowPatches);
+            return;
+        }
         browser.resetInFlight = true;
         browser.revealOnNextRows = true;
         browser.resetSettle.restart();
-        if (Browser.inPlaylists) {
-            Browser.refreshPlaylist();
-            return;
-        }
         Browser.refreshCollection();
     }
     onAnalysisStateChanged: {

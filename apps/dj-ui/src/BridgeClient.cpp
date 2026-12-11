@@ -388,6 +388,33 @@ void FileBrowser::forgetKeptList()
     m_unfilteredValid = false;
 }
 
+void FileBrowser::foldRows(const QVariantMap &patches)
+{
+    if (patches.isEmpty()) {
+        return;
+    }
+    const auto fold = [&patches](QVariantList &rows) {
+        for (QVariant &entry : rows) {
+            QVariantMap row = entry.toMap();
+            const QString fingerprint = row.value(QStringLiteral("fingerprint")).toString();
+            if (fingerprint.isEmpty()) {
+                continue;
+            }
+            const QVariantMap patch = patches.value(fingerprint).toMap();
+            if (patch.isEmpty()) {
+                continue;
+            }
+            for (auto key = patch.constBegin(); key != patch.constEnd(); ++key) {
+                row.insert(key.key(), key.value());
+            }
+            entry = row;
+        }
+    };
+    fold(m_all);
+    fold(m_entries);
+    fold(m_playlistRows);
+}
+
 void FileBrowser::refreshCollection()
 {
     forgetKeptList();

@@ -143,6 +143,12 @@ public:
     /// Attach the engine's client: from then on the collection is read as a page the engine builds, and
     /// the walk over `.djmeta` stays the path for a shell that runs without an engine.
     Q_INVOKABLE void attachBridge(BridgeClient *bridge);
+    /// Bring the rows the browser already holds up to date from the patches the engine handed over, without asking
+    /// the engine again and without handing QML a new model: a row replaced is a list rebuilt, and this is the read
+    /// the DJ does not need. `changed` is deliberately not emitted — the cells read `rowPatches` themselves, and the
+    /// signal would rebuild the very list this is here to leave alone.
+    Q_INVOKABLE void foldRows(const QVariantMap &patches);
+
     /// Read the collection again without losing the search: an analysis that lands while the DJ is
     /// looking at a filtered list must not throw the list away.
     Q_INVOKABLE void refreshCollection();
