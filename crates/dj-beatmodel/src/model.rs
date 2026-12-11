@@ -2,8 +2,6 @@
 
 use std::path::Path;
 
-use ort::ep::ExecutionProvider;
-
 use crate::dbn::{DbnConfig, decode_beats};
 use crate::mel::{MelConfig, log_mel};
 use crate::resample::resample;
@@ -82,12 +80,20 @@ impl BeatModel {
             .build()
             .map_err(|error| ModelError::Load(error.to_string()))?;
         let (session, device, note) = match wanted {
-            Device::Cpu => (Self::open(&environment, model, false)?, "cpu", None),
-            Device::Cuda => (Self::open(&environment, model, true)?, "cuda", None),
-            Device::Auto => match Self::open(&environment, model, true) {
+            Device::Cpu => (
+                Self::open(&environment, library, model, false)?,
+                "cpu",
+                None,
+            ),
+            Device::Cuda => (
+                Self::open(&environment, library, model, true)?,
+                "cuda",
+                None,
+            ),
+            Device::Auto => match Self::open(&environment, library, model, true) {
                 Ok(session) => (session, "cuda", None),
                 Err(error) => (
-                    Self::open(&environment, model, false)?,
+                    Self::open(&environment, library, model, false)?,
                     "cpu",
                     Some(error.to_string()),
                 ),
@@ -102,25 +108,28 @@ impl BeatModel {
     }
 
     /// Открыть сессию: с провайдером CUDA или без него (тогда считает CPU-провайдер, он в ORT всегда).
+    ///
+    /// Провайдер не спрашивается заранее (`is_available` отвечает лишь «в этой библиотеке он есть» и молчит о том,
+    /// почему нет): регистрация пытается загрузить его плагин и возвращает настоящую причину — «нет провайдера в
+    /// этой сборке», «не нашлась libcublasLt», «драйвер не отвечает». Библиотека называется в тексте, потому что
+    /// чужая CPU-сборка рядом с движком — самая частая причина «карта есть, а CUDA refused».
     fn open(
         environment: &ort::environment::Environment,
+        library: &Path,
         model: &Path,
         cuda: bool,
     ) -> Result<ort::session::Session, ModelError> {
         let mut builder = ort::session::Session::builder(environment)
             .map_err(|error| ModelError::Load(error.to_string()))?;
         if cuda {
-            // `is_available` отвечает только «библиотека собрана с этим провайдером»; работает ли он на этой
-            // машине, выясняется регистрацией. `error_on_failure` не даёт ORT проглотить отказ и тихо уйти на
-            // CPU — иначе «карта не подхватилась» выглядело бы как «всё хорошо, только медленно».
-            if !ort::ep::CUDA::is_available().unwrap_or(false) {
-                return Err(ModelError::Load(
-                    "ONNX Runtime собран без провайдера CUDA".to_string(),
-                ));
-            }
             builder = builder
                 .with_execution_providers([ort::ep::CUDA::default().build().error_on_failure()])
-                .map_err(|error| ModelError::Load(error.to_string()))?;
+                .map_err(|error| {
+                    ModelError::Load(format!(
+                        "провайдер CUDA не встал на библиотеке {}: {error}",
+                        library.display()
+                    ))
+                })?;
         }
         builder
             .commit_from_file(model)
