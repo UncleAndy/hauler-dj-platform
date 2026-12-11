@@ -701,6 +701,7 @@ Pane {
     /// rows, and a measurement that lands in one and not the other leaves the DJ looking at old numbers.
     function refreshAfterAnalysis() {
         browser.resetInFlight = true;
+        browser.revealOnNextRows = true;
         browser.resetSettle.restart();
         if (Browser.inPlaylists) {
             Browser.refreshPlaylist();
@@ -1143,6 +1144,9 @@ Pane {
     /// DJ's — it was remembered as his place and the restore then put the window at the beginning (owner's report,
     /// 11.12).
     property bool resetInFlight: false
+    /// A read the panel asked for at the end of a batch: the DJ looks for the rows he chose, so the window goes to
+    /// them — and to the offset it had when they are on another page.
+    property bool revealOnNextRows: false
     /// The guard that lifts the flag when no answer comes: a refresh of a section that is not open asks nothing.
     readonly property var resetSettle: Timer {
         interval: 1200
@@ -1159,6 +1163,17 @@ Pane {
             return;
         }
         browser.keptScrollY = list.contentY;
+    }
+
+    /// The rows the DJ chose, in the window: the row in the middle when the list can place it, the offset he left
+    /// when it cannot (a list hands one page at a time, and his cursor may be on another). Never the beginning.
+    function showTheCursor() {
+        const row = Browser.rowOf(Browser.cursor);
+        if (row < 0) {
+            browser.restoreScrollTo(browser.keptScrollY, 0);
+            return;
+        }
+        browser.restoreScrollTo(Math.max(0, row * rowHeight - (list.height - rowHeight) / 2), 0);
     }
 
     function restoreScroll() {
@@ -1313,6 +1328,15 @@ Pane {
                     kept === "" ? -1 : browser.showingRows.findIndex((row) => row.path === kept);
                 if (at >= 0) {
                     browser.anchorIndex = at;
+                }
+                // A read the panel asked for: the offset goes back exactly, and the cursor is not asked where it
+                // stands. A list of a few hundred rows is one page, and a cursor on it can still be off screen; the
+                // `seen` test then centred nothing and the window stayed where the reset left it — the beginning
+                // (owner's report, 11.12).
+                if (browser.revealOnNextRows) {
+                    browser.revealOnNextRows = false;
+                    browser.showTheCursor();
+                    return;
                 }
                 // The list was replaced under the DJ: his offset goes back, and the cursor is not centred —
                 // centring would move the window he is looking at, which is the report this answers.
