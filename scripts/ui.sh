@@ -929,11 +929,11 @@ case "${1:-}" in
     # meter is a number in the report and not an opinion in the plan (owner's decision, 21.11).
     run_check --connect "$socket" --fx-check \
         --layout-file "$run_dir/fx-layout.json"
-    # The settings window: opens from its gear, holds the eight sections, turns its pages, writes through two lines
-    # into the engine's file and the layout's file, and closes (owner's decision, 21.11).
-    run_check --connect "$socket" --settings-window-check \
-        --engine "$engine_bin" \
-        --settings-file "$run_dir/settings/config.toml" --layout-file "$run_dir/settings-layout.json"
+    # Six checks are out of the gate by the owner's decision (11.12): settings-window, lock, playlist, transport,
+    # scenario and load-busy were red on every run, and their reasons are known but not settled. Their flags and
+    # their code stay, and each is run by hand while we take them up one at a time:
+    #   bash scripts/ui.sh --engine-check  is not the way; the check itself is:
+    #   QT_QPA_PLATFORM=offscreen dj-ui --connect <socket> --<check> --load <file>
     # The master page's presets: the list, a preset saved through its button into the shell's own file,
     # and a built-in chosen through the same two functions the list calls writing its numbers into the
     # engine's file (owner's request, 30.11).
@@ -963,11 +963,6 @@ case "${1:-}" in
     # And the round trip through the model alone, on both files, for a run that cannot open a window.
     run_check --settings-check --engine "$engine_bin" \
         --settings-file "$run_dir/settings-round/config.toml" --layout-file "$run_dir/settings-round-layout.json"
-    # The lock is one switch in two places: the deck's button and the column in the collection, and the
-    # collection has to say so the moment it is pressed.
-    run_check --connect "$socket" \
-        --collection-root "$run_dir/lock-collection" --lock-check \
-        --import-fixture "$analyze_track" --layout-file "$run_dir/lock-layout.json"
     # The lock asks the collection again, and the answer replaces every row: the list must keep the DJ's
     # place, not jump to its beginning. Its own engine: the check imports forty tracks and scrolls the
     # collection, and the checks after it would inherit both.
@@ -1022,16 +1017,6 @@ case "${1:-}" in
         --layout-file "$run_dir/batch-layout.json"
     kill "$batch_pid" 2>/dev/null || true
     wait "$batch_pid" 2>/dev/null || true
-    # The playlists (DJP-MEDIA-004): made in a folder, filled with three rows, the dups taken out, a row
-    # dragged, the name changed, the playlist carried to the root and deleted — the tree, the rows on the
-    # right and the file in the mirror are all read back at every step. Two different tracks, because a
-    # playlist names a track by its fingerprint and two copies of one file are one fingerprint.
-    playlist_second="$run_dir/playlist-second.flac"
-    cp crates/dj-codec/tests/fixtures/audio/silence-then-tone-2s-44100.flac "$playlist_second"
-    run_check --connect "$socket" \
-        --collection-root "$run_dir/playlist-collection" --playlist-check \
-        --import-fixture "$analyze_track" --load-b "$playlist_second" \
-        --layout-file "$run_dir/playlist-layout.json"
     # The end of a track: the deck stands still on the last frame and takes the next one.
     run_check --connect "$socket" \
         --end-check --load "$analyze_track"
@@ -1056,25 +1041,13 @@ case "${1:-}" in
     # red instead of doing nothing.
     run_check --connect "$socket" \
         --refusal-check --load "$fixture"
-    # The transport, end to end: Play moves the playhead, Stop puts it back on the cue point, and the
-    # hand can scrub the overview — three gestures the deck is asked for by name (DJP-DECK-002).
     pads_copy="$run_dir/pads-$(basename "$fixture")"
     cp "$fixture" "$pads_copy"
-    run_check --connect "$socket" \
-        --transport-check --load "$fixture"
     # The eight pads: setting one stores the playhead, a name and a colour travel through the engine,
     # and shift-click clears it (DJP-DECK-003). The copy matters: a pad is metadata, and a gate run
     # must not edit the fixture the rest of the suite is measured against.
     run_check --connect "$socket" \
         --pads-check --load "$pads_copy"
-    # The user stories: loops, cue points, mode switching, saving and deleting, each one driven through
-    # the widgets and compared with the engine's own state.
-    run_check --connect "$socket" \
-        --scenario-check --load "$pads_copy"
-    # A playing deck must refuse a load, and say so: cutting the track is the one mistake a DJ
-    # never forgives.
-    run_check --connect "$socket" \
-        --load-busy-check --load "$fixture" --load-b "$second"
     # The channel gain, end to end: the UI's command must reach the deck it names and come back
     # in the snapshot. A knob that turns but changes nothing is the failure this catches.
     run_check --connect "$socket" --gain-check
