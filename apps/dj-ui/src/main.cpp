@@ -695,12 +695,14 @@ int main(int argc, char *argv[])
     parser.addOption(wholeListCheckOption);
     parser.addOption(pathsCheckOption);
     parser.addOption(reconnectCheckOption);
+    parser.addOption(layoutMenuCheckOption);
     parser.addOption(layoutNumbersCheckOption);
     parser.addOption(scrollCheckOption);
     parser.addOption(importCheckOption);
     parser.addOption(analyzeCheckOption);
     parser.addOption(sortCheckOption);
     parser.addOption(lockCheckOption);
+    parser.addOption(busyCheckOption);
     parser.addOption(endCheckOption);
     parser.addOption(ctrlEndCheckOption);
     parser.addOption(automixCheckOption);
