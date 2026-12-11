@@ -13,7 +13,11 @@ jobs:
     name: rust gate (fmt, clippy, test)
     runs-on: ubuntu-latest
     steps:
+      # The crate that hosts the Airwindows effects, the stretch library and Ableton Link are submodules, and a
+      # checkout without them compiles nothing: `dj-airwindows-sys` fails on `Verbity.h` before any test runs.
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
@@ -24,7 +28,11 @@ jobs:
     name: qt/qml shell build + offscreen smoke
     runs-on: ubuntu-latest
     steps:
+      # The crate that hosts the Airwindows effects, the stretch library and Ableton Link are submodules, and a
+      # checkout without them compiles nothing: `dj-airwindows-sys` fails on `Verbity.h` before any test runs.
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
