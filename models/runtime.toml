@@ -1,0 +1,25 @@
+# Универсальная сборка ONNX Runtime: описание, не библиотека.
+#
+# Здесь то же, что у модели: версия, размер, sha256, лицензия и ссылка. Сам `.so` в репозиторий не кладётся
+# (ADR-0012) — его ставит `scripts/ort-runtime.sh` в хранилище приложения, и движок находит его там.
+#
+# Почему эта сборка «универсальная»: в её CUDA-провайдере лежат ядра для sm_70, 75, 80, 86, 89, 90, 100, 120 и 121,
+# то есть одна и та же библиотека идёт на старых картах и на Blackwell (5060 Ti — sm_120). Проверено 11.12 по
+# `libonnxruntime_providers_cuda.so` этой сборки. Ни приложение, ни flake не собираются под конкретную видеокарту.
+
+version = 1
+release_tag = "v1.32.0"
+
+[[model]]
+id = "onnxruntime"
+variant = "gpu_cuda12"
+title = "ONNX Runtime 1.32.0 (GPU, CUDA 12)"
+version = "1.32.0"
+format = "tgz"
+bytes = 464621578
+sha256 = "78d4893569fb3a9ed61cb860a89241133c33e09b08d25043a1b6e72bd918099b"
+artifact = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-gpu_cuda12-1.32.0.tgz"
+source = "https://github.com/microsoft/onnxruntime"
+license = "MIT"
+license_url = "https://github.com/microsoft/onnxruntime/blob/main/LICENSE"
+attribution = "ONNX Runtime — Microsoft, MIT; ядра CUDA для sm_70…sm_121"

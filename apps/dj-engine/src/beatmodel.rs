@@ -16,6 +16,12 @@ use dj_models::{ModelEntry, Store, parse_manifest, prefer};
 /// Манифест моделей: только описание, весов в репозитории нет.
 const MANIFEST: &str = include_str!("../../../models/model.toml");
 
+/// Манифест универсальной сборки ONNX Runtime: описание, самой библиотеки в репозитории нет.
+///
+/// Одна и та же сборка обслуживает машины с картой и без: в её CUDA-провайдере ядра для sm_70…sm_121, а без карты
+/// провайдер не регистрируется и сессия идёт на CPU (решение владельца, 11.12).
+const RUNTIME_MANIFEST: &str = include_str!("../../../models/runtime.toml");
+
 /// Установленная модель: запись манифеста и путь к артефакту.
 struct Installed {
     entry: ModelEntry,
@@ -50,6 +56,23 @@ fn library() -> Option<PathBuf> {
     let directory = std::env::current_exe().ok()?.parent()?.to_path_buf();
     for name in library_names() {
         let candidate = directory.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    stored_library()
+}
+
+/// Универсальная сборка ONNX Runtime, поставленная в хранилище приложения (`scripts/ort-runtime.sh`).
+///
+/// Раскладка та же, что у модели: `<хранилище>/<id>/<variant>/<version>/`, а библиотека лежит в `lib/` рядом со
+/// своими провайдер-плагинами — ORT ищет плагины только рядом с собой, поэтому каталог целиком и распаковывается.
+fn stored_library() -> Option<PathBuf> {
+    let manifest = parse_manifest(RUNTIME_MANIFEST).ok()?;
+    let store = Store::new(Store::default_root());
+    let name = library_names().first()?;
+    for entry in &manifest.model {
+        let candidate = store.dir(entry).join("lib").join(name);
         if candidate.is_file() {
             return Some(candidate);
         }
