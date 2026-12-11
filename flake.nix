@@ -11,7 +11,28 @@
     # Darwin. Windows/macOS become separate adapters after ADR-006.
     flake-utils.lib.eachSystem [ "x86_64-linux" ] (system:
       let
-        pkgs = import nixpkgs { inherit system; };
+        # cuDNN и CUDA несвободные, и разрешение даётся по именам, а не на весь nixpkgs: в замыкание шелла
+        # попадают только библиотеки, которые просит CUDA-провайдер ONNX Runtime. Ничего из них мы не
+        # распространяем — пакеты приходят из nixpkgs в store этой машины.
+        pkgs = import nixpkgs {
+          inherit system;
+          # Разрешение по семействам NVIDIA, а не по одному имени: у CUDA несвободные зависимости идут цепочкой
+          # (cuda_cudart → cuda_cccl → …), и перечислять их по одной — лотерея на каждом обновлении nixpkgs.
+          config.allowUnfreePredicate = pkg:
+            let name = nixpkgs.lib.getName pkg;
+            in nixpkgs.lib.hasPrefix "cuda" name
+               || builtins.elem name [ "cudnn" "libcublas" "libcurand" "libnvjitlink" "libcusparse" "libcusolver" ];
+        };
+
+        # Ровно те библиотеки, что объявлены в NEEDED у `libonnxruntime_providers_cuda.so` (плюс cuDNN, который он
+        # грузит по имени). Выход `lib` у этих пакетов — единственный, где лежат `.so`: в `out` только лицензия.
+        cudaRuntime = with pkgs.cudaPackages; [
+          # У `cuda_cudart` раздельного выхода `lib` нет: библиотека лежит в основном, у остальных — в `lib`.
+          cuda_cudart
+          libcublas.lib
+          libcurand.lib
+          cudnn.lib
+        ];
 
         # Qt modules the UI shell links against. qtwayland is only needed so the
         # shell can actually start on the owner's Wayland session; the build itself
@@ -42,7 +63,7 @@
           freetype
           zlib
           stdenv.cc.cc.lib
-        ] ++ qtRuntime;
+        ] ++ qtRuntime ++ cudaRuntime;
 
         # Written into .cargo/config.toml by the shell hook so cargo subprocesses
         # (and rust-analyzer outside the shell) see the same bindgen/pkg-config setup.
@@ -337,6 +358,11 @@
             export QT_PLUGIN_PATH="${qt.qtbase}/lib/qt-6/plugins:${qt.qtwayland}/lib/qt-6/plugins"
             export QML2_IMPORT_PATH="${qt.qtdeclarative}/lib/qt-6/qml:${qt.qtbase}/lib/qt-6/qml"
             export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath runtimeLibs}:''${LD_LIBRARY_PATH:-}"
+            # `libcuda.so.1` — драйвер, а не пакет nixpkgs: на NixOS он лежит здесь, и без него CUDA-провайдер
+            # ONNX Runtime не поднимется даже с полным набором библиотек.
+            if [ -d /run/opengl-driver/lib ]; then
+              export LD_LIBRARY_PATH="/run/opengl-driver/lib:$LD_LIBRARY_PATH"
+            fi
 
             if ! cmp -s ${cargoConfig} .cargo/config.toml 2>/dev/null; then
               mkdir -p .cargo
