@@ -53,6 +53,12 @@ fn library() -> Option<PathBuf> {
             return Some(path);
         }
     }
+    // The store first, then beside the engine: a copy beside the binary is what a dev shell leaves (the CPU-only
+    // build from nixpkgs, `flake.nix:150`), and it must not shadow the universal one the app installed itself —
+    // measured 11.12: the owner's card was present and the library that answered had no CUDA provider at all.
+    if let Some(found) = stored_library() {
+        return Some(found);
+    }
     let directory = std::env::current_exe().ok()?.parent()?.to_path_buf();
     for name in library_names() {
         let candidate = directory.join(name);
@@ -60,7 +66,7 @@ fn library() -> Option<PathBuf> {
             return Some(candidate);
         }
     }
-    stored_library()
+    None
 }
 
 /// Универсальная сборка ONNX Runtime, поставленная в хранилище приложения (`scripts/ort-runtime.sh`).
