@@ -115,47 +115,6 @@ pub fn remove_runtime() -> Result<usize, String> {
     Ok(removed)
 }
 
-/// Windows: библиотеки NVIDIA провайдер грузит обычным `LoadLibrary`, а тот смотрит в PATH и рядом с exe, но не в
-/// каталоге `onnxruntime.dll`. Поэтому каталоги поставленных записей кладутся в PATH до загрузки сессии — это
-/// аналог `LD_LIBRARY_PATH`, который на Linux собирает `scripts/gpu-env.sh`.
-///
-/// На других платформах делать нечего: загрузчик находит зависимости по `RPATH`/`LD_LIBRARY_PATH`, а `ld` здесь не
-/// участвует.
-#[allow(unused_variables)]
-fn prepare_dll_paths() {
-    #[cfg(windows)]
-    {
-        let store = Store::new(Store::default_root());
-        let mut directories: Vec<String> = Vec::new();
-        for entry in runtime_entries() {
-            if store.is_installed(&entry) {
-                let dir = store.payload_dir(&entry);
-                if let Some(text) = dir.to_str() {
-                    directories.push(text.to_string());
-                }
-            }
-        }
-        if directories.is_empty() {
-            return;
-        }
-        let current = std::env::var("PATH").unwrap_or_default();
-        let joined = if current.is_empty() {
-            directories.join(";")
-        } else {
-            format!("{};{current}", directories.join(";"))
-        };
-        // Single-threaded start-up, before the model is touched: this is the one place where the process environment
-        // is the interface the loader reads, and there is no safe alternative for a DLL search path.
-        unsafe {
-            std::env::set_var("PATH", joined);
-        }
-        eprintln!(
-            "dj-engine: windows dll path: {} director(y|ies) of onnxruntime and the cuda libraries",
-            directories.len()
-        );
-    }
-}
-
 /// What the ONNX Runtime library is called on this platform.
 ///
 /// The names differ, and telling a Windows user to look for `libonnxruntime.so` sends him after a file that
@@ -267,7 +226,6 @@ fn with_model<T>(work: impl FnOnce(&mut BeatModel) -> T) -> Option<T> {
     if !session.tried {
         session.tried = true;
         if let (Some(installed), Some(library)) = (installed(), library()) {
-            prepare_dll_paths();
             match BeatModel::load(&library, &installed.path, wanted()) {
                 Ok(model) => {
                     // Which provider actually took the session, and why not CUDA if it did not: a card that is

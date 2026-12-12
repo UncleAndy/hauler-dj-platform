@@ -233,6 +233,41 @@ fn run(options: &Options) -> Result<u8, String> {
     Ok(status.code().unwrap_or(0).clamp(0, 255) as u8)
 }
 
+/// Where ONNX Runtime and the NVIDIA libraries sit in the application's store: `<data>/hauler-dj/models/<id>/<variant>/<version>/lib`.
+///
+/// Windows loads them by PATH, and PATH is read once, when a process starts. Setting it inside the process that needs it
+/// is `unsafe` in Rust 2024 — which this workspace forbids — and is the wrong shape anyway: the loader has already read
+/// the environment by then. So the launcher, which is the one thing that starts the engine, hands the search path to the
+/// child it spawns.
+fn dll_directories() -> Vec<PathBuf> {
+    let Some(base) = dj_paths::data_dir() else {
+        return Vec::new();
+    };
+    let models = base.join("hauler-dj").join("models");
+    let mut found: Vec<PathBuf> = Vec::new();
+    let Ok(packages) = std::fs::read_dir(&models) else {
+        return Vec::new();
+    };
+    for package in packages.flatten() {
+        let Ok(variants) = std::fs::read_dir(package.path()) else {
+            continue;
+        };
+        for variant in variants.flatten() {
+            let Ok(versions) = std::fs::read_dir(variant.path()) else {
+                continue;
+            };
+            for version in versions.flatten() {
+                let lib = version.path().join("lib");
+                if lib.is_dir() {
+                    found.push(lib);
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 /// The engine, with the lifeline that makes it die with this process on Linux.
 fn start_engine(engine: &Path) -> Result<Child, String> {
     let mut command = Command::new(engine);
@@ -246,6 +281,21 @@ fn start_engine(engine: &Path) -> Result<Child, String> {
         // handle is what makes a windowed launcher grow a console under Wine.
         command.stdout(Stdio::null());
         command.stderr(Stdio::null());
+        // The CUDA libraries and ONNX Runtime itself: the engine's provider loads them by name, and the loader looks
+        // along PATH — set here, once, for the child, because it cannot be set inside the child.
+        let directories = dll_directories();
+        if !directories.is_empty() {
+            let mut search = directories;
+            search.extend(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            ));
+            match std::env::join_paths(&search) {
+                Ok(joined) => {
+                    command.env("PATH", joined);
+                }
+                Err(error) => eprintln!("dj-launcher: the search path is unusable: {error}"),
+            }
+        }
     }
     #[cfg(windows)]
     {

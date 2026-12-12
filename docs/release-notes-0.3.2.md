@@ -24,8 +24,9 @@ machinery underneath: where the measurement runs, in what order, and what the wi
 - **Windows gets the same thing by one button.** `models/runtime.toml` describes the archives per platform — the Linux
   tarball, the Windows zip, and the four NVIDIA redistributables — and **Beat model → Install runtime** unpacks what
   this platform needs into the store, verifying each archive by size and SHA-256 before a single DLL is written. The
-  provider then finds its libraries because their directories are put on the DLL search path before the session opens;
-  that is the Windows counterpart of `LD_LIBRARY_PATH` on Linux.
+  provider then finds its libraries because the launcher starts the engine with those directories on its `PATH` — the
+  Windows counterpart of `LD_LIBRARY_PATH`, set for the child because the loader reads it before the engine can say a
+  word.
 
 ## Analysis: the key and the grid in two queues
 
