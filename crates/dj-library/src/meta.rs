@@ -410,7 +410,7 @@ impl TrackMeta {
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use super::{Anchor, BeatGrid};
+    use super::{Anchor, BeatGrid, Fingerprint, TrackMeta};
 
     fn grid(bpm: f64, anchors: Vec<Anchor>) -> BeatGrid {
         BeatGrid {
@@ -475,5 +475,32 @@ mod tests {
             "",
             "a file written before anchors carried a tempo cannot be told apart from a single-tempo one"
         );
+    }
+
+    #[test]
+    fn a_key_reading_and_its_confidence_survive_the_record() {
+        let fingerprint = Fingerprint {
+            size: 1,
+            head: "head".to_string(),
+            tail: "tail".to_string(),
+            duration_frames: None,
+            sample_rate: None,
+        };
+        let mut meta = TrackMeta::new(fingerprint, 1);
+        assert!(
+            !serde_json::to_string(&meta)
+                .expect("json")
+                .contains("analysis_version"),
+            "a fresh record does not claim a feature version"
+        );
+        meta.key = Some("9m".to_string());
+        meta.key_confidence = Some(0.2223);
+        meta.key_model = Some("openkeyscan3".to_string());
+        meta.analysis_version = 1;
+        let text = serde_json::to_string(&meta).expect("json");
+        let back: TrackMeta = serde_json::from_str(&text).expect("back");
+        assert_eq!(back.key_confidence, Some(0.2223));
+        assert_eq!(back.key_model.as_deref(), Some("openkeyscan3"));
+        assert_eq!(back.analysis_version, 1);
     }
 }
