@@ -1536,6 +1536,19 @@ impl Index {
             args.push(Value::Integer(i64::from(agreement)));
             filters.push(format!("track_detailed.mood_agreement = ?{}", args.len()));
         }
+        if let Some(status) = query.mood_status {
+            match status {
+                crate::meta::MoodStatus::NoOpinion => {
+                    filters.push("track_detailed.mood_clap2_label IS NULL".to_string());
+                }
+                crate::meta::MoodStatus::Agreed => {
+                    filters.push("track_detailed.mood_clap2_label IS NOT NULL AND track_detailed.mood_agreement = 1".to_string());
+                }
+                crate::meta::MoodStatus::Uncertain => {
+                    filters.push("track_detailed.mood_clap2_label IS NOT NULL AND track_detailed.mood_agreement = 0".to_string());
+                }
+            }
+        }
         for (column, wanted) in [
             ("clean_intro", query.clean_intro),
             ("clean_outro", query.clean_outro),
@@ -1759,6 +1772,8 @@ pub struct DetailedQuery {
     pub mood: Option<String>,
     /// `Some(false)` is the uncertain set: CLAP2 and the proxy disagree.
     pub agreement: Option<bool>,
+    /// The same policy as `DetailedRow::mood_status`: no opinion, agreed or uncertain.
+    pub mood_status: Option<crate::meta::MoodStatus>,
     /// Clean intro/outro flags; `Some(true)` keeps only clean ones.
     pub clean_intro: Option<bool>,
     pub clean_outro: Option<bool>,
@@ -1793,6 +1808,17 @@ pub struct DetailedRow {
     pub mood_clap2_margin: Option<f32>,
     pub mood_proxy_label: Option<String>,
     pub mood_agreement: Option<bool>,
+}
+
+impl DetailedRow {
+    /// The policy the generator reads: only an explicit agreement is accepted.
+    pub fn mood_status(&self) -> crate::meta::MoodStatus {
+        match (&self.mood_clap2_label, self.mood_agreement) {
+            (None, _) => crate::meta::MoodStatus::NoOpinion,
+            (Some(_), Some(true)) => crate::meta::MoodStatus::Agreed,
+            (Some(_), Some(false) | None) => crate::meta::MoodStatus::Uncertain,
+        }
+    }
 }
 
 /// The answer for the generator.
@@ -2295,6 +2321,18 @@ mod tests {
             .expect("vocal");
         assert_eq!(vocal.total, 1);
         assert_eq!(vocal.rows[0].fingerprint, "b");
+
+        let agreed = index
+            .detailed_page(&DetailedQuery {
+                mood_status: Some(crate::meta::MoodStatus::Agreed),
+                ..DetailedQuery::default()
+            })
+            .expect("agreed");
+        assert_eq!(agreed.total, 2);
+        assert_eq!(
+            agreed.rows[0].mood_status(),
+            crate::meta::MoodStatus::Agreed
+        );
     }
 
     #[test]

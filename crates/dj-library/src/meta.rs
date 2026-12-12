@@ -283,6 +283,28 @@ pub struct DetailedFeatures {
     pub model: Option<String>,
 }
 
+/// What the two mood opinions say together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoodStatus {
+    /// No CLAP2 model ran; only the proxy is available.
+    NoOpinion,
+    /// CLAP2 and the proxy agree.
+    Agreed,
+    /// CLAP2 and the proxy disagree; the track must not enter an automatic playlist without a hand.
+    Uncertain,
+}
+
+impl DetailedFeatures {
+    /// The policy the generator reads: only an explicit agreement is accepted.
+    pub fn mood_status(&self) -> MoodStatus {
+        match (&self.mood_clap2_label, self.mood_agreement) {
+            (None, _) => MoodStatus::NoOpinion,
+            (Some(_), Some(true)) => MoodStatus::Agreed,
+            (Some(_), Some(false) | None) => MoodStatus::Uncertain,
+        }
+    }
+}
+
 /// Everything the metadata file holds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackMeta {
