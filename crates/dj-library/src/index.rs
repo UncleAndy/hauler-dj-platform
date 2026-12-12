@@ -57,6 +57,24 @@ pub struct TrackRow {
     pub bpm_trend: String,
 }
 
+/// The trust and provenance of a track's measurements, kept apart from the row the list renders.
+///
+/// A row is rebuilt from `.djmeta` on every rescan; the confidence and the model are measurements, not
+/// identity, so they live in a side table the generator can filter on without widening `TrackRow`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TrackAnalysis {
+    /// Softmax of the winning key class, 0…1.
+    pub key_confidence: Option<f32>,
+    /// Which detector produced the key: `openkeyscan3`, `built-in detector`, `manual`.
+    pub key_model: String,
+    /// How much of the onset energy the grid explains, 0…1.
+    pub tempo_confidence: Option<f32>,
+    /// Which path produced the grid: `beat model full`, `built-in detector`, `manual`.
+    pub tempo_model: String,
+    /// Version of the measured feature set; 0 means "written before the version existed".
+    pub analysis_version: u32,
+}
+
 /// One finished play, as the index keeps it (DJP-MEDIA-004).
 ///
 /// The library has its own type rather than the protocol's, the same way `TrackRow` is its own: the
@@ -155,6 +173,14 @@ CREATE TABLE IF NOT EXISTS tracks (
     last_played_ms INTEGER,
     analysis_lock INTEGER NOT NULL DEFAULT 0,
     bpm_trend TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS track_analysis (
+    fingerprint TEXT PRIMARY KEY REFERENCES tracks(fingerprint) ON DELETE CASCADE,
+    key_confidence REAL,
+    key_model TEXT NOT NULL DEFAULT '',
+    tempo_confidence REAL,
+    tempo_model TEXT NOT NULL DEFAULT '',
+    analysis_version INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS genres (
     id   INTEGER PRIMARY KEY,
@@ -276,6 +302,56 @@ impl Index {
             )?;
         }
         Ok(Self { connection })
+    }
+
+    /// Store the confidence and the model beside the track.
+    ///
+    /// The row must already exist: the notes have a foreign key to `tracks`, so this is called after
+    /// `upsert` and never invents a track of its own.
+    pub fn set_analysis(
+        &mut self,
+        fingerprint: &str,
+        analysis: &TrackAnalysis,
+    ) -> Result<(), IndexError> {
+        self.connection.execute(
+            "INSERT INTO track_analysis
+                 (fingerprint, key_confidence, key_model, tempo_confidence, tempo_model, analysis_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(fingerprint) DO UPDATE SET
+                 key_confidence = excluded.key_confidence,
+                 key_model = excluded.key_model,
+                 tempo_confidence = excluded.tempo_confidence,
+                 tempo_model = excluded.tempo_model,
+                 analysis_version = excluded.analysis_version",
+            params![
+                fingerprint,
+                analysis.key_confidence.map(f64::from),
+                analysis.key_model,
+                analysis.tempo_confidence.map(f64::from),
+                analysis.tempo_model,
+                i64::from(analysis.analysis_version),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The notes for one track, or `None` when nothing has been measured yet.
+    pub fn analysis(&self, fingerprint: &str) -> Result<Option<TrackAnalysis>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT key_confidence, key_model, tempo_confidence, tempo_model, analysis_version
+             FROM track_analysis WHERE fingerprint = ?1",
+        )?;
+        let mut rows = statement.query([fingerprint])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some(TrackAnalysis {
+            key_confidence: row.get::<_, Option<f64>>(0)?.map(|value| value as f32),
+            key_model: row.get(1)?,
+            tempo_confidence: row.get::<_, Option<f64>>(2)?.map(|value| value as f32),
+            tempo_model: row.get(3)?,
+            analysis_version: row.get::<_, i64>(4)? as u32,
+        }))
     }
 
     /// The index in the user's data folder: `$XDG_DATA_HOME/hauler-dj/db/library.db`, or
@@ -1518,6 +1594,29 @@ fn bind(statement: &mut rusqlite::Statement<'_>, row: &TrackRow) -> Result<(), I
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_analysis_note_is_stored_beside_the_track() {
+        let dir = scratch("analysis");
+        let mut index = Index::open(&dir.join("library.db")).expect("open");
+        index
+            .connection
+            .execute(
+                "INSERT INTO tracks (fingerprint, path) VALUES ('f', '/music/a.flac')",
+                [],
+            )
+            .expect("track");
+        let notes = TrackAnalysis {
+            key_confidence: Some(0.8),
+            key_model: "openkeyscan3".to_string(),
+            tempo_confidence: Some(0.9),
+            tempo_model: "beat model full".to_string(),
+            analysis_version: 1,
+        };
+        index.set_analysis("f", &notes).expect("write");
+        assert_eq!(index.analysis("f").expect("query"), Some(notes));
+        assert_eq!(index.analysis("missing").expect("query"), None);
+    }
 
     #[test]
     fn a_path_is_spelled_the_way_the_platform_spells_it() {

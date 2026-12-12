@@ -189,6 +189,17 @@ pub fn restore(
 /// analysis locked against re-measurement — so the detector never replaces one (DJP-MEDIA-006).
 /// `force` is the DJ asking: the grid is replaced and the file is locked against the next automatic
 /// measurement, because a hand edit outranks a detector.
+/// One grid measurement: the answer, how sure it is and which path produced it.
+pub struct GridReading<'a> {
+    /// The grid to store.
+    pub grid: &'a BeatGrid,
+    /// How much of the onset energy the grid explains, 0…1.
+    pub confidence: Option<f32>,
+    /// `beat model full`, `built-in detector` or `manual`.
+    pub model: &'a str,
+}
+
+/// Store a measured grid without its confidence: the old call shape, kept for edits and tests.
 pub fn write_beatgrid(
     store: &Store,
     volume: &str,
@@ -197,6 +208,30 @@ pub fn write_beatgrid(
     grid: &BeatGrid,
     force: bool,
 ) -> Result<bool, String> {
+    write_beatgrid_reading(
+        store,
+        volume,
+        root,
+        path,
+        &GridReading {
+            grid,
+            confidence: None,
+            model: "manual",
+        },
+        force,
+    )
+}
+
+/// Store a measured grid with the confidence and the model that produced it.
+pub fn write_beatgrid_reading(
+    store: &Store,
+    volume: &str,
+    root: &Path,
+    path: &Path,
+    reading: &GridReading<'_>,
+    force: bool,
+) -> Result<bool, String> {
+    let grid = reading.grid;
     if !grid.bpm().is_finite() || grid.bpm() <= 0.0 {
         return Ok(false);
     }
@@ -237,6 +272,9 @@ pub fn write_beatgrid(
             })
             .collect(),
     });
+    meta.tempo_confidence = reading.confidence;
+    meta.tempo_model = Some(reading.model.to_owned());
+    meta.analysis_version = dj_library::meta::ANALYSIS_VERSION;
     if existed {
         meta.bump(now_ms);
     }
@@ -408,7 +446,19 @@ pub fn measure_grid(store: &Store, volume: &str, root: &Path, path: &Path, force
     else {
         return false;
     };
-    write_beatgrid(store, volume, root, path, &grid, force).is_ok()
+    write_beatgrid_reading(
+        store,
+        volume,
+        root,
+        path,
+        &GridReading {
+            grid: &grid,
+            confidence: Some(found.confidence),
+            model: crate::beatmodel::source(),
+        },
+        force,
+    )
+    .is_ok()
 }
 
 /// Ключ и запись о нём: полный декод, спектр и профили — чистая арифметика на CPU, без модели и без её замка.
@@ -667,6 +717,14 @@ pub fn refresh_row(path: &Path, meta: &TrackMeta) {
     let row = row_of(meta, path);
     if let Ok(mut index) = dj_library::Index::open_default() {
         let _ = index.upsert(&row);
+        let notes = dj_library::TrackAnalysis {
+            key_confidence: meta.key_confidence,
+            key_model: meta.key_model.clone().unwrap_or_default(),
+            tempo_confidence: meta.tempo_confidence,
+            tempo_model: meta.tempo_model.clone().unwrap_or_default(),
+            analysis_version: meta.analysis_version,
+        };
+        let _ = index.set_analysis(&row.fingerprint, &notes);
     }
     // The index is a cache the list reads through a page; the screen needs the row itself, and it needs it
     // now — a track analysed on its way into a deck shows its tempo on the deck and, without this, nowhere
@@ -781,6 +839,7 @@ pub fn write_key(
     meta.key = Some(reading.key.clone());
     meta.key_confidence = reading.confidence;
     meta.key_model = Some(reading.model.clone());
+    meta.analysis_version = dj_library::meta::ANALYSIS_VERSION;
     if existed {
         meta.bump(now_ms);
     }

@@ -13,6 +13,9 @@ use serde_json::Value;
 /// than guessing at its fields.
 pub const SCHEMA: &str = "djp-track-v1";
 
+/// Version of the measured feature set. A record written before this field existed carries 0.
+pub const ANALYSIS_VERSION: u32 = 1;
+
 /// How a track is recognised after a move or a rename (DJP-DATA-004).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fingerprint {
@@ -251,6 +254,12 @@ pub struct TrackMeta {
     /// Which detector produced the key (`openkeyscan3`, `built-in detector`, `manual`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_model: Option<String>,
+    /// How sure the tempo/grid measurement is, 0…1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_confidence: Option<f32>,
+    /// Which path produced the grid (`beat model full`, `built-in detector`, `manual`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_model: Option<String>,
     /// Version of the measured feature set: 0 for a record written before the version existed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub analysis_version: u32,
@@ -385,6 +394,8 @@ impl TrackMeta {
             key: None,
             key_confidence: None,
             key_model: None,
+            tempo_confidence: None,
+            tempo_model: None,
             analysis_version: 0,
             rating: 0,
             notes: None,
