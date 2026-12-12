@@ -979,6 +979,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     // Which provider the model may use: the DJ's setting, or `DJ_BEATMODEL` over it (a run forces one path).
     dj_engine::beatmodel::seed_device(defaults.analysis.beatmodel_device.as_str());
     dj_engine::beatmodel::announce();
+    dj_engine::keymodel::announce();
     // The playlists come back before anything else: the index says what this session has, the mirror says
     // what survived it, and the tree is published once so the panel opens on it (DJP-MEDIA-004).
     if let Some(mirror) = dj_engine::playlists::default_mirror() {
@@ -1904,7 +1905,11 @@ fn run(argv: &[String]) -> Result<(), String> {
                                 volume(),
                                 root(),
                                 &path,
-                                &key,
+                                &dj_engine::meta::KeyReading {
+                                    key,
+                                    confidence: None,
+                                    model: "manual".to_string(),
+                                },
                                 false,
                             )
                         {

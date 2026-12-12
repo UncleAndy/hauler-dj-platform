@@ -1,0 +1,22 @@
+# Внешняя модель тональности: описание, не веса (ADR-0012).
+#
+# Отдельный манифест, а не строка в `model.toml`: у модели удара свой выбор величины
+# (`full` > `small`), и вторая запись в том же файле сделала бы `prefer()` неоднозначным.
+# Артефакт лежит в том же релизе `models-v1`; весов в репозитории нет.
+
+version = 1
+release_tag = "models-v1"
+
+[[model]]
+id = "openkeyscan3"
+variant = "default"
+title = "OpenKeyScan 3 (key)"
+version = "1.0.0"
+format = "onnx"
+bytes = 18794356
+sha256 = "12a95e398d7281a00dc9cbdac2bf118a003f02213a4f174ca081529540c051ed"
+artifact = "https://github.com/UncleAndy/hauler-dj-platform/releases/download/models-v1/openkeyscan3.onnx"
+source = "https://github.com/rekordcloud/openkeyscan-analyzer"
+license = "MIT"
+license_url = "https://github.com/rekordcloud/openkeyscan-analyzer/blob/main/LICENSE"
+attribution = "OpenKeyScan 3 — Alexander Sommer (rekordcloud), MIT; checkpoint sha256 5610691be2b3aa21764c5978ca0c2524fcdbf600f09dcbda6c2da937745db600"

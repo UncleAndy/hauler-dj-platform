@@ -150,6 +150,28 @@ impl Key {
             tuning_hz: 440.0,
         })
     }
+
+    /// Read the 24-class output of the key model (KeyNet/OpenKeyScan order).
+    ///
+    /// The classes run around the Camelot wheel: `0` is G# minor (1A), `7` is A minor (8A),
+    /// `12` is B major (1B), `19` is C major (8B). Anything outside `0..24` is not a class.
+    /// Score, margin and tuning are not part of a class answer, so they are zero and 440 Hz.
+    pub fn from_camelot_index(index: u8) -> Option<Self> {
+        const MINOR_TONIC: [u8; 12] = [8, 3, 10, 5, 0, 7, 2, 9, 4, 11, 6, 1];
+        const MAJOR_TONIC: [u8; 12] = [11, 6, 1, 8, 3, 10, 5, 0, 7, 2, 9, 4];
+        let (tonic, mode) = match index {
+            0..=11 => (MINOR_TONIC[usize::from(index)], Mode::Minor),
+            12..=23 => (MAJOR_TONIC[usize::from(index - 12)], Mode::Major),
+            _ => return None,
+        };
+        Some(Self {
+            tonic,
+            mode,
+            score: 0.0,
+            margin: 0.0,
+            tuning_hz: 440.0,
+        })
+    }
 }
 
 /// The analysis window, in frames. At 48 kHz this is 341 ms — 2,9 Hz between bins, which separates
@@ -681,5 +703,23 @@ mod tests {
             };
             assert_eq!(key.camelot(), expected, "{}", key.name());
         }
+    }
+
+    #[test]
+    fn the_keynet_class_order_is_the_camelot_wheel() {
+        for (index, name, camelot, traktor) in [
+            (0_u8, "G# minor", "1A", "6m"),
+            (3, "F minor", "4A", "9m"),
+            (7, "A minor", "8A", "1m"),
+            (12, "B major", "1B", "6d"),
+            (19, "C major", "8B", "1d"),
+            (23, "E major", "12B", "5d"),
+        ] {
+            let key = Key::from_camelot_index(index).expect("a class");
+            assert_eq!(key.name(), name, "class {index}");
+            assert_eq!(key.camelot(), camelot, "class {index}");
+            assert_eq!(key.traktor(), traktor, "class {index}");
+        }
+        assert!(Key::from_camelot_index(24).is_none());
     }
 }

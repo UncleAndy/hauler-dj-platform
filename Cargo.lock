@@ -399,6 +399,7 @@ dependencies = [
  "dj-beatmodel",
  "dj-codec",
  "dj-signalsmith-sys",
+ "rustfft",
 ]
 
 [[package]]
@@ -546,6 +547,7 @@ dependencies = [
  "dj-controller-core",
  "dj-deck",
  "dj-domain",
+ "dj-keymodel",
  "dj-library",
  "dj-mixer",
  "dj-models",
@@ -606,6 +608,14 @@ name = "dj-hid"
 version = "0.3.2"
 dependencies = [
  "hidapi",
+]
+
+[[package]]
+name = "dj-keymodel"
+version = "0.3.2"
+dependencies = [
+ "dj-analysis",
+ "ort",
 ]
 
 [[package]]

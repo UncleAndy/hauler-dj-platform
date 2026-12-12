@@ -25,6 +25,7 @@ pub mod automix;
 pub mod beatmodel;
 pub mod fxcheck;
 pub mod history;
+pub mod keymodel;
 pub mod log;
 pub mod meta;
 pub mod metronome;

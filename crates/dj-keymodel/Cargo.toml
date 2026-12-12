@@ -1,0 +1,17 @@
+[package]
+name = "dj-keymodel"
+description = "openkeyscan3 ONNX session: a CQT goes in, one of 24 keys and its confidence come out."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+dj-analysis = { path = "../dj-analysis" }
+# The session is CPU-only: the key model is 18.8 MB and ~130 ms per track, so a GPU provider would
+# add a failure path without buying anything. `load-dynamic` keeps the library out of the build.
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
+
+[lints]
+workspace = true

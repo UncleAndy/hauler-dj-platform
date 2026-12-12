@@ -69,6 +69,11 @@ fn library() -> Option<PathBuf> {
     None
 }
 
+/// Библиотека ONNX Runtime, найденная той же лестницей: её же берёт модель тональности.
+pub fn ort_library() -> Option<PathBuf> {
+    library()
+}
+
 /// Универсальная сборка ONNX Runtime, поставленная в хранилище приложения (`scripts/ort-runtime.sh`).
 ///
 /// Раскладка та же, что у модели: `<хранилище>/<id>/<variant>/<version>/`, а библиотека лежит в `lib/` рядом со

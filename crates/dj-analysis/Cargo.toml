@@ -10,6 +10,7 @@ authors.workspace = true
 [dependencies]
 dj-codec = { path = "../dj-codec" }
 dj-signalsmith-sys = { path = "../dj-signalsmith-sys" }
+rustfft = "6"
 
 [lints]
 workspace = true

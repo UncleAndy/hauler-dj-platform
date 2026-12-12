@@ -422,8 +422,23 @@ pub fn measure_key(store: &Store, volume: &str, root: &Path, path: &Path, force:
     if !force && known.as_ref().is_some_and(|meta| meta.key.is_some()) {
         return false;
     }
+    if let Some((key, confidence)) = crate::keymodel::analyse(path) {
+        let reading = KeyReading {
+            key: key.traktor(),
+            confidence: Some(confidence),
+            model: "openkeyscan3".to_string(),
+        };
+        return write_key(store, volume, root, path, &reading, force).is_ok();
+    }
     match dj_analysis::key::analyse(path) {
-        Ok(Some(key)) => write_key(store, volume, root, path, &key.traktor(), force).is_ok(),
+        Ok(Some(key)) => {
+            let reading = KeyReading {
+                key: key.traktor(),
+                confidence: None,
+                model: "built-in detector".to_string(),
+            };
+            write_key(store, volume, root, path, &reading, force).is_ok()
+        }
         Ok(None) => {
             crate::log::info(format!("{}: no key found", path.display()));
             false
@@ -722,6 +737,17 @@ pub fn row_of(meta: &TrackMeta, path: &Path) -> dj_library::TrackRow {
     }
 }
 
+/// One key measurement: the answer, its confidence and the detector that produced it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyReading {
+    /// The key in the app's notation (`9m`).
+    pub key: String,
+    /// Softmax of the winning class, when a model produced the answer.
+    pub confidence: Option<f32>,
+    /// `openkeyscan3`, `built-in detector` or `manual`.
+    pub model: String,
+}
+
 /// Store the measured key, unless the file already carries one.
 ///
 /// A key already in the file is a decision — the DJ's ear, or another program's — and a detector does
@@ -731,10 +757,10 @@ pub fn write_key(
     volume: &str,
     root: &Path,
     path: &Path,
-    key: &str,
+    reading: &KeyReading,
     force: bool,
 ) -> Result<bool, String> {
-    if key.trim().is_empty() {
+    if reading.key.trim().is_empty() {
         return Ok(false);
     }
     let now_ms = SystemTime::now()
@@ -752,7 +778,9 @@ pub fn write_key(
     if !force && meta.key.is_some() {
         return Ok(false);
     }
-    meta.key = Some(key.to_owned());
+    meta.key = Some(reading.key.clone());
+    meta.key_confidence = reading.confidence;
+    meta.key_model = Some(reading.model.clone());
     if existed {
         meta.bump(now_ms);
     }

@@ -245,6 +245,15 @@ pub struct TrackMeta {
     pub auto_gain_db: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// How sure the key measurement is, 0…1: the softmax of the winning class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_confidence: Option<f32>,
+    /// Which detector produced the key (`openkeyscan3`, `built-in detector`, `manual`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_model: Option<String>,
+    /// Version of the measured feature set: 0 for a record written before the version existed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub analysis_version: u32,
     #[serde(default)]
     pub rating: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -353,6 +362,10 @@ fn unity_gain() -> f64 {
     1.0
 }
 
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 impl TrackMeta {
     /// A fresh record for a file nobody has edited yet.
     pub fn new(fingerprint: Fingerprint, now_ms: u64) -> Self {
@@ -370,6 +383,9 @@ impl TrackMeta {
             gain: unity_gain(),
             auto_gain_db: None,
             key: None,
+            key_confidence: None,
+            key_model: None,
+            analysis_version: 0,
             rating: 0,
             notes: None,
             analysis_lock: false,
