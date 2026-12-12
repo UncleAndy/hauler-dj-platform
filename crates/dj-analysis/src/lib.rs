@@ -12,6 +12,7 @@
 pub mod beat;
 pub mod cache;
 pub mod cqt;
+pub mod detailed;
 pub mod key;
 pub mod loudness;
 pub mod tempo;
@@ -19,5 +20,6 @@ pub mod waveform;
 
 pub use cache::{Fingerprint, WaveformCache, write_envelope};
 pub use cqt::Cqt;
+pub use detailed::Detailed;
 pub use key::{Key, Mode};
 pub use waveform::{Bucket, OVERVIEW_FRAMES_PER_BUCKET, Peaks, analyse};
