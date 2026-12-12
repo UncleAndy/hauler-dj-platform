@@ -85,8 +85,11 @@ machinery underneath: where the measurement runs, in what order, and what the wi
   `libcublasLt.so.12`, `libcublas.so.12`, `libcudart.so.12`, `libcurand.so.10`, `libcudnn.so.9` — are not redistributed
   here (NVIDIA's licence) and must be on the machine beside the driver's `libcuda.so.1`. On NixOS `scripts/gpu-env.sh`
   assembles the path from the user's nixpkgs; on other distributions the CUDA runtime packages put it where the loader
-  looks. Without them the same binary measures on the CPU, and the journal names the library it wanted.
-- **Windows:** MSI and zip, as before, with the ONNX Runtime that ships in the package.
+  looks. Without them the same binary measures on the CPU, and the journal names the library it wanted. **This is the
+  Linux story**: the packages carry no ONNX Runtime at all, only the description in `models/runtime.toml`.
+- **Windows:** MSI and zip, as before, with the CPU build of ONNX Runtime inside the package. The CUDA provider is
+  not wired for Windows in this release — no provider DLL, no cuDNN, no variant in the manifest — so the model measures
+  on the CPU there, and the window says so through the same journal line.
 
 ## Known limits
 
