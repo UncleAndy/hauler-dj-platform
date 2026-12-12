@@ -159,6 +159,17 @@ pub fn plan(rows: &[DetailedRow], request: &PlanRequest) -> Plan {
         selected.push(candidates.remove(best));
     }
 
+    // A clean outro is a property of the closing track, not a bonus that every candidate earns.
+    if request.clean_outro
+        && selected.len() > 1
+        && let Some(clean) = selected
+            .iter()
+            .position(|track| track.clean_outro == Some(true))
+    {
+        let last = selected.len() - 1;
+        selected.swap(clean, last);
+    }
+
     Plan {
         tracks: selected,
         considered: rows.len(),
