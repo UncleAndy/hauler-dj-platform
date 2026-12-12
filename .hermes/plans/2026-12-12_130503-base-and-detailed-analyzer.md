@@ -1,6 +1,6 @@
 # Base Analyzer и Detailed Analyzer — общий план доработок
 
-Статус: к обсуждению, код не тронут. Заменяет прошлый набросок «Detailed analyze» целиком и включает определение тональности (вход — `tmp/key-detect/`) и настроение/валентность.
+Статус: решение по ключу принято (Base — `openkeyscan3`, Detailed наследует), код не тронут. Заменяет прошлый набросок «Detailed analyze» целиком и включает определение тональности (вход — `tmp/key-detect/`) и настроение/валентность.
 
 ## 0. Два анализатора
 
@@ -16,7 +16,7 @@
 
 ### 0.2 Detailed Analyzer
 
-Что: Base целиком + deep-1 (дешёвые признаки без модели) + deep-2 (признаки из стемов и настроение) + опционально «quality key».
+Что: Base целиком + deep-1 (дешёвые признаки без модели) + deep-2 (признаки из стемов и настроение). Ключ не перемеряется — наследуется результат Base.
 
 Когда: только по явной команде, on-demand; в импорт не входит.
 
@@ -36,22 +36,27 @@
 
 | Вариант | Что это | Точность на GiantSteps Key (604) | Лицензия | Размер |
 |---|---|---|---|---|
-| MusicalKeyCNN (KeyNet) | CNN на CQT, 24 класса, global average pool | 66.72 % exact / 73.51 % weighted | MIT | 1.9 МБ (`keynet.pt`) |
-| OpenKeyScan | форк KeyNet + сервер; `openkeyscan3.pt` 18.8 МБ | в README не заявлена — мерить | MIT | 1.9 / 1.9 / 18.8 МБ |
-| MusicFM + MLP | MusicFM-MSD (330M) + MLP-голова | 72.19 % / 77.62 % | MIT / Apache-2.0 | 1.3 ГБ |
+| **openkeyscan3** | форк KeyNet + сервер; `openkeyscan3.pt` | **71.03 % exact / 76.87 % weighted** (наш замер) | MIT | 18.8 МБ |
+| MusicalKeyCNN (KeyNet) | CNN на CQT, 24 класса, global average pool | 55.63 % / 62.63 % (наш замер) | MIT | 1.9 МБ (`keynet.pt`) |
+| MusicFM + MLP | MusicFM-MSD (330M) + MLP-голова | 72.19 % / 77.62 % (статья; чекпоинт не опубликован) | MIT / Apache-2.0 | 1.3 ГБ |
 | MusicFMInference | только энкодер, головы нет | — | MIT / Apache-2.0 | 330M |
+| S-KEY (`deezer/skey`) | VQT + ChromaNet, self-supervised | 72.1 MIREX (статья) | код MIT, **веса NC** | 765 КБ |
+
+Замер: официальные 604 GS, CQT KeyNet-фронтенд, стенд `tmp/keybench/`. Копия `for-keys` — другая кодировка тех же превью (120.265 с против 120.0 с), её цифры не сравнивать.
 
 Для сравнения: Mixed In Key 8.3 — 69.37 % / 75.70 %; rekordbox 7.12 — 56.79 % / 65.53 %; наш текущий детектор — 4 из 8 против Essentia (B07), в шапке модуля прямо записано «ненадёжен на реальных миксах».
 
 ### 1.2 Решение
 
-* **Base: KeyNet** (`keynet.pt`). MIT, 1.9 МБ, простой ONNX-граф, CPU-дешёвый. При отсутствии модели — прежний хрома-детектор (`crates/dj-analysis/src/key.rs`) как fallback, как классический детектор темпа без beat-модели.
-* **Detailed: MusicFM + MLP — «quality key»**, но только после (а) подтверждённого ONNX-экспорта с паритетом с PyTorch и (б) выигрыша по точности на своих треках. Иначе в план не входит.
-* **OpenKeyScan** — dev-oracle и бенчмарк, не рантайм-зависимость (Python + PyTorch ~780 МБ в Rust-приложении не нужны). Его `openkeyscan3.pt` — ещё один кандидат, точность которого надо измерить.
+* **Base: `openkeyscan3`** (`openkeyscan3.pt`). MIT, 18.8 МБ, тот же CQT-фронтенд, что у KeyNet. На официальных 604 — 71.03 % exact / 76.87 % weighted против 55.63 / 62.63 у KeyNet: +15 п.п. exact за ~130 мс на трек сверх CQT. При отсутствии модели — прежний хрома-детектор (`crates/dj-analysis/src/key.rs`) как fallback, как классический детектор темпа без beat-модели.
+* **Detailed: ключ наследует от Base.** Своего детектора у Detailed нет: перемер на стемах/CLAP выигрыша не даёт, а расхождение Base/Detailed — источник путаницы.
+* **MusicFM + MLP — закрыто.** 72.19 / 77.62 только в статье: чекпоинт `best_model.pt` (1.3 ГБ) не опубликован, HF-репозиторий содержит только код; воспроизвести на своих 604 нельзя. +0.75 п.п. weighted за 70× размер и ~3 с/трек не окупаются.
+* **S-KEY — исключено по лицензии.** Код MIT, но веса `skey.pt` — non-commercial research only; по статье 72.1 MIREX, ниже openkeyscan3. Не используем даже локально.
+* **KeyNet — отклонён** как base: тот же фронтенд, но −15 п.п. exact на официальных 604.
 
 ### 1.3 Вход — CQT, а не STFT
 
-KeyNet ест constant-Q спектрограмму, не STFT и не mel. Параметры из `tmp/key-detect/MusicalKeyCNN/preprocess_data.py:34-35, 75-82` и `predict_keys.py:75-80`:
+openkeyscan3 ест constant-Q спектрограмму (наследует фронтенд KeyNet), не STFT и не mel. Параметры из `tmp/key-detect/MusicalKeyCNN/preprocess_data.py:34-35, 75-82` и `predict_keys.py:75-80`:
 
 ```
 sr = 44100, hop_length = 8820, n_bins = 105, bins_per_octave = 24, fmin = 65
@@ -129,9 +134,8 @@ chunk = spec[:, 0:-2]          # 103 частотных бина
 | Назначение | Модель | Лицензия | Размер | Когда |
 |---|---|---|---|---|
 | Темп | `beat_this` (есть) | MIT | 10.6 / 81 МБ | Base |
-| Ключ (base) | KeyNet `keynet.pt` | MIT | 1.9 МБ | Base, по умолчанию |
-| Ключ (base, кандидат) | `openkeyscan3.pt` | MIT | 18.8 МБ | Base, после замера |
-| Ключ (quality) | MusicFM + MLP | MIT / Apache-2.0 | 1.3 ГБ | Detailed, если ONNX сойдётся |
+| Ключ (base) | `openkeyscan3.pt` | MIT | 18.8 МБ | Base, по умолчанию |
+| Ключ (base, fallback) | хрома-детектор `crates/dj-analysis/src/key.rs` | — | — | Base, если модели нет |
 | Настроение (quality) | LAION CLAP `larger_clap_music` | Apache-2.0 | аудиоэнкодер + матрица текстовых эмбеддингов | Detailed deep-2, после замеров |
 | Настроение (ONNX, запасной) | `Xenova/clap-htsat-unfused` | Apache-2.0 | ONNX-экспорт | Detailed deep-2 |
 | Стемы (default) | `mel-band-roformer-duality-kara2-student` | Apache-2.0 | 235 МБ | Detailed deep-2 |
@@ -140,6 +144,9 @@ chunk = spec[:, 0:-2]          # 103 частотных бина
 | Стемы (качество) | `bs-roformer-ep317` | MIT + оговорка MUSDB18-HQ | 644 МБ | экспорт, не default |
 | Исключено | `bs-roformer-sw-6stem` | веса без лицензии | — | не включать |
 | Исключено | `htdemucs-ort` | репо молчит | — | не нужен, есть `htdemucs.onnx` |
+| Исключено | KeyNet `keynet.pt` | MIT | 1.9 МБ | −15 п.п. exact, не нужен |
+| Исключено | MusicFM + MLP | MIT / Apache-2.0 | 1.3 ГБ | чекпоинт не опубликован |
+| Исключено | S-KEY `skey.pt` | код MIT, веса NC | 765 КБ | NC, запрещено |
 | Исключено | MERT-v1 | CC BY-NC-4.0 | — | NC, запрещено |
 | Исключено | MTG/Essentia moodtheme | CC BY-NC-SA 4.0 | — | NC + AGPL, запрещено |
 
@@ -158,23 +165,23 @@ chunk = spec[:, 0:-2]          # 103 частотных бина
 * `AnalyzeDetailed { paths, parallel }` — новая команда; стоп — `AnalyzeCancel`.
 * `AnalyzeState` (`crates/dj-domain/src/lib.rs:2140`) — добавить `tier`/`phase` и счётчики `deep`, `stems`, `mood` (с `serde(default)`).
 * Роутинг: `apps/dj-engine/src/lib.rs:2991` → `Routed::AnalyzeDetailedFiles`; обработка по образцу `apps/dj-engine/src/main.rs:3626`.
-* Обёртки моделей: `apps/dj-engine/src/beatmodel.rs` — шаблон; новые `keymodel.rs` (KeyNet/MusicFM), `stemmodel.rs`, `moodmodel.rs` (CLAP).
-* `AnalysisSettings` (`crates/dj-config/src/lib.rs:605`): `key_model` (keynet/openkeyscan3/musicfm), `stem_model`, `stem_device`, `mood_model` (off/clap), `deep_parallel`.
+* Обёртки моделей: `apps/dj-engine/src/beatmodel.rs` — шаблон; новые `keymodel.rs` (openkeyscan3), `stemmodel.rs`, `moodmodel.rs` (CLAP).
+* `AnalysisSettings` (`crates/dj-config/src/lib.rs:605`): `key_model` (openkeyscan3/chroma), `stem_model`, `stem_device`, `mood_model` (off/clap), `deep_parallel`.
 * UI: «Analyze…» остаётся Base; «Detailed analyze» — рядом.
 
 ## 6. Этапы
 
 ### Этап 0 — замеры и решения (до кода)
-Прогнать `keynet.pt`, `openkeyscan3.pt`, MusicFM+MLP на своих треках с известными ключами (не менее 30). Отдельно — паритет CQT (Rust ↔ librosa) на фикстуре. Для настроения — подобрать словарь и снять CLAP-скоры на известных треках (весёлый/грустный/агрессивный/спокойный).
-Критерий приёмки: числа записаны; **порог вердикта зафиксирован до прогона**; по ним выбран base-детектор, дан ответ по MusicFM и по CLAP.
+Ключ измерен: `openkeyscan3.pt` 71.03 / 76.87, `keynet.pt` 55.63 / 62.63 на официальных 604; MusicFM+MLP — только статья (чекпоинт не опубликован); S-KEY — NC. Решение: Base = `openkeyscan3`, Detailed наследует. Осталось: паритет CQT (Rust ↔ librosa) на фикстуре и подбор словаря/CLAP-скоров для настроения на известных треках (весёлый/грустный/агрессивный/спокойный).
+Критерий приёмки: паритет CQT записан; **порог вердикта зафиксирован до прогона**; по нему дан ответ по CLAP.
 
 ### Этап 1 — хранилище
 Аддитивные поля в `TrackMeta`, `analysis_version`, миграция индекса, пустые пока колонки.
 Критерий приёмки: старый `.djmeta` и индекс v7 читаются без потерь; старый билд не стирает новые поля; новый читает старые.
 
-### Этап 2 — Base Analyzer: KeyNet
-CQT в Rust с паритет-тестом; экспорт ONNX; запись в `model.toml`; замена детектора в `measure_key`; fallback на `key.rs` без модели; `key_confidence`/`key_model`.
-Критерий приёмки: `--key-check` зелёный; на замере не хуже текущего детектора; повторный прогон даёт тот же ключ; без модели работает старый путь.
+### Этап 2 — Base Analyzer: openkeyscan3
+CQT в Rust с паритет-тестом; ONNX-экспорт `openkeyscan3.pt`; запись в `model.toml`; замена детектора в `measure_key`; fallback на `key.rs` без модели; `key_confidence`/`key_model`.
+Критерий приёмки: `--key-check` зелёный; на официальных 604 не ниже 71 % exact (замер этапа 0); повторный прогон даёт тот же ключ; без модели работает старый путь.
 
 ### Этап 3 — Base Analyzer: сохранение уже считаемого
 `tempo_confidence`, `key_confidence` в `.djmeta` и индексе.
@@ -192,17 +199,13 @@ CQT в Rust с паритет-тестом; экспорт ONNX; запись в
 Аудиоэнкодер CLAP в ONNX; офлайн — матрица текстовых эмбеддингов словаря; рантайм — скоры `mood_tags` и проекция `valence`/`arousal`. Только после замера на своих треках.
 Критерий приёмки: на известных треках CLAP различает настроения лучше `valence_proxy`; паритет ONNX↔PyTorch в допуске; иначе остаётся proxy, этап закрывается «не входит».
 
-### Этап 7 — Detailed Analyzer: quality key (MusicFM), при условии
-Только если ONNX-экспорт даёт паритет и точность выше KeyNet на своих треках.
-Критерий приёмки: паритет с PyTorch в пределах допуска; выигрыш по точности; иначе этап закрывается «не входит».
-
-### Этап 8 — валидация и критерии
+### Этап 7 — валидация и критерии
 Замер на реальных треках до попадания признаков в генератор плейлистов. Пороги — до данных.
 
 ## 7. Проверки
 
-* `--key-check` (существующий) переводится на KeyNet.
-* Бенчмарк на своих треках: согласие с эталоном не ниже порога из этапа 0.
+* `--key-check` (существующий) переводится на `openkeyscan3`.
+* Бенчмарк на официальных 604: exact не ниже 71.03 %, weighted не ниже 76.87 % (замер этапа 0).
 * Паритет CQT (Rust ↔ librosa) на фикстуре.
 * CLAP: паритет ONNX↔PyTorch; различение настроений на известных треках.
 * Детерминизм: два прогона на CPU дают одинаковые значения.
@@ -213,12 +216,12 @@ CQT в Rust с паритет-тестом; экспорт ONNX; запись в
 
 * CQT-паритет — главный риск этапа 2. Ошибка здесь обесценивает модель.
 * GiantSteps — в основном электроника; на своей коллекции цифры могут быть другими. Мерить, не переносить.
-* MusicFM: 1.3 ГБ, conformer с attention — ONNX-экспорт может не сойтись; тогда только offline-oracle.
+* MusicFM закрыт: чекпоинт `best_model.pt` не опубликован; возвращаться, только если автор его выложит.
 * CLAP: аудиоэнкодер тяжёлый, zero-shot точность средняя, словарь и пороги субъективны; текстовые эмбеддинги фиксируются офлайн; без валидации на своих треках в критерий не пускать.
-* NC-модели (MERT, MTG/Essentia) не используем, даже локально — чтобы не притащить их в сборку позже.
+* NC-модели (S-KEY, MERT, MTG/Essentia) не используем, даже локально — чтобы не притащить их в сборку позже.
 * Стемы: цена (только on-demand), швы чанков (игнорировать границы), провайдер (писать `provider`, тесты на CPU).
 * Лицензии: Apache NOTICE; `bs-roformer-ep317` — оговорка MUSDB18-HQ (вернуться перед коммерческой упаковкой).
-* Не раздувать Base: KeyNet дешёвый, но остальное из deep — только в Detailed.
+* Не раздувать Base: `openkeyscan3` — CQT + 18.8 МБ, ~130 мс; остальное из deep — только в Detailed.
 
 ## 9. Вне рамок
 
