@@ -485,7 +485,7 @@ impl Index {
                 detailed.clean_intro.map(i64::from),
                 detailed.clean_outro.map(i64::from),
                 i64::from(detailed.version),
-                detailed.model.as_deref(),
+                detailed.model.as_deref().unwrap_or(""),
                 f64::from(detailed.lra),
                 f64::from(detailed.crest_factor),
                 detailed
@@ -500,7 +500,7 @@ impl Index {
                 detailed.mood_clap2_margin.map(f64::from),
                 detailed.mood_proxy_label.as_deref(),
                 detailed.mood_agreement.map(i64::from),
-                detailed.mood_model.as_deref(),
+                detailed.mood_model.as_deref().unwrap_or(""),
             ],
         )?;
         Ok(())
@@ -1464,6 +1464,171 @@ impl Index {
         })
     }
 
+    /// One page for the playlist generator: tracks joined with their Detailed features.
+    ///
+    /// This is deliberately a separate query from [`Index::page`]: the collection list is the DJ's
+    /// view and has its own wire shape, while the generator asks by measurements. Only rows whose
+    /// detailed pass exists can match a feature filter; an empty filter still shows all tracks that
+    /// have a detailed row.
+    pub fn detailed_page(&self, query: &DetailedQuery) -> Result<DetailedPage, IndexError> {
+        let mut args: Vec<Value> = Vec::new();
+        let mut filters: Vec<String> = Vec::new();
+
+        if !query.roots.is_empty() {
+            let mut marks = Vec::with_capacity(query.roots.len() * 2);
+            for folder in &query.roots {
+                for prefix in Self::root_prefixes(folder) {
+                    args.push(Value::Text(prefix));
+                    marks.push(format!("tracks.path LIKE ?{} || '%'", args.len()));
+                }
+            }
+            filters.push(format!("({})", marks.join(" OR ")));
+        }
+        if let Some(search) = query
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            args.push(Value::Text(Self::like_needle(search)));
+            let at = args.len();
+            filters.push(format!(
+                "(dj_lower(tracks.artist) LIKE ?{at} ESCAPE '\\' OR dj_lower(tracks.album) LIKE ?{at} ESCAPE '\\' OR dj_lower(tracks.title) LIKE ?{at} ESCAPE '\\')"
+            ));
+        }
+
+        macro_rules! range {
+            ($field:literal, $min:expr, $max:expr) => {
+                if let Some(value) = $min {
+                    args.push(Value::Real(f64::from(value)));
+                    filters.push(format!("track_detailed.{} >= ?{}", $field, args.len()));
+                }
+                if let Some(value) = $max {
+                    args.push(Value::Real(f64::from(value)));
+                    filters.push(format!("track_detailed.{} <= ?{}", $field, args.len()));
+                }
+            };
+        }
+        if let Some(value) = query.bpm_min {
+            args.push(Value::Real(f64::from(value)));
+            filters.push(format!("tracks.bpm >= ?{}", args.len()));
+        }
+        if let Some(value) = query.bpm_max {
+            args.push(Value::Real(f64::from(value)));
+            filters.push(format!("tracks.bpm <= ?{}", args.len()));
+        }
+        range!("energy", query.energy_min, query.energy_max);
+        range!("valence_proxy", query.valence_min, query.valence_max);
+        range!("arousal", query.arousal_min, query.arousal_max);
+        range!("vocal_score", query.vocal_min, query.vocal_max);
+        range!("harmonic_ratio", query.harmonic_min, query.harmonic_max);
+
+        if let Some(mood) = query
+            .mood
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            args.push(Value::Text(mood.to_string()));
+            filters.push(format!("track_detailed.mood_clap2_label = ?{}", args.len()));
+        }
+        if let Some(agreement) = query.agreement {
+            args.push(Value::Integer(i64::from(agreement)));
+            filters.push(format!("track_detailed.mood_agreement = ?{}", args.len()));
+        }
+        for (column, wanted) in [
+            ("clean_intro", query.clean_intro),
+            ("clean_outro", query.clean_outro),
+        ] {
+            if let Some(value) = wanted {
+                args.push(Value::Integer(i64::from(value)));
+                filters.push(format!("track_detailed.{column} = ?{}", args.len()));
+            }
+        }
+
+        let mut where_sql = " WHERE track_detailed.fingerprint IS NOT NULL".to_string();
+        if !filters.is_empty() {
+            where_sql.push_str(&format!(" AND {}", filters.join(" AND ")));
+        }
+        let total: i64 = self.connection.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM tracks JOIN track_detailed ON track_detailed.fingerprint = tracks.fingerprint{where_sql}"
+            ),
+            params_from_iter(args.iter()),
+            |row| row.get(0),
+        )?;
+
+        let limit = if query.limit == 0 { 100 } else { query.limit };
+        args.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+        let limit_at = args.len();
+        args.push(Value::Integer(
+            i64::try_from(query.offset).unwrap_or(i64::MAX),
+        ));
+        let offset_at = args.len();
+        let direction = if query.ascending { "ASC" } else { "DESC" };
+        let (null_guard, order) = match query.order {
+            DetailedOrder::Artist => ("trim(tracks.artist) = ''", "tracks.artist COLLATE NOCASE"),
+            DetailedOrder::Bpm => ("tracks.bpm IS NULL", "tracks.bpm"),
+            DetailedOrder::Energy => ("track_detailed.energy IS NULL", "track_detailed.energy"),
+            DetailedOrder::Valence => (
+                "track_detailed.valence_proxy IS NULL",
+                "track_detailed.valence_proxy",
+            ),
+            DetailedOrder::Arousal => ("track_detailed.arousal IS NULL", "track_detailed.arousal"),
+            DetailedOrder::Vocal => (
+                "track_detailed.vocal_score IS NULL",
+                "track_detailed.vocal_score",
+            ),
+        };
+        let sql = format!(
+            "SELECT tracks.fingerprint, tracks.path, tracks.artist, tracks.title, tracks.album,
+                    tracks.bpm, tracks.musical_key, track_detailed.energy, track_detailed.loudness_db,
+                    track_detailed.valence_proxy, track_detailed.arousal, track_detailed.vocal_score,
+                    track_detailed.harmonic_ratio, track_detailed.clean_intro,
+                    track_detailed.clean_outro, track_detailed.mood_clap2_label,
+                    track_detailed.mood_clap2_margin, track_detailed.mood_proxy_label,
+                    track_detailed.mood_agreement
+             FROM tracks JOIN track_detailed ON track_detailed.fingerprint = tracks.fingerprint
+             {where_sql}
+             ORDER BY CASE WHEN {null_guard} THEN 1 ELSE 0 END, {order} {direction},
+                      tracks.artist COLLATE NOCASE, tracks.album COLLATE NOCASE,
+                      tracks.title COLLATE NOCASE
+             LIMIT ?{limit_at} OFFSET ?{offset_at}"
+        );
+        let mut statement = self.connection.prepare(&sql)?;
+        let rows = statement
+            .query_map(params_from_iter(args.iter()), Self::detailed_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(DetailedPage {
+            rows,
+            total: usize::try_from(total).unwrap_or(usize::MAX),
+        })
+    }
+
+    fn detailed_row(raw: &rusqlite::Row<'_>) -> rusqlite::Result<DetailedRow> {
+        Ok(DetailedRow {
+            fingerprint: raw.get(0)?,
+            path: raw.get(1)?,
+            artist: raw.get(2)?,
+            title: raw.get(3)?,
+            album: raw.get(4)?,
+            bpm: raw.get(5)?,
+            musical_key: raw.get(6)?,
+            energy: raw.get::<_, Option<f64>>(7)?.map(|value| value as f32),
+            loudness_db: raw.get::<_, Option<f64>>(8)?.map(|value| value as f32),
+            valence_proxy: raw.get::<_, Option<f64>>(9)?.map(|value| value as f32),
+            arousal: raw.get::<_, Option<f64>>(10)?.map(|value| value as f32),
+            vocal_score: raw.get::<_, Option<f64>>(11)?.map(|value| value as f32),
+            harmonic_ratio: raw.get::<_, Option<f64>>(12)?.map(|value| value as f32),
+            clean_intro: raw.get::<_, Option<i64>>(13)?.map(|value| value != 0),
+            clean_outro: raw.get::<_, Option<i64>>(14)?.map(|value| value != 0),
+            mood_clap2_label: raw.get::<_, Option<String>>(15)?,
+            mood_clap2_margin: raw.get::<_, Option<f64>>(16)?.map(|value| value as f32),
+            mood_proxy_label: raw.get::<_, Option<String>>(17)?,
+            mood_agreement: raw.get::<_, Option<i64>>(18)?.map(|value| value != 0),
+        })
+    }
+
     /// Column names, so a test can prove that cue points do not live here.
     pub fn columns(&self) -> Result<Vec<String>, IndexError> {
         let mut statement = self.connection.prepare("PRAGMA table_info(tracks)")?;
@@ -1546,6 +1711,95 @@ pub struct PageQuery {
     /// The folders the list is opened on: a row outside them is not in this collection. Empty means
     /// every row, which is what a rebuild or a probe wants.
     pub roots: Vec<std::path::PathBuf>,
+}
+
+/// What the playlist generator orders a Detailed page by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DetailedOrder {
+    /// The DJ's default: artist, album, title.
+    #[default]
+    Artist,
+    /// Tempo.
+    Bpm,
+    /// Deep-1 energy.
+    Energy,
+    /// Deep-1 valence proxy.
+    Valence,
+    /// Deep-1 arousal.
+    Arousal,
+    /// Deep-2 vocal share.
+    Vocal,
+}
+
+/// One question about tracks and their Detailed features.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DetailedQuery {
+    /// The folders the generator is working in; empty means every root.
+    pub roots: Vec<std::path::PathBuf>,
+    /// Matched against artist, album and title.
+    pub search: Option<String>,
+    /// Tempo range, BPM.
+    pub bpm_min: Option<f32>,
+    pub bpm_max: Option<f32>,
+    /// Deep-1 energy, 0…1.
+    pub energy_min: Option<f32>,
+    pub energy_max: Option<f32>,
+    /// Deep-1 valence/arousal, 0…1.
+    pub valence_min: Option<f32>,
+    pub valence_max: Option<f32>,
+    pub arousal_min: Option<f32>,
+    pub arousal_max: Option<f32>,
+    /// Deep-2 vocal share, 0…1.
+    pub vocal_min: Option<f32>,
+    pub vocal_max: Option<f32>,
+    /// Deep-2 harmonic ratio, 0…1.
+    pub harmonic_min: Option<f32>,
+    pub harmonic_max: Option<f32>,
+    /// The CLAP2 opinion, one of calm/sad/aggressive/euphoric.
+    pub mood: Option<String>,
+    /// `Some(false)` is the uncertain set: CLAP2 and the proxy disagree.
+    pub agreement: Option<bool>,
+    /// Clean intro/outro flags; `Some(true)` keeps only clean ones.
+    pub clean_intro: Option<bool>,
+    pub clean_outro: Option<bool>,
+    /// Which feature orders the page.
+    pub order: DetailedOrder,
+    /// True for A→Z / low→high.
+    pub ascending: bool,
+    pub offset: usize,
+    /// Zero means a hundred.
+    pub limit: usize,
+}
+
+/// One row for the generator: the names plus the measurements it filters on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetailedRow {
+    pub fingerprint: String,
+    pub path: String,
+    pub artist: String,
+    pub title: String,
+    pub album: String,
+    pub bpm: Option<f64>,
+    pub musical_key: Option<String>,
+    pub energy: Option<f32>,
+    pub loudness_db: Option<f32>,
+    pub valence_proxy: Option<f32>,
+    pub arousal: Option<f32>,
+    pub vocal_score: Option<f32>,
+    pub harmonic_ratio: Option<f32>,
+    pub clean_intro: Option<bool>,
+    pub clean_outro: Option<bool>,
+    pub mood_clap2_label: Option<String>,
+    pub mood_clap2_margin: Option<f32>,
+    pub mood_proxy_label: Option<String>,
+    pub mood_agreement: Option<bool>,
+}
+
+/// The answer for the generator.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DetailedPage {
+    pub rows: Vec<DetailedRow>,
+    pub total: usize,
 }
 
 /// The answer: the rows of the page, and how many the filter found in all.
@@ -1923,6 +2177,124 @@ mod tests {
         };
         index.set_detailed("d", &notes).expect("write");
         assert_eq!(index.detailed("d").expect("query"), Some(notes));
+    }
+
+    #[test]
+    fn a_detailed_page_filters_on_measurements() {
+        let dir = scratch("detailed-page");
+        let mut index = Index::open(&dir.join("library.db")).expect("open");
+        for (fingerprint, path, bpm) in [
+            ("a", "/music/a.flac", 128.0),
+            ("b", "/music/b.flac", 90.0),
+            ("c", "/music/c.flac", 140.0),
+        ] {
+            index
+                .connection
+                .execute(
+                    "INSERT INTO tracks (fingerprint, path, bpm) VALUES (?1, ?2, ?3)",
+                    params![fingerprint, path, bpm],
+                )
+                .expect("track");
+        }
+        let mut loud = DetailedFeatures {
+            version: 1,
+            energy: 0.9,
+            arousal: 0.8,
+            valence_proxy: 0.8,
+            vocal_score: Some(0.1),
+            harmonic_ratio: Some(0.6),
+            clean_intro: Some(true),
+            mood_clap2_label: Some("euphoric".to_string()),
+            mood_clap2_margin: Some(0.2),
+            mood_proxy_label: Some("euphoric".to_string()),
+            mood_agreement: Some(true),
+            ..DetailedFeatures::default()
+        };
+        let mut quiet = DetailedFeatures {
+            version: 1,
+            energy: 0.2,
+            arousal: 0.2,
+            valence_proxy: 0.3,
+            vocal_score: Some(0.8),
+            harmonic_ratio: Some(0.9),
+            clean_intro: Some(false),
+            mood_clap2_label: Some("calm".to_string()),
+            mood_clap2_margin: Some(0.01),
+            mood_proxy_label: Some("aggressive".to_string()),
+            mood_agreement: Some(false),
+            ..DetailedFeatures::default()
+        };
+        let mut middle = DetailedFeatures {
+            version: 1,
+            energy: 0.5,
+            arousal: 0.9,
+            valence_proxy: 0.1,
+            vocal_score: Some(0.2),
+            harmonic_ratio: Some(0.2),
+            clean_intro: Some(true),
+            mood_clap2_label: Some("aggressive".to_string()),
+            mood_clap2_margin: Some(0.1),
+            mood_proxy_label: Some("aggressive".to_string()),
+            mood_agreement: Some(true),
+            ..DetailedFeatures::default()
+        };
+        loud.mood_clap2_scores = Some([0.4, 0.1, 0.1, 0.4]);
+        quiet.mood_clap2_scores = Some([0.4, 0.3, 0.2, 0.1]);
+        middle.mood_clap2_scores = Some([0.1, 0.1, 0.5, 0.2]);
+        index.set_detailed("a", &loud).expect("loud");
+        index.set_detailed("b", &quiet).expect("quiet");
+        index.set_detailed("c", &middle).expect("middle");
+
+        let page = index
+            .detailed_page(&DetailedQuery {
+                order: DetailedOrder::Energy,
+                ascending: false,
+                ..DetailedQuery::default()
+            })
+            .expect("all");
+        assert_eq!(page.total, 3);
+        assert_eq!(
+            page.rows
+                .iter()
+                .map(|row| row.fingerprint.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c", "b"]
+        );
+
+        let euphoric = index
+            .detailed_page(&DetailedQuery {
+                mood: Some("euphoric".to_string()),
+                ..DetailedQuery::default()
+            })
+            .expect("mood");
+        assert_eq!(euphoric.total, 1);
+        assert_eq!(euphoric.rows[0].fingerprint, "a");
+
+        let uncertain = index
+            .detailed_page(&DetailedQuery {
+                agreement: Some(false),
+                ..DetailedQuery::default()
+            })
+            .expect("uncertain");
+        assert_eq!(uncertain.total, 1);
+        assert_eq!(uncertain.rows[0].fingerprint, "b");
+
+        let fast = index
+            .detailed_page(&DetailedQuery {
+                bpm_min: Some(120.0),
+                ..DetailedQuery::default()
+            })
+            .expect("fast");
+        assert_eq!(fast.total, 2);
+
+        let vocal = index
+            .detailed_page(&DetailedQuery {
+                vocal_min: Some(0.5),
+                ..DetailedQuery::default()
+            })
+            .expect("vocal");
+        assert_eq!(vocal.total, 1);
+        assert_eq!(vocal.rows[0].fingerprint, "b");
     }
 
     #[test]
