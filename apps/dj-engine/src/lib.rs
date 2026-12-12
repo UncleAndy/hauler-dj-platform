@@ -31,7 +31,7 @@ pub mod meta;
 pub mod metronome;
 pub mod playlists;
 pub mod plays;
-mod stemmodel;
+pub mod stemmodel;
 
 /// What a pad carries besides its frame: a name and a colour, each optional.
 type CuePad = (Option<String>, Option<String>);

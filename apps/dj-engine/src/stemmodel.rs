@@ -9,9 +9,11 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use dj_models::{Store, parse_manifest};
-use dj_stemmodel::{StemModel, Summary};
+use dj_stemmodel::StemModel;
+pub use dj_stemmodel::Summary;
 
 /// The stem model's manifest: description only, no weights in the repository.
 const MANIFEST: &str = include_str!("../../../models/stems.toml");
@@ -30,6 +32,14 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
     model: None,
     tried: false,
 });
+
+/// `stem_model = "off"` in the settings: no session, no work.
+static ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Turn the stem pass on or off from the settings.
+pub fn set_enabled(enabled: bool) {
+    ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 /// Where the model file is: `DJ_STEMMODEL` first, then the installed store entry.
 fn model_path() -> Option<PathBuf> {
@@ -63,6 +73,11 @@ fn library() -> Option<PathBuf> {
     crate::beatmodel::ort_library()
 }
 
+/// Whether a session could be loaded right now: the model file and the library are both there.
+pub fn available() -> bool {
+    model_path().is_some() && library().is_some()
+}
+
 /// Forget the loaded session: the next track reloads the store.
 #[allow(dead_code)]
 pub fn invalidate() {
@@ -73,6 +88,9 @@ pub fn invalidate() {
 
 /// Give the model a mono track: loads on first use, `None` when there is no model or it did not load.
 pub fn analyse(mono: &[f32], rate: f64) -> Option<Summary> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
     let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
     if !session.tried {
         session.tried = true;
