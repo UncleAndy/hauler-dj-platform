@@ -2035,15 +2035,6 @@ Pane {
         }
         MenuSeparator {}
         MenuItem {
-            objectName: "playlistAnalyzeDetailed"
-            text: qsTr("Detailed Analyze")
-            // The same selection and the same lock rule as Analyze: Detailed includes Base, so a
-            // locked track is left out rather than measured again.
-            enabled: Browser.inPlaylists && browser.selection.length > 0
-                     && browser.lockedSelection.length < browser.selection.length
-            onTriggered: browser.analyzeDetailedSelection()
-        }
-        MenuItem {
             objectName: "playlistAnalyze"
             text: qsTr("Analyze…")
             // Tempo and key are the track's, not the list's: the measurement is the collection's own entry,
@@ -2055,6 +2046,15 @@ Pane {
             enabled: Browser.inPlaylists && browser.selection.length > 0
                      && browser.lockedSelection.length < browser.selection.length
             onTriggered: browser.analyzeSelection()
+        }
+        MenuItem {
+            objectName: "playlistAnalyzeDetailed"
+            text: qsTr("Detailed Analyze…")
+            // The same selection and the same lock rule as Analyze: Detailed includes Base, so a
+            // locked track is left out rather than measured again.
+            enabled: Browser.inPlaylists && browser.selection.length > 0
+                     && browser.lockedSelection.length < browser.selection.length
+            onTriggered: browser.analyzeDetailedSelection()
         }
     }
 
@@ -2139,15 +2139,6 @@ Pane {
             onClicked: Browser.rescanCollection()
         }
         MenuEntry {
-            objectName: "analyzeDetailedSelection"
-            text: qsTr("Detailed Analyze")
-            // The same chosen rows and the same lock rule as Analyze: the detailed pass includes
-            // Base, and a locked track is the DJ's decision.
-            enabled: browser.section === "collection" && browser.selection.length > 0
-                     && browser.lockedSelection.length < browser.selection.length
-            onClicked: browser.analyzeDetailedSelection()
-        }
-        MenuEntry {
             objectName: "analyzeSelection"
             text: qsTr("Analyze…")
             // Tempo and key, measured again: what an import could not measure, or what the DJ wants
@@ -2157,6 +2148,15 @@ Pane {
             enabled: browser.section === "collection" && browser.selection.length > 0
                      && browser.lockedSelection.length < browser.selection.length
             onClicked: browser.analyzeSelection()
+        }
+        MenuEntry {
+            objectName: "analyzeDetailedSelection"
+            text: qsTr("Detailed Analyze…")
+            // The same chosen rows and the same lock rule as Analyze: the detailed pass includes
+            // Base, and a locked track is the DJ's decision.
+            enabled: browser.section === "collection" && browser.selection.length > 0
+                     && browser.lockedSelection.length < browser.selection.length
+            onClicked: browser.analyzeDetailedSelection()
         }
     }
 
