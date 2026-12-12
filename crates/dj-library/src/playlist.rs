@@ -164,7 +164,9 @@ pub fn plan(rows: &[DetailedRow], request: &PlanRequest) -> Plan {
         && selected.len() > 1
         && let Some(clean) = selected
             .iter()
+            .skip(1)
             .position(|track| track.clean_outro == Some(true))
+            .map(|index| index + 1)
     {
         let last = selected.len() - 1;
         selected.swap(clean, last);
