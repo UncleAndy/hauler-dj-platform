@@ -3241,9 +3241,6 @@ fn serve_client(
                             eprintln!("dj-engine: import asked for {} files", paths.len());
                             let (answers_tx, answers_rx) = std::sync::mpsc::channel();
                             let cancel = Arc::new(AtomicBool::new(false));
-                            // The same flag reaches the analysis an import triggers: a file's measuring is the
-                            // long part of a batch, and it must stop when the DJ says stop.
-                            let analyze_cancel = Arc::clone(&cancel);
                             let running = Arc::new(AtomicBool::new(true));
                             import = Some(dj_engine::ImportJob {
                                 answers: answers_tx,
@@ -3256,7 +3253,6 @@ fn serve_client(
                                 root,
                                 parallel,
                             };
-                            let worker_store = work.store.clone();
                             std::thread::spawn(move || {
                                 // The index is a cache: if it cannot be opened the import still runs, and
                                 // the rebuild fills it later.
@@ -3267,26 +3263,9 @@ fn serve_client(
                                     answers_rx,
                                     cancel,
                                     running,
-                                    std::sync::Arc::new(move |path: &std::path::Path| {
-                                        // The flag is read between files, and a file's analysis is the long
-                                        // part: a batch asked to stop must not finish the measuring it is in.
-                                        if analyze_cancel.load(std::sync::atomic::Ordering::Relaxed)
-                                        {
-                                            eprintln!(
-                                                "dj-engine: analysis skipped, the batch was stopped"
-                                            );
-                                            return;
-                                        }
-                                        // `self::root`, not `root`: the import request's collection root
-                                        // shadows the function of that name in this arm.
-                                        dj_engine::meta::analyze_file(
-                                            &worker_store,
-                                            volume(),
-                                            self::root(),
-                                            path,
-                                            false,
-                                        );
-                                    }),
+                                    // Base Analyzer runs only on the Analyze button: an import places a
+                                    // file and reads its tags, it does not measure tempo or key.
+                                    std::sync::Arc::new(|_: &std::path::Path| {}),
                                     index.as_mut(),
                                 );
                             });
