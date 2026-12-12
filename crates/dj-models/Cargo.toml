@@ -15,6 +15,11 @@ toml.workspace = true
 sha2 = "0.10"
 # One blocking GET per model, on request, never in the default path: a small client is enough.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# ONNX Runtime and the CUDA libraries arrive as archives, and only the DLLs we asked for are taken out of them:
+# the archives are gigabytes, the payload is what the provider loads.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"
 
 [lints]
 workspace = true

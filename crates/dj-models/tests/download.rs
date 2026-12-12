@@ -44,6 +44,10 @@ fn entry(url: &str, sha256: String) -> ModelEntry {
         title: "Beat This! (small)".to_string(),
         version: "1.0.0".to_string(),
         format: "onnx".to_string(),
+        // A model is one file, on every platform: the new fields only describe archives.
+        platform: None,
+        files: Vec::new(),
+        into: None,
         bytes: BODY.len() as u64,
         sha256,
         artifact: url.to_string(),

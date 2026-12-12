@@ -25,6 +25,8 @@ Dialog {
     readonly property var status: Bridge.snapshot.model !== undefined ? Bridge.snapshot.model : ({})
     readonly property string installed: status.variant !== undefined ? status.variant : ""
     readonly property bool busy: status.busy === true
+    /// The runtime that puts the measurement on the video card is in the store (with the NVIDIA libraries on Windows).
+    readonly property bool runtimeReady: status.runtime === true
     readonly property string failure: status.error !== undefined ? status.error : ""
 
     readonly property string licence: "MIT License\n\n"
@@ -119,6 +121,32 @@ Dialog {
                 onClicked: Bridge.removeModel(panel.installed)
             }
             Item { Layout.fillWidth: true }
+        }
+
+        // The runtime the model runs on. Without it the measurement goes to the built-in detector; with it the
+        // tempo comes from the network — on the video card when there is one, on the CPU when there is not.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: panel.runtimeReady
+                      ? qsTr("ONNX Runtime installed: the model measures on the video card when it can, on the CPU otherwise.")
+                      : qsTr("ONNX Runtime is not installed: the measurement falls back to the built-in detector.")
+            }
+            HoverButton {
+                objectName: "runtimeInstall"
+                text: qsTr("Install runtime")
+                enabled: !panel.busy && !panel.runtimeReady
+                onClicked: Bridge.installRuntime()
+            }
+            HoverButton {
+                objectName: "runtimeRemove"
+                text: qsTr("Remove runtime")
+                enabled: !panel.busy && panel.runtimeReady
+                onClicked: Bridge.removeRuntime()
+            }
         }
     }
 }

@@ -1251,6 +1251,11 @@ pub enum ModelOp {
         /// Величина из манифеста.
         variant: String,
     },
+    /// Поставить ONNX Runtime для видеокарты: на Linux — сама библиотека, на Windows — она и библиотеки NVIDIA,
+    /// которые грузит её провайдер.
+    InstallRuntime,
+    /// Убрать рантайм из хранилища.
+    DeleteRuntime,
 }
 
 /// Outcome of a command, reported back to the issuer.
@@ -2669,6 +2674,9 @@ pub struct ModelStatus {
     /// Скачивание или удаление идёт прямо сейчас.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub busy: bool,
+    /// ONNX Runtime для карты поставлен в хранилище; на Windows — вместе с cuDNN, cuBLAS, cuRAND и CUDA Runtime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runtime: bool,
     /// Последняя ошибка загрузки или удаления, если была.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub error: String,

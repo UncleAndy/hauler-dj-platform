@@ -444,6 +444,8 @@ fn an_empty_model_status_stays_off_the_wire() {
 #[test]
 fn an_installed_model_status_carries_its_licence() {
     let status = ModelStatus {
+        // The GPU runtime is a second thing the panel shows; this fixture is about the model fields.
+        runtime: false,
         variant: "small".to_string(),
         license: "MIT".to_string(),
         device: "cuda".to_string(),

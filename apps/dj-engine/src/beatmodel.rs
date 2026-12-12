@@ -77,13 +77,83 @@ fn stored_library() -> Option<PathBuf> {
     let manifest = parse_manifest(RUNTIME_MANIFEST).ok()?;
     let store = Store::new(Store::default_root());
     let name = library_names().first()?;
-    for entry in &manifest.model {
-        let candidate = store.dir(entry).join("lib").join(name);
+    for entry in dj_models::entries_here(&manifest) {
+        let candidate = store.payload_dir(entry).join(name);
         if candidate.is_file() {
             return Some(candidate);
         }
     }
     None
+}
+
+/// Записи рантайма, которые имеют смысл на этой платформе: сам ONNX Runtime и, на Windows, библиотеки NVIDIA.
+fn runtime_entries() -> Vec<ModelEntry> {
+    parse_manifest(RUNTIME_MANIFEST)
+        .map(|manifest| dj_models::entries_here(&manifest).cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Всё, что нужно этому рантайму, уже в хранилище.
+pub fn runtime_installed() -> bool {
+    runtime_installed_at(&Store::default_root())
+}
+
+/// Скачать рантайм целиком: сам ONNX Runtime и, на Windows, cuDNN, cuBLAS, cuRAND и CUDA Runtime.
+///
+/// Одна кнопка на всё, потому что по отдельности это четыре загрузки на 1,7 ГБ: провайдер без библиотек NVIDIA не
+/// поднимется, а библиотеки без провайдера не нужны никому.
+pub fn install_runtime() -> Result<usize, String> {
+    let installed = install_runtime_at(&Store::default_root())?;
+    invalidate();
+    Ok(installed)
+}
+
+/// Убрать рантайм из хранилища: следующий замер пойдёт на классическом детекторе или на том, что лежит рядом.
+pub fn remove_runtime() -> Result<usize, String> {
+    let removed = remove_runtime_at(&Store::default_root())?;
+    invalidate();
+    Ok(removed)
+}
+
+/// Windows: библиотеки NVIDIA провайдер грузит обычным `LoadLibrary`, а тот смотрит в PATH и рядом с exe, но не в
+/// каталоге `onnxruntime.dll`. Поэтому каталоги поставленных записей кладутся в PATH до загрузки сессии — это
+/// аналог `LD_LIBRARY_PATH`, который на Linux собирает `scripts/gpu-env.sh`.
+///
+/// На других платформах делать нечего: загрузчик находит зависимости по `RPATH`/`LD_LIBRARY_PATH`, а `ld` здесь не
+/// участвует.
+#[allow(unused_variables)]
+fn prepare_dll_paths() {
+    #[cfg(windows)]
+    {
+        let store = Store::new(Store::default_root());
+        let mut directories: Vec<String> = Vec::new();
+        for entry in runtime_entries() {
+            if store.is_installed(&entry) {
+                let dir = store.payload_dir(&entry);
+                if let Some(text) = dir.to_str() {
+                    directories.push(text.to_string());
+                }
+            }
+        }
+        if directories.is_empty() {
+            return;
+        }
+        let current = std::env::var("PATH").unwrap_or_default();
+        let joined = if current.is_empty() {
+            directories.join(";")
+        } else {
+            format!("{};{current}", directories.join(";"))
+        };
+        // Single-threaded start-up, before the model is touched: this is the one place where the process environment
+        // is the interface the loader reads, and there is no safe alternative for a DLL search path.
+        unsafe {
+            std::env::set_var("PATH", joined);
+        }
+        eprintln!(
+            "dj-engine: windows dll path: {} director(y|ies) of onnxruntime and the cuda libraries",
+            directories.len()
+        );
+    }
 }
 
 /// What the ONNX Runtime library is called on this platform.
@@ -197,6 +267,7 @@ fn with_model<T>(work: impl FnOnce(&mut BeatModel) -> T) -> Option<T> {
     if !session.tried {
         session.tried = true;
         if let (Some(installed), Some(library)) = (installed(), library()) {
+            prepare_dll_paths();
             match BeatModel::load(&library, &installed.path, wanted()) {
                 Ok(model) => {
                     // Which provider actually took the session, and why not CUDA if it did not: a card that is
@@ -291,10 +362,57 @@ pub fn installed_status_at(root: &Path) -> dj_domain::ModelStatus {
             license: entry.license.clone(),
             device: loaded_device().unwrap_or_default(),
             busy: false,
+            runtime: runtime_installed_at(root),
             error: String::new(),
         },
-        None => dj_domain::ModelStatus::default(),
+        None => dj_domain::ModelStatus {
+            runtime: runtime_installed_at(root),
+            ..dj_domain::ModelStatus::default()
+        },
     }
+}
+
+/// Всё, что нужно рантайму этой платформы, лежит в указанном хранилище.
+pub fn runtime_installed_at(root: &Path) -> bool {
+    let store = Store::new(root);
+    let entries = runtime_entries();
+    !entries.is_empty() && entries.iter().all(|entry| store.is_installed(entry))
+}
+
+/// Поставить рантайм в названное хранилище: одна кнопка — весь набор этой платформы.
+pub fn install_runtime_at(root: &Path) -> Result<usize, String> {
+    let store = Store::new(root);
+    let mut installed = 0;
+    for entry in runtime_entries() {
+        if store.is_installed(&entry) {
+            continue;
+        }
+        eprintln!(
+            "dj-engine: installing {} {} ({:.0} MB)",
+            entry.title,
+            entry.version,
+            entry.bytes as f64 / (1024.0 * 1024.0)
+        );
+        dj_models::install(&entry, &store).map_err(|error| format!("{}: {error}", entry.title))?;
+        installed += 1;
+    }
+    Ok(installed)
+}
+
+/// Убрать рантайм из названного хранилища.
+pub fn remove_runtime_at(root: &Path) -> Result<usize, String> {
+    let store = Store::new(root);
+    let mut removed = 0;
+    for entry in runtime_entries() {
+        if !store.is_installed(&entry) {
+            continue;
+        }
+        store
+            .remove(&entry)
+            .map_err(|error| format!("{}: {error}", entry.title))?;
+        removed += 1;
+    }
+    Ok(removed)
 }
 
 /// Скачать величину в хранилище пользователя.

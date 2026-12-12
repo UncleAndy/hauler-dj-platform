@@ -21,6 +21,11 @@ machinery underneath: where the measurement runs, in what order, and what the wi
   build, which is what made a machine with the CUDA runtime installed keep measuring on the CPU.
 - **The dev shell carries the libraries the provider loads** (CUDA runtime, cuBLAS, cuRAND, cuDNN, the driver's own
   `/run/opengl-driver/lib`), so `nix develop` is enough to use the card.
+- **Windows gets the same thing by one button.** `models/runtime.toml` describes the archives per platform — the Linux
+  tarball, the Windows zip, and the four NVIDIA redistributables — and **Beat model → Install runtime** unpacks what
+  this platform needs into the store, verifying each archive by size and SHA-256 before a single DLL is written. The
+  provider then finds its libraries because their directories are put on the DLL search path before the session opens;
+  that is the Windows counterpart of `LD_LIBRARY_PATH` on Linux.
 
 ## Analysis: the key and the grid in two queues
 
@@ -85,11 +90,14 @@ machinery underneath: where the measurement runs, in what order, and what the wi
   `libcublasLt.so.12`, `libcublas.so.12`, `libcudart.so.12`, `libcurand.so.10`, `libcudnn.so.9` — are not redistributed
   here (NVIDIA's licence) and must be on the machine beside the driver's `libcuda.so.1`. On NixOS `scripts/gpu-env.sh`
   assembles the path from the user's nixpkgs; on other distributions the CUDA runtime packages put it where the loader
-  looks. Without them the same binary measures on the CPU, and the journal names the library it wanted. **This is the
-  Linux story**: the packages carry no ONNX Runtime at all, only the description in `models/runtime.toml`.
-- **Windows:** MSI and zip, as before, with the CPU build of ONNX Runtime inside the package. The CUDA provider is
-  not wired for Windows in this release — no provider DLL, no cuDNN, no variant in the manifest — so the model measures
-  on the CPU there, and the window says so through the same journal line.
+  looks. Without them the same binary measures on the CPU, and the journal names the library it wanted. The Linux
+  packages carry no ONNX Runtime at all, only the description in `models/runtime.toml`.
+- **Windows:** MSI and zip, as before, with the CPU build of ONNX Runtime inside the package, so the model measures out
+  of the box. **Beat model → Install runtime** adds the CUDA build of the runtime and the four NVIDIA libraries its
+  provider loads — cuDNN, cuBLAS, cuRAND, CUDA Runtime, about 1.7 GB of archives — into the application's own store;
+  with them the measurement goes to the card, without them it stays on the CPU and the journal names what is missing.
+  The driver's own `nvcuda.dll` is the only thing the machine must have for it, and no NVIDIA library is redistributed
+  inside the package.
 
 ## Known limits
 

@@ -27,8 +27,18 @@ pub struct ModelEntry {
     pub title: String,
     /// Версия артефакта.
     pub version: String,
-    /// Формат артефакта: пока только `onnx`.
+    /// Формат артефакта: `onnx` — один файл, `tgz`/`zip` — архив, из которого берутся `files`.
     pub format: String,
+    /// Платформа, на которой запись имеет смысл: `linux`, `windows`, `macos`. Пусто — на всех (модели).
+    #[serde(default)]
+    pub platform: Option<String>,
+    /// Что взять из архива: имена или маски по имени файла (`onnxruntime.dll`, `cudnn*.dll`). Пусто — артефакт
+    /// кладётся файлом, как модель.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Подкаталог каталога записи, куда лечь извлечённому: `lib`. Пусто — сам каталог записи.
+    #[serde(default)]
+    pub into: Option<String>,
     /// Размер артефакта в байтах, как его ждёт проверка.
     pub bytes: u64,
     /// SHA-256 артефакта, шестнадцатеричной строкой в нижнем регистре.
@@ -162,12 +172,50 @@ impl Store {
         self.dir(entry).join("model.onnx")
     }
 
-    /// Лежит ли файл и совпадает ли размер.
-    pub fn is_installed(&self, entry: &ModelEntry) -> bool {
-        match fs::metadata(self.path(entry)) {
-            Ok(metadata) => metadata.is_file() && metadata.len() == entry.bytes,
-            Err(_) => false,
+    /// Куда лежит то, что извлекли из архива (или сам артефакт, если он — файл).
+    pub fn payload_dir(&self, entry: &ModelEntry) -> PathBuf {
+        match &entry.into {
+            Some(inside) if !inside.is_empty() => self.dir(entry).join(inside),
+            _ => self.dir(entry),
         }
+    }
+
+    /// Отметка «архив разложен»: хэш артефакта, из которого это сделано.
+    pub fn marker(&self, entry: &ModelEntry) -> PathBuf {
+        self.dir(entry).join(".installed")
+    }
+
+    /// Лежит ли файл и совпадает ли размер; для архива — разложен ли он из того самого артефакта.
+    pub fn is_installed(&self, entry: &ModelEntry) -> bool {
+        if entry.files.is_empty() {
+            return match fs::metadata(self.path(entry)) {
+                Ok(metadata) => metadata.is_file() && metadata.len() == entry.bytes,
+                Err(_) => false,
+            };
+        }
+        // Every name the entry asked for must be in the payload. The marker says which archive it came from; a
+        // runtime unpacked by `scripts/ort-runtime.sh` carries no marker and is installed all the same, so the
+        // payload is what decides.
+        // A pin that moved is not an install: the archive on disk is the old one, and the next request must fetch the
+        // new one instead of answering "already there".
+        if let Ok(said) = fs::read_to_string(self.marker(entry))
+            && !said.trim().eq_ignore_ascii_case(&entry.sha256)
+        {
+            return false;
+        }
+        let dir = self.payload_dir(entry);
+        let Ok(read) = fs::read_dir(&dir) else {
+            return false;
+        };
+        let names: Vec<String> = read
+            .filter_map(|found| found.ok())
+            .filter(|found| found.path().is_file())
+            .filter_map(|found| found.file_name().into_string().ok())
+            .collect();
+        entry
+            .files
+            .iter()
+            .all(|pattern| names.iter().any(|name| matches_name(pattern, name)))
     }
 
     /// Сверить установленный файл с манифестом по размеру и SHA-256.
@@ -243,8 +291,18 @@ fn rank(entry: &ModelEntry) -> u8 {
 /// Скачать артефакт записи в хранилище и проверить его.
 ///
 /// Файл пишется рядом (`.part`) и переименовывается только после сверки хэша: недокачанный или
-/// подменённый артефакт не должен оказаться там, откуда его возьмут.
+/// подменённый артефакт не должен оказаться там, откуда его возьмут. Запись с `files` — это архив: он
+/// проверяется так же, а из него в `payload_dir` ложатся только названные файлы, и в каталоге остаётся отметка
+/// с хэшем, по которой `is_installed` и отвечает.
 pub fn install(entry: &ModelEntry, store: &Store) -> Result<PathBuf, ModelError> {
+    if entry.files.is_empty() {
+        return install_file(entry, store);
+    }
+    install_archive(entry, store)
+}
+
+/// Скачать артефакт-файл (модель) в хранилище.
+pub fn install_file(entry: &ModelEntry, store: &Store) -> Result<PathBuf, ModelError> {
     let dir = store.dir(entry);
     fs::create_dir_all(&dir)?;
     let final_path = store.path(entry);
@@ -292,4 +350,270 @@ pub fn install(entry: &ModelEntry, store: &Store) -> Result<PathBuf, ModelError>
     }
     fs::rename(&part_path, &final_path)?;
     Ok(final_path)
+}
+
+/// Скачать архив, сверить байты и хэш, разложить названные файлы и записать отметку.
+fn install_archive(entry: &ModelEntry, store: &Store) -> Result<PathBuf, ModelError> {
+    let dir = store.dir(entry);
+    fs::create_dir_all(&dir)?;
+    let payload = store.payload_dir(entry);
+    // Распаковка идёт в соседний каталог и переезжает на место только целиком: недописанный (кончился диск, упал
+    // процесс) архив не должен выглядеть установленным — проба 12.12 показала ровно это.
+    let staging = dir.join(".payload.part");
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging)?;
+    let part = dir.join(".artifact.part");
+    download_checked(entry, &part)?;
+    let unpacked = match entry.format.to_ascii_lowercase().as_str() {
+        "zip" => extract_zip(entry, &part, &staging),
+        "tgz" | "tar.gz" => extract_tgz(entry, &part, &staging),
+        other => Err(ModelError::Manifest(format!(
+            "формат {other} не распаковывается"
+        ))),
+    };
+    let _ = fs::remove_file(&part);
+    if let Err(error) = unpacked {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    // Замена полезной нагрузки: старый каталог уходит только когда новый уже собран.
+    if payload.exists() {
+        let _ = fs::remove_dir_all(&payload);
+    }
+    if payload == staging {
+        // `into` пустой: полезная нагрузка — сам каталог записи, тогда переезд невозможен.
+        fs::write(
+            store.marker(entry),
+            format!("{}\n", entry.sha256.to_lowercase()),
+        )?;
+        return Ok(payload);
+    }
+    fs::rename(&staging, &payload)?;
+    fs::write(
+        store.marker(entry),
+        format!("{}\n", entry.sha256.to_lowercase()),
+    )?;
+    Ok(payload)
+}
+
+/// Скачать артефакт в названный файл, сверяя размер и SHA-256 по дороге.
+fn download_checked(entry: &ModelEntry, target: &Path) -> Result<(), ModelError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(1800)))
+        .build()
+        .new_agent();
+    let mut response = agent
+        .get(&entry.artifact)
+        .call()
+        .map_err(|error| ModelError::Io(format!("{}: {error}", entry.artifact)))?;
+    let mut reader = response.body_mut().as_reader();
+    let mut file = fs::File::create(target)?;
+    let mut hasher = Sha256::new();
+    let mut block = vec![0u8; 64 * 1024];
+    let mut written = 0u64;
+    loop {
+        let read = reader.read(&mut block)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&block[..read]);
+        file.write_all(&block[..read])?;
+        written += read as u64;
+    }
+    file.flush()?;
+    drop(file);
+    if written != entry.bytes {
+        let _ = fs::remove_file(target);
+        return Err(ModelError::Size {
+            expected: entry.bytes,
+            actual: written,
+        });
+    }
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != entry.sha256.to_lowercase() {
+        let _ = fs::remove_file(target);
+        return Err(ModelError::Checksum {
+            expected: entry.sha256.clone(),
+            actual,
+        });
+    }
+    Ok(())
+}
+
+/// Нужен ли файл из архива: запись перечисляет имена или маски по имени (`cudnn*.dll`).
+fn wanted(entry: &ModelEntry, path: &str) -> Option<String> {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let wanted = entry
+        .files
+        .iter()
+        .any(|pattern| matches_name(pattern, &name));
+    wanted.then_some(name)
+}
+
+/// Сравнение имени с маской: без `*` — точное, иначе куски между `*` идут по порядку, первый — от начала, последний
+/// держит конец. Регистр не важен: это имена DLL.
+fn matches_name(pattern: &str, name: &str) -> bool {
+    let (pattern, name) = (pattern.to_ascii_lowercase(), name.to_ascii_lowercase());
+    let pieces: Vec<&str> = pattern.split('*').collect();
+    if pieces.len() == 1 {
+        return pieces[0] == name;
+    }
+    let mut rest = name.as_str();
+    for (index, piece) in pieces.iter().enumerate() {
+        if piece.is_empty() {
+            continue;
+        }
+        let last = index == pieces.len() - 1;
+        if index == 0 {
+            let Some(tail) = rest.strip_prefix(piece) else {
+                return false;
+            };
+            rest = tail;
+            continue;
+        }
+        if last {
+            return rest.ends_with(piece) && rest.len() >= piece.len();
+        }
+        match rest.find(piece) {
+            Some(at) => rest = &rest[at + piece.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Разложить zip: каталоги пропускаются, берутся только `files`.
+fn extract_zip(entry: &ModelEntry, archive: &Path, payload: &Path) -> Result<(), ModelError> {
+    let file = fs::File::open(archive)?;
+    let mut zip = zip::ZipArchive::new(file)
+        .map_err(|error| ModelError::Io(format!("{}: {error}", archive.display())))?;
+    for index in 0..zip.len() {
+        let mut member = zip
+            .by_index(index)
+            .map_err(|error| ModelError::Io(error.to_string()))?;
+        if member.is_dir() {
+            continue;
+        }
+        let Some(name) = wanted(entry, member.name()) else {
+            continue;
+        };
+        let mut out = fs::File::create(payload.join(&name))?;
+        io::copy(&mut member, &mut out)?;
+    }
+    Ok(())
+}
+
+/// Разложить tgz: та же маска, и с одной оговоркой — в архиве ONNX Runtime `libonnxruntime.so` это **симлинк**, и не
+/// один: `.so` → `.so.1` → `.so.1.32.0`. Загрузчик ищет короткое имя, поэтому цепочка разыменовывается до файла, и
+/// этот файл ложится под коротким именем (проба 12.12: без этого в каталоге оказывались только два провайдера, и
+/// рантайм честно считался неустановленным).
+fn extract_tgz(entry: &ModelEntry, archive: &Path, payload: &Path) -> Result<(), ModelError> {
+    // Сколько звеньев в цепочке — столько и разыменовываем; глубже восьми не бывает.
+    const CHAIN: usize = 8;
+    let basename =
+        |path: &str| -> String { path.rsplit(['/', '\\']).next().unwrap_or(path).to_string() };
+
+    // Проход первый: симлинки архива и имена, которые просят маски.
+    let mut links: Vec<(String, String)> = Vec::new();
+    let mut asked: Vec<String> = Vec::new();
+    {
+        let file = fs::File::open(archive)?;
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        for member in tar
+            .entries()
+            .map_err(|error| ModelError::Io(error.to_string()))?
+        {
+            let member = member.map_err(|error| ModelError::Io(error.to_string()))?;
+            let path = member
+                .path()
+                .map_err(|error| ModelError::Io(error.to_string()))?
+                .to_string_lossy()
+                .into_owned();
+            if member.header().entry_type().is_symlink() {
+                // Имя симлинка просится маской — он и есть то имя, под которым нужен файл.
+                if let Some(named) = wanted(entry, &path) {
+                    asked.push(named);
+                }
+                if let Ok(Some(target)) = member.link_name() {
+                    links.push((basename(&path), basename(&target.to_string_lossy())));
+                }
+            } else if member.header().entry_type().is_file()
+                && let Some(named) = wanted(entry, &path)
+            {
+                asked.push(named);
+            }
+        }
+    }
+
+    // Куда ведёт цепочка, начатая каждым звеном.
+    let mut resolved: Vec<(String, String)> = Vec::new();
+    for (start, _) in &links {
+        let mut current = start.clone();
+        for _ in 0..CHAIN {
+            match links.iter().find(|(name, _)| name == &current) {
+                Some((_, next)) => current = next.clone(),
+                None => break,
+            }
+        }
+        resolved.push((start.clone(), current));
+    }
+
+    // Проход второй: файл ложится под своим именем, если оно просится, и под каждым коротким именем, чья цепочка
+    // ведёт сюда.
+    let file = fs::File::open(archive)?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    for member in tar
+        .entries()
+        .map_err(|error| ModelError::Io(error.to_string()))?
+    {
+        let mut member = member.map_err(|error| ModelError::Io(error.to_string()))?;
+        if !member.header().entry_type().is_file() {
+            continue;
+        }
+        let path = member
+            .path()
+            .map_err(|error| ModelError::Io(error.to_string()))?
+            .to_string_lossy()
+            .into_owned();
+        let name = basename(&path);
+        let mut names: Vec<String> = Vec::new();
+        if let Some(named) = wanted(entry, &path) {
+            names.push(named);
+        }
+        for (short, target) in &resolved {
+            if target == &name && asked.iter().any(|want| want == short) {
+                names.push(short.clone());
+            }
+        }
+        if names.is_empty() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        io::copy(&mut member, &mut bytes)?;
+        names.sort();
+        names.dedup();
+        for name in names {
+            fs::write(payload.join(name), &bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// Платформа этой сборки так, как её пишет манифест.
+pub fn platform() -> &'static str {
+    std::env::consts::OS
+}
+
+/// Записи манифеста, которые имеют смысл на этой платформе.
+pub fn entries_here<'a>(manifest: &'a Manifest) -> impl Iterator<Item = &'a ModelEntry> + 'a {
+    let here = platform();
+    manifest.model.iter().filter(move |entry| {
+        entry
+            .platform
+            .as_deref()
+            .is_none_or(|wanted| wanted.eq_ignore_ascii_case(here))
+    })
 }

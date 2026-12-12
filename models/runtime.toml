@@ -1,11 +1,15 @@
-# Универсальная сборка ONNX Runtime: описание, не библиотека.
+# Archives of the model runtime, and nothing else: the files themselves are not in the repository.
 #
-# Здесь то же, что у модели: версия, размер, sha256, лицензия и ссылка. Сам `.so` в репозиторий не кладётся
-# (ADR-0012) — его ставит `scripts/ort-runtime.sh` в хранилище приложения, и движок находит его там.
+# Записи манифеста бывают двух видов. Модель — один файл (`format = "onnx"`, кладётся как `model.onnx`). Рантайм —
+# архив: `files` перечисляет, что из него взять (имена или маски по имени), `into` — куда лечь внутри каталога записи.
+# Проверка одна и та же: размер и SHA-256 **архива**, до распаковки.
 #
-# Почему эта сборка «универсальная»: в её CUDA-провайдере лежат ядра для sm_70, 75, 80, 86, 89, 90, 100, 120 и 121,
-# то есть одна и та же библиотека идёт на старых картах и на Blackwell (5060 Ti — sm_120). Проверено 11.12 по
-# `libonnxruntime_providers_cuda.so` этой сборки. Ни приложение, ни flake не собираются под конкретную видеокарту.
+# `platform` говорит, где запись имеет смысл: `linux`, `windows`. Модель (`model.toml`) этой строки не несёт — она
+# одна на всех.
+#
+# Почему сборка «универсальная»: в CUDA-провайдере Linux-сборки ядра для sm_70, 75, 80, 86, 89, 90, 100, 120 и 121,
+# то есть одна библиотека идёт и на старых картах, и на Blackwell (5060 Ti — sm_120). Проверено 11.12 по
+# `libonnxruntime_providers_cuda.so` этой сборки. Под конкретную карту не собирается ни приложение, ни flake.
 
 version = 1
 release_tag = "v1.32.0"
@@ -13,9 +17,12 @@ release_tag = "v1.32.0"
 [[model]]
 id = "onnxruntime"
 variant = "gpu_cuda12"
+platform = "linux"
 title = "ONNX Runtime 1.32.0 (GPU, CUDA 12)"
 version = "1.32.0"
 format = "tgz"
+files = ["libonnxruntime.so", "libonnxruntime_providers_cuda.so", "libonnxruntime_providers_shared.so"]
+into = "lib"
 bytes = 464621578
 sha256 = "78d4893569fb3a9ed61cb860a89241133c33e09b08d25043a1b6e72bd918099b"
 artifact = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-gpu_cuda12-1.32.0.tgz"
@@ -23,3 +30,92 @@ source = "https://github.com/microsoft/onnxruntime"
 license = "MIT"
 license_url = "https://github.com/microsoft/onnxruntime/blob/main/LICENSE"
 attribution = "ONNX Runtime — Microsoft, MIT; ядра CUDA для sm_70…sm_121"
+
+# Windows: та же сборка ONNX Runtime под win-x64. Пакет тот же по смыслу, но приезжает zip-ом, и рядом с
+# `onnxruntime.dll` лежит сам провайдер — он и грузит библиотеки NVIDIA, которые идут следующими записями.
+[[model]]
+id = "onnxruntime"
+variant = "gpu_cuda12"
+platform = "windows"
+title = "ONNX Runtime 1.32.0 (Windows, GPU, CUDA 12)"
+version = "1.32.0"
+format = "zip"
+files = ["onnxruntime.dll", "onnxruntime_providers_cuda.dll", "onnxruntime_providers_shared.dll"]
+into = "lib"
+bytes = 463230136
+sha256 = "11b2ee6bc3c25b559503ec52eca14515d6e38dc4c532cc3017644b0f01d83a39"
+artifact = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-gpu_cuda12-1.32.0.zip"
+source = "https://github.com/microsoft/onnxruntime"
+license = "MIT"
+license_url = "https://github.com/microsoft/onnxruntime/blob/main/LICENSE"
+attribution = "ONNX Runtime — Microsoft, MIT; ядра CUDA для sm_70…sm_121"
+
+# Библиотеки NVIDIA, которые грузит провайдер. Распространяются NVIDIA в виде redist-архивов именно для того, чтобы
+# приложение ставило их рядом с собой; в наш пакет они не попадают (это ~1,7 ГБ), а ставятся по кнопке в хранилище.
+[[model]]
+id = "cudnn"
+variant = "cuda12"
+platform = "windows"
+title = "cuDNN 9.13 (Windows, CUDA 12)"
+version = "9.13.0.50"
+format = "zip"
+files = ["*cudnn*.dll"]
+into = "lib"
+bytes = 621840857
+sha256 = "827e294e13e352586a5bcf5b2188025fe5cba590df69b8010e97dd30b9a0266f"
+artifact = "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.13.0.50_cuda12-archive.zip"
+source = "https://developer.nvidia.com/cudnn"
+license = "NVIDIA cuDNN Software License Agreement"
+license_url = "https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html"
+attribution = "cuDNN — NVIDIA; распространяется как redist-архив для приложений"
+
+[[model]]
+id = "cublas"
+variant = "cuda12"
+platform = "windows"
+title = "cuBLAS 12.9 (Windows)"
+version = "12.9.0.13"
+format = "zip"
+files = ["*cublas*.dll"]
+into = "lib"
+bytes = 549211990
+sha256 = "20d9c2cd3810c948b875820917b38053dacf200b23cb3b8b8a14ff3569aa1f31"
+artifact = "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.0.13-archive.zip"
+source = "https://developer.nvidia.com/cublas"
+license = "NVIDIA CUDA Toolkit License"
+license_url = "https://docs.nvidia.com/cuda/eula/index.html"
+attribution = "cuBLAS — NVIDIA; redist-архив CUDA 12.9"
+
+[[model]]
+id = "curand"
+variant = "cuda12"
+platform = "windows"
+title = "cuRAND 10.3 (Windows)"
+version = "10.3.10.19"
+format = "zip"
+files = ["*curand*.dll"]
+into = "lib"
+bytes = 67904600
+sha256 = "d0411f0b8c07e90d0fb6e01bfa7a54c9cb80f2ddf67e4ded2d96a50e19aadad6"
+artifact = "https://developer.download.nvidia.com/compute/cuda/redist/libcurand/windows-x86_64/libcurand-windows-x86_64-10.3.10.19-archive.zip"
+source = "https://developer.nvidia.com/curand"
+license = "NVIDIA CUDA Toolkit License"
+license_url = "https://docs.nvidia.com/cuda/eula/index.html"
+attribution = "cuRAND — NVIDIA; redist-архив CUDA 12.9"
+
+[[model]]
+id = "cudart"
+variant = "cuda12"
+platform = "windows"
+title = "CUDA Runtime 12.9 (Windows)"
+version = "12.9.37"
+format = "zip"
+files = ["*cudart*.dll"]
+into = "lib"
+bytes = 3519893
+sha256 = "f96afe6df898bc8510c48b44668bd9f825731efbf460f3640a922b2b8ae59ccc"
+artifact = "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.9.37-archive.zip"
+source = "https://developer.nvidia.com/cuda-toolkit"
+license = "NVIDIA CUDA Toolkit License"
+license_url = "https://docs.nvidia.com/cuda/eula/index.html"
+attribution = "CUDA Runtime — NVIDIA; redist-архив CUDA 12.9"

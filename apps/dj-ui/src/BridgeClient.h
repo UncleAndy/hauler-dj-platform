@@ -592,6 +592,11 @@ public:
     Q_INVOKABLE int downloadModel(const QString &variant);
     /// Delete an installed beat model: analysis falls back to the built-in detector.
     Q_INVOKABLE int removeModel(const QString &variant);
+    /// Install the ONNX Runtime that uses the video card. On Windows that is the runtime and the four NVIDIA
+    /// libraries its provider loads; on Linux the runtime alone.
+    Q_INVOKABLE int installRuntime();
+    /// Remove that runtime from the user's store.
+    Q_INVOKABLE int removeRuntime();
     /// Send a command that carries nothing: on the wire it is a bare name, not `{"Name": {}}`.
     ///
     /// The protocol's unit commands are serialized as strings, and a client that wraps one in an object

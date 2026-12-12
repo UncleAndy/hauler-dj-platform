@@ -3068,6 +3068,25 @@ int BridgeClient::rescan(const QStringList &roots)
     return id;
 }
 
+int BridgeClient::installRuntime()
+{
+    // A command that carries nothing goes over the wire as a bare name, not as an empty object.
+    const QJsonObject command{
+        {QStringLiteral("Model"), QJsonObject{{QStringLiteral("op"), QStringLiteral("InstallRuntime")}}}};
+    const int id = sendCommand(QString(), command);
+    setStatus(tr("installing the ONNX Runtime for the video card"));
+    return id;
+}
+
+int BridgeClient::removeRuntime()
+{
+    const QJsonObject command{
+        {QStringLiteral("Model"), QJsonObject{{QStringLiteral("op"), QStringLiteral("DeleteRuntime")}}}};
+    const int id = sendCommand(QString(), command);
+    setStatus(tr("removing the ONNX Runtime"));
+    return id;
+}
+
 int BridgeClient::downloadModel(const QString &variant)
 {
     QJsonObject options;

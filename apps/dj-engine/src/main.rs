@@ -3315,6 +3315,22 @@ fn serve_client(
                                     dj_domain::ModelOp::Delete { variant } => {
                                         dj_engine::beatmodel::remove(variant)
                                     }
+                                    dj_domain::ModelOp::InstallRuntime => {
+                                        dj_engine::beatmodel::install_runtime().map(|installed| {
+                                            eprintln!(
+                                                "dj-engine: runtime installed, {installed} archive(s) unpacked"
+                                            );
+                                            dj_engine::beatmodel::installed_status()
+                                        })
+                                    }
+                                    dj_domain::ModelOp::DeleteRuntime => {
+                                        dj_engine::beatmodel::remove_runtime().map(|removed| {
+                                            eprintln!(
+                                                "dj-engine: runtime removed, {removed} archive(s) deleted"
+                                            );
+                                            dj_engine::beatmodel::installed_status()
+                                        })
+                                    }
                                 };
                                 match outcome {
                                     Ok(status) => worker_cells.set_model(status),

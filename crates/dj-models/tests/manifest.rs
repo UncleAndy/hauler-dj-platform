@@ -18,6 +18,10 @@ fn entry(variant: &str) -> ModelEntry {
         title: format!("Beat This! ({variant})"),
         version: "1.0.0".to_string(),
         format: "onnx".to_string(),
+        // A model is one file, on every platform: the new fields only describe archives.
+        platform: None,
+        files: Vec::new(),
+        into: None,
         bytes: 4,
         sha256: "00".repeat(32),
         artifact: "https://example.invalid/model.onnx".to_string(),
