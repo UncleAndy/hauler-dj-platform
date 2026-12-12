@@ -3170,6 +3170,19 @@ int BridgeClient::analyzePaths(const QStringList &paths, bool parallel)
     return sendCommand(QString(), command);
 }
 
+int BridgeClient::analyzeDetailed(const QStringList &paths)
+{
+    QJsonArray list;
+    for (const QString &path : paths) {
+        list.append(path);
+    }
+    QJsonObject options;
+    options.insert(QStringLiteral("paths"), list);
+    QJsonObject command;
+    command.insert(QStringLiteral("AnalyzeDetailed"), options);
+    return sendCommand(QString(), command);
+}
+
 int BridgeClient::cancelAnalysis()
 {
     const int id = sendUnit(QStringLiteral("AnalyzeCancel"));

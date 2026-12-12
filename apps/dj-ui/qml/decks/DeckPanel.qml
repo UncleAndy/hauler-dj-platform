@@ -1699,6 +1699,17 @@ Pane {
                                   : qsTr("Analyse this track again: measure its tempo and rebuild the grid")
                     onClicked: tempoConfirm.open()
                 }
+                GridTool {
+                    objectName: "detailed_" + panel.deckId
+                    text: qsTr("Detailed")
+                    font.pixelSize: 10
+                    enabled: panel.live && !panel.analyzing && !panel.analysisLock
+                             && panel.deck.path !== undefined
+                    focusPolicy: Qt.NoFocus
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Measure the detailed features of this track: energy, balance, onsets, mood proxy")
+                    onClicked: Bridge.analyzeDetailed([String(panel.deck.path)])
+                }
             }
             Item { Layout.fillWidth: true }
         }

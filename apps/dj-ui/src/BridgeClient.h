@@ -624,6 +624,9 @@ public:
     /// Measure files off the deck: one batch, with progress published the way an import publishes it
     /// (DJP-MEDIA-004). `parallel` spreads it over threads.
     Q_INVOKABLE int analyzePaths(const QStringList &paths, bool parallel);
+    /// Measure the detailed features: Base when missing, then one decode for deep-1. One batch,
+    /// the same progress window as `analyzePaths`.
+    Q_INVOKABLE int analyzeDetailed(const QStringList &paths);
     /// Stop the running analysis between files.
     Q_INVOKABLE int cancelAnalysis();
 

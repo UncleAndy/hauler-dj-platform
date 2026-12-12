@@ -867,6 +867,28 @@ Pane {
         return true;
     }
 
+    /// Measure the detailed features of the chosen tracks: Base when missing, then deep-1. The
+    /// same batch and progress window as Analyze; locked tracks are left out for the same reason.
+    function analyzeDetailedSelection() {
+        const chosen = [];
+        for (const path of browser.selection) {
+            if (browser.lockedSelection.indexOf(path) < 0) {
+                chosen.push(path);
+            }
+        }
+        const skipped = browser.selection.length - chosen.length;
+        if (chosen.length === 0) {
+            browser.lastAction = skipped > 0 ? "all chosen tracks are locked" : "nothing to analyse";
+            return false;
+        }
+        browser.beginAnalyze();
+        Bridge.analyzeDetailed(chosen);
+        browser.lastAction = "detailed analysis of %1%2"
+            .arg(chosen.length)
+            .arg(skipped > 0 ? ", %1 locked".arg(skipped) : "");
+        return true;
+    }
+
     function startImport(paths, parallel) {
         // An empty list is not a request: sending it would put a command in the journal with nothing in it and tell
         // the DJ only that nothing happened.
@@ -2013,6 +2035,15 @@ Pane {
         }
         MenuSeparator {}
         MenuItem {
+            objectName: "playlistAnalyzeDetailed"
+            text: qsTr("Detailed Analyze")
+            // The same selection and the same lock rule as Analyze: Detailed includes Base, so a
+            // locked track is left out rather than measured again.
+            enabled: Browser.inPlaylists && browser.selection.length > 0
+                     && browser.lockedSelection.length < browser.selection.length
+            onTriggered: browser.analyzeDetailedSelection()
+        }
+        MenuItem {
             objectName: "playlistAnalyze"
             text: qsTr("Analyze…")
             // Tempo and key are the track's, not the list's: the measurement is the collection's own entry,
@@ -2106,6 +2137,15 @@ Pane {
             // already have a record keep their measured tempo and key; only the missing ones are measured.
             enabled: browser.section === "collection"
             onClicked: Browser.rescanCollection()
+        }
+        MenuEntry {
+            objectName: "analyzeDetailedSelection"
+            text: qsTr("Detailed Analyze")
+            // The same chosen rows and the same lock rule as Analyze: the detailed pass includes
+            // Base, and a locked track is the DJ's decision.
+            enabled: browser.section === "collection" && browser.selection.length > 0
+                     && browser.lockedSelection.length < browser.selection.length
+            onClicked: browser.analyzeDetailedSelection()
         }
         MenuEntry {
             objectName: "analyzeSelection"
