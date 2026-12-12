@@ -31,6 +31,7 @@ pub mod meta;
 pub mod metronome;
 pub mod playlists;
 pub mod plays;
+mod stemmodel;
 
 /// What a pad carries besides its frame: a name and a colour, each optional.
 type CuePad = (Option<String>, Option<String>);
@@ -5093,18 +5094,31 @@ pub fn run_detailed(
         publish();
         let started = std::time::Instant::now();
         let measured = guarded(|| match dj_analysis::tempo::decode_mono(&file) {
-            Ok((mono, rate)) => dj_analysis::detailed::analyse(&mono, rate, key, confidence)
-                .map(|features| {
-                    crate::meta::write_detailed(
-                        &target.store,
-                        &target.volume,
-                        &target.root,
-                        &file,
-                        &crate::meta::detailed_of(&features),
-                    )
-                    .unwrap_or(false)
-                })
-                .unwrap_or(false),
+            Ok((mono, rate)) => {
+                match dj_analysis::detailed::analyse(&mono, rate, key, confidence) {
+                    Some(features) => {
+                        let mut record = crate::meta::detailed_of(&features);
+                        if let Some(stems) = crate::stemmodel::analyse(&mono, rate) {
+                            record.vocal_score = Some(stems.vocal_score);
+                            record.vocal_activity = Some(stems.vocal_activity);
+                            record.stem_balance = Some(stems.stem_balance);
+                            record.harmonic_ratio = Some(stems.harmonic_ratio);
+                            record.clean_intro = Some(stems.clean_intro);
+                            record.clean_outro = Some(stems.clean_outro);
+                            record.model = Some("deep-1+htdemucs_6s".to_string());
+                        }
+                        crate::meta::write_detailed(
+                            &target.store,
+                            &target.volume,
+                            &target.root,
+                            &file,
+                            &record,
+                        )
+                        .unwrap_or(false)
+                    }
+                    None => false,
+                }
+            }
             Err(error) => {
                 crate::log::error(format!("{}: {error}", file.display()));
                 false

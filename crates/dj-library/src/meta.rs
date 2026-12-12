@@ -251,6 +251,8 @@ pub struct DetailedFeatures {
     pub energy_curve: Vec<f32>,
     /// Log energy in 32 log-spaced bands.
     pub timbre_vec: Vec<f32>,
+    /// Share of each stem's energy, in drums/bass/other/vocals/guitar/piano order.
+    pub stem_balance: Option<[f32; 6]>,
     /// How harmonic the signal is; filled by the stems layer.
     pub harmonic_ratio: Option<f32>,
     /// How much of the track is vocal; filled by the stems layer.

@@ -204,7 +204,8 @@ CREATE TABLE IF NOT EXISTS track_detailed (
     analysis_version INTEGER NOT NULL DEFAULT 0,
     model TEXT NOT NULL DEFAULT '',
     lra REAL,
-    crest_factor REAL
+    crest_factor REAL,
+    stem_balance BLOB
 );
 CREATE TABLE IF NOT EXISTS genres (
     id   INTEGER PRIMARY KEY,
@@ -311,6 +312,25 @@ impl Index {
                 connection.execute_batch("ALTER TABLE tracks ADD COLUMN sample_rate INTEGER")?;
             }
         }
+        // The Detailed side table grew after the first build that created it. `CREATE TABLE IF NOT
+        // EXISTS` leaves an existing table alone, so the new columns are added here; the values for
+        // rows written before them are the defaults (`NULL`).
+        let mut statement = connection.prepare("PRAGMA table_info(track_detailed)")?;
+        let columns: Vec<String> = statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (name, definition) in [
+            ("lra", "REAL"),
+            ("crest_factor", "REAL"),
+            ("stem_balance", "BLOB"),
+        ] {
+            if !columns.iter().any(|column| column == name) {
+                connection.execute_batch(&format!(
+                    "ALTER TABLE track_detailed ADD COLUMN {name} {definition}"
+                ))?;
+            }
+        }
+        drop(statement);
         #[cfg(windows)]
         {
             // Written on every open, and only when there is something to rewrite: the database is a cache, but a
@@ -396,9 +416,9 @@ impl Index {
                  (fingerprint, energy, loudness_db, band_balance, onset_density, bass_punch,
                   danceability, arousal, valence_proxy, harmonic_ratio, vocal_score, valence,
                   energy_curve, timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
-                  analysis_version, model, lra, crest_factor)
+                  analysis_version, model, lra, crest_factor, stem_balance)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22)
+                     ?17, ?18, ?19, ?20, ?21, ?22, ?23)
              ON CONFLICT(fingerprint) DO UPDATE SET
                  energy = excluded.energy,
                  loudness_db = excluded.loudness_db,
@@ -420,7 +440,8 @@ impl Index {
                  analysis_version = excluded.analysis_version,
                  model = excluded.model,
                  lra = excluded.lra,
-                 crest_factor = excluded.crest_factor",
+                 crest_factor = excluded.crest_factor,
+                 stem_balance = excluded.stem_balance",
             params![
                 fingerprint,
                 f64::from(detailed.energy),
@@ -447,6 +468,10 @@ impl Index {
                 detailed.model.as_deref(),
                 f64::from(detailed.lra),
                 f64::from(detailed.crest_factor),
+                detailed
+                    .stem_balance
+                    .as_ref()
+                    .map(|values| floats_to_blob(values)),
             ],
         )?;
         Ok(())
@@ -458,7 +483,7 @@ impl Index {
             "SELECT energy, loudness_db, band_balance, onset_density, bass_punch, danceability,
                     arousal, valence_proxy, harmonic_ratio, vocal_score, valence, energy_curve,
                     timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
-                    analysis_version, model, lra, crest_factor
+                    analysis_version, model, lra, crest_factor, stem_balance
              FROM track_detailed WHERE fingerprint = ?1",
         )?;
         let mut rows = statement.query([fingerprint])?;
@@ -501,6 +526,9 @@ impl Index {
             model: (!model.is_empty()).then_some(model),
             lra: row.get::<_, Option<f64>>(19)?.unwrap_or(0.0) as f32,
             crest_factor: row.get::<_, Option<f64>>(20)?.unwrap_or(0.0) as f32,
+            stem_balance: row
+                .get::<_, Option<Vec<u8>>>(21)?
+                .map(|bytes| shares_of(&bytes)),
         }))
     }
 
@@ -1756,6 +1784,16 @@ fn blob_to_floats(bytes: &[u8]) -> Vec<f32> {
         .collect()
 }
 
+/// Six stem shares; a short or missing blob reads as zeros.
+fn shares_of(bytes: &[u8]) -> [f32; 6] {
+    let values = blob_to_floats(bytes);
+    let mut shares = [0.0_f32; 6];
+    for (slot, value) in shares.iter_mut().zip(values) {
+        *slot = value;
+    }
+    shares
+}
+
 /// The three band shares; a short or missing blob reads as zeros.
 fn balance_of(bytes: &[u8]) -> [f32; 3] {
     let values = blob_to_floats(bytes);
@@ -1770,6 +1808,59 @@ fn balance_of(bytes: &[u8]) -> [f32; 3] {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_detailed_table_gains_its_new_columns() {
+        let dir = scratch("detailed-old");
+        let path = dir.join("library.db");
+        let connection = Connection::open(&path).expect("open");
+        connection.execute_batch(SCHEMA).expect("schema");
+        // The shape the first Detailed build left behind: the table exists, the three later
+        // columns do not.
+        connection
+            .execute_batch(
+                "ALTER TABLE track_detailed DROP COLUMN lra;
+                 ALTER TABLE track_detailed DROP COLUMN crest_factor;
+                 ALTER TABLE track_detailed DROP COLUMN stem_balance;",
+            )
+            .expect("drop the new columns");
+        drop(connection);
+
+        let mut index = Index::open(&path).expect("reopen");
+        index
+            .connection
+            .execute(
+                "INSERT INTO tracks (fingerprint, path) VALUES ('d', '/music/d.flac')",
+                [],
+            )
+            .expect("track");
+        let notes = DetailedFeatures {
+            version: 1,
+            loudness_db: -12.0,
+            lra: 6.0,
+            crest_factor: 12.0,
+            energy: 0.8,
+            band_balance: [0.3, 0.3, 0.4],
+            onset_density: 4.0,
+            bass_punch: 0.5,
+            danceability: 0.6,
+            arousal: 0.8,
+            valence_proxy: 0.2,
+            energy_curve: vec![0.1, 0.2],
+            timbre_vec: vec![0.3, 0.4],
+            stem_balance: Some([0.1, 0.2, 0.0, 0.5, 0.1, 0.1]),
+            harmonic_ratio: Some(0.7),
+            vocal_score: Some(0.1),
+            vocal_activity: Some(vec![0.0, 0.2]),
+            valence: Some(0.4),
+            mood_tags: Some(vec!["dark".to_string()]),
+            clean_intro: Some(true),
+            clean_outro: Some(false),
+            model: Some("deep-1".to_string()),
+        };
+        index.set_detailed("d", &notes).expect("write");
+        assert_eq!(index.detailed("d").expect("query"), Some(notes));
+    }
 
     #[test]
     fn a_detailed_note_is_stored_beside_the_track() {
@@ -1796,6 +1887,7 @@ mod tests {
             valence_proxy: 0.2,
             energy_curve: vec![0.1, 0.2],
             timbre_vec: vec![0.3, 0.4],
+            stem_balance: Some([0.1, 0.2, 0.0, 0.5, 0.1, 0.1]),
             harmonic_ratio: Some(0.7),
             vocal_score: Some(0.1),
             vocal_activity: Some(vec![0.0, 0.2]),

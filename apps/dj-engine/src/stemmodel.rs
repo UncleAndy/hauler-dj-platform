@@ -1,0 +1,107 @@
+//! htdemucs_6s in the engine: the stems when the model is installed.
+//!
+//! The model is an external artifact (ADR-0012): the manifest lives in the repository, the
+//! weights do not. It is looked up in the user's model store (`models/stems.toml`), or at the
+//! path in `DJ_STEMMODEL` for a local run. No model, no library, a failed load,
+//! `DJ_STEMMODEL=off` — Detailed writes deep-1 only, and that is a normal path, not an error.
+//!
+//! One session per process: the model is 258 MB on disk and about a gigabyte in memory.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use dj_models::{Store, parse_manifest};
+use dj_stemmodel::{StemModel, Summary};
+
+/// The stem model's manifest: description only, no weights in the repository.
+const MANIFEST: &str = include_str!("../../../models/stems.toml");
+
+/// The model this module knows.
+const ID: &str = "stems_htdemucs_6s";
+
+/// One loaded session per process: loading costs a moment and a batch has many tracks.
+#[derive(Default)]
+struct Session {
+    model: Option<StemModel>,
+    tried: bool,
+}
+
+static SESSION: Mutex<Session> = Mutex::new(Session {
+    model: None,
+    tried: false,
+});
+
+/// Where the model file is: `DJ_STEMMODEL` first, then the installed store entry.
+fn model_path() -> Option<PathBuf> {
+    if let Ok(value) = std::env::var("DJ_STEMMODEL") {
+        if value == "off" {
+            return None;
+        }
+        if !value.is_empty() {
+            let path = PathBuf::from(value);
+            if path.is_file() {
+                return Some(path);
+            }
+            crate::log::error(format!(
+                "DJ_STEMMODEL={} is not a file; Detailed writes deep-1 only",
+                path.display()
+            ));
+            return None;
+        }
+    }
+    let manifest = parse_manifest(MANIFEST).ok()?;
+    let store = Store::new(Store::default_root());
+    let entry = manifest
+        .model
+        .iter()
+        .find(|entry| entry.id == ID && store.is_installed(entry))?;
+    Some(store.path(entry))
+}
+
+/// The ONNX Runtime library, through the same ladder as the beat model.
+fn library() -> Option<PathBuf> {
+    crate::beatmodel::ort_library()
+}
+
+/// Forget the loaded session: the next track reloads the store.
+#[allow(dead_code)]
+pub fn invalidate() {
+    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
+    session.model = None;
+    session.tried = false;
+}
+
+/// Give the model a mono track: loads on first use, `None` when there is no model or it did not load.
+pub fn analyse(mono: &[f32], rate: f64) -> Option<Summary> {
+    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
+    if !session.tried {
+        session.tried = true;
+        if let (Some(path), Some(library)) = (model_path(), library()) {
+            match StemModel::load(&library, &path) {
+                Ok(model) => {
+                    eprintln!("dj-engine: stem model ready: htdemucs_6s (MIT)");
+                    session.model = Some(model);
+                }
+                Err(error) => {
+                    eprintln!("dj-engine: {error}; Detailed writes deep-1 only");
+                }
+            }
+        }
+    }
+    session
+        .model
+        .as_mut()
+        .and_then(|model| model.analyse(mono, rate).ok())
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_that_is_not_installed_is_not_a_path() {
+        // The store in a test is empty; the manifest still parses.
+        assert!(parse_manifest(MANIFEST).is_ok());
+    }
+}

@@ -871,6 +871,7 @@ pub fn detailed_of(features: &dj_analysis::Detailed) -> dj_library::DetailedFeat
         valence_proxy: features.valence_proxy,
         energy_curve: features.energy_curve.clone(),
         timbre_vec: features.timbre_vec.clone(),
+        stem_balance: None,
         harmonic_ratio: None,
         vocal_score: None,
         vocal_activity: None,

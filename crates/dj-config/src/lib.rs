@@ -644,7 +644,7 @@ impl Default for AnalysisSettings {
             auto_gain_share: DEFAULT_AUTO_GAIN_SHARE,
             beatmodel_device: "auto".to_string(),
             key_model: "openkeyscan3".to_string(),
-            stem_model: "duality".to_string(),
+            stem_model: "htdemucs_6s".to_string(),
             stem_device: "auto".to_string(),
             mood_model: "off".to_string(),
             deep_parallel: false,

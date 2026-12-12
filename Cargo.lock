@@ -554,6 +554,7 @@ dependencies = [
  "dj-models",
  "dj-paths",
  "dj-recording",
+ "dj-stemmodel",
  "dj-sync",
  "dj-testkit",
  "serde_json",
@@ -726,6 +727,14 @@ dependencies = [
 [[package]]
 name = "dj-signalsmith-sys"
 version = "0.3.2"
+
+[[package]]
+name = "dj-stemmodel"
+version = "0.3.2"
+dependencies = [
+ "dj-ort",
+ "ort",
+]
 
 [[package]]
 name = "dj-stretch-sys"

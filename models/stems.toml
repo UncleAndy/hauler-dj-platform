@@ -1,0 +1,23 @@
+# Внешние модели стемов: описание, не веса (ADR-0012).
+#
+# Первая запись — htdemucs_6s: один самодостаточный ONNX-файл, шесть стемов в порядке
+# drums, bass, other, vocals, guitar, piano. Артефакт лежит в релизе `models-v1`.
+# Duality добавится отдельной записью, когда её пара `.onnx` + `.onnx.data` получит
+# поддержку компаньонов в хранилище.
+
+version = 1
+release_tag = "models-v1"
+
+[[model]]
+id = "stems_htdemucs_6s"
+variant = "default"
+title = "HT-Demucs 6-stem (htdemucs_6s)"
+version = "1.0.0"
+format = "onnx"
+bytes = 258159781
+sha256 = "48f8e84945579f8ab340e083339e9221e03785dbe733a52c388200b6d3ca779a"
+artifact = "https://github.com/UncleAndy/hauler-dj-platform/releases/download/models-v1/htdemucs_6s.onnx"
+source = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx"
+license = "MIT"
+license_url = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx"
+attribution = "HT-Demucs 6-stem ONNX — StemSplitio; HT-Demucs — Meta AI (Demucs), MIT"

@@ -1,0 +1,52 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+//! One file through `run_detailed` with the stem model env set, then read the record back.
+//!
+//! `DJ_STEMMODEL=<htdemucs_6s.onnx> ORT_DYLIB_PATH=<libonnxruntime.so> \
+//!   cargo run -p dj-engine --example stems_e2e -- <audio>`
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+fn main() {
+    let Some(argument) = std::env::args().nth(1) else {
+        eprintln!("usage: stems_e2e <audio>");
+        return;
+    };
+    let source = Path::new(&argument);
+    let dir = std::env::temp_dir().join(format!("dj-stems-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let track = dir.join("Song.wav");
+    std::fs::copy(source, &track).expect("copy");
+    let store = dj_library::Store::new(dir.join("mirror"));
+    let target = dj_engine::AnalysisTarget {
+        store: store.clone(),
+        volume: "vol".to_string(),
+        root: dir.clone(),
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let running = Arc::new(AtomicBool::new(true));
+    dj_engine::run_detailed(
+        vec![track.display().to_string()],
+        Arc::new(dj_engine::StateCells::new()),
+        target,
+        cancel,
+        Arc::clone(&running),
+    );
+    let loaded = store.load("vol", &dir, &track).expect("record");
+    let detailed = loaded.meta.detailed.expect("detailed");
+    println!("vocal_score {:?}", detailed.vocal_score);
+    println!(
+        "vocal_activity {:?}",
+        detailed.vocal_activity.as_ref().map(Vec::len)
+    );
+    println!("harmonic_ratio {:?}", detailed.harmonic_ratio);
+    println!(
+        "clean {:?} {:?}",
+        detailed.clean_intro, detailed.clean_outro
+    );
+    println!("model {:?}", detailed.model);
+    let _ = std::fs::remove_dir_all(&dir);
+}

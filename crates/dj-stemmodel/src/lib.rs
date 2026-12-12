@@ -1,0 +1,310 @@
+//! htdemucs_6s in the product: a stereo chunk in, six stems and their features out.
+//!
+//! The model is an ONNX export of `htdemucs_6s` (MIT, 258 MB): input `(1, 2, 343980)` — 7.8 s at
+//! 44.1 kHz — and output `(1, 6, 2, 343980)` in `drums, bass, other, vocals, guitar, piano` order.
+//! The chunking and the fade window follow the model's own reference inference; the features below
+//! are computed from the weighted stem energies, not from six stem files on disk.
+//!
+//! Weights never live in the repository (ADR-0012); the engine finds them in the model store or by
+//! `DJ_STEMMODEL`. This crate knows the session, the chunking and the geometry; the engine knows
+//! where the file is.
+//!
+//! - Requirements: DJP-MEDIA-007
+
+use std::path::Path;
+
+use ort::value::Tensor;
+
+/// The rate the model was trained at.
+pub const SAMPLE_RATE: f64 = 44_100.0;
+/// Samples in one model call (7.8 s).
+pub const SEGMENT: usize = 343_980;
+/// Stereo.
+pub const CHANNELS: usize = 2;
+/// Stems in the model's output order.
+pub const STEMS: usize = 6;
+/// The model's stem order.
+pub const STEM_NAMES: [&str; STEMS] = ["drums", "bass", "other", "vocals", "guitar", "piano"];
+/// Time bins the vocal curve is measured in.
+pub const BINS: usize = 64;
+/// Chunks overlap by a quarter of a segment, as the reference inference does.
+const OVERLAP: usize = SEGMENT / 4;
+/// Distance between chunk starts.
+const STRIDE: usize = SEGMENT - OVERLAP;
+/// The stem whose energy is "vocal".
+const VOCALS: usize = 3;
+/// The stem whose energy is "percussive".
+const DRUMS: usize = 0;
+/// A clean intro/outro is quieter than this in vocals…
+const CLEAN_VOCAL: f64 = 0.02;
+/// …and quieter than this in drums.
+const CLEAN_DRUMS: f64 = 0.05;
+/// How much of the ends "clean" looks at.
+const CLEAN_SECONDS: f64 = 8.0;
+
+/// What went wrong while loading or running the model.
+#[derive(Debug)]
+pub enum ModelError {
+    /// The ONNX Runtime library or the model file did not load.
+    Load(String),
+    /// The model refused to run.
+    Run(String),
+    /// The answer was not six stereo segments.
+    Shape(String),
+}
+
+impl std::fmt::Display for ModelError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Load(reason) => write!(formatter, "stem model did not load: {reason}"),
+            Self::Run(reason) => write!(formatter, "stem model did not run: {reason}"),
+            Self::Shape(reason) => write!(formatter, "stem model answer: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for ModelError {}
+
+/// What the stems say about a track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Summary {
+    /// Vocal energy over all stem energy, 0…1.
+    pub vocal_score: f32,
+    /// Vocal share of each time bin, 0…1.
+    pub vocal_activity: Vec<f32>,
+    /// Share of each stem's energy, in `STEM_NAMES` order.
+    pub stem_balance: [f32; STEMS],
+    /// Everything but the drums over everything: a tonal/percussive proxy.
+    pub harmonic_ratio: f32,
+    /// The first seconds have no vocals and no drums.
+    pub clean_intro: bool,
+    /// The last seconds have no vocals and no drums.
+    pub clean_outro: bool,
+}
+
+impl Summary {
+    /// Silence: nothing sung, nothing played.
+    fn silent() -> Self {
+        Self {
+            vocal_score: 0.0,
+            vocal_activity: vec![0.0; BINS],
+            stem_balance: [0.0; STEMS],
+            harmonic_ratio: 0.0,
+            clean_intro: false,
+            clean_outro: false,
+        }
+    }
+}
+
+/// A loaded htdemucs_6s session.
+pub struct StemModel {
+    session: ort::session::Session,
+}
+
+impl StemModel {
+    /// Load the model from `model`, with the ONNX Runtime library at `library`.
+    pub fn load(library: &Path, model: &Path) -> Result<Self, ModelError> {
+        let environment = dj_ort::environment(library).map_err(ModelError::Load)?;
+        let session = ort::session::Session::builder(environment)
+            .map_err(|error| ModelError::Load(error.to_string()))?
+            .commit_from_file(model)
+            .map_err(|error| ModelError::Load(error.to_string()))?;
+        Ok(Self { session })
+    }
+
+    /// Run one chunk: planar stereo, `[left…, right…]`, length `2 * SEGMENT`.
+    pub fn separate_chunk(&mut self, planar: &[f32]) -> Result<Vec<f32>, ModelError> {
+        if planar.len() != CHANNELS * SEGMENT {
+            return Err(ModelError::Shape(format!(
+                "{} samples instead of {}",
+                planar.len(),
+                CHANNELS * SEGMENT
+            )));
+        }
+        let input = Tensor::from_array(([1_usize, CHANNELS, SEGMENT], planar.to_vec()))
+            .map_err(|error| ModelError::Run(error.to_string()))?;
+        let outputs = self
+            .session
+            .run(ort::inputs!["mix" => input])
+            .map_err(|error| ModelError::Run(error.to_string()))?;
+        for (name, value) in outputs.iter() {
+            if name == "stems" {
+                let (_, data) = value
+                    .try_extract_tensor::<f32>()
+                    .map_err(|error| ModelError::Shape(error.to_string()))?;
+                if data.len() != STEMS * CHANNELS * SEGMENT {
+                    return Err(ModelError::Shape(format!(
+                        "{} values instead of {}",
+                        data.len(),
+                        STEMS * CHANNELS * SEGMENT
+                    )));
+                }
+                return Ok(data.to_vec());
+            }
+        }
+        Err(ModelError::Shape("no stems output".to_string()))
+    }
+
+    /// Separate `mono` in overlapping chunks and summarise the stems.
+    ///
+    /// The mono signal is duplicated into both channels: the model is stereo, and a mono file has
+    /// nothing else to give it. The last chunk is padded with silence, as the reference does.
+    pub fn analyse(&mut self, mono: &[f32], rate: f64) -> Result<Summary, ModelError> {
+        if mono.is_empty() {
+            return Ok(Summary::silent());
+        }
+        let resampled;
+        let mono = if (rate - SAMPLE_RATE).abs() > 0.5 {
+            resampled = resample(mono, rate);
+            resampled.as_slice()
+        } else {
+            mono
+        };
+        if mono.is_empty() {
+            return Ok(Summary::silent());
+        }
+        let total = mono.len();
+        let chunks = total.div_ceil(STRIDE).max(1);
+        let mut energy = [[0.0_f64; BINS]; STEMS];
+        for chunk in 0..chunks {
+            let start = chunk * STRIDE;
+            if start >= total {
+                break;
+            }
+            let end = (start + SEGMENT).min(total);
+            let length = end - start;
+            let mut planar = vec![0.0_f32; CHANNELS * SEGMENT];
+            for index in 0..length {
+                let sample = mono[start + index];
+                planar[index] = sample;
+                planar[SEGMENT + index] = sample;
+            }
+            let stems = self.separate_chunk(&planar)?;
+            for (stem, bins) in energy.iter_mut().enumerate() {
+                let left = stem * CHANNELS * SEGMENT;
+                let right = left + SEGMENT;
+                for index in 0..length {
+                    let weight = f64::from(window(index));
+                    let value = (f64::from(stems[left + index]).powi(2)
+                        + f64::from(stems[right + index]).powi(2))
+                        * weight;
+                    let bin = (((start + index) * BINS) / total).min(BINS - 1);
+                    bins[bin] += value;
+                }
+            }
+        }
+
+        let mut stem_total = [0.0_f64; STEMS];
+        for (stem, bins) in energy.iter().enumerate() {
+            stem_total[stem] = bins.iter().sum();
+        }
+        let total_energy: f64 = stem_total.iter().sum();
+        if total_energy <= 0.0 {
+            return Ok(Summary::silent());
+        }
+        let mut bin_total = [0.0_f64; BINS];
+        for bins in &energy {
+            for (bin, value) in bins.iter().enumerate() {
+                bin_total[bin] += value;
+            }
+        }
+        let mut vocal_activity = vec![0.0_f32; BINS];
+        for (bin, value) in vocal_activity.iter_mut().enumerate() {
+            if bin_total[bin] > 0.0 {
+                *value = (energy[VOCALS][bin] / bin_total[bin]) as f32;
+            }
+        }
+        let mut stem_balance = [0.0_f32; STEMS];
+        for (stem, share) in stem_balance.iter_mut().enumerate() {
+            *share = (stem_total[stem] / total_energy) as f32;
+        }
+        let seconds = total as f64 / SAMPLE_RATE;
+        let span = ((CLEAN_SECONDS / seconds) * BINS as f64)
+            .ceil()
+            .clamp(1.0, BINS as f64) as usize;
+        let intro = clean_end(&energy, 0..span);
+        let outro = clean_end(&energy, (BINS - span)..BINS);
+        Ok(Summary {
+            vocal_score: (stem_total[VOCALS] / total_energy) as f32,
+            vocal_activity,
+            stem_balance,
+            harmonic_ratio: ((total_energy - stem_total[DRUMS]) / total_energy) as f32,
+            clean_intro: intro,
+            clean_outro: outro,
+        })
+    }
+}
+
+/// Are these bins free of vocals and drums?
+fn clean_end(energy: &[[f64; BINS]; STEMS], bins: std::ops::Range<usize>) -> bool {
+    let vocal: f64 = bins.clone().map(|bin| energy[VOCALS][bin]).sum();
+    let drums: f64 = bins.clone().map(|bin| energy[DRUMS][bin]).sum();
+    let total: f64 = (0..STEMS)
+        .map(|stem| bins.clone().map(|bin| energy[stem][bin]).sum::<f64>())
+        .sum();
+    total > 0.0 && vocal / total < CLEAN_VOCAL && drums / total < CLEAN_DRUMS
+}
+
+/// Linear resampling to the model's rate; good enough for a stem summary.
+fn resample(mono: &[f32], rate: f64) -> Vec<f32> {
+    if mono.is_empty() || !rate.is_finite() || rate <= 0.0 {
+        return Vec::new();
+    }
+    let ratio = SAMPLE_RATE / rate;
+    let length = ((mono.len() as f64) * ratio).round().max(1.0) as usize;
+    let mut out = Vec::with_capacity(length);
+    for index in 0..length {
+        let source = index as f64 / ratio;
+        let left = source.floor() as usize;
+        let fraction = source - left as f64;
+        let a = mono[left.min(mono.len() - 1)];
+        let b = mono[(left + 1).min(mono.len() - 1)];
+        out.push(a + (b - a) * fraction as f32);
+    }
+    out
+}
+
+/// The fade window: zero at both edges, one in the middle.
+fn window(index: usize) -> f32 {
+    if index < OVERLAP {
+        index as f32 / (OVERLAP - 1) as f32
+    } else if index >= SEGMENT - OVERLAP {
+        (SEGMENT - 1 - index) as f32 / (OVERLAP - 1) as f32
+    } else {
+        1.0
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_fades_in_and_out() {
+        assert_eq!(window(0), 0.0);
+        assert_eq!(window(OVERLAP - 1), 1.0);
+        assert_eq!(window(SEGMENT / 2), 1.0);
+        assert_eq!(window(SEGMENT - 1), 0.0);
+    }
+
+    #[test]
+    fn the_window_never_leaves_zero_one() {
+        for index in 0..SEGMENT {
+            let value = window(index);
+            assert!((0.0..=1.0).contains(&value), "{index}: {value}");
+        }
+    }
+
+    #[test]
+    fn a_48_k_track_is_resampled_to_the_model_rate() {
+        let resampled = resample(&[0.0_f32; 48_000], 48_000.0);
+        assert_eq!(resampled.len(), 44_100);
+    }
+
+    #[test]
+    fn silence_is_an_empty_summary() {
+        assert_eq!(Summary::silent().vocal_score, 0.0);
+        assert_eq!(Summary::silent().vocal_activity.len(), BINS);
+    }
+}

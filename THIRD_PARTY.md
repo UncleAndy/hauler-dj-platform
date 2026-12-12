@@ -27,6 +27,22 @@ ALSA) допустимы только через динамическую лин
 | Signalsmith DSP (`envelopes.h`, `delay.h`, `filters.h`, `curves.h`, `fft.h`, `windows.h`, `perf.h`, `common.h`, vendored) | 1.7.0 | MIT (© 2021 Geraint Luff / Signalsmith Audio Ltd.) | заголовочная C++11-библиотека, статическая линковка в `dj-signalsmith-sys` | сохранить текст MIT (`crates/dj-signalsmith-sys/vendor/signalsmith-dsp/LICENSE.txt`) | нет данных | в сборке: баллистика метров (`PeakDecayLinear`), ресемплер (`InterpolatorKaiserSincN`) и изолятор на кроссовере Линквица-Райли (`BiquadStatic`), закон ручек гейта и мастера (`CubicSegmentCurve` в оболочке); lookahead-лимитер приходит отсюда через `signalsmith-basics` |
 | Signalsmith Basics (`include/signalsmith-basics/limiter.h`, `include/stfx/stfx-library.h`, vendored) | 2022–2025 (repo) | MIT (© Geraint Luff / Signalsmith Audio Ltd.) | заголовочная C++-библиотека, статическая линковка в `dj-signalsmith-sys` | сохранить текст MIT (`crates/dj-signalsmith-sys/vendor/signalsmith-basics/LICENSE.txt`) | нет данных | в сборке: лимитер мастера с lookahead (A04). Собирается как **C++17**: в базовом классе эффекта лежит `std::atomic<bool>`, и по правилам C++11/14 неявная копия этого базового класса некорректна |
 
+## Модели (внешние артефакты, не в сборке)
+
+Веса не входят в репозиторий и не линкуются в бинарник (ADR-0012): в `models/*.toml` лежит только
+описание, а сам артефакт скачивается в хранилище пользователя. Запись нужна до включения модели в
+анализ (DJP-LIC-001).
+
+| Модель | Версия | Лицензия | Роль | Артефакт |
+|---|---|---|---|---|
+| Beat This! (`beat_this`) | full 1.0.0 / small 1.0.0 | MIT | Base: сетка и темп | `models-v1/beat_this-final0.onnx`, `beat_this-small0.onnx` |
+| OpenKeyScan 3 (`openkeyscan3`) | 1.0.0 | MIT | Base: тональность и уверенность | `models-v1/openkeyscan3.onnx` |
+| HT-Demucs 6-stem (`stems_htdemucs_6s`) | 1.0.0 | MIT | Detailed deep-2: вокал, стемы, гармоничность, чистые вход/выход | `models-v1/htdemucs_6s.onnx` |
+| Mel-Band Roformer Duality (`stems_duality`) | кандидат, не подключена | Apache-2.0 | Detailed deep-2: альтернативные стемы | `models-v1/duality_kara2_student_core_t1100.onnx` + `.onnx.data` |
+
+Атрибуция: Beat This! — CPJKU (ISMIR 2024); OpenKeyScan 3 — Alexander Sommer (rekordcloud);
+HT-Demucs — Meta AI (Demucs) / ONNX-экспорт StemSplitio; Duality — Mel-Band Roformer (KUIELab).
+
 ## Запланированы (ещё не зависимость)
 
 | Компонент | Лицензия (по ТЗ §17 / upstream) | Роль | Когда | Ограничение |
