@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use crate::Progress;
 use crate::genres::{self, GenreName};
-use crate::meta::TrackMeta;
+use crate::meta::{DetailedFeatures, TrackMeta};
 use crate::sidecar;
 
 /// A row of the index: the searchable face of one track.
@@ -182,6 +182,28 @@ CREATE TABLE IF NOT EXISTS track_analysis (
     tempo_model TEXT NOT NULL DEFAULT '',
     analysis_version INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS track_detailed (
+    fingerprint TEXT PRIMARY KEY REFERENCES tracks(fingerprint) ON DELETE CASCADE,
+    energy REAL,
+    loudness_db REAL,
+    band_balance BLOB,
+    onset_density REAL,
+    bass_punch REAL,
+    danceability REAL,
+    arousal REAL,
+    valence_proxy REAL,
+    harmonic_ratio REAL,
+    vocal_score REAL,
+    valence REAL,
+    energy_curve BLOB,
+    timbre_vec BLOB,
+    vocal_activity BLOB,
+    mood_tags TEXT,
+    clean_intro INTEGER,
+    clean_outro INTEGER,
+    analysis_version INTEGER NOT NULL DEFAULT 0,
+    model TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS genres (
     id   INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -351,6 +373,126 @@ impl Index {
             tempo_confidence: row.get::<_, Option<f64>>(2)?.map(|value| value as f32),
             tempo_model: row.get(3)?,
             analysis_version: row.get::<_, i64>(4)? as u32,
+        }))
+    }
+
+    /// Store the Detailed features beside the track.
+    ///
+    /// The same side-table rule as the trust notes: a row is rebuilt from `.djmeta`, while these are
+    /// measurements the playlist generator filters on. Vectors travel as little-endian `f32` blobs.
+    pub fn set_detailed(
+        &mut self,
+        fingerprint: &str,
+        detailed: &DetailedFeatures,
+    ) -> Result<(), IndexError> {
+        let mood = detailed
+            .mood_tags
+            .as_ref()
+            .and_then(|tags| serde_json::to_string(tags).ok());
+        self.connection.execute(
+            "INSERT INTO track_detailed
+                 (fingerprint, energy, loudness_db, band_balance, onset_density, bass_punch,
+                  danceability, arousal, valence_proxy, harmonic_ratio, vocal_score, valence,
+                  energy_curve, timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
+                  analysis_version, model)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     ?17, ?18, ?19, ?20)
+             ON CONFLICT(fingerprint) DO UPDATE SET
+                 energy = excluded.energy,
+                 loudness_db = excluded.loudness_db,
+                 band_balance = excluded.band_balance,
+                 onset_density = excluded.onset_density,
+                 bass_punch = excluded.bass_punch,
+                 danceability = excluded.danceability,
+                 arousal = excluded.arousal,
+                 valence_proxy = excluded.valence_proxy,
+                 harmonic_ratio = excluded.harmonic_ratio,
+                 vocal_score = excluded.vocal_score,
+                 valence = excluded.valence,
+                 energy_curve = excluded.energy_curve,
+                 timbre_vec = excluded.timbre_vec,
+                 vocal_activity = excluded.vocal_activity,
+                 mood_tags = excluded.mood_tags,
+                 clean_intro = excluded.clean_intro,
+                 clean_outro = excluded.clean_outro,
+                 analysis_version = excluded.analysis_version,
+                 model = excluded.model",
+            params![
+                fingerprint,
+                f64::from(detailed.energy),
+                f64::from(detailed.loudness_db),
+                floats_to_blob(&detailed.band_balance),
+                f64::from(detailed.onset_density),
+                f64::from(detailed.bass_punch),
+                f64::from(detailed.danceability),
+                f64::from(detailed.arousal),
+                f64::from(detailed.valence_proxy),
+                detailed.harmonic_ratio.map(f64::from),
+                detailed.vocal_score.map(f64::from),
+                detailed.valence.map(f64::from),
+                floats_to_blob(&detailed.energy_curve),
+                floats_to_blob(&detailed.timbre_vec),
+                detailed
+                    .vocal_activity
+                    .as_ref()
+                    .map(|values| floats_to_blob(values)),
+                mood,
+                detailed.clean_intro.map(i64::from),
+                detailed.clean_outro.map(i64::from),
+                i64::from(detailed.version),
+                detailed.model.as_deref(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The Detailed features for one track, or `None` when the pass has not run.
+    pub fn detailed(&self, fingerprint: &str) -> Result<Option<DetailedFeatures>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT energy, loudness_db, band_balance, onset_density, bass_punch, danceability,
+                    arousal, valence_proxy, harmonic_ratio, vocal_score, valence, energy_curve,
+                    timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
+                    analysis_version, model
+             FROM track_detailed WHERE fingerprint = ?1",
+        )?;
+        let mut rows = statement.query([fingerprint])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let model: String = row.get(18)?;
+        Ok(Some(DetailedFeatures {
+            version: row.get::<_, i64>(17)? as u32,
+            energy: row.get::<_, Option<f64>>(0)?.unwrap_or(0.0) as f32,
+            loudness_db: row.get::<_, Option<f64>>(1)?.unwrap_or(0.0) as f32,
+            band_balance: row
+                .get::<_, Option<Vec<u8>>>(2)?
+                .map(|bytes| balance_of(&bytes))
+                .unwrap_or([0.0; 3]),
+            onset_density: row.get::<_, Option<f64>>(3)?.unwrap_or(0.0) as f32,
+            bass_punch: row.get::<_, Option<f64>>(4)?.unwrap_or(0.0) as f32,
+            danceability: row.get::<_, Option<f64>>(5)?.unwrap_or(0.0) as f32,
+            arousal: row.get::<_, Option<f64>>(6)?.unwrap_or(0.0) as f32,
+            valence_proxy: row.get::<_, Option<f64>>(7)?.unwrap_or(0.0) as f32,
+            harmonic_ratio: row.get::<_, Option<f64>>(8)?.map(|value| value as f32),
+            vocal_score: row.get::<_, Option<f64>>(9)?.map(|value| value as f32),
+            valence: row.get::<_, Option<f64>>(10)?.map(|value| value as f32),
+            energy_curve: row
+                .get::<_, Option<Vec<u8>>>(11)?
+                .map(|bytes| blob_to_floats(&bytes))
+                .unwrap_or_default(),
+            timbre_vec: row
+                .get::<_, Option<Vec<u8>>>(12)?
+                .map(|bytes| blob_to_floats(&bytes))
+                .unwrap_or_default(),
+            vocal_activity: row
+                .get::<_, Option<Vec<u8>>>(13)?
+                .map(|bytes| blob_to_floats(&bytes)),
+            mood_tags: row
+                .get::<_, Option<String>>(14)?
+                .and_then(|text| serde_json::from_str(&text).ok()),
+            clean_intro: row.get::<_, Option<i64>>(15)?.map(|value| value != 0),
+            clean_outro: row.get::<_, Option<i64>>(16)?.map(|value| value != 0),
+            model: (!model.is_empty()).then_some(model),
         }))
     }
 
@@ -1590,10 +1732,73 @@ fn bind(statement: &mut rusqlite::Statement<'_>, row: &TrackRow) -> Result<(), I
     Ok(())
 }
 
+/// `f32` values as a little-endian blob.
+fn floats_to_blob(values: &[f32]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+/// The blob back as `f32` values.
+fn blob_to_floats(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .chunks_exact(4)
+        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect()
+}
+
+/// The three band shares; a short or missing blob reads as zeros.
+fn balance_of(bytes: &[u8]) -> [f32; 3] {
+    let values = blob_to_floats(bytes);
+    let mut balance = [0.0_f32; 3];
+    for (slot, value) in balance.iter_mut().zip(values) {
+        *slot = value;
+    }
+    balance
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_detailed_note_is_stored_beside_the_track() {
+        let dir = scratch("detailed");
+        let mut index = Index::open(&dir.join("library.db")).expect("open");
+        index
+            .connection
+            .execute(
+                "INSERT INTO tracks (fingerprint, path) VALUES ('d', '/music/d.flac')",
+                [],
+            )
+            .expect("track");
+        let notes = DetailedFeatures {
+            version: 1,
+            loudness_db: -12.0,
+            energy: 0.8,
+            band_balance: [0.3, 0.3, 0.4],
+            onset_density: 4.0,
+            bass_punch: 0.5,
+            danceability: 0.6,
+            arousal: 0.8,
+            valence_proxy: 0.2,
+            energy_curve: vec![0.1, 0.2],
+            timbre_vec: vec![0.3, 0.4],
+            harmonic_ratio: Some(0.7),
+            vocal_score: Some(0.1),
+            vocal_activity: Some(vec![0.0, 0.2]),
+            valence: Some(0.4),
+            mood_tags: Some(vec!["dark".to_string()]),
+            clean_intro: Some(true),
+            clean_outro: Some(false),
+            model: Some("deep-1".to_string()),
+        };
+        index.set_detailed("d", &notes).expect("write");
+        assert_eq!(index.detailed("d").expect("query"), Some(notes));
+        assert_eq!(index.detailed("missing").expect("query"), None);
+    }
 
     #[test]
     fn an_analysis_note_is_stored_beside_the_track() {

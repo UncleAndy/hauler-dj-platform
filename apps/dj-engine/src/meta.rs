@@ -725,6 +725,9 @@ pub fn refresh_row(path: &Path, meta: &TrackMeta) {
             analysis_version: meta.analysis_version,
         };
         let _ = index.set_analysis(&row.fingerprint, &notes);
+        if let Some(detailed) = meta.detailed.as_ref() {
+            let _ = index.set_detailed(&row.fingerprint, detailed);
+        }
     }
     // The index is a cache the list reads through a page; the screen needs the row itself, and it needs it
     // now — a track analysed on its way into a deck shows its tempo on the deck and, without this, nowhere
