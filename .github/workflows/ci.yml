@@ -22,7 +22,27 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - run: nix develop --command bash scripts/check-rust.sh
+      # The log of a failed run is not readable without a login, and a log nobody can read is a red badge with no
+      # reason. The step keeps its own copy and hands the reason up as annotations, which the check-run API serves to
+      # anyone: the first `error`, every failing test name and the lines the test framework printed under it.
+      - name: rust gate
+        run: |
+          set +e
+          nix develop --command bash scripts/check-rust.sh 2>&1 | tee /tmp/rust-gate.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::error::check-rust exited $status"
+            grep -aE "^(error(\[[A-Z0-9]+\])?:|thread '[^']*' panicked)" /tmp/rust-gate.log | head -20 |
+              while IFS= read -r line; do echo "::error::$line"; done
+            grep -aE "^    [A-Za-z0-9_:]+$" /tmp/rust-gate.log | head -20 |
+              while IFS= read -r name; do echo "::error::failing test: $name"; done
+            grep -aE "^(---- |failures:|test result: FAILED)" /tmp/rust-gate.log | head -10 |
+              while IFS= read -r line; do echo "::error::$line"; done
+            echo "::group::last 60 lines of the gate"
+            tail -60 /tmp/rust-gate.log
+            echo "::endgroup::"
+          fi
+          exit "$status"
 
   ui:
     name: qt/qml shell build + offscreen smoke
