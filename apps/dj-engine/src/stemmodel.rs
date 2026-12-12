@@ -88,6 +88,15 @@ pub fn invalidate() {
 
 /// Give the model a mono track: loads on first use, `None` when there is no model or it did not load.
 pub fn analyse(mono: &[f32], rate: f64) -> Option<Summary> {
+    analyse_with_grid(mono, rate, None)
+}
+
+/// The same, with the beat grid for the vocal curve.
+pub fn analyse_with_grid(
+    mono: &[f32],
+    rate: f64,
+    grid: Option<dj_stemmodel::BeatGrid>,
+) -> Option<Summary> {
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
@@ -109,7 +118,7 @@ pub fn analyse(mono: &[f32], rate: f64) -> Option<Summary> {
     session
         .model
         .as_mut()
-        .and_then(|model| model.analyse(mono, rate).ok())
+        .and_then(|model| model.analyse_with_grid(mono, rate, grid).ok())
 }
 
 #[cfg(test)]

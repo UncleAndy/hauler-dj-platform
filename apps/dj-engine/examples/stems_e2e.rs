@@ -39,9 +39,12 @@ fn main() {
     let detailed = loaded.meta.detailed.expect("detailed");
     println!("vocal_score {:?}", detailed.vocal_score);
     println!(
-        "vocal_activity {:?}",
-        detailed.vocal_activity.as_ref().map(Vec::len)
+        "vocal_activity {:?} {:?}",
+        detailed.vocal_activity.as_ref().map(Vec::len),
+        detailed.vocal_activity.as_ref().map(|values| &values[..4])
     );
+    println!("energy_curve {:?}", &detailed.energy_curve[..4]);
+    println!("timbre_len {:?}", detailed.timbre_vec.len());
     println!("harmonic_ratio {:?}", detailed.harmonic_ratio);
     println!("drum_onset_density {:?}", detailed.drum_onset_density);
     println!("intro_end_ms {:?}", detailed.intro_end_ms);

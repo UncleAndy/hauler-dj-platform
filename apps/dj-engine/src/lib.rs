@@ -5088,6 +5088,16 @@ pub fn run_detailed(
             .as_ref()
             .and_then(|meta| meta.tempo_confidence)
             .unwrap_or(0.0);
+        let grid = meta.as_ref().and_then(|meta| {
+            let grid = meta.beatgrid.as_ref()?;
+            let rate = meta.fingerprint.sample_rate?;
+            (grid.bpm.is_finite() && grid.bpm > 0.0 && rate > 0).then_some(
+                dj_analysis::detailed::BeatGrid {
+                    first_beat_seconds: grid.first_beat_frame as f64 / f64::from(rate),
+                    bpm: grid.bpm,
+                },
+            )
+        });
         {
             let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
             guard.phase = "deep-1".to_string();
@@ -5096,10 +5106,17 @@ pub fn run_detailed(
         let started = std::time::Instant::now();
         let measured = guarded(|| match dj_analysis::tempo::decode_mono(&file) {
             Ok((mono, rate)) => {
-                match dj_analysis::detailed::analyse(&mono, rate, key, confidence) {
+                match dj_analysis::detailed::analyse_with_grid(&mono, rate, key, confidence, grid) {
                     Some(features) => {
                         let mut record = crate::meta::detailed_of(&features);
-                        if let Some(stems) = crate::stemmodel::analyse(&mono, rate) {
+                        if let Some(stems) = crate::stemmodel::analyse_with_grid(
+                            &mono,
+                            rate,
+                            grid.map(|grid| dj_stemmodel::BeatGrid {
+                                first_beat_seconds: grid.first_beat_seconds,
+                                bpm: grid.bpm,
+                            }),
+                        ) {
                             record.vocal_score = Some(stems.vocal_score);
                             record.vocal_activity = Some(stems.vocal_activity);
                             record.stem_balance = Some(stems.stem_balance);

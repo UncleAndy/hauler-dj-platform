@@ -69,12 +69,21 @@ impl std::fmt::Display for ModelError {
 
 impl std::error::Error for ModelError {}
 
+/// The part of a grid the vocal curve needs: where the first beat is and how fast it goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BeatGrid {
+    /// Seconds from the start of the file to the first beat.
+    pub first_beat_seconds: f64,
+    /// Tempo, BPM.
+    pub bpm: f64,
+}
+
 /// What the stems say about a track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Summary {
     /// Vocal energy over all stem energy, 0…1.
     pub vocal_score: f32,
-    /// Vocal share of each time bin, 0…1.
+    /// Vocal share in each of 64 positions over the beat grid, 0…1.
     pub vocal_activity: Vec<f32>,
     /// Share of each stem's energy, in `STEM_NAMES` order.
     pub stem_balance: [f32; STEMS],
@@ -157,6 +166,16 @@ impl StemModel {
     /// The mono signal is duplicated into both channels: the model is stereo, and a mono file has
     /// nothing else to give it. The last chunk is padded with silence, as the reference does.
     pub fn analyse(&mut self, mono: &[f32], rate: f64) -> Result<Summary, ModelError> {
+        self.analyse_with_grid(mono, rate, None)
+    }
+
+    /// Separate and summarise, measuring the vocal curve on the beat grid when there is one.
+    pub fn analyse_with_grid(
+        &mut self,
+        mono: &[f32],
+        rate: f64,
+        grid: Option<BeatGrid>,
+    ) -> Result<Summary, ModelError> {
         if mono.is_empty() {
             return Ok(Summary::silent());
         }
@@ -174,6 +193,16 @@ impl StemModel {
         let chunks = total.div_ceil(STRIDE).max(1);
         let mut energy = [[0.0_f64; BINS]; STEMS];
         let mut drum_frames = vec![0.0_f64; total.div_ceil(DRUM_FRAME_SAMPLES)];
+        let beat_grid = grid.filter(|grid| {
+            grid.bpm.is_finite() && grid.bpm > 0.0 && grid.first_beat_seconds.is_finite()
+        });
+        let beat_count = beat_grid.map_or(0, |grid| {
+            let duration = total as f64 / SAMPLE_RATE;
+            let first = grid.first_beat_seconds.max(0.0);
+            ((duration - first).max(0.0) / (60.0 / grid.bpm)).floor() as usize + 1
+        });
+        let mut beat_vocal = beat_grid.map(|_| vec![0.0_f64; beat_count]);
+        let mut beat_total = beat_grid.map(|_| vec![0.0_f64; beat_count]);
         for chunk in 0..chunks {
             let start = chunk * STRIDE;
             if start >= total {
@@ -203,6 +232,20 @@ impl StemModel {
                             ((start + index) / DRUM_FRAME_SAMPLES).min(drum_frames.len() - 1);
                         drum_frames[frame] += value;
                     }
+                    if let (Some(grid), Some(vocal), Some(total)) =
+                        (beat_grid, beat_vocal.as_mut(), beat_total.as_mut())
+                    {
+                        let seconds = (start + index) as f64 / SAMPLE_RATE;
+                        let beat = ((seconds - grid.first_beat_seconds) / (60.0 / grid.bpm)).floor()
+                            as isize;
+                        if beat >= 0 && (beat as usize) < total.len() {
+                            let beat = beat as usize;
+                            total[beat] += value;
+                            if stem == VOCALS {
+                                vocal[beat] += value;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -221,12 +264,18 @@ impl StemModel {
                 bin_total[bin] += value;
             }
         }
-        let mut vocal_activity = vec![0.0_f32; BINS];
-        for (bin, value) in vocal_activity.iter_mut().enumerate() {
-            if bin_total[bin] > 0.0 {
-                *value = (energy[VOCALS][bin] / bin_total[bin]) as f32;
+        let vocal_activity = match (beat_vocal.as_deref(), beat_total.as_deref()) {
+            (Some(vocal), Some(total)) if !vocal.is_empty() => resample_shares(vocal, total, BINS),
+            _ => {
+                let mut activity = vec![0.0_f32; BINS];
+                for (bin, value) in activity.iter_mut().enumerate() {
+                    if bin_total[bin] > 0.0 {
+                        *value = (energy[VOCALS][bin] / bin_total[bin]) as f32;
+                    }
+                }
+                activity
             }
-        }
+        };
         let mut stem_balance = [0.0_f32; STEMS];
         for (stem, share) in stem_balance.iter_mut().enumerate() {
             *share = (stem_total[stem] / total_energy) as f32;
@@ -247,6 +296,23 @@ impl StemModel {
             drum_onset_density: onset_rate(&drum_frames, DRUM_FRAME_SECONDS),
         })
     }
+}
+
+/// Vocal share in `bins` positions over a beat-indexed series.
+fn resample_shares(vocal: &[f64], total: &[f64], bins: usize) -> Vec<f32> {
+    if vocal.is_empty() || total.len() != vocal.len() || bins == 0 {
+        return vec![0.0; bins];
+    }
+    let beats = vocal.len();
+    (0..bins)
+        .map(|bin| {
+            let start = bin * beats / bins;
+            let end = ((bin + 1) * beats / bins).max(start + 1).min(beats);
+            let sung: f64 = vocal[start..end].iter().sum();
+            let all: f64 = total[start..end].iter().sum();
+            if all > 0.0 { (sung / all) as f32 } else { 0.0 }
+        })
+        .collect()
 }
 
 /// Positive peaks per second in an energy envelope.
@@ -330,6 +396,16 @@ mod tests {
     fn a_48_k_track_is_resampled_to_the_model_rate() {
         let resampled = resample(&[0.0_f32; 48_000], 48_000.0);
         assert_eq!(resampled.len(), 44_100);
+    }
+
+    #[test]
+    fn a_beat_series_resamples_to_the_curve_width() {
+        let vocal = [0.0, 1.0, 0.5, 0.0];
+        let total = [1.0, 1.0, 1.0, 1.0];
+        let curve = resample_shares(&vocal, &total, 2);
+        assert_eq!(curve.len(), 2);
+        assert!(curve[0] > 0.0);
+        assert!(curve[1] > 0.0);
     }
 
     #[test]
