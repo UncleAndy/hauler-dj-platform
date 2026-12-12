@@ -229,6 +229,10 @@ pub struct DetailedFeatures {
     pub version: u32,
     /// Gated level, dBFS.
     pub loudness_db: f32,
+    /// Spread between the quiet and loud gated frames, dB.
+    pub lra: f32,
+    /// Peak over RMS, dB.
+    pub crest_factor: f32,
     /// Level mapped to 0…1.
     pub energy: f32,
     /// Low / mid / high share of the spectrum.

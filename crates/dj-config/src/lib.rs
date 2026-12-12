@@ -615,6 +615,16 @@ pub struct AnalysisSettings {
     /// `DJ_BEATMODEL` остаются как были. Одна сборка приложения обслуживает и машину с картой, и машину без неё
     /// (решение владельца, 11.12).
     pub beatmodel_device: String,
+    /// Which key detector Base uses: `openkeyscan3` or `chroma`.
+    pub key_model: String,
+    /// Which stem model Detailed uses: `duality` or `htdemucs_6s`.
+    pub stem_model: String,
+    /// Where the stems run: `auto`, `cpu` or `cuda`.
+    pub stem_device: String,
+    /// Which mood model Detailed uses: `off` or `clap`.
+    pub mood_model: String,
+    /// Spread the Detailed pass over the workers instead of one file at a time.
+    pub deep_parallel: bool,
 }
 
 impl AnalysisSettings {
@@ -633,6 +643,11 @@ impl Default for AnalysisSettings {
         Self {
             auto_gain_share: DEFAULT_AUTO_GAIN_SHARE,
             beatmodel_device: "auto".to_string(),
+            key_model: "openkeyscan3".to_string(),
+            stem_model: "duality".to_string(),
+            stem_device: "auto".to_string(),
+            mood_model: "off".to_string(),
+            deep_parallel: false,
         }
     }
 }

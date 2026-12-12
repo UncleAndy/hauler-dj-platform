@@ -26,6 +26,10 @@ pub const ENERGY_CURVE: usize = 32;
 pub const TIMBRE_BANDS: usize = 32;
 /// The floor a silent track is reported at.
 const SILENCE_DB: f32 = -80.0;
+/// Frames below this level are silence for the integrated loudness.
+const ABSOLUTE_GATE_DB: f64 = -70.0;
+/// The second gate sits this far below the ungated mean.
+const RELATIVE_GATE_DB: f64 = 10.0;
 /// Lowest and highest frequencies the band split and the timbre vector see.
 const LOW_HZ: f32 = 20.0;
 const HIGH_HZ: f32 = 20_000.0;
@@ -35,6 +39,10 @@ const HIGH_HZ: f32 = 20_000.0;
 pub struct Detailed {
     /// Gated level, dBFS.
     pub loudness_db: f32,
+    /// Spread between the quiet and loud gated frames, dB.
+    pub lra: f32,
+    /// Peak over RMS, dB.
+    pub crest_factor: f32,
     /// Level mapped to 0…1 (`-60 dB` → 0, `0 dB` → 1).
     pub energy: f32,
     /// Low / mid / high share of the spectrum, sums to 1 (or zeros on silence).
@@ -89,6 +97,7 @@ pub fn analyse(
     let mut centroid = 0.0_f64;
     let mut magnitude_sum = 0.0_f64;
     let mut flux = Vec::with_capacity(frames);
+    let mut frame_powers = Vec::with_capacity(frames);
     let mut low_flux = Vec::with_capacity(frames);
     let mut previous = vec![0.0_f32; N_FFT / 2 + 1];
     let mut sample_power = 0.0_f64;
@@ -106,6 +115,7 @@ pub fn analyse(
             *slot = Complex::new(mono[start + index] * window[index], 0.0);
         }
         sample_power += power;
+        frame_powers.push(power / N_FFT as f64);
         fft.process(&mut buffer);
 
         let mut frame_flux = 0.0_f64;
@@ -149,10 +159,50 @@ pub fn analyse(
     }
 
     let rms = (sample_power / (frames * N_FFT) as f64).sqrt();
-    let loudness_db = if rms > 0.0 {
-        (20.0 * rms.log10() as f32).max(SILENCE_DB)
+    let frame_levels: Vec<f64> = frame_powers
+        .iter()
+        .map(|power| 10.0 * power.max(1e-12).log10())
+        .collect();
+    let above_absolute: Vec<f64> = frame_powers
+        .iter()
+        .zip(&frame_levels)
+        .filter(|(_, level)| **level > ABSOLUTE_GATE_DB)
+        .map(|(power, _)| *power)
+        .collect();
+    let relative_gate = if above_absolute.is_empty() {
+        ABSOLUTE_GATE_DB
     } else {
+        10.0 * (above_absolute.iter().sum::<f64>() / above_absolute.len() as f64)
+            .max(1e-12)
+            .log10()
+            - RELATIVE_GATE_DB
+    };
+    let gated: Vec<(f64, f64)> = frame_powers
+        .iter()
+        .zip(&frame_levels)
+        .filter(|(_, level)| **level > ABSOLUTE_GATE_DB && **level > relative_gate)
+        .map(|(power, level)| (*power, *level))
+        .collect();
+    let loudness_db = if gated.is_empty() {
         SILENCE_DB
+    } else {
+        let mean = gated.iter().map(|(power, _)| *power).sum::<f64>() / gated.len() as f64;
+        ((10.0 * mean.max(1e-12).log10()) as f32).max(SILENCE_DB)
+    };
+    let mut gated_levels: Vec<f64> = gated.iter().map(|(_, level)| *level).collect();
+    gated_levels.sort_by(|left, right| left.total_cmp(right));
+    let lra = if gated_levels.len() >= 2 {
+        (percentile(&gated_levels, 0.95) - percentile(&gated_levels, 0.10)) as f32
+    } else {
+        0.0
+    };
+    let peak = mono
+        .iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    let crest_factor = if rms > 0.0 {
+        (20.0 * (f64::from(peak) / rms).log10()) as f32
+    } else {
+        0.0
     };
     let energy = ((loudness_db - SILENCE_DB) / (0.0 - SILENCE_DB)).clamp(0.0, 1.0);
     let total = low + mid + high;
@@ -185,6 +235,8 @@ pub fn analyse(
 
     Some(Detailed {
         loudness_db,
+        lra,
+        crest_factor,
         energy,
         band_balance,
         onset_density,
@@ -207,6 +259,12 @@ fn peak_rate(flux: &[f64], frame_seconds: f64) -> f32 {
     let threshold = mean + 0.5 * variance.sqrt();
     let peaks = flux.iter().filter(|value| **value > threshold).count();
     (peaks as f64 / (flux.len() as f64 * frame_seconds)) as f32
+}
+
+/// The value at a fraction of the sorted series.
+fn percentile(sorted: &[f64], fraction: f64) -> f64 {
+    let index = ((sorted.len() - 1) as f64 * fraction).round() as usize;
+    sorted[index.min(sorted.len() - 1)]
 }
 
 /// RMS in 32 equal segments, normalised to the loudest.
@@ -270,6 +328,8 @@ mod tests {
     fn silence_is_quiet_and_has_no_nan() {
         let measured = analyse(&[0.0_f32; 44_100], 44_100.0, None, 0.5).expect("a result");
         assert_eq!(measured.loudness_db, SILENCE_DB);
+        assert_eq!(measured.lra, 0.0);
+        assert_eq!(measured.crest_factor, 0.0);
         assert_eq!(measured.energy, 0.0);
         assert_eq!(measured.band_balance, [0.0, 0.0, 0.0]);
         assert!(measured.valence_proxy.is_finite());

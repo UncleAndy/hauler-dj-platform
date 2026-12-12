@@ -2156,6 +2156,21 @@ pub struct AnalyzeState {
     pub keys: usize,
     /// Files that got a tempo or a key written beside them.
     pub measured: usize,
+    /// Which pass this batch is: `base` or `detailed`.
+    #[serde(default)]
+    pub tier: String,
+    /// What the current file is doing: `measure`, `base`, `deep-1`, `stems`, `mood`, `done`.
+    #[serde(default)]
+    pub phase: String,
+    /// Files whose deep-1 pass is finished.
+    #[serde(default)]
+    pub deep: usize,
+    /// Files whose stems pass is finished.
+    #[serde(default)]
+    pub stems: usize,
+    /// Files whose mood pass is finished.
+    #[serde(default)]
+    pub mood: usize,
     /// True while the batch is running.
     pub running: bool,
     /// The file being worked on, when there is one.

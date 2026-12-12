@@ -860,6 +860,8 @@ pub fn detailed_of(features: &dj_analysis::Detailed) -> dj_library::DetailedFeat
     dj_library::DetailedFeatures {
         version: dj_library::meta::ANALYSIS_VERSION,
         loudness_db: features.loudness_db,
+        lra: features.lra,
+        crest_factor: features.crest_factor,
         energy: features.energy,
         band_balance: features.band_balance,
         onset_density: features.onset_density,

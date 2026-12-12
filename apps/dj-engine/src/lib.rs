@@ -4760,6 +4760,11 @@ pub fn run_analysis(
         grids: 0,
         keys: 0,
         measured: 0,
+        tier: "base".to_string(),
+        phase: "measure".to_string(),
+        deep: 0,
+        stems: 0,
+        mood: 0,
         running: true,
         current: None,
     }));
@@ -5032,6 +5037,11 @@ pub fn run_detailed(
         grids: 0,
         keys: 0,
         measured: 0,
+        tier: "detailed".to_string(),
+        phase: "base".to_string(),
+        deep: 0,
+        stems: 0,
+        mood: 0,
         running: true,
         current: None,
     }));
@@ -5056,6 +5066,7 @@ pub fn run_detailed(
         {
             let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
             guard.current = Some(path.clone());
+            guard.phase = "base".to_string();
         }
         publish();
         // Detailed includes Base: a file without a grid or a key gets them first, and a stored
@@ -5075,6 +5086,11 @@ pub fn run_detailed(
             .as_ref()
             .and_then(|meta| meta.tempo_confidence)
             .unwrap_or(0.0);
+        {
+            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+            guard.phase = "deep-1".to_string();
+        }
+        publish();
         let started = std::time::Instant::now();
         let measured = guarded(|| match dj_analysis::tempo::decode_mono(&file) {
             Ok((mono, rate)) => dj_analysis::detailed::analyse(&mono, rate, key, confidence)
@@ -5102,6 +5118,7 @@ pub fn run_detailed(
         {
             let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
             guard.done += 1;
+            guard.deep += 1;
             if measured {
                 guard.measured += 1;
             }
@@ -5112,6 +5129,7 @@ pub fn run_detailed(
     let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
     guard.running = false;
     guard.current = None;
+    guard.phase = "done".to_string();
     let finished = guard.clone();
     drop(guard);
     cells.set_analysis(Some(finished));

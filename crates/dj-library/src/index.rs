@@ -202,7 +202,9 @@ CREATE TABLE IF NOT EXISTS track_detailed (
     clean_intro INTEGER,
     clean_outro INTEGER,
     analysis_version INTEGER NOT NULL DEFAULT 0,
-    model TEXT NOT NULL DEFAULT ''
+    model TEXT NOT NULL DEFAULT '',
+    lra REAL,
+    crest_factor REAL
 );
 CREATE TABLE IF NOT EXISTS genres (
     id   INTEGER PRIMARY KEY,
@@ -394,9 +396,9 @@ impl Index {
                  (fingerprint, energy, loudness_db, band_balance, onset_density, bass_punch,
                   danceability, arousal, valence_proxy, harmonic_ratio, vocal_score, valence,
                   energy_curve, timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
-                  analysis_version, model)
+                  analysis_version, model, lra, crest_factor)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20)
+                     ?17, ?18, ?19, ?20, ?21, ?22)
              ON CONFLICT(fingerprint) DO UPDATE SET
                  energy = excluded.energy,
                  loudness_db = excluded.loudness_db,
@@ -416,7 +418,9 @@ impl Index {
                  clean_intro = excluded.clean_intro,
                  clean_outro = excluded.clean_outro,
                  analysis_version = excluded.analysis_version,
-                 model = excluded.model",
+                 model = excluded.model,
+                 lra = excluded.lra,
+                 crest_factor = excluded.crest_factor",
             params![
                 fingerprint,
                 f64::from(detailed.energy),
@@ -441,6 +445,8 @@ impl Index {
                 detailed.clean_outro.map(i64::from),
                 i64::from(detailed.version),
                 detailed.model.as_deref(),
+                f64::from(detailed.lra),
+                f64::from(detailed.crest_factor),
             ],
         )?;
         Ok(())
@@ -452,7 +458,7 @@ impl Index {
             "SELECT energy, loudness_db, band_balance, onset_density, bass_punch, danceability,
                     arousal, valence_proxy, harmonic_ratio, vocal_score, valence, energy_curve,
                     timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
-                    analysis_version, model
+                    analysis_version, model, lra, crest_factor
              FROM track_detailed WHERE fingerprint = ?1",
         )?;
         let mut rows = statement.query([fingerprint])?;
@@ -493,6 +499,8 @@ impl Index {
             clean_intro: row.get::<_, Option<i64>>(15)?.map(|value| value != 0),
             clean_outro: row.get::<_, Option<i64>>(16)?.map(|value| value != 0),
             model: (!model.is_empty()).then_some(model),
+            lra: row.get::<_, Option<f64>>(19)?.unwrap_or(0.0) as f32,
+            crest_factor: row.get::<_, Option<f64>>(20)?.unwrap_or(0.0) as f32,
         }))
     }
 
@@ -1777,6 +1785,8 @@ mod tests {
         let notes = DetailedFeatures {
             version: 1,
             loudness_db: -12.0,
+            lra: 6.0,
+            crest_factor: 12.0,
             energy: 0.8,
             band_balance: [0.3, 0.3, 0.4],
             onset_density: 4.0,
