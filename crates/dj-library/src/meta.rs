@@ -247,9 +247,9 @@ pub struct DetailedFeatures {
     pub arousal: f32,
     /// Mode and brightness: a proxy, not a mood classifier.
     pub valence_proxy: f32,
-    /// RMS per segment, normalised to the loudest.
+    /// RMS over 32 points, beat-aligned when the grid exists, normalised.
     pub energy_curve: Vec<f32>,
-    /// Log energy in 32 log-spaced bands.
+    /// 14 MFCC means, 14 deviations, then centroid/rolloff/flatness/bandwidth.
     pub timbre_vec: Vec<f32>,
     /// Share of each stem's energy, in drums/bass/other/vocals/guitar/piano order.
     pub stem_balance: Option<[f32; 6]>,
