@@ -253,6 +253,12 @@ pub struct DetailedFeatures {
     pub timbre_vec: Vec<f32>,
     /// Share of each stem's energy, in drums/bass/other/vocals/guitar/piano order.
     pub stem_balance: Option<[f32; 6]>,
+    /// Positive peaks per second in the drum stem.
+    pub drum_onset_density: Option<f32>,
+    /// Where the strongest energy rise in the first half sits, milliseconds.
+    pub intro_end_ms: Option<u32>,
+    /// Where the strongest energy drop in the second half sits, milliseconds.
+    pub outro_start_ms: Option<u32>,
     /// How harmonic the signal is; filled by the stems layer.
     pub harmonic_ratio: Option<f32>,
     /// How much of the track is vocal; filled by the stems layer.

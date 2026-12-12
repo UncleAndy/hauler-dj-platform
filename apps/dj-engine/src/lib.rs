@@ -5103,6 +5103,7 @@ pub fn run_detailed(
                             record.vocal_score = Some(stems.vocal_score);
                             record.vocal_activity = Some(stems.vocal_activity);
                             record.stem_balance = Some(stems.stem_balance);
+                            record.drum_onset_density = Some(stems.drum_onset_density);
                             record.harmonic_ratio = Some(stems.harmonic_ratio);
                             record.clean_intro = Some(stems.clean_intro);
                             record.clean_outro = Some(stems.clean_outro);

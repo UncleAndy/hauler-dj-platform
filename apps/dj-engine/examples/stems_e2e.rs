@@ -43,6 +43,9 @@ fn main() {
         detailed.vocal_activity.as_ref().map(Vec::len)
     );
     println!("harmonic_ratio {:?}", detailed.harmonic_ratio);
+    println!("drum_onset_density {:?}", detailed.drum_onset_density);
+    println!("intro_end_ms {:?}", detailed.intro_end_ms);
+    println!("outro_start_ms {:?}", detailed.outro_start_ms);
     println!(
         "clean {:?} {:?}",
         detailed.clean_intro, detailed.clean_outro

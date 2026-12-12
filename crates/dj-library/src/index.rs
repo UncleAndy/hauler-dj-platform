@@ -211,7 +211,10 @@ CREATE TABLE IF NOT EXISTS track_detailed (
     mood_clap2_margin REAL,
     mood_proxy_label TEXT,
     mood_agreement INTEGER,
-    mood_model TEXT NOT NULL DEFAULT ''
+    mood_model TEXT NOT NULL DEFAULT '',
+    drum_onset_density REAL,
+    intro_end_ms INTEGER,
+    outro_start_ms INTEGER
 );
 CREATE TABLE IF NOT EXISTS genres (
     id   INTEGER PRIMARY KEY,
@@ -335,6 +338,9 @@ impl Index {
             ("mood_proxy_label", "TEXT"),
             ("mood_agreement", "INTEGER"),
             ("mood_model", "TEXT NOT NULL DEFAULT ''"),
+            ("drum_onset_density", "REAL"),
+            ("intro_end_ms", "INTEGER"),
+            ("outro_start_ms", "INTEGER"),
         ] {
             if !columns.iter().any(|column| column == name) {
                 connection.execute_batch(&format!(
@@ -430,9 +436,9 @@ impl Index {
                   energy_curve, timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
                   analysis_version, model, lra, crest_factor, stem_balance,
                   mood_clap2_label, mood_clap2_scores, mood_clap2_margin, mood_proxy_label,
-                  mood_agreement, mood_model)
+                  mood_agreement, mood_model, drum_onset_density, intro_end_ms, outro_start_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)
+                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
              ON CONFLICT(fingerprint) DO UPDATE SET
                  energy = excluded.energy,
                  loudness_db = excluded.loudness_db,
@@ -461,7 +467,10 @@ impl Index {
                  mood_clap2_margin = excluded.mood_clap2_margin,
                  mood_proxy_label = excluded.mood_proxy_label,
                  mood_agreement = excluded.mood_agreement,
-                 mood_model = excluded.mood_model",
+                 mood_model = excluded.mood_model,
+                 drum_onset_density = excluded.drum_onset_density,
+                 intro_end_ms = excluded.intro_end_ms,
+                 outro_start_ms = excluded.outro_start_ms",
             params![
                 fingerprint,
                 f64::from(detailed.energy),
@@ -501,6 +510,9 @@ impl Index {
                 detailed.mood_proxy_label.as_deref(),
                 detailed.mood_agreement.map(i64::from),
                 detailed.mood_model.as_deref().unwrap_or(""),
+                detailed.drum_onset_density.map(f64::from),
+                detailed.intro_end_ms.map(i64::from),
+                detailed.outro_start_ms.map(i64::from),
             ],
         )?;
         Ok(())
@@ -514,7 +526,8 @@ impl Index {
                     timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
                     analysis_version, model, lra, crest_factor, stem_balance,
                     mood_clap2_label, mood_clap2_scores, mood_clap2_margin,
-                    mood_proxy_label, mood_agreement, mood_model
+                    mood_proxy_label, mood_agreement, mood_model, drum_onset_density,
+                    intro_end_ms, outro_start_ms
              FROM track_detailed WHERE fingerprint = ?1",
         )?;
         let mut rows = statement.query([fingerprint])?;
@@ -570,6 +583,13 @@ impl Index {
             mood_model: row
                 .get::<_, Option<String>>(27)?
                 .filter(|value| !value.is_empty()),
+            drum_onset_density: row.get::<_, Option<f64>>(28)?.map(|value| value as f32),
+            intro_end_ms: row
+                .get::<_, Option<i64>>(29)?
+                .and_then(|value| u32::try_from(value).ok()),
+            outro_start_ms: row
+                .get::<_, Option<i64>>(30)?
+                .and_then(|value| u32::try_from(value).ok()),
         }))
     }
 
@@ -1522,6 +1542,7 @@ impl Index {
         range!("arousal", query.arousal_min, query.arousal_max);
         range!("vocal_score", query.vocal_min, query.vocal_max);
         range!("harmonic_ratio", query.harmonic_min, query.harmonic_max);
+        range!("drum_onset_density", query.drum_min, query.drum_max);
 
         if let Some(mood) = query
             .mood
@@ -1592,6 +1613,10 @@ impl Index {
                 "track_detailed.vocal_score IS NULL",
                 "track_detailed.vocal_score",
             ),
+            DetailedOrder::Drum => (
+                "track_detailed.drum_onset_density IS NULL",
+                "track_detailed.drum_onset_density",
+            ),
         };
         let sql = format!(
             "SELECT tracks.fingerprint, tracks.path, tracks.artist, tracks.title, tracks.album,
@@ -1600,7 +1625,8 @@ impl Index {
                     track_detailed.harmonic_ratio, track_detailed.clean_intro,
                     track_detailed.clean_outro, track_detailed.mood_clap2_label,
                     track_detailed.mood_clap2_margin, track_detailed.mood_proxy_label,
-                    track_detailed.mood_agreement
+                    track_detailed.mood_agreement, track_detailed.drum_onset_density,
+                    track_detailed.intro_end_ms, track_detailed.outro_start_ms
              FROM tracks JOIN track_detailed ON track_detailed.fingerprint = tracks.fingerprint
              {where_sql}
              ORDER BY CASE WHEN {null_guard} THEN 1 ELSE 0 END, {order} {direction},
@@ -1639,6 +1665,13 @@ impl Index {
             mood_clap2_margin: raw.get::<_, Option<f64>>(16)?.map(|value| value as f32),
             mood_proxy_label: raw.get::<_, Option<String>>(17)?,
             mood_agreement: raw.get::<_, Option<i64>>(18)?.map(|value| value != 0),
+            drum_onset_density: raw.get::<_, Option<f64>>(19)?.map(|value| value as f32),
+            intro_end_ms: raw
+                .get::<_, Option<i64>>(20)?
+                .and_then(|value| u32::try_from(value).ok()),
+            outro_start_ms: raw
+                .get::<_, Option<i64>>(21)?
+                .and_then(|value| u32::try_from(value).ok()),
         })
     }
 
@@ -1742,6 +1775,8 @@ pub enum DetailedOrder {
     Arousal,
     /// Deep-2 vocal share.
     Vocal,
+    /// Deep-2 drum onset density.
+    Drum,
 }
 
 /// One question about tracks and their Detailed features.
@@ -1765,6 +1800,9 @@ pub struct DetailedQuery {
     /// Deep-2 vocal share, 0…1.
     pub vocal_min: Option<f32>,
     pub vocal_max: Option<f32>,
+    /// Deep-2 drum onset density, peaks per second.
+    pub drum_min: Option<f32>,
+    pub drum_max: Option<f32>,
     /// Deep-2 harmonic ratio, 0…1.
     pub harmonic_min: Option<f32>,
     pub harmonic_max: Option<f32>,
@@ -1801,6 +1839,9 @@ pub struct DetailedRow {
     pub valence_proxy: Option<f32>,
     pub arousal: Option<f32>,
     pub vocal_score: Option<f32>,
+    pub drum_onset_density: Option<f32>,
+    pub intro_end_ms: Option<u32>,
+    pub outro_start_ms: Option<u32>,
     pub harmonic_ratio: Option<f32>,
     pub clean_intro: Option<bool>,
     pub clean_outro: Option<bool>,
@@ -2158,7 +2199,10 @@ mod tests {
                  ALTER TABLE track_detailed DROP COLUMN mood_clap2_margin;
                  ALTER TABLE track_detailed DROP COLUMN mood_proxy_label;
                  ALTER TABLE track_detailed DROP COLUMN mood_agreement;
-                 ALTER TABLE track_detailed DROP COLUMN mood_model;",
+                 ALTER TABLE track_detailed DROP COLUMN mood_model;
+                 ALTER TABLE track_detailed DROP COLUMN drum_onset_density;
+                 ALTER TABLE track_detailed DROP COLUMN intro_end_ms;
+                 ALTER TABLE track_detailed DROP COLUMN outro_start_ms;",
             )
             .expect("drop the new columns");
         drop(connection);
@@ -2186,6 +2230,9 @@ mod tests {
             energy_curve: vec![0.1, 0.2],
             timbre_vec: vec![0.3, 0.4],
             stem_balance: Some([0.1, 0.2, 0.0, 0.5, 0.1, 0.1]),
+            drum_onset_density: Some(4.0),
+            intro_end_ms: Some(1_500),
+            outro_start_ms: Some(3_000),
             harmonic_ratio: Some(0.7),
             vocal_score: Some(0.1),
             vocal_activity: Some(vec![0.0, 0.2]),
@@ -2361,6 +2408,9 @@ mod tests {
             energy_curve: vec![0.1, 0.2],
             timbre_vec: vec![0.3, 0.4],
             stem_balance: Some([0.1, 0.2, 0.0, 0.5, 0.1, 0.1]),
+            drum_onset_density: Some(4.0),
+            intro_end_ms: Some(1_500),
+            outro_start_ms: Some(3_000),
             harmonic_ratio: Some(0.7),
             vocal_score: Some(0.1),
             vocal_activity: Some(vec![0.0, 0.2]),

@@ -59,6 +59,10 @@ pub struct Detailed {
     pub valence_proxy: f32,
     /// RMS per segment, normalised to the loudest segment.
     pub energy_curve: Vec<f32>,
+    /// Where the strongest energy rise in the first half sits, milliseconds.
+    pub intro_end_ms: Option<u32>,
+    /// Where the strongest energy drop in the second half sits, milliseconds.
+    pub outro_start_ms: Option<u32>,
     /// Log energy in 32 log-spaced bands, normalised to the loudest band.
     pub timbre_vec: Vec<f32>,
 }
@@ -233,6 +237,10 @@ pub fn analyse(
     let valence_proxy =
         (0.5 + 0.25 * mode + 0.25 * (brightness as f32 * 2.0 - 1.0)).clamp(0.0, 1.0);
 
+    let energy_curve = curve(mono);
+    let segment_seconds = mono.len() as f64 / ENERGY_CURVE as f64 / rate;
+    let (intro_end_ms, outro_start_ms) = novelty_ends(&energy_curve, segment_seconds);
+
     Some(Detailed {
         loudness_db,
         lra,
@@ -244,9 +252,43 @@ pub fn analyse(
         danceability,
         arousal: energy,
         valence_proxy,
-        energy_curve: curve(mono),
+        energy_curve,
+        intro_end_ms,
+        outro_start_ms,
         timbre_vec: normalised_bands(&bands),
     })
+}
+
+/// The strongest rise in the first half and the strongest drop in the second.
+///
+/// This is a cheap novelty proxy on the energy curve, not Foote's self-similarity: it names the
+/// rough moment where the arrangement opens and where it starts to leave. A change smaller than
+/// two percent of full scale is not a change.
+fn novelty_ends(curve: &[f32], segment_seconds: f64) -> (Option<u32>, Option<u32>) {
+    if curve.len() < 4 || !segment_seconds.is_finite() || segment_seconds <= 0.0 {
+        return (None, None);
+    }
+    let half = curve.len() / 2;
+    let mut intro = None;
+    let mut best_rise = 0.02_f32;
+    for index in 1..half {
+        let rise = curve[index] - curve[index - 1];
+        if rise > best_rise {
+            best_rise = rise;
+            intro = Some(index);
+        }
+    }
+    let mut outro = None;
+    let mut best_drop = 0.02_f32;
+    for index in half..curve.len() {
+        let drop = curve[index - 1] - curve[index];
+        if drop > best_drop {
+            best_drop = drop;
+            outro = Some(index);
+        }
+    }
+    let at = |index: usize| Some((index as f64 * segment_seconds * 1000.0).round() as u32);
+    (intro.and_then(at), outro.and_then(at))
 }
 
 /// Peaks in a flux series, per second.
@@ -345,6 +387,15 @@ mod tests {
         );
         assert!(measured.energy > 0.0);
         assert!(measured.loudness_db < 0.0);
+    }
+
+    #[test]
+    fn a_rise_and_a_drop_name_the_ends() {
+        let curve = [0.1, 0.1, 0.8, 0.9, 0.9, 0.2, 0.1, 0.1];
+        let (intro, outro) = novelty_ends(&curve, 0.25);
+        assert_eq!(intro, Some(500));
+        assert_eq!(outro, Some(1250));
+        assert_eq!(novelty_ends(&[0.5; 8], 0.25), (None, None));
     }
 
     #[test]

@@ -41,6 +41,10 @@ const CLEAN_VOCAL: f64 = 0.02;
 const CLEAN_DRUMS: f64 = 0.05;
 /// How much of the ends "clean" looks at.
 const CLEAN_SECONDS: f64 = 8.0;
+/// Frame of the drum-onset envelope, 20 ms.
+const DRUM_FRAME_SECONDS: f64 = 0.02;
+/// Samples in that frame at the model rate.
+const DRUM_FRAME_SAMPLES: usize = (SAMPLE_RATE * DRUM_FRAME_SECONDS) as usize;
 
 /// What went wrong while loading or running the model.
 #[derive(Debug)]
@@ -80,6 +84,8 @@ pub struct Summary {
     pub clean_intro: bool,
     /// The last seconds have no vocals and no drums.
     pub clean_outro: bool,
+    /// Positive peaks per second in the drum-stem energy envelope.
+    pub drum_onset_density: f32,
 }
 
 impl Summary {
@@ -92,6 +98,7 @@ impl Summary {
             harmonic_ratio: 0.0,
             clean_intro: false,
             clean_outro: false,
+            drum_onset_density: 0.0,
         }
     }
 }
@@ -166,6 +173,7 @@ impl StemModel {
         let total = mono.len();
         let chunks = total.div_ceil(STRIDE).max(1);
         let mut energy = [[0.0_f64; BINS]; STEMS];
+        let mut drum_frames = vec![0.0_f64; total.div_ceil(DRUM_FRAME_SAMPLES)];
         for chunk in 0..chunks {
             let start = chunk * STRIDE;
             if start >= total {
@@ -190,6 +198,11 @@ impl StemModel {
                         * weight;
                     let bin = (((start + index) * BINS) / total).min(BINS - 1);
                     bins[bin] += value;
+                    if stem == DRUMS {
+                        let frame =
+                            ((start + index) / DRUM_FRAME_SAMPLES).min(drum_frames.len() - 1);
+                        drum_frames[frame] += value;
+                    }
                 }
             }
         }
@@ -231,8 +244,25 @@ impl StemModel {
             harmonic_ratio: ((total_energy - stem_total[DRUMS]) / total_energy) as f32,
             clean_intro: intro,
             clean_outro: outro,
+            drum_onset_density: onset_rate(&drum_frames, DRUM_FRAME_SECONDS),
         })
     }
+}
+
+/// Positive peaks per second in an energy envelope.
+fn onset_rate(frames: &[f64], frame_seconds: f64) -> f32 {
+    if frames.len() < 2 || frame_seconds <= 0.0 {
+        return 0.0;
+    }
+    let flux: Vec<f64> = frames
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).max(0.0))
+        .collect();
+    let mean = flux.iter().sum::<f64>() / flux.len() as f64;
+    let variance = flux.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / flux.len() as f64;
+    let threshold = mean + 0.5 * variance.sqrt();
+    let peaks = flux.iter().filter(|value| **value > threshold).count();
+    (peaks as f64 / (flux.len() as f64 * frame_seconds)) as f32
 }
 
 /// Are these bins free of vocals and drums?
@@ -300,6 +330,17 @@ mod tests {
     fn a_48_k_track_is_resampled_to_the_model_rate() {
         let resampled = resample(&[0.0_f32; 48_000], 48_000.0);
         assert_eq!(resampled.len(), 44_100);
+    }
+
+    #[test]
+    fn a_click_train_has_a_drum_onset_rate() {
+        let mut frames = vec![0.0_f64; 100];
+        for at in (0..100).step_by(10) {
+            frames[at] = 1.0;
+        }
+        let rate = onset_rate(&frames, 0.02);
+        assert!(rate > 1.0, "{rate}");
+        assert_eq!(onset_rate(&[0.0; 100], 0.02), 0.0);
     }
 
     #[test]
