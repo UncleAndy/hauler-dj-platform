@@ -852,6 +852,71 @@ pub fn write_key(
         .map_err(|error| error.to_string())
 }
 
+/// Turn the analysis result into the record's feature set (deep-2 fields stay empty for now).
+pub fn detailed_of(features: &dj_analysis::Detailed) -> dj_library::DetailedFeatures {
+    dj_library::DetailedFeatures {
+        version: dj_library::meta::ANALYSIS_VERSION,
+        loudness_db: features.loudness_db,
+        energy: features.energy,
+        band_balance: features.band_balance,
+        onset_density: features.onset_density,
+        bass_punch: features.bass_punch,
+        danceability: features.danceability,
+        arousal: features.arousal,
+        valence_proxy: features.valence_proxy,
+        energy_curve: features.energy_curve.clone(),
+        timbre_vec: features.timbre_vec.clone(),
+        harmonic_ratio: None,
+        vocal_score: None,
+        vocal_activity: None,
+        valence: None,
+        mood_tags: None,
+        clean_intro: None,
+        clean_outro: None,
+        model: Some("deep-1".to_string()),
+    }
+}
+
+/// Store the cheap Detailed measurements beside the track.
+///
+/// The lock keeps the whole pass away from a file the DJ froze: the batch filters locked paths, and
+/// this is the second guard, where the record is actually opened.
+pub fn write_detailed(
+    store: &Store,
+    volume: &str,
+    root: &Path,
+    path: &Path,
+    features: &dj_library::DetailedFeatures,
+) -> Result<bool, String> {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or_default();
+    let (mut meta, existed) = match store.load(volume, root, path) {
+        Ok(loaded) => (loaded.meta, true),
+        Err(_) => {
+            let print = fingerprint::of_path(path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            (TrackMeta::new(print, now_ms), false)
+        }
+    };
+    if meta.analysis_lock {
+        return Ok(false);
+    }
+    meta.detailed = Some(features.clone());
+    meta.analysis_version = dj_library::meta::ANALYSIS_VERSION;
+    if existed {
+        meta.bump(now_ms);
+    }
+    store
+        .save(volume, root, path, &meta)
+        .map(|_| {
+            refresh_row(path, &meta);
+            true
+        })
+        .map_err(|error| error.to_string())
+}
+
 /// Store the loudness correction, unless the file already carries one.
 ///
 /// The correction is a property of the master: measuring it again would cost a full decode to reach the same

@@ -28,7 +28,7 @@ pub use import::{ImportError, Imported, Outcome, import, import_checked};
 pub use index::{
     Index, IndexError, PlayRecord, PlaylistRow, PlaylistTrackRow, TrackAnalysis, TrackRow,
 };
-pub use meta::{Anchor, BeatGrid, Cue, Fingerprint, Loop, SCHEMA, TrackMeta};
+pub use meta::{Anchor, BeatGrid, Cue, DetailedFeatures, Fingerprint, Loop, SCHEMA, TrackMeta};
 pub use queue::{Progress, Report, Run, threads_for};
 pub use sidecar::MetaError;
 pub use store::{Loaded, Saved, Source, Store};

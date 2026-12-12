@@ -264,6 +264,7 @@ pub fn command_name(command: &dj_domain::DjCommand) -> Option<&'static str> {
         DjCommand::ImportAnswer { .. } => Some("ImportAnswer"),
         DjCommand::AnalyzeTrack { .. } => Some("AnalyzeTrack"),
         DjCommand::AnalyzeTracks { .. } => Some("AnalyzeTracks"),
+        DjCommand::AnalyzeDetailed { .. } => Some("AnalyzeDetailed"),
         DjCommand::AnalyzeCancel => Some("AnalyzeCancel"),
         DjCommand::Playlists { .. } => Some("Playlists"),
         DjCommand::QueryPlaylist { .. } => Some("QueryPlaylist"),

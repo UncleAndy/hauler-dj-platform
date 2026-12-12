@@ -218,6 +218,53 @@ impl FileTags {
     }
 }
 
+/// The cheap Detailed measurements, written once and read by the playlist generator.
+///
+/// Everything here comes from one decode and no model. The optional fields are the deep-2 layer:
+/// stems and CLAP fill them where they are measured, and an older record simply has none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DetailedFeatures {
+    /// Version of this feature set.
+    pub version: u32,
+    /// Gated level, dBFS.
+    pub loudness_db: f32,
+    /// Level mapped to 0…1.
+    pub energy: f32,
+    /// Low / mid / high share of the spectrum.
+    pub band_balance: [f32; 3],
+    /// Spectral-flux peaks per second.
+    pub onset_density: f32,
+    /// Low-band flux peaks per second, 0…1.
+    pub bass_punch: f32,
+    /// Tempo confidence weighted by onset density: a proxy, not a classifier.
+    pub danceability: f32,
+    /// `energy`: arousal is the level in this proxy.
+    pub arousal: f32,
+    /// Mode and brightness: a proxy, not a mood classifier.
+    pub valence_proxy: f32,
+    /// RMS per segment, normalised to the loudest.
+    pub energy_curve: Vec<f32>,
+    /// Log energy in 32 log-spaced bands.
+    pub timbre_vec: Vec<f32>,
+    /// How harmonic the signal is; filled by the stems layer.
+    pub harmonic_ratio: Option<f32>,
+    /// How much of the track is vocal; filled by the stems layer.
+    pub vocal_score: Option<f32>,
+    /// Vocal activity curve; filled by the stems layer.
+    pub vocal_activity: Option<Vec<f32>>,
+    /// CLAP valence; filled by the mood layer.
+    pub valence: Option<f32>,
+    /// CLAP mood labels; filled by the mood layer.
+    pub mood_tags: Option<Vec<String>>,
+    /// A clean intro for mixing; filled by the stems layer.
+    pub clean_intro: Option<bool>,
+    /// A clean outro for mixing; filled by the stems layer.
+    pub clean_outro: Option<bool>,
+    /// Which models produced the optional fields.
+    pub model: Option<String>,
+}
+
 /// Everything the metadata file holds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackMeta {
@@ -260,6 +307,9 @@ pub struct TrackMeta {
     /// Which path produced the grid (`beat model full`, `built-in detector`, `manual`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tempo_model: Option<String>,
+    /// The Detailed Analyzer's cheap pass, when it has been run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detailed: Option<DetailedFeatures>,
     /// Version of the measured feature set: 0 for a record written before the version existed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub analysis_version: u32,
@@ -396,6 +446,7 @@ impl TrackMeta {
             key_model: None,
             tempo_confidence: None,
             tempo_model: None,
+            detailed: None,
             analysis_version: 0,
             rating: 0,
             notes: None,

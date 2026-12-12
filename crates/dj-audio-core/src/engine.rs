@@ -236,7 +236,9 @@ impl Engine {
                 self.playing = enabled;
                 Some(Ack::applied(command_id, at_sample))
             }
-            DjCommand::AnalyzeTracks { .. } | DjCommand::AnalyzeCancel => Some(Ack::rejected(
+            DjCommand::AnalyzeTracks { .. }
+            | DjCommand::AnalyzeDetailed { .. }
+            | DjCommand::AnalyzeCancel => Some(Ack::rejected(
                 command_id,
                 dj_domain::RejectReason::NotSupported,
             )),

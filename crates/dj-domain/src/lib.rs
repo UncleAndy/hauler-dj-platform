@@ -647,6 +647,11 @@ pub enum DjCommand {
         /// Run the batch on several workers.
         parallel: bool,
     },
+    /// Measure the detailed features: Base when missing, then the cheap deep-1 pass.
+    AnalyzeDetailed {
+        /// The files to measure.
+        paths: Vec<String>,
+    },
     /// Stop a running analysis between files: the file in hand is finished.
     AnalyzeCancel,
     /// Внешняя модель удара: скачать или удалить (ADR-0012).
@@ -1064,6 +1069,7 @@ impl DjCommand {
             | DjCommand::ImportCancel
             | DjCommand::AnalyzeTrack { .. }
             | DjCommand::AnalyzeTracks { .. }
+            | DjCommand::AnalyzeDetailed { .. }
             | DjCommand::AnalyzeCancel
             | DjCommand::ImportAnswer { .. }
             | DjCommand::Model { .. }

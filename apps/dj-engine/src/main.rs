@@ -1349,18 +1349,29 @@ fn run(argv: &[String]) -> Result<(), String> {
                 // still and every later press queued behind a thread that no longer existed. The batch is healed
                 // here, and the journal says what happened.
                 let healed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    dj_engine::run_analysis(
-                        job.paths,
-                        Arc::clone(&cells),
-                        dj_engine::AnalysisTarget {
-                            store: store.clone(),
-                            volume: volume().to_string(),
-                            root: root().to_path_buf(),
-                        },
-                        Arc::clone(&cancel),
-                        Arc::clone(&running),
-                        job.parallel,
-                    );
+                    let target = dj_engine::AnalysisTarget {
+                        store: store.clone(),
+                        volume: volume().to_string(),
+                        root: root().to_path_buf(),
+                    };
+                    if job.detailed {
+                        dj_engine::run_detailed(
+                            job.paths,
+                            Arc::clone(&cells),
+                            target,
+                            Arc::clone(&cancel),
+                            Arc::clone(&running),
+                        );
+                    } else {
+                        dj_engine::run_analysis(
+                            job.paths,
+                            Arc::clone(&cells),
+                            target,
+                            Arc::clone(&cancel),
+                            Arc::clone(&running),
+                            job.parallel,
+                        );
+                    }
                 }));
                 if healed.is_err() {
                     dj_engine::log::error(
@@ -2547,6 +2558,8 @@ struct AnalysisBatch {
     paths: Vec<String>,
     /// Spread the batch over several workers.
     parallel: bool,
+    /// Run the Detailed pass instead of the Base pass.
+    detailed: bool,
 }
 
 /// A request to measure a deck's tempo again (B02).
@@ -3595,6 +3608,30 @@ fn serve_client(
                             let ack = match work.files.send(AnalysisBatch {
                                 paths: vec![path],
                                 parallel: false,
+                                detailed: false,
+                            }) {
+                                Ok(()) => dj_domain::Ack::accepted(command.id),
+                                Err(_) => dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::DetailedFiles { paths } => {
+                            if work.analysis_running.load(Ordering::Relaxed) {
+                                dj_engine::log::info(format!(
+                                    "detailed analysis queued behind the batch in hand: {} file(s)",
+                                    paths.len()
+                                ));
+                            }
+                            let ack = match work.files.send(AnalysisBatch {
+                                paths,
+                                parallel: false,
+                                detailed: true,
                             }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(
@@ -3616,7 +3653,11 @@ fn serve_client(
                                     paths.len()
                                 ));
                             }
-                            let ack = match work.files.send(AnalysisBatch { paths, parallel }) {
+                            let ack = match work.files.send(AnalysisBatch {
+                                paths,
+                                parallel,
+                                detailed: false,
+                            }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(
                                     command.id,

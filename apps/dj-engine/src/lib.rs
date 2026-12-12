@@ -2794,6 +2794,11 @@ pub enum Routed {
         /// Spread the batch over several workers.
         parallel: bool,
     },
+    /// Measure the detailed features: Base when missing, then the cheap deep-1 pass.
+    DetailedFiles {
+        /// The files to measure.
+        paths: Vec<String>,
+    },
     /// Read a page of the collection (DJP-MEDIA-007): the engine owns the index, the browser asks.
     Query {
         /// The command being answered.
@@ -2992,6 +2997,9 @@ pub fn route(command: &ScheduledCommand) -> Routed {
         DjCommand::AnalyzeTracks { paths, parallel } => Routed::AnalyzeFiles {
             paths: paths.clone(),
             parallel: *parallel,
+        },
+        DjCommand::AnalyzeDetailed { paths } => Routed::DetailedFiles {
+            paths: paths.clone(),
         },
         DjCommand::AnalyzeCancel => Routed::AnalyzeStop,
         DjCommand::QueryCollection { query } => Routed::Query {
@@ -4987,6 +4995,143 @@ pub fn run_analysis(
     drop(guard);
     cells.set_analysis(Some(finished));
     running.store(false, Ordering::Relaxed);
+}
+
+/// The Detailed Analyzer's cheap pass: Base (when it is missing) and one decode for deep-1.
+///
+/// It runs one file at a time on purpose: this is an on-demand pass, and the stems/mood layers that
+/// follow will be heavier still. The lock keeps a frozen file out of the batch, exactly as it does
+/// for the Base pass.
+pub fn run_detailed(
+    paths: Vec<String>,
+    cells: Arc<StateCells>,
+    target: AnalysisTarget,
+    cancel: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+) {
+    let (locked, open): (Vec<String>, Vec<String>) = paths.into_iter().partition(|path| {
+        crate::meta::analysis_locked(
+            &target.store,
+            &target.volume,
+            &target.root,
+            std::path::Path::new(path),
+        )
+    });
+    if !locked.is_empty() {
+        eprintln!(
+            "dj-engine: the lock kept {} of {} files from the detailed pass",
+            locked.len(),
+            locked.len() + open.len()
+        );
+    }
+    let total = open.len();
+    crate::log::info(format!("detailed batch: {total} file(s)"));
+    let state = Arc::new(std::sync::Mutex::new(dj_domain::AnalyzeState {
+        total,
+        done: 0,
+        grids: 0,
+        keys: 0,
+        measured: 0,
+        running: true,
+        current: None,
+    }));
+    let publish = {
+        let state = Arc::clone(&state);
+        let cells = Arc::clone(&cells);
+        move || {
+            let snapshot = state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            cells.set_analysis(Some(snapshot));
+        }
+    };
+    publish();
+
+    for path in open {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let file = std::path::PathBuf::from(&path);
+        {
+            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+            guard.current = Some(path.clone());
+        }
+        publish();
+        // Detailed includes Base: a file without a grid or a key gets them first, and a stored
+        // measurement is not repeated.
+        let _ =
+            crate::meta::analyze_file(&target.store, &target.volume, &target.root, &file, false);
+        let meta = target
+            .store
+            .load(&target.volume, &target.root, &file)
+            .ok()
+            .map(|loaded| loaded.meta);
+        let key = meta
+            .as_ref()
+            .and_then(|meta| meta.key.as_deref())
+            .and_then(open_key);
+        let confidence = meta
+            .as_ref()
+            .and_then(|meta| meta.tempo_confidence)
+            .unwrap_or(0.0);
+        let started = std::time::Instant::now();
+        let measured = guarded(|| match dj_analysis::tempo::decode_mono(&file) {
+            Ok((mono, rate)) => dj_analysis::detailed::analyse(&mono, rate, key, confidence)
+                .map(|features| {
+                    crate::meta::write_detailed(
+                        &target.store,
+                        &target.volume,
+                        &target.root,
+                        &file,
+                        &crate::meta::detailed_of(&features),
+                    )
+                    .unwrap_or(false)
+                })
+                .unwrap_or(false),
+            Err(error) => {
+                crate::log::error(format!("{}: {error}", file.display()));
+                false
+            }
+        });
+        crate::log::info(format!(
+            "detailed of {} took {} ms",
+            file.display(),
+            started.elapsed().as_millis()
+        ));
+        {
+            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+            guard.done += 1;
+            if measured {
+                guard.measured += 1;
+            }
+        }
+        publish();
+    }
+
+    let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+    guard.running = false;
+    guard.current = None;
+    let finished = guard.clone();
+    drop(guard);
+    cells.set_analysis(Some(finished));
+    running.store(false, Ordering::Relaxed);
+}
+
+/// The mode of the key Base stored (`9m`/`1d`). The tonic is irrelevant to the valence proxy.
+fn open_key(text: &str) -> Option<dj_analysis::Key> {
+    let mode = match text.as_bytes().last()? {
+        b'm' => dj_analysis::Mode::Minor,
+        b'd' => dj_analysis::Mode::Major,
+        _ => return None,
+    };
+    Some(dj_analysis::Key {
+        tonic: 0,
+        mode,
+        score: 0.0,
+        margin: 0.0,
+        tuning_hz: 440.0,
+    })
 }
 
 /// The next file of a pass, or nothing when the list is through.
