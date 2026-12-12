@@ -80,8 +80,12 @@ machinery underneath: where the measurement runs, in what order, and what the wi
 
 - **Linux:** the NixOS build is the tar.gz; deb, rpm and AppImage are built from the same set for other distributions.
   Rust 1.95, Qt 6.11.
-- **A video card is optional.** With an NVIDIA card and the CUDA 12 runtime in the store the model measures on it;
-  without one the same binary measures on the CPU.
+- **A video card is optional, and its libraries are the machine's, not the package's.** The CUDA build of ONNX
+  Runtime comes from the application's own store (`models/runtime.toml`, variant `gpu_cuda12`); CUDA 12 and cuDNN 9 —
+  `libcublasLt.so.12`, `libcublas.so.12`, `libcudart.so.12`, `libcurand.so.10`, `libcudnn.so.9` — are not redistributed
+  here (NVIDIA's licence) and must be on the machine beside the driver's `libcuda.so.1`. On NixOS `scripts/gpu-env.sh`
+  assembles the path from the user's nixpkgs; on other distributions the CUDA runtime packages put it where the loader
+  looks. Without them the same binary measures on the CPU, and the journal names the library it wanted.
 - **Windows:** MSI and zip, as before, with the ONNX Runtime that ships in the package.
 
 ## Known limits
