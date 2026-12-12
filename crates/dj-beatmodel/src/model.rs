@@ -60,8 +60,6 @@ pub enum Device {
 
 /// Загруженная модель удара.
 pub struct BeatModel {
-    /// Окружение держим живым: сессия создана из него, и оно обязано пережить её.
-    _environment: ort::environment::Environment,
     session: ort::session::Session,
     /// Чем считает эта сессия: `"cuda"` либо `"cpu"`.
     device: &'static str,
@@ -75,32 +73,20 @@ impl BeatModel {
     /// Лестница: CUDA (если просили или если `Auto` и она отвечает) → CPU того же `.onnx` → ошибка, с которой
     /// вызывающий уходит на классический детектор. Анализ трека не падает из-за видеокарты никогда.
     pub fn load(library: &Path, model: &Path, wanted: Device) -> Result<Self, ModelError> {
-        let environment = ort::init_from(library)
-            .map_err(|error| ModelError::Load(error.to_string()))?
-            .build()
-            .map_err(|error| ModelError::Load(error.to_string()))?;
+        let environment = dj_ort::environment(library).map_err(ModelError::Load)?;
         let (session, device, note) = match wanted {
-            Device::Cpu => (
-                Self::open(&environment, library, model, false)?,
-                "cpu",
-                None,
-            ),
-            Device::Cuda => (
-                Self::open(&environment, library, model, true)?,
-                "cuda",
-                None,
-            ),
-            Device::Auto => match Self::open(&environment, library, model, true) {
+            Device::Cpu => (Self::open(environment, library, model, false)?, "cpu", None),
+            Device::Cuda => (Self::open(environment, library, model, true)?, "cuda", None),
+            Device::Auto => match Self::open(environment, library, model, true) {
                 Ok(session) => (session, "cuda", None),
                 Err(error) => (
-                    Self::open(&environment, library, model, false)?,
+                    Self::open(environment, library, model, false)?,
                     "cpu",
                     Some(error.to_string()),
                 ),
             },
         };
         Ok(BeatModel {
-            _environment: environment,
             session,
             device,
             note,

@@ -48,26 +48,18 @@ pub struct Prediction {
 
 /// A loaded openkeyscan3 session.
 pub struct KeyModel {
-    /// The session was created from this environment; it must outlive it.
-    _environment: ort::environment::Environment,
     session: ort::session::Session,
 }
 
 impl KeyModel {
     /// Load the model from `model`, with the ONNX Runtime library at `library`.
     pub fn load(library: &Path, model: &Path) -> Result<Self, ModelError> {
-        let environment = ort::init_from(library)
-            .map_err(|error| ModelError::Load(error.to_string()))?
-            .build()
-            .map_err(|error| ModelError::Load(error.to_string()))?;
-        let session = ort::session::Session::builder(&environment)
+        let environment = dj_ort::environment(library).map_err(ModelError::Load)?;
+        let session = ort::session::Session::builder(environment)
             .map_err(|error| ModelError::Load(error.to_string()))?
             .commit_from_file(model)
             .map_err(|error| ModelError::Load(error.to_string()))?;
-        Ok(Self {
-            _environment: environment,
-            session,
-        })
+        Ok(Self { session })
     }
 
     /// Run the model on one CQT.

@@ -431,6 +431,7 @@ dependencies = [
 name = "dj-beatmodel"
 version = "0.3.2"
 dependencies = [
+ "dj-ort",
  "ort",
  "rustfft",
 ]
@@ -615,6 +616,7 @@ name = "dj-keymodel"
 version = "0.3.2"
 dependencies = [
  "dj-analysis",
+ "dj-ort",
  "ort",
 ]
 
@@ -685,6 +687,13 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "ureq",
  "zip",
+]
+
+[[package]]
+name = "dj-ort"
+version = "0.3.2"
+dependencies = [
+ "ort",
 ]
 
 [[package]]

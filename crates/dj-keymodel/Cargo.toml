@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 dj-analysis = { path = "../dj-analysis" }
+dj-ort = { path = "../dj-ort" }
 # The session is CPU-only: the key model is 18.8 MB and ~130 ms per track, so a GPU provider would
 # add a failure path without buying anything. `load-dynamic` keeps the library out of the build.
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }

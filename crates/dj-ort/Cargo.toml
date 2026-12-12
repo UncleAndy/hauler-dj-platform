@@ -1,0 +1,16 @@
+[package]
+name = "dj-ort"
+description = "The single ONNX Runtime environment shared by the beat and key models."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# `load-dynamic` keeps the library out of the build: it is found at run time, and this crate
+# only owns the one environment ORT allows per process.
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
+
+[lints]
+workspace = true
