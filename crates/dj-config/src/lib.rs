@@ -646,7 +646,7 @@ impl Default for AnalysisSettings {
             key_model: "openkeyscan3".to_string(),
             stem_model: "htdemucs_6s".to_string(),
             stem_device: "auto".to_string(),
-            mood_model: "off".to_string(),
+            mood_model: "clap2".to_string(),
             deep_parallel: false,
         }
     }

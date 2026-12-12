@@ -48,5 +48,10 @@ fn main() {
         detailed.clean_intro, detailed.clean_outro
     );
     println!("model {:?}", detailed.model);
+    println!("mood_clap2 {:?}", detailed.mood_clap2_label);
+    println!("mood_scores {:?}", detailed.mood_clap2_scores);
+    println!("mood_margin {:?}", detailed.mood_clap2_margin);
+    println!("mood_proxy {:?}", detailed.mood_proxy_label);
+    println!("mood_agreement {:?}", detailed.mood_agreement);
     let _ = std::fs::remove_dir_all(&dir);
 }

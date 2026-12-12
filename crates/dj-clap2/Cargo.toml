@@ -1,0 +1,18 @@
+[package]
+name = "dj-clap2"
+description = "CLAP2 large audio tower: a 32 kHz waveform goes in, four mood scores come out."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+dj-ort = { path = "../dj-ort" }
+# The audio tower is 673 MB and CPU-only here; the text tower is not shipped at all — the four
+# mood vectors are precomputed offline into `assets/mood_clap2.bin`. `load-dynamic` keeps the
+# ONNX Runtime library out of the build.
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
+
+[lints]
+workspace = true

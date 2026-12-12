@@ -447,6 +447,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dj-clap2"
+version = "0.3.2"
+dependencies = [
+ "dj-ort",
+ "ort",
+]
+
+[[package]]
 name = "dj-cli"
 version = "0.3.2"
 
@@ -543,6 +551,7 @@ dependencies = [
  "dj-audio-io",
  "dj-beatmodel",
  "dj-bridge",
+ "dj-clap2",
  "dj-codec",
  "dj-config",
  "dj-controller-core",

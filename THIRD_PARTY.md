@@ -39,6 +39,7 @@ ALSA) допустимы только через динамическую лин
 | OpenKeyScan 3 (`openkeyscan3`) | 1.0.0 | MIT | Base: тональность и уверенность | `models-v1/openkeyscan3.onnx` |
 | HT-Demucs 6-stem (`stems_htdemucs_6s`) | 1.0.0 | MIT | Detailed deep-2: вокал, стемы, гармоничность, чистые вход/выход | `models-v1/htdemucs_6s.onnx` |
 | Mel-Band Roformer Duality (`stems_duality`) | кандидат, не подключена | Apache-2.0 | Detailed deep-2: альтернативные стемы | `models-v1/duality_kara2_student_core_t1100.onnx` + `.onnx.data` |
+| CLAP2 large audio tower (`clap2_audio`) | 1.0.0 | Apache-2.0 | Detailed: mood opinion beside the proxy | `models-v1/clap2-audio.onnx`; four fixed text vectors in `crates/dj-clap2/assets/mood_clap2.bin` (15 KB) |
 
 Атрибуция: Beat This! — CPJKU (ISMIR 2024); OpenKeyScan 3 — Alexander Sommer (rekordcloud);
 HT-Demucs — Meta AI (Demucs) / ONNX-экспорт StemSplitio; Duality — Mel-Band Roformer (KUIELab).

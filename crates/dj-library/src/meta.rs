@@ -263,6 +263,18 @@ pub struct DetailedFeatures {
     pub valence: Option<f32>,
     /// CLAP mood labels; filled by the mood layer.
     pub mood_tags: Option<Vec<String>>,
+    /// CLAP2's winning label, one of calm/sad/aggressive/euphoric.
+    pub mood_clap2_label: Option<String>,
+    /// CLAP2's four cosine scores, in the same order.
+    pub mood_clap2_scores: Option<[f32; 4]>,
+    /// CLAP2's winning score minus the second one.
+    pub mood_clap2_margin: Option<f32>,
+    /// The deep-1 proxy's label, for the second opinion.
+    pub mood_proxy_label: Option<String>,
+    /// True when CLAP2 and the proxy agree; small margins and disagreement mean uncertain.
+    pub mood_agreement: Option<bool>,
+    /// Which model produced the CLAP2 opinion.
+    pub mood_model: Option<String>,
     /// A clean intro for mixing; filled by the stems layer.
     pub clean_intro: Option<bool>,
     /// A clean outro for mixing; filled by the stems layer.

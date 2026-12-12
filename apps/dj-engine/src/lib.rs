@@ -23,6 +23,7 @@ use dj_sync::{DeckClock, Phase, PitchLimits, RateTrim, Reading, SyncMode, plan a
 
 pub mod automix;
 pub mod beatmodel;
+pub mod clap2model;
 pub mod fxcheck;
 pub mod history;
 pub mod keymodel;
@@ -5106,6 +5107,14 @@ pub fn run_detailed(
                             record.clean_intro = Some(stems.clean_intro);
                             record.clean_outro = Some(stems.clean_outro);
                             record.model = Some("deep-1+htdemucs_6s".to_string());
+                        }
+                        if let Some(mood) = crate::clap2model::analyse(&mono, rate) {
+                            record.mood_clap2_label = Some(mood.label.to_string());
+                            record.mood_clap2_scores = Some(mood.scores);
+                            record.mood_clap2_margin = Some(mood.margin);
+                            record.mood_agreement =
+                                Some(record.mood_proxy_label.as_deref() == Some(mood.label));
+                            record.mood_model = Some("clap2-large-audioxl-s1B".to_string());
                         }
                         crate::meta::write_detailed(
                             &target.store,

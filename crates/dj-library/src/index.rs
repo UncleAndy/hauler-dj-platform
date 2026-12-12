@@ -205,7 +205,13 @@ CREATE TABLE IF NOT EXISTS track_detailed (
     model TEXT NOT NULL DEFAULT '',
     lra REAL,
     crest_factor REAL,
-    stem_balance BLOB
+    stem_balance BLOB,
+    mood_clap2_label TEXT,
+    mood_clap2_scores BLOB,
+    mood_clap2_margin REAL,
+    mood_proxy_label TEXT,
+    mood_agreement INTEGER,
+    mood_model TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS genres (
     id   INTEGER PRIMARY KEY,
@@ -323,6 +329,12 @@ impl Index {
             ("lra", "REAL"),
             ("crest_factor", "REAL"),
             ("stem_balance", "BLOB"),
+            ("mood_clap2_label", "TEXT"),
+            ("mood_clap2_scores", "BLOB"),
+            ("mood_clap2_margin", "REAL"),
+            ("mood_proxy_label", "TEXT"),
+            ("mood_agreement", "INTEGER"),
+            ("mood_model", "TEXT NOT NULL DEFAULT ''"),
         ] {
             if !columns.iter().any(|column| column == name) {
                 connection.execute_batch(&format!(
@@ -416,9 +428,11 @@ impl Index {
                  (fingerprint, energy, loudness_db, band_balance, onset_density, bass_punch,
                   danceability, arousal, valence_proxy, harmonic_ratio, vocal_score, valence,
                   energy_curve, timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
-                  analysis_version, model, lra, crest_factor, stem_balance)
+                  analysis_version, model, lra, crest_factor, stem_balance,
+                  mood_clap2_label, mood_clap2_scores, mood_clap2_margin, mood_proxy_label,
+                  mood_agreement, mood_model)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)
              ON CONFLICT(fingerprint) DO UPDATE SET
                  energy = excluded.energy,
                  loudness_db = excluded.loudness_db,
@@ -441,7 +455,13 @@ impl Index {
                  model = excluded.model,
                  lra = excluded.lra,
                  crest_factor = excluded.crest_factor,
-                 stem_balance = excluded.stem_balance",
+                 stem_balance = excluded.stem_balance,
+                 mood_clap2_label = excluded.mood_clap2_label,
+                 mood_clap2_scores = excluded.mood_clap2_scores,
+                 mood_clap2_margin = excluded.mood_clap2_margin,
+                 mood_proxy_label = excluded.mood_proxy_label,
+                 mood_agreement = excluded.mood_agreement,
+                 mood_model = excluded.mood_model",
             params![
                 fingerprint,
                 f64::from(detailed.energy),
@@ -472,6 +492,15 @@ impl Index {
                     .stem_balance
                     .as_ref()
                     .map(|values| floats_to_blob(values)),
+                detailed.mood_clap2_label.as_deref(),
+                detailed
+                    .mood_clap2_scores
+                    .as_ref()
+                    .map(|values| floats_to_blob(values)),
+                detailed.mood_clap2_margin.map(f64::from),
+                detailed.mood_proxy_label.as_deref(),
+                detailed.mood_agreement.map(i64::from),
+                detailed.mood_model.as_deref(),
             ],
         )?;
         Ok(())
@@ -483,7 +512,9 @@ impl Index {
             "SELECT energy, loudness_db, band_balance, onset_density, bass_punch, danceability,
                     arousal, valence_proxy, harmonic_ratio, vocal_score, valence, energy_curve,
                     timbre_vec, vocal_activity, mood_tags, clean_intro, clean_outro,
-                    analysis_version, model, lra, crest_factor, stem_balance
+                    analysis_version, model, lra, crest_factor, stem_balance,
+                    mood_clap2_label, mood_clap2_scores, mood_clap2_margin,
+                    mood_proxy_label, mood_agreement, mood_model
              FROM track_detailed WHERE fingerprint = ?1",
         )?;
         let mut rows = statement.query([fingerprint])?;
@@ -529,6 +560,16 @@ impl Index {
             stem_balance: row
                 .get::<_, Option<Vec<u8>>>(21)?
                 .map(|bytes| shares_of(&bytes)),
+            mood_clap2_label: row.get::<_, Option<String>>(22)?,
+            mood_clap2_scores: row
+                .get::<_, Option<Vec<u8>>>(23)?
+                .map(|bytes| four_of(&bytes)),
+            mood_clap2_margin: row.get::<_, Option<f64>>(24)?.map(|value| value as f32),
+            mood_proxy_label: row.get::<_, Option<String>>(25)?,
+            mood_agreement: row.get::<_, Option<i64>>(26)?.map(|value| value != 0),
+            mood_model: row
+                .get::<_, Option<String>>(27)?
+                .filter(|value| !value.is_empty()),
         }))
     }
 
@@ -1784,6 +1825,16 @@ fn blob_to_floats(bytes: &[u8]) -> Vec<f32> {
         .collect()
 }
 
+/// Four mood scores; a short or missing blob reads as zeros.
+fn four_of(bytes: &[u8]) -> [f32; 4] {
+    let values = blob_to_floats(bytes);
+    let mut scores = [0.0_f32; 4];
+    for (slot, value) in scores.iter_mut().zip(values) {
+        *slot = value;
+    }
+    scores
+}
+
 /// Six stem shares; a short or missing blob reads as zeros.
 fn shares_of(bytes: &[u8]) -> [f32; 6] {
     let values = blob_to_floats(bytes);
@@ -1821,7 +1872,13 @@ mod tests {
             .execute_batch(
                 "ALTER TABLE track_detailed DROP COLUMN lra;
                  ALTER TABLE track_detailed DROP COLUMN crest_factor;
-                 ALTER TABLE track_detailed DROP COLUMN stem_balance;",
+                 ALTER TABLE track_detailed DROP COLUMN stem_balance;
+                 ALTER TABLE track_detailed DROP COLUMN mood_clap2_label;
+                 ALTER TABLE track_detailed DROP COLUMN mood_clap2_scores;
+                 ALTER TABLE track_detailed DROP COLUMN mood_clap2_margin;
+                 ALTER TABLE track_detailed DROP COLUMN mood_proxy_label;
+                 ALTER TABLE track_detailed DROP COLUMN mood_agreement;
+                 ALTER TABLE track_detailed DROP COLUMN mood_model;",
             )
             .expect("drop the new columns");
         drop(connection);
@@ -1854,6 +1911,12 @@ mod tests {
             vocal_activity: Some(vec![0.0, 0.2]),
             valence: Some(0.4),
             mood_tags: Some(vec!["dark".to_string()]),
+            mood_clap2_label: Some("calm".to_string()),
+            mood_clap2_scores: Some([0.4, 0.3, 0.2, 0.1]),
+            mood_clap2_margin: Some(0.1),
+            mood_proxy_label: Some("calm".to_string()),
+            mood_agreement: Some(true),
+            mood_model: Some("clap2-large-audioxl-s1B".to_string()),
             clean_intro: Some(true),
             clean_outro: Some(false),
             model: Some("deep-1".to_string()),
@@ -1893,6 +1956,12 @@ mod tests {
             vocal_activity: Some(vec![0.0, 0.2]),
             valence: Some(0.4),
             mood_tags: Some(vec!["dark".to_string()]),
+            mood_clap2_label: Some("calm".to_string()),
+            mood_clap2_scores: Some([0.4, 0.3, 0.2, 0.1]),
+            mood_clap2_margin: Some(0.1),
+            mood_proxy_label: Some("calm".to_string()),
+            mood_agreement: Some(true),
+            mood_model: Some("clap2-large-audioxl-s1B".to_string()),
             clean_intro: Some(true),
             clean_outro: Some(false),
             model: Some("deep-1".to_string()),

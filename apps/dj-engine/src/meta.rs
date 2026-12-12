@@ -855,6 +855,17 @@ pub fn write_key(
         .map_err(|error| error.to_string())
 }
 
+/// The four quadrants of the deep-1 proxy, the second opinion beside CLAP2.
+pub fn proxy_mood_label(valence: f32, arousal: f32) -> &'static str {
+    if valence >= 0.5 {
+        if arousal >= 0.5 { "euphoric" } else { "calm" }
+    } else if arousal >= 0.5 {
+        "aggressive"
+    } else {
+        "sad"
+    }
+}
+
 /// Turn the analysis result into the record's feature set (deep-2 fields stay empty for now).
 pub fn detailed_of(features: &dj_analysis::Detailed) -> dj_library::DetailedFeatures {
     dj_library::DetailedFeatures {
@@ -877,6 +888,14 @@ pub fn detailed_of(features: &dj_analysis::Detailed) -> dj_library::DetailedFeat
         vocal_activity: None,
         valence: None,
         mood_tags: None,
+        mood_clap2_label: None,
+        mood_clap2_scores: None,
+        mood_clap2_margin: None,
+        mood_proxy_label: Some(
+            proxy_mood_label(features.valence_proxy, features.arousal).to_string(),
+        ),
+        mood_agreement: None,
+        mood_model: None,
         clean_intro: None,
         clean_outro: None,
         model: Some("deep-1".to_string()),

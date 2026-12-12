@@ -544,6 +544,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     // The Detailed pass reads the stem switch once: a settings file can turn the heavy model off
     // without the analysis path knowing about settings.
     dj_engine::stemmodel::set_enabled(defaults.analysis.stem_model != "off");
+    dj_engine::clap2model::set_enabled(defaults.analysis.mood_model != "off");
     let mut state_hz = defaults.display.state_hz;
     let frame_hz = defaults.display.frame_hz;
     // A play shorter than this is not listening, and both numbers live in `crates/dj-config` so the

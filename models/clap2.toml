@@ -1,0 +1,23 @@
+# CLAP2 large audio tower: description, not weights (ADR-0012).
+#
+# The text tower is not shipped: four fixed mood vectors are precomputed into
+# `crates/dj-clap2/assets/mood_clap2.bin` (calm, sad, aggressive, euphoric). The audio tower
+# takes a raw mono waveform at 32 kHz and returns a 960-dim embedding.
+# Artifact: the owner's local file or the release asset named below.
+
+version = 1
+release_tag = "models-v1"
+
+[[model]]
+id = "clap2_audio"
+variant = "default"
+title = "CLAP2 large audio tower (mood opinion)"
+version = "1.0.0"
+format = "onnx"
+bytes = 672853501
+sha256 = "1a0883801f821c03c4a4d1a7871320713b609f1e7ff64f4cafa5ed42f208226b"
+artifact = "https://github.com/UncleAndy/hauler-dj-platform/releases/download/models-v1/clap2-audio.onnx"
+source = "https://huggingface.co/laion/clap2-large-audioxl-s1B"
+license = "Apache-2.0"
+license_url = "https://huggingface.co/laion/clap2-large-audioxl-s1B"
+attribution = "CLAP2 large audio tower — LAION (clap2-large-audioxl-s1B), Apache-2.0; ONNX export by the bach-mcp project"
