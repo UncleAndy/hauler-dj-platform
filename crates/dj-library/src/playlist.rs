@@ -1,0 +1,500 @@
+//! Automatic playlist construction over the Detailed measurements.
+//!
+//! The generator is deliberately conservative: a track whose two mood opinions disagree is never
+//! selected, and a track without a Detailed row is never invented. What remains is filtered by the
+//! request and then ordered as a short set: the first track is the closest to the requested key,
+//! tempo and energy, and every next track prefers a compatible Camelot key, a nearby tempo and the
+//! requested energy.
+//!
+//! This is a core, not a UI. `Index::playlist_create_from_plan` writes the result through the same
+//! playlist methods the shell already uses, so a caller can preview a `Plan` before saving it.
+
+use std::path::PathBuf;
+
+use crate::index::{DetailedQuery, DetailedRow, Index, IndexError, PlaylistTrackRow};
+use crate::meta::MoodStatus;
+
+/// What the DJ asks the generator for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanRequest {
+    /// Folders to search; empty means the whole collection.
+    pub roots: Vec<PathBuf>,
+    /// Text over artist, album and title.
+    pub search: Option<String>,
+    /// Preferred tempo, BPM.
+    pub bpm: Option<f32>,
+    /// How far from `bpm` a track may sit.
+    pub bpm_spread: f32,
+    /// Preferred energy, 0…1.
+    pub energy: Option<f32>,
+    /// How far from `energy` a track may sit.
+    pub energy_spread: f32,
+    /// CLAP2 labels to keep; empty means any.
+    pub moods: Vec<String>,
+    /// Highest vocal share; `None` means any.
+    pub vocal_max: Option<f32>,
+    /// Keep only tracks whose two mood opinions agree.
+    pub require_agreement: bool,
+    /// Prefer a clean intro for the first track.
+    pub clean_intro: bool,
+    /// Prefer a clean outro for the closing track.
+    pub clean_outro: bool,
+    /// How many tracks to select at most.
+    pub length: usize,
+    /// A Camelot key to start from, e.g. `8A`.
+    pub start_key: Option<String>,
+}
+
+impl Default for PlanRequest {
+    fn default() -> Self {
+        Self {
+            roots: Vec::new(),
+            search: None,
+            bpm: None,
+            bpm_spread: 6.0,
+            energy: None,
+            energy_spread: 0.15,
+            moods: Vec::new(),
+            vocal_max: None,
+            require_agreement: true,
+            clean_intro: false,
+            clean_outro: false,
+            length: 20,
+            start_key: None,
+        }
+    }
+}
+
+/// The result of one planning pass.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Plan {
+    /// Tracks in play order.
+    pub tracks: Vec<DetailedRow>,
+    /// How many rows the index offered.
+    pub considered: usize,
+    /// Rows dropped because CLAP2 and the proxy disagreed.
+    pub skipped_uncertain: usize,
+    /// Rows dropped by tempo, energy, mood, vocal or missing measurements.
+    pub skipped_filter: usize,
+}
+
+/// Filter and order a set of Detailed rows without touching the database.
+pub fn plan(rows: &[DetailedRow], request: &PlanRequest) -> Plan {
+    let wanted_key = request.start_key.as_deref().and_then(Camelot::parse);
+    let mut candidates = Vec::new();
+    let mut skipped_uncertain = 0;
+    let mut skipped_filter = 0;
+    for row in rows {
+        match row.mood_status() {
+            MoodStatus::Uncertain => {
+                skipped_uncertain += 1;
+                continue;
+            }
+            MoodStatus::NoOpinion if request.require_agreement => {
+                skipped_uncertain += 1;
+                continue;
+            }
+            _ => {}
+        }
+        if request.require_agreement && row.mood_status() != MoodStatus::Agreed {
+            skipped_uncertain += 1;
+            continue;
+        }
+        if let Some(bpm) = request.bpm {
+            match row.bpm {
+                Some(actual) if (actual as f32 - bpm).abs() <= request.bpm_spread => {}
+                _ => {
+                    skipped_filter += 1;
+                    continue;
+                }
+            }
+        }
+        if let Some(energy) = request.energy {
+            match row.energy {
+                Some(actual) if (actual - energy).abs() <= request.energy_spread => {}
+                _ => {
+                    skipped_filter += 1;
+                    continue;
+                }
+            }
+        }
+        if let Some(max) = request.vocal_max
+            && let Some(vocal) = row.vocal_score
+            && vocal > max
+        {
+            skipped_filter += 1;
+            continue;
+        }
+        if !request.moods.is_empty() {
+            let wanted = row
+                .mood_clap2_label
+                .as_deref()
+                .map(|label| {
+                    request
+                        .moods
+                        .iter()
+                        .any(|mood| mood.eq_ignore_ascii_case(label))
+                })
+                .unwrap_or(false);
+            if !wanted {
+                skipped_filter += 1;
+                continue;
+            }
+        }
+        candidates.push(row.clone());
+    }
+
+    let mut selected: Vec<DetailedRow> = Vec::new();
+    while selected.len() < request.length && !candidates.is_empty() {
+        let current = selected.last().and_then(camelot_of);
+        let mut best = 0;
+        let mut best_score = f32::NEG_INFINITY;
+        for (index, candidate) in candidates.iter().enumerate() {
+            let score = score(candidate, current, wanted_key, selected.is_empty(), request);
+            if score > best_score {
+                best_score = score;
+                best = index;
+            }
+        }
+        selected.push(candidates.remove(best));
+    }
+
+    Plan {
+        tracks: selected,
+        considered: rows.len(),
+        skipped_uncertain,
+        skipped_filter,
+    }
+}
+
+/// How well one candidate follows the current track.
+fn score(
+    candidate: &DetailedRow,
+    current: Option<Camelot>,
+    wanted_key: Option<Camelot>,
+    first: bool,
+    request: &PlanRequest,
+) -> f32 {
+    let mut total = 0.0_f32;
+    if let Some(current) = current {
+        total += 0.55 * key_score(Some(current), camelot_of(candidate));
+    } else {
+        total += 0.35 * key_score(wanted_key, camelot_of(candidate));
+    }
+    let bpm_score = match (request.bpm, candidate.bpm) {
+        (Some(target), Some(actual)) => {
+            (1.0 - (actual as f32 - target).abs() / request.bpm_spread.max(1.0)).clamp(0.0, 1.0)
+        }
+        _ => 0.5,
+    };
+    total += 0.25 * bpm_score;
+    let target = request.energy.unwrap_or(0.5);
+    let energy_score = candidate
+        .energy
+        .map(|energy| (1.0 - (energy - target).abs()).clamp(0.0, 1.0))
+        .unwrap_or(0.5);
+    total += 0.20 * energy_score;
+    if first && request.clean_intro && candidate.clean_intro == Some(true) {
+        total += 0.15;
+    }
+    if !first && request.clean_outro && candidate.clean_outro == Some(true) && request.length > 1 {
+        total += 0.05;
+    }
+    total
+}
+
+/// How well two Camelot keys sit together.
+fn key_score(from: Option<Camelot>, to: Option<Camelot>) -> f32 {
+    let (Some(from), Some(to)) = (from, to) else {
+        return 0.25;
+    };
+    if from.number == to.number && from.side == to.side {
+        return 1.0;
+    }
+    if from.number == to.number {
+        return 0.8;
+    }
+    let step = from.number.abs_diff(to.number);
+    let step = step.min(12 - step);
+    match (step, from.side == to.side) {
+        (1, true) => 0.7,
+        (1, false) => 0.45,
+        _ => 0.05,
+    }
+}
+
+/// A key on the Camelot wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Camelot {
+    number: u8,
+    side: char,
+}
+
+impl Camelot {
+    /// Parse `8A`/`8B` or the Traktor spelling stored in `musical_key` (`5m`/`5d`).
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let side = text.chars().last()?.to_ascii_uppercase();
+        let number: u8 = text.get(..text.len().checked_sub(1)?)?.parse().ok()?;
+        if !(1..=12).contains(&number) {
+            return None;
+        }
+        match side {
+            'A' | 'B' => Some(Self { number, side }),
+            'D' | 'M' => {
+                const TRAKTOR_MAJOR: [u8; 12] = [1, 8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6];
+                const TRAKTOR_MINOR: [u8; 12] = [10, 5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3];
+                const CAMELOT_MAJOR: [u8; 12] = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
+                const CAMELOT_MINOR: [u8; 12] = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
+                let (table, camelot, side) = if side == 'D' {
+                    (&TRAKTOR_MAJOR, &CAMELOT_MAJOR, 'B')
+                } else {
+                    (&TRAKTOR_MINOR, &CAMELOT_MINOR, 'A')
+                };
+                let tonic = table.iter().position(|known| *known == number)?;
+                Some(Self {
+                    number: camelot[tonic],
+                    side,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+fn camelot_of(row: &DetailedRow) -> Option<Camelot> {
+    row.musical_key.as_deref().and_then(Camelot::parse)
+}
+
+impl Index {
+    /// Plan a playlist from the current index without writing anything.
+    pub fn plan_playlist(&self, request: &PlanRequest) -> Result<Plan, IndexError> {
+        let mut query = DetailedQuery {
+            roots: request.roots.clone(),
+            search: request.search.clone(),
+            vocal_max: request.vocal_max,
+            limit: 1000,
+            ..DetailedQuery::default()
+        };
+        if let Some(bpm) = request.bpm {
+            query.bpm_min = Some(bpm - request.bpm_spread);
+            query.bpm_max = Some(bpm + request.bpm_spread);
+        }
+        if let Some(energy) = request.energy {
+            query.energy_min = Some(energy - request.energy_spread);
+            query.energy_max = Some(energy + request.energy_spread);
+        }
+        if request.require_agreement {
+            query.mood_status = Some(MoodStatus::Agreed);
+        }
+        let page = self.detailed_page(&query)?;
+        Ok(plan(&page.rows, request))
+    }
+
+    /// Plan a playlist and save it as one new playlist in `folder`.
+    ///
+    /// An empty plan is an error, not an empty playlist: the DJ asked for a set and the index did
+    /// not have one, so the caller must say why instead of leaving a nameless empty list.
+    pub fn playlist_create_from_plan(
+        &mut self,
+        name: &str,
+        folder: &str,
+        request: &PlanRequest,
+        now_ms: i64,
+    ) -> Result<(i64, Plan), IndexError> {
+        let plan = self.plan_playlist(request)?;
+        if plan.tracks.is_empty() {
+            return Err(IndexError::EmptyPlan);
+        }
+        let playlist = self.playlist_create(name, folder, now_ms)?;
+        let rows: Vec<PlaylistTrackRow> = plan
+            .tracks
+            .iter()
+            .map(|track| PlaylistTrackRow {
+                fingerprint: track.fingerprint.clone(),
+                path: track.path.clone(),
+            })
+            .collect();
+        self.playlist_set_tracks(playlist, &rows, now_ms)?;
+        Ok((playlist, plan))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+
+    use super::*;
+    use crate::index::{Index, TrackRow};
+    use crate::meta::DetailedFeatures;
+
+    fn row(
+        fingerprint: &str,
+        bpm: f32,
+        energy: f32,
+        key: &str,
+        mood: &str,
+        agreed: bool,
+    ) -> DetailedRow {
+        DetailedRow {
+            fingerprint: fingerprint.to_string(),
+            path: format!("/music/{fingerprint}.flac"),
+            artist: "Artist".to_string(),
+            title: fingerprint.to_string(),
+            album: "Album".to_string(),
+            bpm: Some(f64::from(bpm)),
+            musical_key: Some(key.to_string()),
+            energy: Some(energy),
+            loudness_db: Some(-9.0),
+            valence_proxy: Some(0.5),
+            arousal: Some(energy),
+            vocal_score: Some(0.1),
+            drum_onset_density: Some(2.0),
+            intro_end_ms: Some(1_000),
+            outro_start_ms: Some(3_000),
+            harmonic_ratio: Some(0.7),
+            clean_intro: Some(true),
+            clean_outro: Some(true),
+            mood_clap2_label: Some(mood.to_string()),
+            mood_clap2_margin: Some(0.2),
+            mood_proxy_label: Some(if agreed { mood } else { "sad" }.to_string()),
+            mood_agreement: Some(agreed),
+        }
+    }
+
+    #[test]
+    fn uncertain_rows_never_enter_a_plan() {
+        let rows = vec![
+            row("a", 128.0, 0.40, "8A", "euphoric", true),
+            row("b", 129.0, 0.45, "8B", "euphoric", true),
+            row("c", 140.0, 0.90, "9A", "aggressive", true),
+            row("d", 128.0, 0.50, "8A", "calm", false),
+        ];
+        let plan = plan(
+            &rows,
+            &PlanRequest {
+                bpm: Some(128.0),
+                bpm_spread: 2.0,
+                energy: Some(0.40),
+                energy_spread: 0.20,
+                length: 10,
+                ..PlanRequest::default()
+            },
+        );
+        assert_eq!(
+            plan.tracks
+                .iter()
+                .map(|track| track.fingerprint.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert_eq!(plan.skipped_uncertain, 1);
+        assert_eq!(plan.skipped_filter, 1);
+    }
+
+    #[test]
+    fn the_next_track_prefers_a_neighbouring_key() {
+        let rows = vec![
+            row("a", 128.0, 0.40, "8A", "euphoric", true),
+            row("b", 128.0, 0.50, "8B", "euphoric", true),
+            row("c", 128.0, 0.60, "10A", "euphoric", true),
+        ];
+        let plan = plan(
+            &rows,
+            &PlanRequest {
+                length: 3,
+                start_key: Some("8A".to_string()),
+                ..PlanRequest::default()
+            },
+        );
+        assert_eq!(plan.tracks[0].fingerprint, "a");
+        assert_eq!(plan.tracks[1].fingerprint, "b");
+    }
+
+    #[test]
+    fn traktor_keys_are_read_on_the_camelot_wheel() {
+        assert_eq!(
+            Camelot::parse("5m"),
+            Some(Camelot {
+                number: 12,
+                side: 'A'
+            })
+        );
+        assert_eq!(
+            Camelot::parse("1d"),
+            Some(Camelot {
+                number: 8,
+                side: 'B'
+            })
+        );
+        assert_eq!(Camelot::parse("13A"), None);
+    }
+
+    #[test]
+    fn a_plan_can_become_a_saved_playlist() {
+        let dir = std::env::temp_dir().join(format!("dj-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut index = Index::open(&dir.join("library.db")).expect("index");
+        for (fingerprint, key, energy) in [("a", "8A", 0.40_f32), ("b", "8B", 0.45_f32)] {
+            index
+                .upsert(&TrackRow {
+                    fingerprint: fingerprint.to_string(),
+                    path: format!("/music/{fingerprint}.flac"),
+                    artist: "Artist".to_string(),
+                    title: fingerprint.to_string(),
+                    album: "Album".to_string(),
+                    genre: String::new(),
+                    year: None,
+                    bpm: Some(128.0),
+                    musical_key: Some(key.to_string()),
+                    rating: 0,
+                    duration_frames: None,
+                    sample_rate: None,
+                    gain: 0.0,
+                    play_count: 0,
+                    last_played_ms: None,
+                    analysis_lock: false,
+                    bpm_trend: String::new(),
+                })
+                .expect("track");
+            index
+                .set_detailed(
+                    fingerprint,
+                    &DetailedFeatures {
+                        version: 1,
+                        energy,
+                        arousal: energy,
+                        valence_proxy: 0.5,
+                        vocal_score: Some(0.1),
+                        mood_clap2_label: Some("euphoric".to_string()),
+                        mood_clap2_scores: Some([0.4, 0.1, 0.1, 0.4]),
+                        mood_clap2_margin: Some(0.2),
+                        mood_proxy_label: Some("euphoric".to_string()),
+                        mood_agreement: Some(true),
+                        model: Some("test".to_string()),
+                        ..DetailedFeatures::default()
+                    },
+                )
+                .expect("detailed");
+        }
+        let (playlist, plan) = index
+            .playlist_create_from_plan(
+                "Set",
+                "",
+                &PlanRequest {
+                    bpm: Some(128.0),
+                    bpm_spread: 2.0,
+                    energy: Some(0.4),
+                    energy_spread: 0.1,
+                    length: 5,
+                    ..PlanRequest::default()
+                },
+                1,
+            )
+            .expect("plan");
+        assert_eq!(plan.tracks.len(), 2);
+        assert_eq!(index.playlist_tracks(playlist).expect("rows").len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

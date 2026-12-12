@@ -17,6 +17,7 @@ pub mod import;
 pub mod index;
 pub mod layout;
 pub mod meta;
+pub mod playlist;
 pub mod playlist_file;
 pub mod quality;
 pub mod queue;
@@ -29,6 +30,7 @@ pub use index::{
     Index, IndexError, PlayRecord, PlaylistRow, PlaylistTrackRow, TrackAnalysis, TrackRow,
 };
 pub use meta::{Anchor, BeatGrid, Cue, DetailedFeatures, Fingerprint, Loop, SCHEMA, TrackMeta};
+pub use playlist::{Plan, PlanRequest};
 pub use queue::{Progress, Report, Run, threads_for};
 pub use sidecar::MetaError;
 pub use store::{Loaded, Saved, Source, Store};

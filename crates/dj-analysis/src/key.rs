@@ -76,6 +76,10 @@ const NAMES: [&str; 12] = [
 const CAMELOT_MAJOR: [u8; 12] = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
 /// Camelot wheel numbers for the minor keys, tonic `0` … `11`.
 const CAMELOT_MINOR: [u8; 12] = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
+/// Traktor's numbers for the major keys, tonic `0` … `11`.
+const TRAKTOR_MAJOR: [u8; 12] = [1, 8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6];
+/// Traktor's numbers for the minor keys, tonic `0` … `11`.
+const TRAKTOR_MINOR: [u8; 12] = [10, 5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3];
 
 /// Krumhansl–Kessler major profile, tonic first.
 const PROFILE_MAJOR: [f64; 12] = [
@@ -116,13 +120,34 @@ impl Key {
     /// every number, so reading one as the other puts the answer a fourth away — which is exactly what
     /// happened when the reference files were first compared.
     pub fn traktor(&self) -> String {
-        const LABEL_MAJOR: [u8; 12] = [1, 8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6];
-        const LABEL_MINOR: [u8; 12] = [10, 5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3];
         let (number, side) = match self.mode {
-            Mode::Major => (LABEL_MAJOR[usize::from(self.tonic % 12)], 'd'),
-            Mode::Minor => (LABEL_MINOR[usize::from(self.tonic % 12)], 'm'),
+            Mode::Major => (TRAKTOR_MAJOR[usize::from(self.tonic % 12)], 'd'),
+            Mode::Minor => (TRAKTOR_MINOR[usize::from(self.tonic % 12)], 'm'),
         };
         format!("{number}{side}")
+    }
+
+    /// Read Traktor's notation back: `1d` is C major, `1m` is A minor.
+    ///
+    /// The answer carries no measurement: a stored key is an answer, not evidence, so the score and
+    /// margin are zero and the tuning is 440 Hz.
+    pub fn from_traktor(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let side = text.chars().last()?;
+        let number: u8 = text.get(..text.len().checked_sub(1)?)?.parse().ok()?;
+        let (table, mode) = match side {
+            'd' | 'D' => (&TRAKTOR_MAJOR, Mode::Major),
+            'm' | 'M' => (&TRAKTOR_MINOR, Mode::Minor),
+            _ => return None,
+        };
+        let tonic = table.iter().position(|known| *known == number)?;
+        Some(Self {
+            tonic: u8::try_from(tonic).ok()?,
+            mode,
+            score: 0.0,
+            margin: 0.0,
+            tuning_hz: 440.0,
+        })
     }
 
     /// Read back a name this type wrote: `A minor`, `F# major`.
@@ -531,6 +556,16 @@ mod tests {
     ///
     /// These are the eight answers from `tmp/refmusic/*.traktor.txt`, so the notation and the detector
     /// are checked against the same numbers the measurement used: a shift in either shows up here.
+    #[test]
+    fn traktor_notation_reads_back() {
+        for (text, expected) in [("1d", "8B"), ("1m", "8A"), ("8d", "3B"), ("12m", "7A")] {
+            let key = Key::from_traktor(text).expect(text);
+            assert_eq!(key.camelot(), expected, "{text}");
+        }
+        assert!(Key::from_traktor("13d").is_none());
+        assert!(Key::from_traktor("xd").is_none());
+    }
+
     #[test]
     fn traktor_notation_matches_the_reference_files() {
         let cases = [

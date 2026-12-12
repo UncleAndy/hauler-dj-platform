@@ -123,6 +123,8 @@ pub enum IndexError {
     Sqlite(rusqlite::Error),
     /// The file could not be created or opened.
     Io(std::io::Error),
+    /// A plan was asked for but no track matched.
+    EmptyPlan,
 }
 
 impl std::fmt::Display for IndexError {
@@ -130,6 +132,7 @@ impl std::fmt::Display for IndexError {
         match self {
             Self::Sqlite(error) => write!(formatter, "sqlite: {error}"),
             Self::Io(error) => write!(formatter, "{error}"),
+            Self::EmptyPlan => write!(formatter, "no track matched the plan"),
         }
     }
 }
