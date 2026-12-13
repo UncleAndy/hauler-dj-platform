@@ -5095,6 +5095,7 @@ pub fn run_detailed(
                 dj_analysis::detailed::BeatGrid {
                     first_beat_seconds: grid.first_beat_frame as f64 / f64::from(rate),
                     bpm: grid.bpm,
+                    beats_per_bar: grid.beats_per_bar,
                 },
             )
         });
@@ -5115,6 +5116,7 @@ pub fn run_detailed(
                             grid.map(|grid| dj_stemmodel::BeatGrid {
                                 first_beat_seconds: grid.first_beat_seconds,
                                 bpm: grid.bpm,
+                                beats_per_bar: grid.beats_per_bar,
                             }),
                         ) {
                             record.vocal_score = Some(stems.vocal_score);

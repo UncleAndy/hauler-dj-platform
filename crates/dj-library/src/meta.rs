@@ -247,7 +247,7 @@ pub struct DetailedFeatures {
     pub arousal: f32,
     /// Mode and brightness: a proxy, not a mood classifier.
     pub valence_proxy: f32,
-    /// RMS over 32 points, beat-aligned when the grid exists, normalised.
+    /// RMS over 32 bar positions when the grid exists, normalised.
     pub energy_curve: Vec<f32>,
     /// 14 MFCC means, 14 deviations, then centroid/rolloff/flatness/bandwidth.
     pub timbre_vec: Vec<f32>,

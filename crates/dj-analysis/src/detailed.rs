@@ -61,7 +61,7 @@ pub struct Detailed {
     pub arousal: f32,
     /// Mode and brightness: a proxy, not a mood classifier.
     pub valence_proxy: f32,
-    /// RMS over the beat grid, resampled to 32 points and normalised.
+    /// RMS over the bar grid, resampled to 32 points and normalised.
     pub energy_curve: Vec<f32>,
     /// Where the strongest energy rise in the first half sits, milliseconds.
     pub intro_end_ms: Option<u32>,
@@ -82,6 +82,8 @@ pub struct BeatGrid {
     pub first_beat_seconds: f64,
     /// Tempo, BPM.
     pub bpm: f64,
+    /// Beats in a bar, as the Base pass measured them.
+    pub beats_per_bar: u8,
 }
 
 pub fn analyse(
@@ -309,7 +311,7 @@ pub fn analyse_with_grid(
         (0.5 + 0.25 * mode + 0.25 * (brightness as f32 * 2.0 - 1.0)).clamp(0.0, 1.0);
 
     let energy_curve = grid
-        .and_then(|grid| beat_curve(mono, rate, grid))
+        .and_then(|grid| bar_curve(mono, rate, grid))
         .unwrap_or_else(|| curve(mono));
     let segment_seconds = mono.len() as f64 / ENERGY_CURVE as f64 / rate;
     let (intro_end_ms, outro_start_ms) = novelty_ends(&energy_curve, segment_seconds);
@@ -358,10 +360,10 @@ pub fn analyse_with_grid(
     })
 }
 
-/// RMS over the grid's beat positions, resampled to 32 points.
+/// RMS over the grid's bars, resampled to 32 points.
 ///
-/// A grid of fewer than two beats cannot name a curve; the caller falls back to equal time.
-fn beat_curve(mono: &[f32], rate: f64, grid: BeatGrid) -> Option<Vec<f32>> {
+/// A grid of fewer than two bars cannot name a curve; the caller falls back to equal time.
+fn bar_curve(mono: &[f32], rate: f64, grid: BeatGrid) -> Option<Vec<f32>> {
     if !grid.bpm.is_finite() || grid.bpm <= 0.0 || !grid.first_beat_seconds.is_finite() {
         return None;
     }
@@ -370,19 +372,19 @@ fn beat_curve(mono: &[f32], rate: f64, grid: BeatGrid) -> Option<Vec<f32>> {
     if first >= duration {
         return None;
     }
-    let period = 60.0 / grid.bpm;
-    let beats = ((duration - first) / period).floor() as usize + 1;
-    if beats < 2 {
+    let period = 60.0 / grid.bpm * f64::from(grid.beats_per_bar.max(1));
+    let bars = ((duration - first) / period).floor() as usize + 1;
+    if bars < 2 {
         return None;
     }
     let mut curve = Vec::with_capacity(ENERGY_CURVE);
     for point in 0..ENERGY_CURVE {
-        let start_beat = point * beats / ENERGY_CURVE;
-        let end_beat = ((point + 1) * beats / ENERGY_CURVE)
-            .max(start_beat + 1)
-            .min(beats);
-        let start = ((first + start_beat as f64 * period) * rate).floor() as usize;
-        let end = ((first + end_beat as f64 * period) * rate).floor() as usize;
+        let start_bar = point * bars / ENERGY_CURVE;
+        let end_bar = ((point + 1) * bars / ENERGY_CURVE)
+            .max(start_bar + 1)
+            .min(bars);
+        let start = ((first + start_bar as f64 * period) * rate).floor() as usize;
+        let end = ((first + end_bar as f64 * period) * rate).floor() as usize;
         let end = end.min(mono.len());
         let start = start.min(end);
         if end > start {
@@ -650,6 +652,7 @@ mod tests {
             Some(BeatGrid {
                 first_beat_seconds: 0.0,
                 bpm: 120.0,
+                beats_per_bar: 4,
             }),
         )
         .expect("a result");

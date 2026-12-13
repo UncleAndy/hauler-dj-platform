@@ -76,6 +76,8 @@ pub struct BeatGrid {
     pub first_beat_seconds: f64,
     /// Tempo, BPM.
     pub bpm: f64,
+    /// Beats in a bar, as the Base pass measured them.
+    pub beats_per_bar: u8,
 }
 
 /// What the stems say about a track.
@@ -83,7 +85,7 @@ pub struct BeatGrid {
 pub struct Summary {
     /// Vocal energy over all stem energy, 0…1.
     pub vocal_score: f32,
-    /// Vocal share in each of 64 positions over the beat grid, 0…1.
+    /// Vocal share in each of 64 positions over the bar grid, 0…1.
     pub vocal_activity: Vec<f32>,
     /// Share of each stem's energy, in `STEM_NAMES` order.
     pub stem_balance: [f32; STEMS],
@@ -196,13 +198,14 @@ impl StemModel {
         let beat_grid = grid.filter(|grid| {
             grid.bpm.is_finite() && grid.bpm > 0.0 && grid.first_beat_seconds.is_finite()
         });
-        let beat_count = beat_grid.map_or(0, |grid| {
+        let bar_count = beat_grid.map_or(0, |grid| {
             let duration = total as f64 / SAMPLE_RATE;
             let first = grid.first_beat_seconds.max(0.0);
-            ((duration - first).max(0.0) / (60.0 / grid.bpm)).floor() as usize + 1
+            let period = 60.0 / grid.bpm * f64::from(grid.beats_per_bar.max(1));
+            ((duration - first).max(0.0) / period).floor() as usize + 1
         });
-        let mut beat_vocal = beat_grid.map(|_| vec![0.0_f64; beat_count]);
-        let mut beat_total = beat_grid.map(|_| vec![0.0_f64; beat_count]);
+        let mut bar_vocal = beat_grid.map(|_| vec![0.0_f64; bar_count]);
+        let mut bar_total = beat_grid.map(|_| vec![0.0_f64; bar_count]);
         for chunk in 0..chunks {
             let start = chunk * STRIDE;
             if start >= total {
@@ -233,16 +236,16 @@ impl StemModel {
                         drum_frames[frame] += value;
                     }
                     if let (Some(grid), Some(vocal), Some(total)) =
-                        (beat_grid, beat_vocal.as_mut(), beat_total.as_mut())
+                        (beat_grid, bar_vocal.as_mut(), bar_total.as_mut())
                     {
                         let seconds = (start + index) as f64 / SAMPLE_RATE;
-                        let beat = ((seconds - grid.first_beat_seconds) / (60.0 / grid.bpm)).floor()
-                            as isize;
-                        if beat >= 0 && (beat as usize) < total.len() {
-                            let beat = beat as usize;
-                            total[beat] += value;
+                        let period = 60.0 / grid.bpm * f64::from(grid.beats_per_bar.max(1));
+                        let bar = ((seconds - grid.first_beat_seconds) / period).floor() as isize;
+                        if bar >= 0 && (bar as usize) < total.len() {
+                            let bar = bar as usize;
+                            total[bar] += value;
                             if stem == VOCALS {
-                                vocal[beat] += value;
+                                vocal[bar] += value;
                             }
                         }
                     }
@@ -264,7 +267,7 @@ impl StemModel {
                 bin_total[bin] += value;
             }
         }
-        let vocal_activity = match (beat_vocal.as_deref(), beat_total.as_deref()) {
+        let vocal_activity = match (bar_vocal.as_deref(), bar_total.as_deref()) {
             (Some(vocal), Some(total)) if !vocal.is_empty() => resample_shares(vocal, total, BINS),
             _ => {
                 let mut activity = vec![0.0_f32; BINS];
