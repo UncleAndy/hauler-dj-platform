@@ -175,7 +175,9 @@ CREATE TABLE IF NOT EXISTS tracks (
     play_count INTEGER NOT NULL DEFAULT 0,
     last_played_ms INTEGER,
     analysis_lock INTEGER NOT NULL DEFAULT 0,
-    bpm_trend TEXT NOT NULL DEFAULT ''
+    bpm_trend TEXT NOT NULL DEFAULT '',
+    start_frame INTEGER,
+    stop_frame INTEGER
 );
 CREATE TABLE IF NOT EXISTS track_analysis (
     fingerprint TEXT PRIMARY KEY REFERENCES tracks(fingerprint) ON DELETE CASCADE,
@@ -328,6 +330,20 @@ impl Index {
                 connection.execute_batch("ALTER TABLE tracks ADD COLUMN sample_rate INTEGER")?;
             }
         }
+        // The track table gained the useful bounds after the first build. They are nullable: an
+        // old row keeps its duration until the next refresh fills them.
+        let mut statement = connection.prepare("PRAGMA table_info(tracks)")?;
+        let columns: Vec<String> = statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (name, definition) in [("start_frame", "INTEGER"), ("stop_frame", "INTEGER")] {
+            if !columns.iter().any(|column| column == name) {
+                connection.execute_batch(&format!(
+                    "ALTER TABLE tracks ADD COLUMN {name} {definition}"
+                ))?;
+            }
+        }
+        drop(statement);
         // The Detailed side table grew after the first build that created it. `CREATE TABLE IF NOT
         // EXISTS` leaves an existing table alone, so the new columns are added here; the values for
         // rows written before them are the defaults (`NULL`).
@@ -1062,6 +1078,27 @@ impl Index {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Store the useful bounds of a track: the frames a load would play.
+    ///
+    /// The fields live in `.djmeta`; the index keeps them so the generator can filter a whole
+    /// collection without opening one file per candidate.
+    pub fn set_bounds(
+        &mut self,
+        fingerprint: &str,
+        start_frame: Option<u64>,
+        stop_frame: Option<u64>,
+    ) -> Result<(), IndexError> {
+        self.connection.execute(
+            "UPDATE tracks SET start_frame = ?2, stop_frame = ?3 WHERE fingerprint = ?1",
+            params![
+                fingerprint,
+                start_frame.map(|value| i64::try_from(value).unwrap_or(i64::MAX)),
+                stop_frame.map(|value| i64::try_from(value).unwrap_or(i64::MAX))
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Make a playlist and answer with its id.
     pub fn playlist_create(
         &mut self,
@@ -1574,6 +1611,86 @@ impl Index {
         range!("harmonic_ratio", query.harmonic_min, query.harmonic_max);
         range!("drum_onset_density", query.drum_min, query.drum_max);
         range!("lead_score", query.lead_min, query.lead_max);
+        range!("backing_score", query.backing_min, query.backing_max);
+        range!("lra", query.lra_min, query.lra_max);
+        range!("onset_density", query.onset_min, query.onset_max);
+        range!("bass_punch", query.bass_min, query.bass_max);
+        range!(
+            "danceability",
+            query.danceability_min,
+            query.danceability_max
+        );
+        for (column, min, max) in [
+            (
+                "tempo_confidence",
+                query.tempo_confidence_min,
+                query.tempo_confidence_max,
+            ),
+            (
+                "key_confidence",
+                query.key_confidence_min,
+                query.key_confidence_max,
+            ),
+        ] {
+            if let Some(value) = min {
+                args.push(Value::Real(f64::from(value)));
+                filters.push(format!("ta.{column} >= ?{}", args.len()));
+            }
+            if let Some(value) = max {
+                args.push(Value::Real(f64::from(value)));
+                filters.push(format!("ta.{column} <= ?{}", args.len()));
+            }
+        }
+
+        if let Some(value) = query.rating_min {
+            args.push(Value::Integer(i64::from(value)));
+            filters.push(format!("tracks.rating >= ?{}", args.len()));
+        }
+        if let Some(value) = query.rating_max {
+            args.push(Value::Integer(i64::from(value)));
+            filters.push(format!("tracks.rating <= ?{}", args.len()));
+        }
+        if let Some(value) = query.year_min {
+            args.push(Value::Integer(value));
+            filters.push(format!("tracks.year >= ?{}", args.len()));
+        }
+        if let Some(value) = query.year_max {
+            args.push(Value::Integer(value));
+            filters.push(format!("tracks.year <= ?{}", args.len()));
+        }
+        if let Some(value) = query.play_min {
+            args.push(Value::Integer(i64::try_from(value).unwrap_or(i64::MAX)));
+            filters.push(format!("tracks.play_count >= ?{}", args.len()));
+        }
+        if let Some(value) = query.play_max {
+            args.push(Value::Integer(i64::try_from(value).unwrap_or(i64::MAX)));
+            filters.push(format!("tracks.play_count <= ?{}", args.len()));
+        }
+        if let Some(value) = query.duration_min {
+            args.push(Value::Real(f64::from(value)));
+            filters.push(format!(
+                "(CAST(CASE WHEN tracks.stop_frame > tracks.start_frame THEN tracks.stop_frame - tracks.start_frame ELSE tracks.duration_frames END AS REAL) / NULLIF(tracks.sample_rate, 0)) >= ?{}",
+                args.len()
+            ));
+        }
+        if let Some(value) = query.duration_max {
+            args.push(Value::Real(f64::from(value)));
+            filters.push(format!(
+                "(CAST(CASE WHEN tracks.stop_frame > tracks.start_frame THEN tracks.stop_frame - tracks.start_frame ELSE tracks.duration_frames END AS REAL) / NULLIF(tracks.sample_rate, 0)) <= ?{}",
+                args.len()
+            ));
+        }
+        if !query.genres.is_empty() {
+            let mut marks = Vec::with_capacity(query.genres.len());
+            for genre in &query.genres {
+                args.push(Value::Text(genre.clone()));
+                marks.push(format!("?{}", args.len()));
+            }
+            filters.push(format!(
+                "EXISTS (SELECT 1 FROM track_genres tg JOIN genres g ON g.id = tg.genre_id                  WHERE tg.fingerprint = tracks.fingerprint AND g.name IN ({}))",
+                marks.join(", ")
+            ));
+        }
 
         if let Some(mood) = query
             .mood
@@ -1617,7 +1734,7 @@ impl Index {
         }
         let total: i64 = self.connection.query_row(
             &format!(
-                "SELECT COUNT(*) FROM tracks JOIN track_detailed ON track_detailed.fingerprint = tracks.fingerprint{where_sql}"
+                "SELECT COUNT(*) FROM tracks JOIN track_detailed ON track_detailed.fingerprint = tracks.fingerprint                  LEFT JOIN track_analysis ta ON ta.fingerprint = tracks.fingerprint{where_sql}"
             ),
             params_from_iter(args.iter()),
             |row| row.get(0),
@@ -1660,8 +1777,21 @@ impl Index {
                     track_detailed.intro_end_ms, track_detailed.outro_start_ms,
                     track_detailed.lead_score, track_detailed.backing_score,
                     track_detailed.lead_activity, track_detailed.backing_activity,
-                    track_detailed.valence
+                    track_detailed.valence,
+                    tracks.bpm_trend, tracks.duration_frames, tracks.sample_rate,
+                    tracks.start_frame, tracks.stop_frame, tracks.rating, tracks.year,
+                    tracks.play_count, tracks.last_played_ms, tracks.gain,
+                    COALESCE((SELECT group_concat(g.name, ', ')
+                              FROM track_genres tg JOIN genres g ON g.id = tg.genre_id
+                              WHERE tg.fingerprint = tracks.fingerprint), ''),
+                    ta.tempo_confidence, ta.key_confidence,
+                    track_detailed.lra, track_detailed.onset_density,
+                    track_detailed.bass_punch, track_detailed.danceability,
+                    track_detailed.band_balance, track_detailed.timbre_vec,
+                    track_detailed.energy_curve, track_detailed.vocal_activity,
+                    track_detailed.stem_balance
              FROM tracks JOIN track_detailed ON track_detailed.fingerprint = tracks.fingerprint
+             LEFT JOIN track_analysis ta ON ta.fingerprint = tracks.fingerprint
              {where_sql}
              ORDER BY CASE WHEN {null_guard} THEN 1 ELSE 0 END, {order} {direction},
                       tracks.artist COLLATE NOCASE, tracks.album COLLATE NOCASE,
@@ -1715,6 +1845,48 @@ impl Index {
                 .get::<_, Option<Vec<u8>>>(25)?
                 .map(|bytes| blob_to_floats(&bytes)),
             valence: raw.get::<_, Option<f64>>(26)?.map(|value| value as f32),
+            bpm_trend: raw.get(27)?,
+            duration_frames: raw
+                .get::<_, Option<i64>>(28)?
+                .and_then(|value| u64::try_from(value).ok()),
+            sample_rate: raw
+                .get::<_, Option<i64>>(29)?
+                .and_then(|value| u32::try_from(value).ok()),
+            start_frame: raw
+                .get::<_, Option<i64>>(30)?
+                .and_then(|value| u64::try_from(value).ok()),
+            stop_frame: raw
+                .get::<_, Option<i64>>(31)?
+                .and_then(|value| u64::try_from(value).ok()),
+            rating: flow_u8(raw.get::<_, i64>(32)?),
+            year: raw.get(33)?,
+            play_count: raw.get::<_, i64>(34)?.try_into().unwrap_or(u64::MAX),
+            last_played_ms: raw
+                .get::<_, Option<i64>>(35)?
+                .and_then(|value| u64::try_from(value).ok()),
+            auto_gain_db: db_of_gain(raw.get::<_, f64>(36)?),
+            genres: raw.get(37)?,
+            tempo_confidence: raw.get::<_, Option<f64>>(38)?.map(|value| value as f32),
+            key_confidence: raw.get::<_, Option<f64>>(39)?.map(|value| value as f32),
+            lra: raw.get::<_, Option<f64>>(40)?.map(|value| value as f32),
+            onset_density: raw.get::<_, Option<f64>>(41)?.map(|value| value as f32),
+            bass_punch: raw.get::<_, Option<f64>>(42)?.map(|value| value as f32),
+            danceability: raw.get::<_, Option<f64>>(43)?.map(|value| value as f32),
+            band_balance: raw
+                .get::<_, Option<Vec<u8>>>(44)?
+                .map(|bytes| three_of(&bytes)),
+            timbre_vec: raw
+                .get::<_, Option<Vec<u8>>>(45)?
+                .map(|bytes| blob_to_floats(&bytes)),
+            energy_curve: raw
+                .get::<_, Option<Vec<u8>>>(46)?
+                .map(|bytes| blob_to_floats(&bytes)),
+            vocal_activity: raw
+                .get::<_, Option<Vec<u8>>>(47)?
+                .map(|bytes| blob_to_floats(&bytes)),
+            stem_balance: raw
+                .get::<_, Option<Vec<u8>>>(48)?
+                .map(|bytes| six_of(&bytes)),
         })
     }
 
@@ -1849,6 +2021,41 @@ pub struct DetailedQuery {
     /// Share of lead vocals, when Duality ran.
     pub lead_min: Option<f32>,
     pub lead_max: Option<f32>,
+    /// Share of backing vocals, when Duality ran.
+    pub backing_min: Option<f32>,
+    pub backing_max: Option<f32>,
+    /// Loudness range, LU.
+    pub lra_min: Option<f32>,
+    pub lra_max: Option<f32>,
+    /// Onsets per second.
+    pub onset_min: Option<f32>,
+    pub onset_max: Option<f32>,
+    /// Low-band onset strength.
+    pub bass_min: Option<f32>,
+    pub bass_max: Option<f32>,
+    /// Danceability proxy.
+    pub danceability_min: Option<f32>,
+    pub danceability_max: Option<f32>,
+    /// The DJ's rating.
+    pub rating_min: Option<u8>,
+    pub rating_max: Option<u8>,
+    /// Release year.
+    pub year_min: Option<i64>,
+    pub year_max: Option<i64>,
+    /// Play count.
+    pub play_min: Option<u64>,
+    pub play_max: Option<u64>,
+    /// Useful length in seconds.
+    pub duration_min: Option<f32>,
+    pub duration_max: Option<f32>,
+    /// Grid confidence.
+    pub tempo_confidence_min: Option<f32>,
+    pub tempo_confidence_max: Option<f32>,
+    /// Key confidence.
+    pub key_confidence_min: Option<f32>,
+    pub key_confidence_max: Option<f32>,
+    /// Style names, any of them.
+    pub genres: Vec<String>,
     /// Deep-2 harmonic ratio, 0…1.
     pub harmonic_min: Option<f32>,
     pub harmonic_max: Option<f32>,
@@ -1905,6 +2112,69 @@ pub struct DetailedRow {
     pub mood_clap2_margin: Option<f32>,
     pub mood_proxy_label: Option<String>,
     pub mood_agreement: Option<bool>,
+    /// The symbol after the tempo: `↗`, `↘`, `~` or empty.
+    pub bpm_trend: String,
+    /// Confidence of the grid that produced the tempo.
+    pub tempo_confidence: Option<f32>,
+    /// Confidence of the key detector.
+    pub key_confidence: Option<f32>,
+    /// Loudness range, LU.
+    pub lra: Option<f32>,
+    /// Spectral-flux onsets per second.
+    pub onset_density: Option<f32>,
+    /// Low-band onset strength, 0…1.
+    pub bass_punch: Option<f32>,
+    /// Tempo confidence weighted by onset density.
+    pub danceability: Option<f32>,
+    /// Low / mid / high share of the spectrum.
+    pub band_balance: Option<[f32; 3]>,
+    /// MFCC means/deviations and spectral shape.
+    pub timbre_vec: Option<Vec<f32>>,
+    /// Share of each stem's energy.
+    pub stem_balance: Option<[f32; 6]>,
+    /// Names of every style the track belongs to.
+    pub genres: String,
+    /// Frames in the file.
+    pub duration_frames: Option<u64>,
+    /// Native sample rate.
+    pub sample_rate: Option<u32>,
+    /// First frame a load would play.
+    pub start_frame: Option<u64>,
+    /// Last frame a load would play.
+    pub stop_frame: Option<u64>,
+    /// The DJ's rating.
+    pub rating: u8,
+    /// Release year.
+    pub year: Option<i64>,
+    /// How many times the track was played.
+    pub play_count: u64,
+    /// When it was last played, milliseconds since the epoch.
+    pub last_played_ms: Option<u64>,
+    /// Linear gain in the index, expressed in dB.
+    pub auto_gain_db: f32,
+    /// RMS over 32 bar positions, normalised.
+    pub energy_curve: Option<Vec<f32>>,
+    /// Vocal share in 64 bar positions.
+    pub vocal_activity: Option<Vec<f32>>,
+}
+
+impl DetailedRow {
+    /// The part a load would actually play, when the bounds are known.
+    pub fn useful_frames(&self) -> Option<u64> {
+        match (self.start_frame, self.stop_frame) {
+            (Some(start), Some(stop)) if stop > start => Some(stop - start),
+            _ => self.duration_frames,
+        }
+    }
+
+    /// The useful length in seconds, when the sample rate is known.
+    pub fn useful_seconds(&self) -> Option<f64> {
+        let rate = self.sample_rate?;
+        (rate > 0).then(|| {
+            self.useful_frames()
+                .map(|frames| frames as f64 / f64::from(rate))
+        })?
+    }
 }
 
 impl DetailedRow {
@@ -2202,6 +2472,39 @@ fn blob_to_floats(bytes: &[u8]) -> Vec<f32> {
         .collect()
 }
 
+/// A linear gain as dBFS-style decibels.
+fn db_of_gain(gain: f64) -> f32 {
+    if gain.is_finite() && gain > 0.0 {
+        (20.0 * gain.log10()) as f32
+    } else {
+        0.0
+    }
+}
+
+fn flow_u8(value: i64) -> u8 {
+    u8::try_from(value).unwrap_or(0)
+}
+
+/// Three normalised band shares; a short blob pads with zero.
+fn three_of(bytes: &[u8]) -> [f32; 3] {
+    let values = blob_to_floats(bytes);
+    let mut out = [0.0; 3];
+    for (slot, value) in out.iter_mut().zip(values) {
+        *slot = value;
+    }
+    out
+}
+
+/// Six stem shares; a short blob pads with zero.
+fn six_of(bytes: &[u8]) -> [f32; 6] {
+    let values = blob_to_floats(bytes);
+    let mut out = [0.0; 6];
+    for (slot, value) in out.iter_mut().zip(values) {
+        *slot = value;
+    }
+    out
+}
+
 /// Four mood scores; a short or missing blob reads as zeros.
 fn four_of(bytes: &[u8]) -> [f32; 4] {
     let values = blob_to_floats(bytes);
@@ -2444,6 +2747,138 @@ mod tests {
             agreed.rows[0].mood_status(),
             crate::meta::MoodStatus::Agreed
         );
+    }
+
+    #[test]
+    fn the_detailed_page_carries_the_wider_contract() {
+        let dir = scratch("detailed-contract");
+        let mut index = Index::open(&dir.join("library.db")).expect("open");
+        for (fingerprint, rating, year, plays, duration, start, stop, gain, bpm) in [
+            (
+                "a",
+                5_i64,
+                2020_i64,
+                10_i64,
+                441_000_i64,
+                44_100_i64,
+                396_900_i64,
+                0.5_f64,
+                128.0_f64,
+            ),
+            (
+                "b",
+                1_i64,
+                2010_i64,
+                1_i64,
+                441_000_i64,
+                0_i64,
+                441_000_i64,
+                1.0_f64,
+                90.0_f64,
+            ),
+        ] {
+            index
+                .connection
+                .execute(
+                    "INSERT INTO tracks (fingerprint, path, rating, year, play_count, \
+                     duration_frames, sample_rate, start_frame, stop_frame, gain, bpm, bpm_trend) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 44100, ?7, ?8, ?9, ?10, '')",
+                    params![
+                        fingerprint,
+                        format!("/music/{fingerprint}.flac"),
+                        rating,
+                        year,
+                        plays,
+                        duration,
+                        start,
+                        stop,
+                        gain,
+                        bpm
+                    ],
+                )
+                .expect("track");
+            index
+                .set_analysis(
+                    fingerprint,
+                    &TrackAnalysis {
+                        key_confidence: Some(0.8),
+                        key_model: "test".to_string(),
+                        tempo_confidence: Some(0.9),
+                        tempo_model: "test".to_string(),
+                        analysis_version: 1,
+                    },
+                )
+                .expect("analysis");
+            index
+                .set_detailed(
+                    fingerprint,
+                    &DetailedFeatures {
+                        version: 1,
+                        energy: 0.5,
+                        lra: 7.0,
+                        onset_density: 4.0,
+                        bass_punch: 0.5,
+                        danceability: 0.6,
+                        band_balance: [0.3, 0.4, 0.3],
+                        timbre_vec: vec![0.1; 32],
+                        stem_balance: Some([0.1; 6]),
+                        energy_curve: vec![0.5; 32],
+                        vocal_activity: Some(vec![0.2; 64]),
+                        backing_score: Some(0.6),
+                        mood_clap2_label: Some("calm".to_string()),
+                        mood_clap2_scores: Some([0.4, 0.3, 0.2, 0.1]),
+                        mood_clap2_margin: Some(0.2),
+                        mood_proxy_label: Some("calm".to_string()),
+                        mood_agreement: Some(true),
+                        ..DetailedFeatures::default()
+                    },
+                )
+                .expect("detailed");
+        }
+        index
+            .connection
+            .execute(
+                "INSERT INTO genres (name, key) VALUES ('House', 'house')",
+                [],
+            )
+            .expect("genre");
+        let genre = index.connection.last_insert_rowid();
+        index
+            .connection
+            .execute(
+                "INSERT INTO track_genres (fingerprint, genre_id) VALUES ('a', ?1)",
+                [genre],
+            )
+            .expect("track genre");
+        let page = index
+            .detailed_page(&DetailedQuery {
+                rating_min: Some(4),
+                duration_min: Some(7.0),
+                tempo_confidence_min: Some(0.8),
+                key_confidence_min: Some(0.7),
+                backing_min: Some(0.5),
+                lra_min: Some(6.0),
+                onset_min: Some(3.0),
+                bass_min: Some(0.4),
+                danceability_min: Some(0.5),
+                genres: vec!["House".to_string()],
+                ..DetailedQuery::default()
+            })
+            .expect("filtered");
+        assert_eq!(page.total, 1);
+        let row = &page.rows[0];
+        assert_eq!(row.fingerprint, "a");
+        assert_eq!(row.genres, "House");
+        assert_eq!(row.rating, 5);
+        assert_eq!(row.year, Some(2020));
+        assert_eq!(row.play_count, 10);
+        assert_eq!(row.useful_seconds(), Some(8.0));
+        assert!((row.auto_gain_db - -6.0206).abs() < 0.01);
+        assert_eq!(row.timbre_vec.as_ref().map(Vec::len), Some(32));
+        assert_eq!(row.energy_curve.as_ref().map(Vec::len), Some(32));
+        assert_eq!(row.vocal_activity.as_ref().map(Vec::len), Some(64));
+        assert_eq!(row.band_balance, Some([0.3, 0.4, 0.3]));
+        assert_eq!(row.stem_balance, Some([0.1; 6]));
     }
 
     #[test]

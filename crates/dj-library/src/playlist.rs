@@ -43,6 +43,51 @@ pub struct PlanRequest {
     pub length: usize,
     /// A Camelot key to start from, e.g. `8A`.
     pub start_key: Option<String>,
+    /// Loudness range, LU.
+    pub lra_min: Option<f32>,
+    pub lra_max: Option<f32>,
+    /// Onsets per second.
+    pub onset_min: Option<f32>,
+    pub onset_max: Option<f32>,
+    /// Low-band onset strength.
+    pub bass_min: Option<f32>,
+    pub bass_max: Option<f32>,
+    /// Danceability proxy.
+    pub danceability_min: Option<f32>,
+    pub danceability_max: Option<f32>,
+    /// The DJ's rating.
+    pub rating_min: Option<u8>,
+    pub rating_max: Option<u8>,
+    /// Release year.
+    pub year_min: Option<i64>,
+    pub year_max: Option<i64>,
+    /// Play count.
+    pub play_min: Option<u64>,
+    pub play_max: Option<u64>,
+    /// Useful length in seconds.
+    pub duration_min: Option<f32>,
+    pub duration_max: Option<f32>,
+    /// Grid confidence.
+    pub tempo_confidence_min: Option<f32>,
+    /// Key confidence.
+    pub key_confidence_min: Option<f32>,
+    /// Backing share of vocals.
+    pub backing_min: Option<f32>,
+    pub backing_max: Option<f32>,
+    /// Mean vocal activity over 64 bar positions.
+    pub vocal_activity_max: Option<f32>,
+    /// Any of these styles.
+    pub genres: Vec<String>,
+    /// Prefer tracks whose tempo is one number over `↗/↘/~` tracks.
+    pub bpm_trend_bonus: bool,
+    /// Preferred timbre vector, when the caller has one.
+    pub timbre_target: Option<Vec<f32>>,
+    /// Preferred stem balance, in drums/bass/other/vocals/guitar/piano order.
+    pub stem_target: Option<[f32; 6]>,
+    /// Preferred low/mid/high balance.
+    pub band_target: Option<[f32; 3]>,
+    /// Preferred energy arc in 32 bar positions.
+    pub energy_curve_target: Option<Vec<f32>>,
 }
 
 impl Default for PlanRequest {
@@ -61,6 +106,33 @@ impl Default for PlanRequest {
             clean_outro: false,
             length: 20,
             start_key: None,
+            lra_min: None,
+            lra_max: None,
+            onset_min: None,
+            onset_max: None,
+            bass_min: None,
+            bass_max: None,
+            danceability_min: None,
+            danceability_max: None,
+            rating_min: None,
+            rating_max: None,
+            year_min: None,
+            year_max: None,
+            play_min: None,
+            play_max: None,
+            duration_min: None,
+            duration_max: None,
+            tempo_confidence_min: None,
+            key_confidence_min: None,
+            backing_min: None,
+            backing_max: None,
+            vocal_activity_max: None,
+            genres: Vec::new(),
+            bpm_trend_bonus: true,
+            timbre_target: None,
+            stem_target: None,
+            band_target: None,
+            energy_curve_target: None,
         }
     }
 }
@@ -121,6 +193,52 @@ pub fn plan(rows: &[DetailedRow], request: &PlanRequest) -> Plan {
         if let Some(max) = request.vocal_max
             && let Some(vocal) = row.vocal_score
             && vocal > max
+        {
+            skipped_filter += 1;
+            continue;
+        }
+        if !range_ok(row.lra, request.lra_min, request.lra_max)
+            || !range_ok(row.onset_density, request.onset_min, request.onset_max)
+            || !range_ok(row.bass_punch, request.bass_min, request.bass_max)
+            || !range_ok(
+                row.danceability,
+                request.danceability_min,
+                request.danceability_max,
+            )
+            || !range_ok(Some(row.rating), request.rating_min, request.rating_max)
+            || !range_ok(row.year, request.year_min, request.year_max)
+            || !range_ok(Some(row.play_count), request.play_min, request.play_max)
+            || !range_ok(
+                row.useful_seconds().map(|value| value as f32),
+                request.duration_min,
+                request.duration_max,
+            )
+            || !range_ok(row.tempo_confidence, request.tempo_confidence_min, None)
+            || !range_ok(row.key_confidence, request.key_confidence_min, None)
+            || !range_ok(row.backing_score, request.backing_min, request.backing_max)
+        {
+            skipped_filter += 1;
+            continue;
+        }
+        if let Some(max) = request.vocal_activity_max {
+            let mean = row
+                .vocal_activity
+                .as_ref()
+                .filter(|values| !values.is_empty())
+                .map(|values| values.iter().sum::<f32>() / values.len() as f32)
+                .unwrap_or(0.0);
+            if mean > max {
+                skipped_filter += 1;
+                continue;
+            }
+        }
+        if !request.genres.is_empty()
+            && !row.genres.split(',').any(|genre| {
+                request
+                    .genres
+                    .iter()
+                    .any(|wanted| wanted.eq_ignore_ascii_case(genre.trim()))
+            })
         {
             skipped_filter += 1;
             continue;
@@ -213,7 +331,96 @@ fn score(
     if !first && request.clean_outro && candidate.clean_outro == Some(true) && request.length > 1 {
         total += 0.05;
     }
+    if request.bpm_trend_bonus && candidate.bpm_trend.is_empty() {
+        total += 0.03;
+    }
+    let mut vector_weight = 0.0_f32;
+    let mut vector_score = 0.0_f32;
+    if let Some(target) = &request.timbre_target {
+        vector_weight += 0.10;
+        vector_score += 0.10 * vector_similarity(target, candidate.timbre_vec.as_deref());
+    }
+    if let Some(target) = &request.stem_target {
+        vector_weight += 0.08;
+        vector_score += 0.08
+            * vector_similarity(
+                target,
+                candidate
+                    .stem_balance
+                    .as_ref()
+                    .map(|values| values.as_slice()),
+            );
+    }
+    if let Some(target) = &request.band_target {
+        vector_weight += 0.05;
+        vector_score += 0.05
+            * vector_similarity(
+                target,
+                candidate
+                    .band_balance
+                    .as_ref()
+                    .map(|values| values.as_slice()),
+            );
+    }
+    if let Some(target) = &request.energy_curve_target {
+        vector_weight += 0.12;
+        vector_score += 0.12 * curve_similarity(target, candidate.energy_curve.as_deref());
+    }
+    if vector_weight > 0.0 {
+        total += vector_score;
+    }
     total
+}
+
+fn range_ok<T: PartialOrd + Copy>(value: Option<T>, min: Option<T>, max: Option<T>) -> bool {
+    if min.is_none() && max.is_none() {
+        return true;
+    }
+    let Some(value) = value else {
+        return false;
+    };
+    min.is_none_or(|min| value >= min) && max.is_none_or(|max| value <= max)
+}
+
+fn vector_similarity(target: &[f32], candidate: Option<&[f32]>) -> f32 {
+    let Some(candidate) = candidate else {
+        return 0.0;
+    };
+    if target.len() != candidate.len() || target.is_empty() {
+        return 0.0;
+    }
+    let distance = target
+        .iter()
+        .zip(candidate)
+        .map(|(left, right)| (left - right).abs())
+        .sum::<f32>()
+        / target.len() as f32;
+    (1.0 - distance).clamp(0.0, 1.0)
+}
+
+fn curve_similarity(target: &[f32], candidate: Option<&[f32]>) -> f32 {
+    let Some(candidate) = candidate else {
+        return 0.0;
+    };
+    if target.len() != candidate.len() || target.is_empty() {
+        return 0.0;
+    }
+    let mean_a = target.iter().sum::<f32>() / target.len() as f32;
+    let mean_b = candidate.iter().sum::<f32>() / candidate.len() as f32;
+    let mut covariance = 0.0;
+    let mut variance_a = 0.0;
+    let mut variance_b = 0.0;
+    for (a, b) in target.iter().zip(candidate) {
+        let da = a - mean_a;
+        let db = b - mean_b;
+        covariance += da * db;
+        variance_a += da * da;
+        variance_b += db * db;
+    }
+    if variance_a <= f32::EPSILON || variance_b <= f32::EPSILON {
+        return 0.0;
+    }
+    ((covariance / (variance_a * variance_b).sqrt() + 1.0) / 2.0).clamp(0.0, 1.0)
 }
 
 /// How well two Camelot keys sit together.
@@ -286,6 +493,27 @@ impl Index {
             roots: request.roots.clone(),
             search: request.search.clone(),
             vocal_max: request.vocal_max,
+            backing_min: request.backing_min,
+            backing_max: request.backing_max,
+            lra_min: request.lra_min,
+            lra_max: request.lra_max,
+            onset_min: request.onset_min,
+            onset_max: request.onset_max,
+            bass_min: request.bass_min,
+            bass_max: request.bass_max,
+            danceability_min: request.danceability_min,
+            danceability_max: request.danceability_max,
+            rating_min: request.rating_min,
+            rating_max: request.rating_max,
+            year_min: request.year_min,
+            year_max: request.year_max,
+            play_min: request.play_min,
+            play_max: request.play_max,
+            duration_min: request.duration_min,
+            duration_max: request.duration_max,
+            tempo_confidence_min: request.tempo_confidence_min,
+            key_confidence_min: request.key_confidence_min,
+            genres: request.genres.clone(),
             limit: 1000,
             ..DetailedQuery::default()
         };
@@ -377,6 +605,28 @@ mod tests {
             mood_clap2_margin: Some(0.2),
             mood_proxy_label: Some(if agreed { mood } else { "sad" }.to_string()),
             mood_agreement: Some(agreed),
+            bpm_trend: String::new(),
+            tempo_confidence: Some(0.9),
+            key_confidence: Some(0.8),
+            lra: Some(6.0),
+            onset_density: Some(4.0),
+            bass_punch: Some(0.5),
+            danceability: Some(0.6),
+            band_balance: Some([0.3, 0.4, 0.3]),
+            timbre_vec: Some(vec![0.0; 32]),
+            stem_balance: Some([0.1, 0.2, 0.2, 0.3, 0.1, 0.1]),
+            genres: "House".to_string(),
+            duration_frames: Some(44_100 * 300),
+            sample_rate: Some(44_100),
+            start_frame: Some(0),
+            stop_frame: Some(44_100 * 300),
+            rating: 4,
+            year: Some(2024),
+            play_count: 3,
+            last_played_ms: Some(1_000),
+            auto_gain_db: -3.0,
+            energy_curve: Some(vec![0.5; 32]),
+            vocal_activity: Some(vec![0.2; 64]),
         }
     }
 
@@ -408,6 +658,30 @@ mod tests {
         );
         assert_eq!(plan.skipped_uncertain, 1);
         assert_eq!(plan.skipped_filter, 1);
+    }
+
+    #[test]
+    fn the_wider_filters_apply_and_a_steady_tempo_wins() {
+        let stable = row("a", 128.0, 0.40, "8A", "euphoric", true);
+        let mut wobble = row("b", 128.0, 0.40, "8A", "euphoric", true);
+        wobble.bpm_trend = "~".to_string();
+        wobble.rating = 5;
+        let plan = plan(
+            &[stable, wobble],
+            &PlanRequest {
+                genres: vec!["House".to_string()],
+                rating_min: Some(4),
+                duration_min: Some(200.0),
+                tempo_confidence_min: Some(0.8),
+                backing_min: Some(0.3),
+                vocal_activity_max: Some(0.5),
+                length: 1,
+                ..PlanRequest::default()
+            },
+        );
+        assert_eq!(plan.tracks.len(), 1);
+        assert_eq!(plan.tracks[0].fingerprint, "a");
+        assert_eq!(plan.skipped_filter, 0);
     }
 
     #[test]

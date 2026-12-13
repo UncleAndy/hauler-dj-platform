@@ -725,6 +725,7 @@ pub fn refresh_row(path: &Path, meta: &TrackMeta) {
             analysis_version: meta.analysis_version,
         };
         let _ = index.set_analysis(&row.fingerprint, &notes);
+        let _ = index.set_bounds(&row.fingerprint, meta.start, meta.stop);
         if let Some(detailed) = meta.detailed.as_ref() {
             let _ = index.set_detailed(&row.fingerprint, detailed);
         }
