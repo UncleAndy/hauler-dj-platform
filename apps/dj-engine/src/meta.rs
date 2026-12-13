@@ -427,6 +427,25 @@ pub fn measure_grid(store: &Store, volume: &str, root: &Path, path: &Path, force
         .ok()
         .map(|loaded| loaded.meta);
     if !force && known.as_ref().is_some_and(|meta| meta.beatgrid.is_some()) {
+        // A record written before confidence was stored keeps its grid, but the Detailed
+        // pass still needs a number for danceability. Measure the confidence once without
+        // replacing the grid: the DJ's grid is a decision, the confidence is a measurement.
+        if let Some(meta) = known
+            && meta.tempo_confidence.is_none()
+            && let Some(found) = crate::beatmodel::analyse(path)
+        {
+            let mut meta = meta;
+            meta.tempo_confidence = Some(found.confidence);
+            meta.tempo_model = Some(crate::beatmodel::source().to_string());
+            if store.save(volume, root, path, &meta).is_ok() {
+                refresh_row(path, &meta);
+                crate::log::info(format!(
+                    "{}: measured tempo confidence {:.3} for the stored grid",
+                    path.display(),
+                    found.confidence
+                ));
+            }
+        }
         return false;
     }
     let Some(found) = crate::beatmodel::analyse(path) else {
