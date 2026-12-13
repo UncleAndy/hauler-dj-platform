@@ -3511,15 +3511,14 @@ fn serve_client(
                                 dj_domain::ModelOp::InstallRuntime
                                 | dj_domain::ModelOp::DeleteRuntime => None,
                             };
-                            if let Some((id, variant)) = target {
-                                if let Some(asset) = status
+                            if let Some((id, variant)) = target
+                                && let Some(asset) = status
                                     .assets
                                     .iter_mut()
                                     .find(|asset| asset.id == id && asset.variant == variant)
-                                {
-                                    asset.busy = true;
-                                    asset.error.clear();
-                                }
+                            {
+                                asset.busy = true;
+                                asset.error.clear();
                             }
                             cells.set_model(status);
                             if alerts
@@ -3574,14 +3573,13 @@ fn serve_client(
                                             dj_domain::ModelOp::InstallRuntime
                                             | dj_domain::ModelOp::DeleteRuntime => None,
                                         };
-                                        if let Some((id, variant)) = target {
-                                            if let Some(asset) =
+                                        if let Some((id, variant)) = target
+                                            && let Some(asset) =
                                                 status.assets.iter_mut().find(|asset| {
                                                     asset.id == id && asset.variant == variant
                                                 })
-                                            {
-                                                asset.error = error;
-                                            }
+                                        {
+                                            asset.error = error;
                                         }
                                         worker_cells.set_model(status);
                                     }
