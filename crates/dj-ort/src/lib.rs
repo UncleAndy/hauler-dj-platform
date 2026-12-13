@@ -116,6 +116,8 @@ fn cuda(
             _ => ort::ep::cuda::ConvAlgorithmSearch::Heuristic,
         }
     }
+    let search = conv_search();
+    eprintln!("dj-ort: CUDA convolution search: {search}");
     let mut builder = ort::session::Session::builder(environment)
         .map_err(|error| error.to_string())?
         .with_execution_providers([ort::ep::CUDA::default()
@@ -124,7 +126,7 @@ fn cuda(
             // inference, which can cost tens of seconds per distinct shape and looks like "GPU is slower". The
             // heuristic is the right default for interactive track analysis; exhaustive is a batch-tuning mode.
             // `DJ_ORT_CUDA_SEARCH=default|exhaustive` isolates a bad heuristic choice when a model is unusable.
-            .with_conv_algorithm_search(conv_search())
+            .with_conv_algorithm_search(search)
             .build()
             .error_on_failure()])
         .map_err(|error| {
