@@ -43,13 +43,17 @@ pub fn set_enabled(enabled: bool) {
 
 /// Read `analysis.stem_device`; `DJ_STEMMODEL_DEVICE` overrides it for a run.
 pub fn seed_device(configured: &str) {
-    let value = std::env::var("DJ_STEMMODEL_DEVICE").unwrap_or_else(|_| configured.to_string());
+    let value = std::env::var("DJ_CLAP2_DEVICE")
+        .or_else(|_| std::env::var("DJ_STEMMODEL_DEVICE"))
+        .unwrap_or_else(|_| configured.to_string());
     let device = dj_ort::Device::parse(&value);
     *DEVICE.lock().unwrap_or_else(|error| error.into_inner()) = device;
     eprintln!(
         "dj-engine: detailed model device: {:?} (from {})",
         device,
-        if std::env::var("DJ_STEMMODEL_DEVICE").is_ok() {
+        if std::env::var("DJ_CLAP2_DEVICE").is_ok() {
+            "DJ_CLAP2_DEVICE"
+        } else if std::env::var("DJ_STEMMODEL_DEVICE").is_ok() {
             "DJ_STEMMODEL_DEVICE"
         } else {
             "settings"

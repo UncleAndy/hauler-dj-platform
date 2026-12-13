@@ -14,6 +14,10 @@ fn main() {
         eprintln!("usage: stems_e2e <audio>");
         return;
     };
+    let configured = std::env::var("DJ_STEMMODEL_DEVICE").unwrap_or_else(|_| "auto".to_string());
+    dj_engine::stemmodel::seed_device(&configured);
+    dj_engine::clap2model::seed_device(&configured);
+    dj_engine::duality::seed_device(&configured);
     let source = Path::new(&argument);
     let dir = std::env::temp_dir().join(format!("dj-stems-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

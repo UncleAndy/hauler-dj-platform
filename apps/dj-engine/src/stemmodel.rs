@@ -45,13 +45,27 @@ pub fn set_enabled(enabled: bool) {
 }
 
 /// Read `analysis.stem_device`; `DJ_STEMMODEL_DEVICE` overrides it for a run.
+///
+/// `auto` deliberately means CPU for htdemucs: its final iSTFT is exported as a
+/// `ConvTranspose` with 2049 input channels and a 4096-tap kernel, which takes ~41 s on
+/// cuDNN and ~12 ms on the CPU. An explicit `cuda` is still honoured for experiments.
 pub fn seed_device(configured: &str) {
     let value = std::env::var("DJ_STEMMODEL_DEVICE").unwrap_or_else(|_| configured.to_string());
-    let device = dj_ort::Device::parse(&value);
+    let requested = dj_ort::Device::parse(&value);
+    let device = if requested == dj_ort::Device::Auto {
+        dj_ort::Device::Cpu
+    } else {
+        requested
+    };
     *DEVICE.lock().unwrap_or_else(|error| error.into_inner()) = device;
     eprintln!(
-        "dj-engine: detailed model device: {:?} (from {})",
+        "dj-engine: stem model device: {:?}{} (from {})",
         device,
+        if requested == dj_ort::Device::Auto {
+            " (auto: iSTFT bypasses cuDNN)"
+        } else {
+            ""
+        },
         if std::env::var("DJ_STEMMODEL_DEVICE").is_ok() {
             "DJ_STEMMODEL_DEVICE"
         } else {
