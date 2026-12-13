@@ -105,6 +105,17 @@ fn cuda(
     library: &Path,
     model: &Path,
 ) -> Result<OpenedSession, String> {
+    fn conv_search() -> ort::ep::cuda::ConvAlgorithmSearch {
+        match std::env::var("DJ_ORT_CUDA_SEARCH")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "exhaustive" => ort::ep::cuda::ConvAlgorithmSearch::Exhaustive,
+            "default" => ort::ep::cuda::ConvAlgorithmSearch::Default,
+            _ => ort::ep::cuda::ConvAlgorithmSearch::Heuristic,
+        }
+    }
     let mut builder = ort::session::Session::builder(environment)
         .map_err(|error| error.to_string())?
         .with_execution_providers([ort::ep::CUDA::default()
@@ -112,7 +123,8 @@ fn cuda(
             // The CUDA EP defaults to EXHAUSTIVE: it benchmarks every cuDNN convolution algorithm on the first
             // inference, which can cost tens of seconds per distinct shape and looks like "GPU is slower". The
             // heuristic is the right default for interactive track analysis; exhaustive is a batch-tuning mode.
-            .with_conv_algorithm_search(ort::ep::cuda::ConvAlgorithmSearch::Heuristic)
+            // `DJ_ORT_CUDA_SEARCH=default|exhaustive` isolates a bad heuristic choice when a model is unusable.
+            .with_conv_algorithm_search(conv_search())
             .build()
             .error_on_failure()])
         .map_err(|error| {
