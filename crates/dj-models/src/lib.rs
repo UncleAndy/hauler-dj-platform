@@ -206,7 +206,26 @@ impl Store {
 
     /// Путь артефакта записи.
     pub fn path(&self, entry: &ModelEntry) -> PathBuf {
-        self.dir(entry).join("model.onnx")
+        let canonical = self.dir(entry).join("model.onnx");
+        if canonical.is_file() {
+            return canonical;
+        }
+        // The split export keeps its original name (`htdemucs_6s.onnx`). A manifest
+        // artifact lands as `model.onnx`, but a locally copied model may not.
+        let directory = self.dir(entry);
+        if let Ok(entries) = fs::read_dir(directory) {
+            let mut found = entries.flatten().filter_map(|item| {
+                let path = item.path();
+                let name = path.file_name()?.to_str()?;
+                (path.is_file() && name.ends_with(".onnx")).then_some(path)
+            });
+            if let Some(path) = found.next()
+                && found.next().is_none()
+            {
+                return path;
+            }
+        }
+        canonical
     }
 
     /// Where a companion file lives: beside the model, under the name the graph names.

@@ -133,8 +133,22 @@ fn sidecar_path(model: &Path) -> Option<std::path::PathBuf> {
     if direct.is_file() {
         return Some(direct);
     }
-    let generic = model.parent()?.join("model.json");
-    generic.is_file().then_some(generic)
+    let parent = model.parent()?;
+    let generic = parent.join("model.json");
+    if generic.is_file() {
+        return Some(generic);
+    }
+    // A locally copied export may keep `htdemucs_6s.json` while the graph was renamed
+    // to `model.onnx`. The model directory has exactly one sidecar, so take it.
+    let mut candidates = std::fs::read_dir(parent)
+        .ok()?
+        .flatten()
+        .filter_map(|item| {
+            let path = item.path();
+            (path.is_file() && path.extension().is_some_and(|ext| ext == "json")).then_some(path)
+        });
+    let sidecar = candidates.next()?;
+    candidates.next().is_none().then_some(sidecar)
 }
 
 fn read_sidecar(model: &Path) -> Option<serde_json::Value> {

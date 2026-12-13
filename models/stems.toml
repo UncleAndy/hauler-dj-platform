@@ -21,6 +21,34 @@ license = "MIT"
 license_url = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx"
 attribution = "HT-Demucs 6-stem ONNX — StemSplitio; HT-Demucs — Meta AI (Demucs), MIT"
 
+
+[[model]]
+id = "stems_htdemucs_6s_splited"
+variant = "default"
+title = "HT-Demucs 6-stem split (host STFT/iSTFT)"
+version = "1.0.0"
+format = "onnx"
+# The graph is small; the weights live in the companion external-data file.
+bytes = 2753425
+sha256 = "c490a4272ab67ffc030b20e3f2e14f9c6eea56f9ae5639855c5b352e6a0d0a93"
+artifact = "https://github.com/UncleAndy/hauler-dj-platform/releases/download/models-v1/htdemucs_6s_split.onnx"
+source = "https://github.com/hsadeghi/demucs-onnx"
+license = "MIT"
+license_url = "https://github.com/hsadeghi/demucs-onnx/blob/main/LICENSE"
+attribution = "HT-Demucs 6-stem — Meta AI (Demucs), MIT; split export — demucs-onnx (MIT); host STFT/iSTFT — demucs-onnx Rust"
+
+[[model.companions]]
+filename = "htdemucs_6s.onnx.data"
+artifact = "https://github.com/UncleAndy/hauler-dj-platform/releases/download/models-v1/htdemucs_6s_split.onnx.data"
+bytes = 113010688
+sha256 = "f6ce97a37d32d449ea87179b16a5d354e697b2cdb8a1a9cda8d8388fe5cbdb79"
+
+[[model.companions]]
+filename = "model.json"
+artifact = "https://github.com/UncleAndy/hauler-dj-platform/releases/download/models-v1/htdemucs_6s_split.json"
+bytes = 333
+sha256 = "c770b3a2c1583b555f6da293c753547bab5e52d3995432ea50ec72bab510bcb0"
+
 [[model]]
 id = "stems_duality"
 variant = "default"

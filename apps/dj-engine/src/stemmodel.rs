@@ -18,8 +18,8 @@ pub use dj_stemmodel::Summary;
 /// The stem model's manifest: description only, no weights in the repository.
 const MANIFEST: &str = include_str!("../../../models/stems.toml");
 
-/// The model this module knows.
-const ID: &str = "stems_htdemucs_6s";
+/// The models this module knows: the split export first, the old in-graph export as fallback.
+const IDS: [&str; 2] = ["stems_htdemucs_6s_splited", "stems_htdemucs_6s"];
 
 /// One loaded session per process: loading costs a moment and a batch has many tracks.
 #[derive(Default)]
@@ -88,10 +88,12 @@ fn model_path() -> Option<PathBuf> {
     }
     let manifest = parse_manifest(MANIFEST).ok()?;
     let store = Store::new(Store::default_root());
-    let entry = manifest
-        .model
-        .iter()
-        .find(|entry| entry.id == ID && store.is_installed(entry))?;
+    let entry = IDS.iter().find_map(|id| {
+        manifest
+            .model
+            .iter()
+            .find(|entry| entry.id == *id && store.is_installed(entry))
+    })?;
     Some(store.path(entry))
 }
 
