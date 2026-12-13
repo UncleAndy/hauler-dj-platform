@@ -754,6 +754,8 @@ version = "0.3.2"
 dependencies = [
  "dj-ort",
  "ort",
+ "rayon",
+ "serde_json",
 ]
 
 [[package]]

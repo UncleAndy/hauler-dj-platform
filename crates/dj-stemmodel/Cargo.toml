@@ -12,6 +12,8 @@ dj-ort = { path = "../dj-ort" }
 # The stems are the one heavy model: CPU only for now, the same dynamic-library ladder as the
 # beat and key models. A provider is a settings decision, not a build one.
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "cuda"] }
+rayon = "1.10"
+serde_json.workspace = true
 
 [lints]
 workspace = true

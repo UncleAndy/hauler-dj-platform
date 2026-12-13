@@ -15,6 +15,11 @@ use std::path::Path;
 
 use ort::value::Tensor;
 
+mod fft;
+mod stft;
+
+use stft::Spectrogram;
+
 /// The rate the model was trained at.
 pub const SAMPLE_RATE: f64 = 44_100.0;
 /// Samples in one model call (7.8 s).
@@ -114,21 +119,248 @@ impl Summary {
     }
 }
 
+fn dims(outlet: &ort::value::Outlet) -> Option<Vec<i64>> {
+    match outlet.dtype() {
+        ort::value::ValueType::Tensor { shape, .. } => Some(shape.iter().copied().collect()),
+        _ => None,
+    }
+}
+
+fn read_sidecar(model: &Path) -> Option<serde_json::Value> {
+    let path = model.with_extension("json");
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 /// A loaded htdemucs_6s session.
 pub struct StemModel {
     session: ort::session::Session,
+    mode: Mode,
     device: &'static str,
     note: Option<String>,
+}
+
+/// How the graph expects its audio.
+enum Mode {
+    /// The original export: STFT and iSTFT are inside the graph and it returns six
+    /// waveforms directly.
+    Whole,
+    /// The demucs-onnx layout: the caller supplies `mix` and `mag`, the graph returns
+    /// `spec` and `wav`, and the host does the inverse STFT.
+    Split(Box<Split>),
+}
+
+/// The host-side half of a split graph.
+struct Split {
+    spectrogram: Spectrogram,
+    mix_name: String,
+    mag_name: String,
+    spec_name: String,
+    wav_name: String,
+    /// Canonical `STEM_NAMES` order -> source index in this graph, `None` when missing.
+    source_for: [Option<usize>; STEMS],
+}
+
+impl Split {
+    fn detect(session: &ort::session::Session, model: &Path) -> Result<Option<Self>, ModelError> {
+        let mix = session
+            .inputs()
+            .iter()
+            .find(|outlet| dims(outlet).is_some_and(|shape| shape.len() == 3));
+        let mag = session
+            .inputs()
+            .iter()
+            .find(|outlet| dims(outlet).is_some_and(|shape| shape.len() == 4));
+        let (Some(mix), Some(mag)) = (mix, mag) else {
+            return Ok(None);
+        };
+        let Some(mix_shape) = dims(mix) else {
+            return Ok(None);
+        };
+        let Some(mag_shape) = dims(mag) else {
+            return Ok(None);
+        };
+        if mix_shape.len() != 3 || mag_shape.len() != 4 {
+            return Ok(None);
+        }
+        let channels = mix_shape[1].max(1) as usize;
+        let segment = mix_shape[2].max(1) as usize;
+        let freq_bins = mag_shape[2].max(1) as usize;
+        let frames = mag_shape[3].max(1) as usize;
+        let nfft = freq_bins * 2;
+        let sidecar = read_sidecar(model);
+        let hop = sidecar
+            .as_ref()
+            .and_then(|value| value.get("hop"))
+            .and_then(serde_json::Value::as_u64)
+            .map_or(nfft / 4, |value| value as usize);
+        if hop == 0 || !nfft.is_multiple_of(hop) {
+            return Err(ModelError::Shape(format!(
+                "split model has nfft {nfft} and hop {hop}, which do not fit"
+            )));
+        }
+        let spectrogram = Spectrogram::new(nfft, hop, channels, segment);
+        if spectrogram.frames() != frames {
+            return Err(ModelError::Shape(format!(
+                "split model expects {frames} frames but its STFT geometry makes {}",
+                spectrogram.frames()
+            )));
+        }
+
+        let spec = session
+            .outputs()
+            .iter()
+            .find(|outlet| dims(outlet).is_some_and(|shape| shape.len() == 5));
+        let wav = session
+            .outputs()
+            .iter()
+            .find(|outlet| dims(outlet).is_some_and(|shape| shape.len() == 4));
+        let (Some(spec), Some(wav)) = (spec, wav) else {
+            return Err(ModelError::Shape(
+                "split model needs a spec and a wav output".to_string(),
+            ));
+        };
+        let source_count = dims(spec)
+            .and_then(|shape| shape.get(1).copied())
+            .filter(|count| *count > 0)
+            .map_or_else(
+                || {
+                    sidecar
+                        .as_ref()
+                        .and_then(|value| value.get("sources"))
+                        .and_then(serde_json::Value::as_array)
+                        .map_or(0, Vec::len)
+                },
+                |count| count as usize,
+            );
+        let mut names: Vec<String> = sidecar
+            .as_ref()
+            .and_then(|value| value.get("sources"))
+            .and_then(serde_json::Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if names.is_empty() {
+            names = STEM_NAMES
+                .iter()
+                .take(source_count)
+                .map(ToString::to_string)
+                .collect();
+        }
+        if names.len() < source_count {
+            return Err(ModelError::Shape(format!(
+                "split model produces {source_count} sources but the sidecar names {}",
+                names.len()
+            )));
+        }
+        let mut source_for = [None; STEMS];
+        for (canonical, name) in STEM_NAMES.iter().enumerate() {
+            source_for[canonical] = names
+                .iter()
+                .take(source_count)
+                .position(|candidate| candidate.eq_ignore_ascii_case(name));
+        }
+        eprintln!(
+            "dj-stemmodel: split graph: {} sources {:?}, nfft {nfft}, hop {hop}, frames {frames}",
+            source_count,
+            &names[..source_count.min(names.len())]
+        );
+        Ok(Some(Self {
+            spectrogram,
+            mix_name: mix.name().to_string(),
+            mag_name: mag.name().to_string(),
+            spec_name: spec.name().to_string(),
+            wav_name: wav.name().to_string(),
+            source_for,
+        }))
+    }
+
+    fn separate(
+        &self,
+        session: &mut ort::session::Session,
+        planar: &[f32],
+    ) -> Result<Vec<f32>, ModelError> {
+        let channels = self.spectrogram.channels();
+        let segment = self.spectrogram.length();
+        let freq_bins = self.spectrogram.freq_bins();
+        let frames = self.spectrogram.frames();
+        let mag_len = 2 * channels * freq_bins * frames;
+        let mut mag = vec![0.0_f32; mag_len];
+        self.spectrogram.forward(planar, 1, &mut mag);
+
+        let mix_tensor = Tensor::from_array(([1_usize, channels, segment], planar.to_vec()))
+            .map_err(|error| ModelError::Run(error.to_string()))?;
+        let mag_tensor = Tensor::from_array(([1_usize, 2 * channels, freq_bins, frames], mag))
+            .map_err(|error| ModelError::Run(error.to_string()))?;
+        let outputs = session
+            .run(ort::inputs![
+                self.mix_name.as_str() => mix_tensor,
+                self.mag_name.as_str() => mag_tensor,
+            ])
+            .map_err(|error| ModelError::Run(error.to_string()))?;
+        let spec = outputs[self.spec_name.as_str()]
+            .try_extract_tensor::<f32>()
+            .map_err(|error| ModelError::Shape(error.to_string()))?;
+        let wav = outputs[self.wav_name.as_str()]
+            .try_extract_tensor::<f32>()
+            .map_err(|error| ModelError::Shape(error.to_string()))?;
+        let spec = spec.1;
+        let wav = wav.1;
+        let source_count = self.source_for.iter().flatten().count();
+        let spec_stride = 2 * channels * freq_bins * frames;
+        let wav_stride = channels * segment;
+        if spec.len() < source_count * spec_stride || wav.len() < source_count * wav_stride {
+            return Err(ModelError::Shape(format!(
+                "split outputs are {} spec and {} wav values, too short",
+                spec.len(),
+                wav.len()
+            )));
+        }
+
+        let mut result = vec![0.0_f32; STEMS * channels * segment];
+        let mut time = vec![0.0_f32; channels * segment];
+        for (canonical, source) in self.source_for.iter().enumerate() {
+            let Some(source) = source else {
+                continue;
+            };
+            let spec_at = source * spec_stride;
+            self.spectrogram
+                .inverse(&spec[spec_at..spec_at + spec_stride], 1, &mut time);
+            let wav_at = source * wav_stride;
+            let target = &mut result[canonical * channels * segment..][..channels * segment];
+            for index in 0..channels * segment {
+                target[index] = time[index] + wav[wav_at + index];
+            }
+        }
+        Ok(result)
+    }
 }
 
 impl StemModel {
     /// Load the model from `model`, with the ONNX Runtime library at `library`.
     pub fn load(library: &Path, model: &Path, device: dj_ort::Device) -> Result<Self, ModelError> {
         let environment = dj_ort::environment(library).map_err(ModelError::Load)?;
+        // The old export keeps STFT/iSTFT inside the graph; its final ConvTranspose is
+        // pathological on cuDNN. The split export has a sidecar and can use CUDA with the
+        // host-side inverse transform. `auto` therefore means CPU only for the old one.
+        let device = if device == dj_ort::Device::Auto && !model.with_extension("json").is_file() {
+            dj_ort::Device::Cpu
+        } else {
+            device
+        };
         let opened =
             dj_ort::open_session(environment, library, model, device).map_err(ModelError::Load)?;
+        let mode = Split::detect(&opened.session, model)
+            .map_err(|error| ModelError::Load(error.to_string()))?
+            .map_or(Mode::Whole, |split| Mode::Split(Box::new(split)));
         Ok(Self {
             session: opened.session,
+            mode,
             device: opened.device,
             note: opened.note,
         })
@@ -152,6 +384,9 @@ impl StemModel {
                 planar.len(),
                 CHANNELS * SEGMENT
             )));
+        }
+        if let Mode::Split(split) = &self.mode {
+            return split.separate(&mut self.session, planar);
         }
         let input = Tensor::from_array(([1_usize, CHANNELS, SEGMENT], planar.to_vec()))
             .map_err(|error| ModelError::Run(error.to_string()))?;
