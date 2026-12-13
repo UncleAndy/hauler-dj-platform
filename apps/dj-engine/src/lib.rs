@@ -5132,6 +5132,9 @@ pub fn run_detailed(
                             record.mood_clap2_label = Some(mood.label.to_string());
                             record.mood_clap2_scores = Some(mood.scores);
                             record.mood_clap2_margin = Some(mood.margin);
+                            let (valence, arousal) = crate::clap2model::axes(mood.scores);
+                            record.valence = Some(valence);
+                            record.arousal = arousal;
                             record.mood_agreement =
                                 Some(record.mood_proxy_label.as_deref() == Some(mood.label));
                             record.mood_model = Some("clap2-large-audioxl-s1B".to_string());

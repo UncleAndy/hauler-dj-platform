@@ -38,6 +38,32 @@ pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
 }
 
+/// The mood labels as points on the valence/arousal plane.
+///
+/// These are coordinates of the labels, not measurements of the track: the score-weighted point
+/// says what the model's four opinions add up to, and it stays a second opinion beside the proxy.
+pub fn axes(scores: [f32; 4]) -> (f32, f32) {
+    const VALENCE: [f32; 4] = [0.55, 0.20, 0.35, 0.85];
+    const AROUSAL: [f32; 4] = [0.20, 0.30, 0.85, 0.80];
+    let total: f32 = scores.iter().map(|score| score.max(0.0)).sum();
+    if !total.is_finite() || total <= 0.0 {
+        return (0.5, 0.5);
+    }
+    let valence = scores
+        .iter()
+        .zip(VALENCE)
+        .map(|(score, value)| score.max(0.0) * value)
+        .sum::<f32>()
+        / total;
+    let arousal = scores
+        .iter()
+        .zip(AROUSAL)
+        .map(|(score, value)| score.max(0.0) * value)
+        .sum::<f32>()
+        / total;
+    (valence.clamp(0.0, 1.0), arousal.clamp(0.0, 1.0))
+}
+
 /// Where the audio tower is: `DJ_CLAP2` first, then the installed store entry.
 fn model_path() -> Option<PathBuf> {
     if let Ok(value) = std::env::var("DJ_CLAP2") {
@@ -119,5 +145,14 @@ mod tests {
     #[test]
     fn the_manifest_parses() {
         assert!(parse_manifest(MANIFEST).is_ok());
+    }
+
+    #[test]
+    fn the_mood_axes_follow_the_label_scores() {
+        let (calm_v, calm_a) = axes([1.0, 0.0, 0.0, 0.0]);
+        let (happy_v, happy_a) = axes([0.0, 0.0, 0.0, 1.0]);
+        assert!(happy_v > calm_v, "{happy_v} {calm_v}");
+        assert!(happy_a > calm_a, "{happy_a} {calm_a}");
+        assert_eq!(axes([0.0; 4]), (0.5, 0.5));
     }
 }

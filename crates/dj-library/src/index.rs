@@ -1629,7 +1629,8 @@ impl Index {
                     track_detailed.clean_outro, track_detailed.mood_clap2_label,
                     track_detailed.mood_clap2_margin, track_detailed.mood_proxy_label,
                     track_detailed.mood_agreement, track_detailed.drum_onset_density,
-                    track_detailed.intro_end_ms, track_detailed.outro_start_ms
+                    track_detailed.intro_end_ms, track_detailed.outro_start_ms,
+                    track_detailed.valence
              FROM tracks JOIN track_detailed ON track_detailed.fingerprint = tracks.fingerprint
              {where_sql}
              ORDER BY CASE WHEN {null_guard} THEN 1 ELSE 0 END, {order} {direction},
@@ -1675,6 +1676,7 @@ impl Index {
             outro_start_ms: raw
                 .get::<_, Option<i64>>(21)?
                 .and_then(|value| u32::try_from(value).ok()),
+            valence: raw.get::<_, Option<f64>>(22)?.map(|value| value as f32),
         })
     }
 
@@ -1845,6 +1847,8 @@ pub struct DetailedRow {
     pub drum_onset_density: Option<f32>,
     pub intro_end_ms: Option<u32>,
     pub outro_start_ms: Option<u32>,
+    /// The refined valence, when CLAP2 projected its four scores onto the axis.
+    pub valence: Option<f32>,
     pub harmonic_ratio: Option<f32>,
     pub clean_intro: Option<bool>,
     pub clean_outro: Option<bool>,

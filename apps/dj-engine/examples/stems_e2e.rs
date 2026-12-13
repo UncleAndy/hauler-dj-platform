@@ -59,5 +59,9 @@ fn main() {
     println!("mood_margin {:?}", detailed.mood_clap2_margin);
     println!("mood_proxy {:?}", detailed.mood_proxy_label);
     println!("mood_agreement {:?}", detailed.mood_agreement);
+    println!(
+        "valence {:?} arousal {:?}",
+        detailed.valence, detailed.arousal
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

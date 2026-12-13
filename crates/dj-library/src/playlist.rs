@@ -365,6 +365,7 @@ mod tests {
             drum_onset_density: Some(2.0),
             intro_end_ms: Some(1_000),
             outro_start_ms: Some(3_000),
+            valence: Some(0.5),
             harmonic_ratio: Some(0.7),
             clean_intro: Some(true),
             clean_outro: Some(true),
