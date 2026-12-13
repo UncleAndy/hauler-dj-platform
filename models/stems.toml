@@ -2,8 +2,7 @@
 #
 # Первая запись — htdemucs_6s: один самодостаточный ONNX-файл, шесть стемов в порядке
 # drums, bass, other, vocals, guitar, piano. Артефакт лежит в релизе `models-v1`.
-# Duality — пара `.onnx` + `.onnx.data`; хранилище пока не умеет тянуть компаньон,
-# поэтому её путь задаётся `DJ_DUALITY`, а запись в манифесте ждёт поддержки компаньонов.
+# Duality — пара `.onnx` + `.onnx.data`: компаньон описан в записи и ставится рядом.
 
 version = 1
 release_tag = "models-v1"
@@ -21,3 +20,23 @@ source = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx"
 license = "MIT"
 license_url = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx"
 attribution = "HT-Demucs 6-stem ONNX — StemSplitio; HT-Demucs — Meta AI (Demucs), MIT"
+
+[[model]]
+id = "stems_duality"
+variant = "default"
+title = "Duality lead/backing (mel-band-roformer-duality-kara2-student)"
+version = "1.0.0"
+format = "onnx"
+bytes = 6230015
+sha256 = "86a884e0225233a7d77f88e60d9a7e2febdb0d386d19ddc9476fcf51ed858228"
+artifact = "https://github.com/UncleAndy/hauler-dj-platform/releases/download/models-v1/duality_kara2_student_core_t1100.onnx"
+source = "https://github.com/musetric/lab"
+license = "Apache-2.0"
+license_url = "https://github.com/musetric/lab"
+attribution = "Mel-Band Roformer Duality — musetric (KUIELab); ONNX export — musetric/lab"
+
+[[model.companions]]
+filename = "duality_kara2_student_core_t1100.onnx.data"
+artifact = "https://github.com/UncleAndy/hauler-dj-platform/releases/download/models-v1/duality_kara2_student_core_t1100.onnx.data"
+bytes = 235400588
+sha256 = "176673d2446d8578976dd1a17ebca5fa0651dd23446967ff44fad5bf22c45d5c"

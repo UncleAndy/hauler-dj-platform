@@ -16,6 +16,19 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+/// A file that must sit beside the model, such as ONNX external data.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct Companion {
+    /// The file name the graph expects; a bare name, never a path.
+    pub filename: String,
+    /// Where to download it.
+    pub artifact: String,
+    /// Size in bytes, as the check expects it.
+    pub bytes: u64,
+    /// SHA-256 of the file, lower-case hexadecimal.
+    pub sha256: String,
+}
+
 /// Одна запись манифеста: что скачать, чем проверить и что показать пользователю.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct ModelEntry {
@@ -45,6 +58,9 @@ pub struct ModelEntry {
     pub sha256: String,
     /// Откуда скачивать.
     pub artifact: String,
+    /// Files that must sit beside the model, such as ONNX external data.
+    #[serde(default)]
+    pub companions: Vec<Companion>,
     /// Первоисточник модели: по нему сверяют, что артефакт — производное именно его.
     pub source: String,
     /// Лицензия артефакта в нотации SPDX.
@@ -137,6 +153,27 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ModelError> {
                 entry.variant
             )));
         }
+        for companion in &entry.companions {
+            if companion.filename.is_empty()
+                || companion.filename.contains('/')
+                || companion.filename.contains('\\')
+                || companion.filename == ".."
+            {
+                return Err(ModelError::Manifest(format!(
+                    "у записи {} плохое имя компаньона",
+                    entry.variant
+                )));
+            }
+            if companion.bytes == 0
+                || companion.sha256.len() != 64
+                || !companion.sha256.chars().all(|c| c.is_ascii_hexdigit())
+            {
+                return Err(ModelError::Manifest(format!(
+                    "у компаньона {} записи {} плохая проверка",
+                    companion.filename, entry.variant
+                )));
+            }
+        }
     }
     Ok(manifest)
 }
@@ -172,6 +209,11 @@ impl Store {
         self.dir(entry).join("model.onnx")
     }
 
+    /// Where a companion file lives: beside the model, under the name the graph names.
+    pub fn companion_path(&self, entry: &ModelEntry, companion: &Companion) -> PathBuf {
+        self.dir(entry).join(&companion.filename)
+    }
+
     /// Куда лежит то, что извлекли из архива (или сам артефакт, если он — файл).
     pub fn payload_dir(&self, entry: &ModelEntry) -> PathBuf {
         match &entry.into {
@@ -188,10 +230,16 @@ impl Store {
     /// Лежит ли файл и совпадает ли размер; для архива — разложен ли он из того самого артефакта.
     pub fn is_installed(&self, entry: &ModelEntry) -> bool {
         if entry.files.is_empty() {
-            return match fs::metadata(self.path(entry)) {
-                Ok(metadata) => metadata.is_file() && metadata.len() == entry.bytes,
-                Err(_) => false,
+            let Ok(metadata) = fs::metadata(self.path(entry)) else {
+                return false;
             };
+            if !metadata.is_file() || metadata.len() != entry.bytes {
+                return false;
+            }
+            return entry.companions.iter().all(|companion| {
+                fs::metadata(self.companion_path(entry, companion))
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.len() == companion.bytes)
+            });
         }
         // Every name the entry asked for must be in the payload. The marker says which archive it came from; a
         // runtime unpacked by `scripts/ort-runtime.sh` carries no marker and is installed all the same, so the
@@ -216,6 +264,10 @@ impl Store {
             .files
             .iter()
             .all(|pattern| names.iter().any(|name| matches_name(pattern, name)))
+            && entry.companions.iter().all(|companion| {
+                fs::metadata(self.companion_path(entry, companion))
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.len() == companion.bytes)
+            })
     }
 
     /// Сверить установленный файл с манифестом по размеру и SHA-256.
@@ -234,6 +286,23 @@ impl Store {
                 expected: entry.sha256.clone(),
                 actual,
             });
+        }
+        for companion in &entry.companions {
+            let path = self.companion_path(entry, companion);
+            let metadata = fs::metadata(&path).map_err(|_| ModelError::Missing(path.clone()))?;
+            if metadata.len() != companion.bytes {
+                return Err(ModelError::Size {
+                    expected: companion.bytes,
+                    actual: metadata.len(),
+                });
+            }
+            let actual = sha256_of(&path)?;
+            if actual != companion.sha256.to_lowercase() {
+                return Err(ModelError::Checksum {
+                    expected: companion.sha256.clone(),
+                    actual,
+                });
+            }
         }
         Ok(())
     }
@@ -349,6 +418,19 @@ pub fn install_file(entry: &ModelEntry, store: &Store) -> Result<PathBuf, ModelE
         });
     }
     fs::rename(&part_path, &final_path)?;
+    for companion in &entry.companions {
+        let target = store.companion_path(entry, companion);
+        if let Err(error) = download_checked(
+            &companion.artifact,
+            companion.bytes,
+            &companion.sha256,
+            &target,
+        ) {
+            let _ = fs::remove_file(&final_path);
+            let _ = fs::remove_file(&target);
+            return Err(error);
+        }
+    }
     Ok(final_path)
 }
 
@@ -363,7 +445,7 @@ fn install_archive(entry: &ModelEntry, store: &Store) -> Result<PathBuf, ModelEr
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
     let part = dir.join(".artifact.part");
-    download_checked(entry, &part)?;
+    download_checked(&entry.artifact, entry.bytes, &entry.sha256, &part)?;
     let unpacked = match entry.format.to_ascii_lowercase().as_str() {
         "zip" => extract_zip(entry, &part, &staging),
         "tgz" | "tar.gz" => extract_tgz(entry, &part, &staging),
@@ -375,6 +457,17 @@ fn install_archive(entry: &ModelEntry, store: &Store) -> Result<PathBuf, ModelEr
     if let Err(error) = unpacked {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
+    }
+    for companion in &entry.companions {
+        if let Err(error) = download_checked(
+            &companion.artifact,
+            companion.bytes,
+            &companion.sha256,
+            &staging.join(&companion.filename),
+        ) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
     }
     // Замена полезной нагрузки: старый каталог уходит только когда новый уже собран.
     if payload.exists() {
@@ -397,15 +490,15 @@ fn install_archive(entry: &ModelEntry, store: &Store) -> Result<PathBuf, ModelEr
 }
 
 /// Скачать артефакт в названный файл, сверяя размер и SHA-256 по дороге.
-fn download_checked(entry: &ModelEntry, target: &Path) -> Result<(), ModelError> {
+fn download_checked(url: &str, bytes: u64, sha256: &str, target: &Path) -> Result<(), ModelError> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(1800)))
         .build()
         .new_agent();
     let mut response = agent
-        .get(&entry.artifact)
+        .get(url)
         .call()
-        .map_err(|error| ModelError::Io(format!("{}: {error}", entry.artifact)))?;
+        .map_err(|error| ModelError::Io(format!("{url}: {error}")))?;
     let mut reader = response.body_mut().as_reader();
     let mut file = fs::File::create(target)?;
     let mut hasher = Sha256::new();
@@ -422,18 +515,18 @@ fn download_checked(entry: &ModelEntry, target: &Path) -> Result<(), ModelError>
     }
     file.flush()?;
     drop(file);
-    if written != entry.bytes {
+    if written != bytes {
         let _ = fs::remove_file(target);
         return Err(ModelError::Size {
-            expected: entry.bytes,
+            expected: bytes,
             actual: written,
         });
     }
     let actual = format!("{:x}", hasher.finalize());
-    if actual != entry.sha256.to_lowercase() {
+    if actual != sha256.to_lowercase() {
         let _ = fs::remove_file(target);
         return Err(ModelError::Checksum {
-            expected: entry.sha256.clone(),
+            expected: sha256.to_string(),
             actual,
         });
     }

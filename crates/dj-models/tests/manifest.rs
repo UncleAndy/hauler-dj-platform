@@ -25,6 +25,7 @@ fn entry(variant: &str) -> ModelEntry {
         bytes: 4,
         sha256: "00".repeat(32),
         artifact: "https://example.invalid/model.onnx".to_string(),
+        companions: Vec::new(),
         source: "https://github.com/CPJKU/beat_this".to_string(),
         license: "MIT".to_string(),
         license_url: "https://example.invalid/license".to_string(),
@@ -37,6 +38,24 @@ fn scratch(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).expect("a scratch directory");
     base
+}
+
+#[test]
+fn the_stems_manifest_has_the_duality_companion() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/stems.toml");
+    let manifest = parse_manifest(&std::fs::read_to_string(path).expect("stems.toml"))
+        .expect("the stems manifest");
+    let entry = manifest
+        .model
+        .iter()
+        .find(|entry| entry.id == "stems_duality")
+        .expect("the Duality entry");
+    assert_eq!(entry.companions.len(), 1);
+    assert_eq!(
+        entry.companions[0].filename,
+        "duality_kara2_student_core_t1100.onnx.data"
+    );
+    assert_eq!(entry.companions[0].bytes, 235_400_588);
 }
 
 #[test]

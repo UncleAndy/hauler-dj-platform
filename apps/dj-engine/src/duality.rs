@@ -1,8 +1,9 @@
 //! Duality in the engine: lead/backing when the graph is installed.
 //!
-//! The graph is an external artifact (ADR-0012). `DJ_DUALITY` points at the `.onnx` file for a
-//! local run; the `.onnx.data` companion must sit beside it. No model, no library, a failed load or
-//! `DJ_DUALITY=off` — Detailed keeps the htdemucs vocal curve and writes no lead/backing fields.
+//! The graph is an external artifact (ADR-0012): it is looked up in the model store through
+//! `models/stems.toml`, or at `DJ_DUALITY` for a local run; the `.onnx.data` companion must sit
+//! beside it. No model, no library, a failed load or `DJ_DUALITY=off` — Detailed keeps the htdemucs
+//! vocal curve and writes no lead/backing fields.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -10,6 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use dj_duality::{BarGrid, Summary as DualitySummary};
 use dj_duality::{DualityModel, Summary};
+use dj_models::{Store, parse_manifest};
+
+/// The stem manifest: description only, the weights live outside the repository.
+const MANIFEST: &str = include_str!("../../../models/stems.toml");
+/// The model this module knows.
+const ID: &str = "stems_duality";
 
 #[derive(Default)]
 struct Session {
@@ -30,20 +37,28 @@ pub fn set_enabled(enabled: bool) {
 }
 
 fn model_path() -> Option<PathBuf> {
-    let value = std::env::var("DJ_DUALITY").ok()?;
-    if value == "off" {
-        return None;
+    if let Ok(value) = std::env::var("DJ_DUALITY") {
+        if value == "off" {
+            return None;
+        }
+        if !value.is_empty() {
+            let path = PathBuf::from(value);
+            if path.is_file() {
+                return Some(path);
+            }
+            crate::log::error(format!(
+                "DJ_DUALITY={} is not a file; trying the model store",
+                path.display()
+            ));
+        }
     }
-    let path = PathBuf::from(value);
-    if path.is_file() {
-        Some(path)
-    } else {
-        crate::log::error(format!(
-            "DJ_DUALITY={} is not a file; Detailed writes no lead/backing fields",
-            path.display()
-        ));
-        None
-    }
+    let manifest = parse_manifest(MANIFEST).ok()?;
+    let store = Store::new(Store::default_root());
+    let entry = manifest
+        .model
+        .iter()
+        .find(|entry| entry.id == ID && store.is_installed(entry))?;
+    Some(store.path(entry))
 }
 
 fn library() -> Option<PathBuf> {
