@@ -451,6 +451,7 @@ fn an_installed_model_status_carries_its_licence() {
         device: "cuda".to_string(),
         busy: false,
         error: String::new(),
+        assets: Vec::new(),
     };
     let text = serde_json::to_string(&status).unwrap_or_else(|error| panic!("{error}"));
     assert!(text.contains("\"variant\":\"small\""), "{text}");

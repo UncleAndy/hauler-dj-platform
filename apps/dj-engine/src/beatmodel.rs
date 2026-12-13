@@ -267,7 +267,9 @@ fn with_model<T>(work: impl FnOnce(&mut BeatModel) -> T) -> Option<T> {
 /// Без этого снапшот молчит до первой команды модели, и экран после рестарта показывает «built-in»
 /// поверх установленной модели.
 pub fn seed_model(cells: &crate::StateCells, root: &Path) {
-    cells.set_model(installed_status_at(root));
+    let mut status = installed_status_at(root);
+    status.assets = crate::model_files::catalog_at(root);
+    cells.set_model(status);
 }
 
 /// Сказать в журнал при старте, чем будет считаться сетка.
@@ -304,7 +306,10 @@ pub fn installed_artifact() -> Option<PathBuf> {
 
 /// Что известно про модель прямо сейчас: для снапшота.
 pub fn installed_status() -> dj_domain::ModelStatus {
-    installed_status_at(&Store::default_root())
+    let root = Store::default_root();
+    let mut status = installed_status_at(&root);
+    status.assets = crate::model_files::catalog_at(&root);
+    status
 }
 
 /// То же, но для явно названного хранилища: так это проверяется без переменных окружения.
@@ -326,6 +331,7 @@ pub fn installed_status_at(root: &Path) -> dj_domain::ModelStatus {
             busy: false,
             runtime: runtime_installed_at(root),
             error: String::new(),
+            assets: Vec::new(),
         },
         None => dj_domain::ModelStatus {
             runtime: runtime_installed_at(root),

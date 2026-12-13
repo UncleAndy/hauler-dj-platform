@@ -13,17 +13,19 @@ Item {
     id: block
     objectName: "aiModelBlock"
 
-    /// How tall this block asks to be: the button, one line of state, and the margins around them.
-    readonly property real contentHeight: 74
-
     /// True while the model's own window is open: the check presses the button and reads this, because a
     /// popup is not part of the item tree the button stands in.
     readonly property bool panelOpen: modelPanel.opened
 
     /// What the engine last published about the model; empty until one is installed.
     readonly property var status: Bridge.snapshot.model !== undefined ? Bridge.snapshot.model : ({})
+    /// Model rows come from the engine's embedded manifests and the user's model store.
+    readonly property var modelAssets: status.assets !== undefined ? status.assets : []
+    readonly property real contentHeight: body.implicitHeight + 12
+    implicitHeight: contentHeight
 
     ColumnLayout {
+        id: body
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
@@ -46,6 +48,106 @@ Item {
             text: block.status.variant !== undefined
                   ? qsTr("The tempo of a new track is measured by this model. Delete it to go back to the built-in detector.")
                   : qsTr("The tempo is measured by the built-in detector. A model is optional: the program works without one.")
+            color: UiSettings.themeTextDim
+            font.pixelSize: 9
+            wrapMode: Text.WordWrap
+        }
+
+        Repeater {
+            Layout.fillWidth: true
+            model: block.modelAssets
+
+            delegate: ColumnLayout {
+                required property var modelData
+                objectName: "modelAsset_" + modelData.id + "_" + modelData.variant
+                Layout.fillWidth: true
+                spacing: 3
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: modelData.title
+                        font.pixelSize: 10
+                        font.bold: true
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("License: %1").arg(modelData.license)
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: modelData.attribution
+                    color: UiSettings.themeTextDim
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: '<a href="' + modelData.license_url + '">' + modelData.license_url + '</a>'
+                    color: UiSettings.themeTextDim
+                    font.pixelSize: 9
+                    textFormat: Text.RichText
+                    wrapMode: Text.WrapAnywhere
+                    onLinkActivated: function(link) { Qt.openUrlExternally(link); }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Files: %1").arg(modelData.files.join(", "))
+                    color: UiSettings.themeTextDim
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Download size: %1 MiB").arg((modelData.bytes / 1048576).toFixed(1))
+                    color: UiSettings.themeTextDim
+                    font.pixelSize: 9
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: modelData.error !== ""
+                    text: modelData.error
+                    color: UiSettings.themeDanger
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: modelData.busy ? qsTr("Downloading…")
+                              : (modelData.installed ? qsTr("Present") : qsTr("Missing"))
+                        color: modelData.installed ? UiSettings.themeAccent : UiSettings.themeTextDim
+                        font.pixelSize: 9
+                    }
+                    HoverButton {
+                        objectName: "modelAssetDownload_" + modelData.id + "_" + modelData.variant
+                        text: modelData.installed ? qsTr("Installed") : qsTr("Download")
+                        font.pixelSize: 9
+                        padding: 4
+                        enabled: !block.status.busy && !modelData.installed
+                        onClicked: Bridge.downloadModelAsset(modelData.id, modelData.variant)
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 1
+                    color: UiSettings.themeRaised
+                    Accessible.ignored: true
+                }
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: block.status.busy === true
+            text: qsTr("A model file is downloading. Other downloads are paused until it finishes.")
             color: UiSettings.themeTextDim
             font.pixelSize: 9
             wrapMode: Text.WordWrap

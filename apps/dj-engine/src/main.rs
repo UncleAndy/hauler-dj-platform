@@ -77,6 +77,8 @@ Usage:
             [--seconds S] [--autoplay] [--state-hz N] [--crossfader-curve LAW]
   dj-engine [--socket PATH] --stop      ask a running engine to shut down
   dj-engine --rebuild-index ROOT...     make the index out of the .djmeta records and exit
+  dj-engine --analyze-detailed-collection
+                                          analyze tracks not yet at Detailed level and exit
 
 Defaults: socket $XDG_RUNTIME_DIR/hauler-dj-engine.sock on Linux, named pipe hauler-dj-engine-<user> on
           Windows; null sink, 48 kHz, block 256.
@@ -96,6 +98,8 @@ one gigabyte, which holds four ten-minute tracks at 48 kHz); zero turns it off.
 --cache-lossless on|off decides whether lossless files are kept there too (default on).
 --stop asks the running engine to shut down over its socket. Ctrl-C works too, but a signal can be
 blocked by the audio backend, so a stop must also be possible without one.
+--analyze-detailed-collection runs Detailed analysis over indexed tracks. Existing detailed/deep
+levels and locked tracks are skipped; rerunning resumes the remaining tracks.
 
 Exit codes: 0 stopped by a signal, 2 bad usage or a device that will not open.
 ";
@@ -514,6 +518,145 @@ fn rebuild_index(roots: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
+/// Run Detailed on every indexed track that has not completed that tier. A successful record is written beside the
+/// track and to the mirror before the next file starts, so an interrupted process can be run again safely.
+fn analyze_detailed_collection() -> Result<(), String> {
+    use dj_library::index::{Index, PageQuery};
+
+    const PAGE_SIZE: usize = 512;
+    let index = Index::open_default().map_err(|error| format!("index: {error}"))?;
+    let store = dj_library::Store::with_default_mirror();
+    let mut offset = 0usize;
+    let mut already_done = 0usize;
+    let mut locked = 0usize;
+    let mut pending = Vec::new();
+    let mut page = index
+        .page(&PageQuery {
+            offset,
+            limit: PAGE_SIZE,
+            ..PageQuery::default()
+        })
+        .map_err(|error| format!("collection page at {offset}: {error}"))?;
+    let total = page.total;
+
+    loop {
+        for row in &page.rows {
+            match needs_detailed(&row.analysis_level) {
+                Some(false) => already_done += 1,
+                Some(true) if row.analysis_lock => locked += 1,
+                Some(true) => pending.push(row.path.clone()),
+                None => {
+                    return Err(format!(
+                        "unknown analysis level {:?} for {}",
+                        row.analysis_level, row.path
+                    ));
+                }
+            }
+        }
+        offset += page.rows.len();
+        if page.rows.is_empty() || offset >= total {
+            break;
+        }
+        page = index
+            .page(&PageQuery {
+                offset,
+                limit: PAGE_SIZE,
+                ..PageQuery::default()
+            })
+            .map_err(|error| format!("collection page at {offset}: {error}"))?;
+    }
+
+    println!(
+        "dj-engine: Detailed collection run: {total} indexed, {already_done} already detailed/deep, {locked} locked, {} pending",
+        pending.len()
+    );
+    if pending.is_empty() {
+        println!("dj-engine: no pending tracks");
+        return Ok(());
+    }
+
+    let cells = Arc::new(StateCells::new());
+    let mut completed = 0usize;
+    let mut failed = Vec::new();
+    let mut skipped = 0usize;
+    let pending_total = pending.len();
+    for (position, path) in pending.into_iter().enumerate() {
+        let music = std::path::Path::new(&path);
+        // The index can lag a metadata write made by another process. Recheck the authoritative record before
+        // spending a decode, and honour a lock that was set after the page was read.
+        if dj_engine::meta::analysis_locked(&store, volume(), root(), music) {
+            skipped += 1;
+            println!(
+                "dj-engine: [{}/{}] skipped locked: {path}",
+                position + 1,
+                pending_total
+            );
+            continue;
+        }
+        if store
+            .load(volume(), root(), music)
+            .ok()
+            .is_some_and(|loaded| loaded.meta.detailed.is_some())
+        {
+            skipped += 1;
+            println!(
+                "dj-engine: [{}/{}] already detailed: {path}",
+                position + 1,
+                pending_total
+            );
+            continue;
+        }
+
+        println!(
+            "dj-engine: [{}/{}] analyzing: {path}",
+            position + 1,
+            pending_total
+        );
+        dj_engine::run_detailed(
+            vec![path.clone()],
+            Arc::clone(&cells),
+            dj_engine::AnalysisTarget {
+                store: store.clone(),
+                volume: volume().to_string(),
+                root: root().to_path_buf(),
+            },
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let finished = store
+            .load(volume(), root(), music)
+            .ok()
+            .is_some_and(|loaded| loaded.meta.detailed.is_some());
+        if finished {
+            completed += 1;
+        } else {
+            eprintln!("dj-engine: Detailed analysis did not produce a record: {path}");
+            failed.push(path);
+        }
+    }
+
+    println!(
+        "dj-engine: Detailed collection run finished: {completed} completed, {skipped} skipped, {} failed; rerunning will retry unfinished tracks",
+        failed.len()
+    );
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} track(s) remain unfinished; see failed paths above",
+            failed.len()
+        ))
+    }
+}
+
+fn needs_detailed(level: &str) -> Option<bool> {
+    match level {
+        "none" | "base" => Some(true),
+        "detailed" | "deep" => Some(false),
+        _ => None,
+    }
+}
+
 fn run(argv: &[String]) -> Result<(), String> {
     if argv.iter().any(|arg| arg == "--help" || arg == "-h") {
         print!("{USAGE}");
@@ -528,6 +671,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     let mut seconds: Option<f64> = None;
     let mut autoplay = false;
     let mut request_stop = false;
+    let mut analyze_detailed_requested = false;
     // Settings first, so the flags default to them rather than to numbers scattered in the code. The file
     // is found in a pre-pass, because every default below depends on it: a flag still wins over the file,
     // and a file that cannot be read is named rather than quietly ignored (docs/operations/settings.md).
@@ -607,6 +751,10 @@ fn run(argv: &[String]) -> Result<(), String> {
                     return Err("--rebuild-index needs at least one collection root".to_string());
                 }
                 return rebuild_index(&roots);
+            }
+            "--analyze-detailed-collection" => {
+                analyze_detailed_requested = true;
+                index += 1;
             }
             "--null-sink" => {
                 null_sink = true;
@@ -787,6 +935,12 @@ fn run(argv: &[String]) -> Result<(), String> {
             }
             other => return Err(format!("unknown option {other:?}")),
         }
+    }
+
+    // The terminal batch has no device, socket or audio engine to open. It uses the same Detailed worker and
+    // settings as the interactive command, but builds its work list from the complete index and reports progress.
+    if analyze_detailed_requested {
+        return analyze_detailed_collection();
     }
 
     // Look at the device before claiming the socket: a wrong name should not leave a socket behind
@@ -3304,6 +3458,27 @@ fn serve_client(
                             let mut status = dj_engine::beatmodel::installed_status();
                             status.busy = true;
                             status.error.clear();
+                            let target = match &op {
+                                dj_domain::ModelOp::Download { variant }
+                                | dj_domain::ModelOp::Delete { variant } => {
+                                    Some(("beat_this", variant.as_str()))
+                                }
+                                dj_domain::ModelOp::DownloadAsset { id, variant } => {
+                                    Some((id.as_str(), variant.as_str()))
+                                }
+                                dj_domain::ModelOp::InstallRuntime
+                                | dj_domain::ModelOp::DeleteRuntime => None,
+                            };
+                            if let Some((id, variant)) = target {
+                                if let Some(asset) = status
+                                    .assets
+                                    .iter_mut()
+                                    .find(|asset| asset.id == id && asset.variant == variant)
+                                {
+                                    asset.busy = true;
+                                    asset.error.clear();
+                                }
+                            }
                             cells.set_model(status);
                             if alerts
                                 .send(ServerMessage::Ack(dj_domain::Ack::accepted(command_id)))
@@ -3319,6 +3494,10 @@ fn serve_client(
                                     }
                                     dj_domain::ModelOp::Delete { variant } => {
                                         dj_engine::beatmodel::remove(variant)
+                                    }
+                                    dj_domain::ModelOp::DownloadAsset { id, variant } => {
+                                        dj_engine::model_files::download(id, variant)
+                                            .map(|()| dj_engine::beatmodel::installed_status())
                                     }
                                     dj_domain::ModelOp::InstallRuntime => {
                                         dj_engine::beatmodel::install_runtime().map(|installed| {
@@ -3341,7 +3520,27 @@ fn serve_client(
                                     Ok(status) => worker_cells.set_model(status),
                                     Err(error) => {
                                         let mut status = dj_engine::beatmodel::installed_status();
-                                        status.error = error;
+                                        status.error = error.clone();
+                                        let target = match &op {
+                                            dj_domain::ModelOp::Download { variant }
+                                            | dj_domain::ModelOp::Delete { variant } => {
+                                                Some(("beat_this", variant.as_str()))
+                                            }
+                                            dj_domain::ModelOp::DownloadAsset { id, variant } => {
+                                                Some((id.as_str(), variant.as_str()))
+                                            }
+                                            dj_domain::ModelOp::InstallRuntime
+                                            | dj_domain::ModelOp::DeleteRuntime => None,
+                                        };
+                                        if let Some((id, variant)) = target {
+                                            if let Some(asset) =
+                                                status.assets.iter_mut().find(|asset| {
+                                                    asset.id == id && asset.variant == variant
+                                                })
+                                            {
+                                                asset.error = error;
+                                            }
+                                        }
                                         worker_cells.set_model(status);
                                     }
                                 }
@@ -3832,5 +4031,19 @@ fn serve_client(
             Ok(_) => {}
             Err(_) => return,
         }
+    }
+}
+
+#[cfg(test)]
+mod detailed_collection_tests {
+    use super::needs_detailed;
+
+    #[test]
+    fn resume_only_selects_tracks_below_detailed_level() {
+        assert_eq!(needs_detailed("none"), Some(true));
+        assert_eq!(needs_detailed("base"), Some(true));
+        assert_eq!(needs_detailed("detailed"), Some(false));
+        assert_eq!(needs_detailed("deep"), Some(false));
+        assert_eq!(needs_detailed("unexpected"), None);
     }
 }

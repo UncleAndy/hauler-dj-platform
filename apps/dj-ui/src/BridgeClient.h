@@ -590,6 +590,8 @@ public:
     /// The shell shows the licence and the attribution before it sends this; the engine downloads and
     /// verifies the file, and publishes what it installed in the snapshot's `model`.
     Q_INVOKABLE int downloadModel(const QString &variant);
+    /// Download one manifest-backed model and all of its required companion files.
+    Q_INVOKABLE int downloadModelAsset(const QString &id, const QString &variant);
     /// Delete an installed beat model: analysis falls back to the built-in detector.
     Q_INVOKABLE int removeModel(const QString &variant);
     /// Install the ONNX Runtime that uses the video card. On Windows that is the runtime and the four NVIDIA

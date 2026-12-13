@@ -10,13 +10,14 @@
 
 use std::path::PathBuf;
 
-use dj_library::index::{row_of, Index, PageQuery, OrderBy};
-use dj_library::meta::{BeatGrid, DetailedFeatures, Fingerprint, TrackMeta};
 use dj_library::TrackRow;
+use dj_library::index::{Index, OrderBy, PageQuery, row_of};
+use dj_library::meta::{BeatGrid, DetailedFeatures, Fingerprint, TrackMeta};
 
 /// A scratch folder for one run of this test; the same shape as the other index tests.
 fn scratch(tag: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("dj-analysis-level-{tag}-{}", std::process::id()));
+    let folder =
+        std::env::temp_dir().join(format!("dj-analysis-level-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).expect("a folder");
     folder
@@ -191,9 +192,7 @@ fn any_deep_marker_puts_the_track_at_deep() {
 
     for (i, (detailed, marker)) in cases.iter_mut().enumerate() {
         let fingerprint = format!("1:{i}:b");
-        index
-            .upsert(&row(&fingerprint))
-            .expect("track");
+        index.upsert(&row(&fingerprint)).expect("track");
         set_analysis(&mut index, &fingerprint);
         index
             .set_detailed(&fingerprint, detailed)

@@ -1257,6 +1257,13 @@ pub enum ModelOp {
         /// Величина из манифеста.
         variant: String,
     },
+    /// Скачать другую модель по идентификатору и варианту из её манифеста.
+    DownloadAsset {
+        /// Идентификатор записи модели.
+        id: String,
+        /// Вариант записи модели.
+        variant: String,
+    },
     /// Поставить ONNX Runtime для видеокарты: на Linux — сама библиотека, на Windows — она и библиотеки NVIDIA,
     /// которые грузит её провайдер.
     InstallRuntime,
@@ -2709,12 +2716,43 @@ pub struct ModelStatus {
     /// Последняя ошибка загрузки или удаления, если была.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub error: String,
+    /// Все остальные загружаемые файлы моделей из манифестов.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<ModelAssetStatus>,
+}
+
+/// Состояние одного набора файлов модели в пользовательском хранилище.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelAssetStatus {
+    /// Идентификатор записи из манифеста.
+    pub id: String,
+    /// Вариант записи из манифеста.
+    pub variant: String,
+    /// Название для Settings → AI.
+    pub title: String,
+    /// Файлы, которые обязаны присутствовать для установленного набора.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Общий объём загрузки артефакта и всех companions, в байтах.
+    pub bytes: u64,
+    /// SPDX или название лицензии из манифеста.
+    pub license: String,
+    /// Ссылка на лицензию из манифеста.
+    pub license_url: String,
+    /// Атрибуция из манифеста.
+    pub attribution: String,
+    /// Все обязательные файлы присутствуют и имеют ожидаемый размер.
+    pub installed: bool,
+    /// Сейчас этот набор загружается.
+    pub busy: bool,
+    /// Последняя ошибка загрузки этого набора.
+    pub error: String,
 }
 
 impl ModelStatus {
     /// Ничего не установлено и ничего не происходит: тогда поля нет и в проводе.
     pub fn is_empty(&self) -> bool {
-        self.variant.is_empty() && !self.busy && self.error.is_empty()
+        self.variant.is_empty() && !self.busy && self.error.is_empty() && self.assets.is_empty()
     }
 }
 

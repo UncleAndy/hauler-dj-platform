@@ -3110,6 +3110,20 @@ int BridgeClient::downloadModel(const QString &variant)
     return id;
 }
 
+int BridgeClient::downloadModelAsset(const QString &id, const QString &variant)
+{
+    QJsonObject options;
+    options.insert(QStringLiteral("id"), id);
+    options.insert(QStringLiteral("variant"), variant);
+    QJsonObject op;
+    op.insert(QStringLiteral("DownloadAsset"), options);
+    QJsonObject command;
+    command.insert(QStringLiteral("Model"), QJsonObject{{QStringLiteral("op"), op}});
+    const int commandId = sendCommand(QString(), command);
+    setStatus(tr("downloading %1 (%2)").arg(id, variant));
+    return commandId;
+}
+
 int BridgeClient::removeModel(const QString &variant)
 {
     QJsonObject options;

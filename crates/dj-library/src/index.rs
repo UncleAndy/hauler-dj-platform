@@ -1080,7 +1080,7 @@ impl Index {
         );
         // The join is a LEFT one on purpose: a row whose file has gone is still a row of the playlist, and
         // the DJ must see it to know what he lost. Its empty path is how the panel marks it.
-        let mut sql = String::from(format!(
+        let mut sql = format!(
             "SELECT COALESCE(r.fingerprint, t.fingerprint), COALESCE(t.path, ''), \
                     COALESCE(r.artist, ''), COALESCE(r.title, ''), COALESCE(r.album, ''), \
                     COALESCE((SELECT group_concat(name, ', ') FROM (
@@ -1097,7 +1097,7 @@ impl Index {
              {joins} WHERE t.playlist_id = ?1",
             SELECT_SQL = analysis_level::SELECT_SQL,
             joins = analysis_level::joins("r"),
-        ));
+        );
         let mut args: Vec<Value> = vec![Value::Integer(playlist)];
         if let Some(search) = query
             .search

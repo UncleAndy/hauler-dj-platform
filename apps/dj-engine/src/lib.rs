@@ -31,6 +31,7 @@ pub mod keymodel;
 pub mod log;
 pub mod meta;
 pub mod metronome;
+pub mod model_files;
 pub mod playlists;
 pub mod plays;
 pub mod stemmodel;
