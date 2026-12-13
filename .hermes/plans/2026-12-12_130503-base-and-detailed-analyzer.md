@@ -209,3 +209,16 @@ CQT в Rust с паритет-тестом; ONNX-экспорт `openkeyscan3.pt
 ## 10. Бонус на будущее
 
 `tmp/key-detect/openkeyscan-analyzer/BEAT_CLASSIFICATION.md` — CNN для first-beat/downbeat при известном BPM. Отдельная задача от ключа, но напрямую про слабую фазу сетки; вернуться, когда дойдём до downbeat.
+
+## 11. Полный контракт генератора (этап 8)
+
+Данные уже лежат в индексе; их нужно провести через `DetailedRow`/`DetailedQuery` и использовать в `plan()`.
+
+* `DetailedRow`: `bpm_trend`, `tempo_confidence`, `key_confidence`, `lra`, `onset_density`, `bass_punch`, `danceability`, `timbre_vec`, `stem_balance`, `band_balance`, `genres`, `duration_frames`, `sample_rate`, `start_frame`, `stop_frame`, `rating`, `year`, `play_count`, `last_played_ms`, `auto_gain_db`, `energy_curve`, `vocal_activity`, `backing_score`.
+* `detailed_page`: `LEFT JOIN track_analysis`; жанры — `EXISTS`/агрегат по `track_genres`; `start_frame`/`stop_frame` — новые колонки `tracks`, заполняются из `.djmeta` при refresh.
+* `DetailedQuery`: диапазоны `lra`, `onset`, `bass`, `danceability`, `rating`, `year`, `play_count`, `duration`, `tempo_confidence`, `key_confidence`, `backing`; фильтр жанров.
+* `bpm_trend` — не диапазон, а бонус/штраф к порядку (`↗/↘/~` против устойчивого темпа).
+* `auto_gain_db` — из `tracks.gain` как `20·log10(gain)`, а не как отдельная колонка.
+* Векторы (`energy_curve`, `timbre_vec`, `stem_balance`, `band_balance`, `vocal_activity`) — не SQL-фильтры: расстояние/корреляция/среднее в `plan()`.
+* `PlanRequest` получает те же скалярные границы, жанры и опциональные целевые векторы; полезная длина — `stop−start` с fallback на `duration_frames/sample_rate`.
+* Без новых моделей; `drops`/секции остаются опциональными и в этот этап не входят.
