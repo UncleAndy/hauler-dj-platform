@@ -109,6 +109,10 @@ fn cuda(
         .map_err(|error| error.to_string())?
         .with_execution_providers([ort::ep::CUDA::default()
             .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested)
+            // The CUDA EP defaults to EXHAUSTIVE: it benchmarks every cuDNN convolution algorithm on the first
+            // inference, which can cost tens of seconds per distinct shape and looks like "GPU is slower". The
+            // heuristic is the right default for interactive track analysis; exhaustive is a batch-tuning mode.
+            .with_conv_algorithm_search(ort::ep::cuda::ConvAlgorithmSearch::Heuristic)
             .build()
             .error_on_failure()])
         .map_err(|error| {
