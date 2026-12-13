@@ -33,9 +33,32 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
 /// `mood_model = "off"` in the settings: no session, no work.
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
+/// Where the session should run: `auto`, `cpu` or `cuda`.
+static DEVICE: Mutex<dj_ort::Device> = Mutex::new(dj_ort::Device::Auto);
+
 /// Turn the CLAP2 opinion on or off from the settings.
 pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Read `analysis.stem_device`; `DJ_STEMMODEL_DEVICE` overrides it for a run.
+pub fn seed_device(configured: &str) {
+    let value = std::env::var("DJ_STEMMODEL_DEVICE").unwrap_or_else(|_| configured.to_string());
+    let device = dj_ort::Device::parse(&value);
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner()) = device;
+    eprintln!(
+        "dj-engine: detailed model device: {:?} (from {})",
+        device,
+        if std::env::var("DJ_STEMMODEL_DEVICE").is_ok() {
+            "DJ_STEMMODEL_DEVICE"
+        } else {
+            "settings"
+        }
+    );
+}
+
+fn device() -> dj_ort::Device {
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 /// The mood labels as points on the valence/arousal plane.
@@ -118,10 +141,12 @@ pub fn analyse(mono: &[f32], rate: f64) -> Option<MoodScores> {
     if !session.tried {
         session.tried = true;
         if let (Some(path), Some(library)) = (model_path(), library()) {
-            match Clap2Model::load(&library, &path) {
+            match Clap2Model::load(&library, &path, device()) {
                 Ok(model) => {
                     eprintln!(
-                        "dj-engine: CLAP2 mood opinion ready: clap2-large-audioxl-s1B (Apache-2.0)"
+                        "dj-engine: CLAP2 mood opinion ready: clap2-large-audioxl-s1B (Apache-2.0), device {} {}",
+                        model.device(),
+                        model.note().unwrap_or("")
                     );
                     session.model = Some(model);
                 }

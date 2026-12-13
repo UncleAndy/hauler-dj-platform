@@ -571,6 +571,7 @@ dependencies = [
  "dj-library",
  "dj-mixer",
  "dj-models",
+ "dj-ort",
  "dj-paths",
  "dj-recording",
  "dj-stemmodel",

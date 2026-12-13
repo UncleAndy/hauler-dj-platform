@@ -63,17 +63,31 @@ pub struct MoodScores {
 /// A loaded CLAP2 audio tower.
 pub struct Clap2Model {
     session: ort::session::Session,
+    device: &'static str,
+    note: Option<String>,
 }
 
 impl Clap2Model {
     /// Load the audio tower from `model`, with ONNX Runtime at `library`.
-    pub fn load(library: &Path, model: &Path) -> Result<Self, ModelError> {
+    pub fn load(library: &Path, model: &Path, device: dj_ort::Device) -> Result<Self, ModelError> {
         let environment = dj_ort::environment(library).map_err(ModelError::Load)?;
-        let session = ort::session::Session::builder(environment)
-            .map_err(|error| ModelError::Load(error.to_string()))?
-            .commit_from_file(model)
-            .map_err(|error| ModelError::Load(error.to_string()))?;
-        Ok(Self { session })
+        let opened =
+            dj_ort::open_session(environment, library, model, device).map_err(ModelError::Load)?;
+        Ok(Self {
+            session: opened.session,
+            device: opened.device,
+            note: opened.note,
+        })
+    }
+
+    /// The provider that took this session: `cuda` or `cpu`.
+    pub fn device(&self) -> &'static str {
+        self.device
+    }
+
+    /// Why CUDA did not take it, when it did not.
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
     }
 
     /// Score the four moods of `mono`; any input rate is resampled to 32 kHz.

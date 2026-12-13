@@ -544,6 +544,9 @@ fn run(argv: &[String]) -> Result<(), String> {
     // The Detailed pass reads the stem switch once: a settings file can turn the heavy model off
     // without the analysis path knowing about settings.
     dj_engine::stemmodel::set_enabled(defaults.analysis.stem_model != "off");
+    dj_engine::stemmodel::seed_device(&defaults.analysis.stem_device);
+    dj_engine::clap2model::seed_device(&defaults.analysis.stem_device);
+    dj_engine::duality::seed_device(&defaults.analysis.stem_device);
     dj_engine::duality::set_enabled(defaults.analysis.stem_model != "off");
     dj_engine::clap2model::set_enabled(defaults.analysis.mood_model != "off");
     let mut state_hz = defaults.display.state_hz;

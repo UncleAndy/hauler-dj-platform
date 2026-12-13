@@ -36,9 +36,32 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
 /// `stem_model = "off"` in the settings: no session, no work.
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
+/// Where the session should run: `auto`, `cpu` or `cuda`.
+static DEVICE: Mutex<dj_ort::Device> = Mutex::new(dj_ort::Device::Auto);
+
 /// Turn the stem pass on or off from the settings.
 pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Read `analysis.stem_device`; `DJ_STEMMODEL_DEVICE` overrides it for a run.
+pub fn seed_device(configured: &str) {
+    let value = std::env::var("DJ_STEMMODEL_DEVICE").unwrap_or_else(|_| configured.to_string());
+    let device = dj_ort::Device::parse(&value);
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner()) = device;
+    eprintln!(
+        "dj-engine: detailed model device: {:?} (from {})",
+        device,
+        if std::env::var("DJ_STEMMODEL_DEVICE").is_ok() {
+            "DJ_STEMMODEL_DEVICE"
+        } else {
+            "settings"
+        }
+    );
+}
+
+fn device() -> dj_ort::Device {
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 /// Where the model file is: `DJ_STEMMODEL` first, then the installed store entry.
@@ -104,9 +127,13 @@ pub fn analyse_with_grid(
     if !session.tried {
         session.tried = true;
         if let (Some(path), Some(library)) = (model_path(), library()) {
-            match StemModel::load(&library, &path) {
+            match StemModel::load(&library, &path, device()) {
                 Ok(model) => {
-                    eprintln!("dj-engine: stem model ready: htdemucs_6s (MIT)");
+                    eprintln!(
+                        "dj-engine: stem model ready: htdemucs_6s (MIT), device {} {}",
+                        model.device(),
+                        model.note().unwrap_or("")
+                    );
                     session.model = Some(model);
                 }
                 Err(error) => {

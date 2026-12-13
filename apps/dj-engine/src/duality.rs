@@ -31,9 +31,32 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
+/// Where the session should run: `auto`, `cpu` or `cuda`.
+static DEVICE: Mutex<dj_ort::Device> = Mutex::new(dj_ort::Device::Auto);
+
 /// Turn the lead/backing pass on or off with the stem setting.
 pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Read `analysis.stem_device`; `DJ_STEMMODEL_DEVICE` overrides it for a run.
+pub fn seed_device(configured: &str) {
+    let value = std::env::var("DJ_STEMMODEL_DEVICE").unwrap_or_else(|_| configured.to_string());
+    let device = dj_ort::Device::parse(&value);
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner()) = device;
+    eprintln!(
+        "dj-engine: detailed model device: {:?} (from {})",
+        device,
+        if std::env::var("DJ_STEMMODEL_DEVICE").is_ok() {
+            "DJ_STEMMODEL_DEVICE"
+        } else {
+            "settings"
+        }
+    );
+}
+
+fn device() -> dj_ort::Device {
+    *DEVICE.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 fn model_path() -> Option<PathBuf> {
@@ -79,9 +102,13 @@ pub fn analyse(mono: &[f32], rate: f64, grid: Option<BarGrid>) -> Option<Summary
     if !session.tried {
         session.tried = true;
         if let (Some(path), Some(library)) = (model_path(), library()) {
-            match DualityModel::load(&library, &path) {
+            match DualityModel::load(&library, &path, device()) {
                 Ok(model) => {
-                    eprintln!("dj-engine: duality lead/backing ready (Apache-2.0)");
+                    eprintln!(
+                        "dj-engine: duality lead/backing ready (Apache-2.0), device {} {}",
+                        model.device(),
+                        model.note().unwrap_or("")
+                    );
                     session.model = Some(model);
                 }
                 Err(error) => {

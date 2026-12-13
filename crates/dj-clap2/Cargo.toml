@@ -12,7 +12,7 @@ dj-ort = { path = "../dj-ort" }
 # The audio tower is 673 MB and CPU-only here; the text tower is not shipped at all — the four
 # mood vectors are precomputed offline into `assets/mood_clap2.bin`. `load-dynamic` keeps the
 # ONNX Runtime library out of the build.
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "cuda"] }
 
 [lints]
 workspace = true

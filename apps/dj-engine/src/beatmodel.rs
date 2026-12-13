@@ -47,17 +47,16 @@ fn installed() -> Option<Installed> {
 
 /// Где лежит библиотека ONNX Runtime.
 fn library() -> Option<PathBuf> {
+    // The installed runtime wins over every copy: `ORT_DYLIB_PATH` and the library beside the engine are both
+    // easy to point at the CPU-only dev build (`flake.nix`), which cannot serve CUDA even when the card is there.
+    if let Some(found) = stored_library() {
+        return Some(found);
+    }
     if let Some(path) = std::env::var_os("ORT_DYLIB_PATH") {
         let path = PathBuf::from(path);
         if path.is_file() {
             return Some(path);
         }
-    }
-    // The store first, then beside the engine: a copy beside the binary is what a dev shell leaves (the CPU-only
-    // build from nixpkgs, `flake.nix:150`), and it must not shadow the universal one the app installed itself —
-    // measured 11.12: the owner's card was present and the library that answered had no CUDA provider at all.
-    if let Some(found) = stored_library() {
-        return Some(found);
     }
     let directory = std::env::current_exe().ok()?.parent()?.to_path_buf();
     for name in library_names() {

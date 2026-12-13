@@ -17,6 +17,7 @@ fn main() {
     let mut model = StemModel::load(
         std::path::Path::new(&library),
         std::path::Path::new(&model_path),
+        dj_ort::Device::Auto,
     )
     .expect("load");
     let seconds = 8.0;

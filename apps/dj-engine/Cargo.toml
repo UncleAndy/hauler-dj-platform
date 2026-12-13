@@ -23,6 +23,7 @@ dj-domain = { path = "../../crates/dj-domain" }
 dj-library = { path = "../../crates/dj-library" }
 dj-models = { path = "../../crates/dj-models" }
 dj-beatmodel = { path = "../../crates/dj-beatmodel" }
+dj-ort = { path = "../../crates/dj-ort" }
 dj-keymodel = { path = "../../crates/dj-keymodel" }
 dj-stemmodel = { path = "../../crates/dj-stemmodel" }
 dj-clap2 = { path = "../../crates/dj-clap2" }
