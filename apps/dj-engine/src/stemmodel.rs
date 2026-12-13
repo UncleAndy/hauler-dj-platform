@@ -5,7 +5,7 @@
 //! path in `DJ_STEMMODEL` for a local run. No model, no library, a failed load,
 //! `DJ_STEMMODEL=off` — Detailed writes deep-1 only, and that is a normal path, not an error.
 //!
-//! One session per process: the model is 258 MB on disk and about a gigabyte in memory.
+//! One session per process: the split graph is 2.7 MB, with 113 MB of external weights.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -18,8 +18,8 @@ pub use dj_stemmodel::Summary;
 /// The stem model's manifest: description only, no weights in the repository.
 const MANIFEST: &str = include_str!("../../../models/stems.toml");
 
-/// The models this module knows: the split export first, the old in-graph export as fallback.
-const IDS: [&str; 2] = ["stems_htdemucs_6s_splited", "stems_htdemucs_6s"];
+/// The model this module knows: the split export with host-side STFT/iSTFT.
+const ID: &str = "stems_htdemucs_6s_splited";
 
 /// One loaded session per process: loading costs a moment and a batch has many tracks.
 #[derive(Default)]
@@ -46,9 +46,7 @@ pub fn set_enabled(enabled: bool) {
 
 /// Read `analysis.stem_device`; `DJ_STEMMODEL_DEVICE` overrides it for a run.
 ///
-/// `auto` is resolved by `StemModel::load`: a split graph can use CUDA, while the old
-/// in-graph export keeps its final iSTFT on the CPU (its 2049-channel `ConvTranspose` takes
-/// ~41 s on cuDNN and ~12 ms on the CPU). An explicit `cuda` is always honoured.
+/// The graph is a split export, so CUDA and CPU use the same Rust STFT/iSTFT path.
 pub fn seed_device(configured: &str) {
     let value = std::env::var("DJ_STEMMODEL_DEVICE").unwrap_or_else(|_| configured.to_string());
     let device = dj_ort::Device::parse(&value);
@@ -88,12 +86,10 @@ fn model_path() -> Option<PathBuf> {
     }
     let manifest = parse_manifest(MANIFEST).ok()?;
     let store = Store::new(Store::default_root());
-    let entry = IDS.iter().find_map(|id| {
-        manifest
-            .model
-            .iter()
-            .find(|entry| entry.id == *id && store.is_installed(entry))
-    })?;
+    let entry = manifest
+        .model
+        .iter()
+        .find(|entry| entry.id == ID && store.is_installed(entry))?;
     Some(store.path(entry))
 }
 

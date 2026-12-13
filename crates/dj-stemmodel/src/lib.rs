@@ -160,19 +160,9 @@ fn read_sidecar(model: &Path) -> Option<serde_json::Value> {
 /// A loaded htdemucs_6s session.
 pub struct StemModel {
     session: ort::session::Session,
-    mode: Mode,
+    split: Box<Split>,
     device: &'static str,
     note: Option<String>,
-}
-
-/// How the graph expects its audio.
-enum Mode {
-    /// The original export: STFT and iSTFT are inside the graph and it returns six
-    /// waveforms directly.
-    Whole,
-    /// The demucs-onnx layout: the caller supplies `mix` and `mag`, the graph returns
-    /// `spec` and `wav`, and the host does the inverse STFT.
-    Split(Box<Split>),
 }
 
 /// The host-side half of a split graph.
@@ -370,22 +360,18 @@ impl StemModel {
     /// Load the model from `model`, with the ONNX Runtime library at `library`.
     pub fn load(library: &Path, model: &Path, device: dj_ort::Device) -> Result<Self, ModelError> {
         let environment = dj_ort::environment(library).map_err(ModelError::Load)?;
-        // The old export keeps STFT/iSTFT inside the graph; its final ConvTranspose is
-        // pathological on cuDNN. The split export has a sidecar and can use CUDA with the
-        // host-side inverse transform. `auto` therefore means CPU only for the old one.
-        let device = if device == dj_ort::Device::Auto && sidecar_path(model).is_none() {
-            dj_ort::Device::Cpu
-        } else {
-            device
-        };
         let opened =
             dj_ort::open_session(environment, library, model, device).map_err(ModelError::Load)?;
-        let mode = Split::detect(&opened.session, model)
+        let split = Split::detect(&opened.session, model)
             .map_err(|error| ModelError::Load(error.to_string()))?
-            .map_or(Mode::Whole, |split| Mode::Split(Box::new(split)));
+            .ok_or_else(|| {
+                ModelError::Load(
+                    "the stem model is not a split graph: expected mix+mag -> spec+wav".to_string(),
+                )
+            })?;
         Ok(Self {
             session: opened.session,
-            mode,
+            split: Box::new(split),
             device: opened.device,
             note: opened.note,
         })
@@ -410,31 +396,7 @@ impl StemModel {
                 CHANNELS * SEGMENT
             )));
         }
-        if let Mode::Split(split) = &self.mode {
-            return split.separate(&mut self.session, planar);
-        }
-        let input = Tensor::from_array(([1_usize, CHANNELS, SEGMENT], planar.to_vec()))
-            .map_err(|error| ModelError::Run(error.to_string()))?;
-        let outputs = self
-            .session
-            .run(ort::inputs!["mix" => input])
-            .map_err(|error| ModelError::Run(error.to_string()))?;
-        for (name, value) in outputs.iter() {
-            if name == "stems" {
-                let (_, data) = value
-                    .try_extract_tensor::<f32>()
-                    .map_err(|error| ModelError::Shape(error.to_string()))?;
-                if data.len() != STEMS * CHANNELS * SEGMENT {
-                    return Err(ModelError::Shape(format!(
-                        "{} values instead of {}",
-                        data.len(),
-                        STEMS * CHANNELS * SEGMENT
-                    )));
-                }
-                return Ok(data.to_vec());
-            }
-        }
-        Err(ModelError::Shape("no stems output".to_string()))
+        self.split.separate(&mut self.session, planar)
     }
 
     /// Separate `mono` in overlapping chunks and summarise the stems.
