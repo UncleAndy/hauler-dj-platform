@@ -1,0 +1,16 @@
+[package]
+name = "dj-duality"
+description = "Duality lead/backing ONNX core: a stereo chunk goes in, two vocal masks come out."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+dj-ort = { path = "../dj-ort" }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"] }
+rustfft = "6"
+
+[lints]
+workspace = true

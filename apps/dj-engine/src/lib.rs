@@ -24,6 +24,7 @@ use dj_sync::{DeckClock, Phase, PitchLimits, RateTrim, Reading, SyncMode, plan a
 pub mod automix;
 pub mod beatmodel;
 pub mod clap2model;
+pub mod duality;
 pub mod fxcheck;
 pub mod history;
 pub mod keymodel;
@@ -5127,6 +5128,21 @@ pub fn run_detailed(
                             record.clean_intro = Some(stems.clean_intro);
                             record.clean_outro = Some(stems.clean_outro);
                             record.model = Some("deep-1+htdemucs_6s".to_string());
+                        }
+                        if let Some(split) = crate::duality::analyse(
+                            &mono,
+                            rate,
+                            grid.map(|grid| dj_duality::BarGrid {
+                                first_beat_seconds: grid.first_beat_seconds,
+                                bpm: grid.bpm,
+                                beats_per_bar: grid.beats_per_bar,
+                            }),
+                        ) {
+                            record.lead_score = Some(split.lead_score);
+                            record.backing_score = Some(split.backing_score);
+                            record.lead_activity = Some(split.lead_activity);
+                            record.backing_activity = Some(split.backing_activity);
+                            record.model = Some("deep-1+htdemucs_6s+duality".to_string());
                         }
                         if let Some(mood) = crate::clap2model::analyse(&mono, rate) {
                             record.mood_clap2_label = Some(mood.label.to_string());

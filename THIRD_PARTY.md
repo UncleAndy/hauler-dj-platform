@@ -38,7 +38,7 @@ ALSA) допустимы только через динамическую лин
 | Beat This! (`beat_this`) | full 1.0.0 / small 1.0.0 | MIT | Base: сетка и темп | `models-v1/beat_this-final0.onnx`, `beat_this-small0.onnx` |
 | OpenKeyScan 3 (`openkeyscan3`) | 1.0.0 | MIT | Base: тональность и уверенность | `models-v1/openkeyscan3.onnx` |
 | HT-Demucs 6-stem (`stems_htdemucs_6s`) | 1.0.0 | MIT | Detailed deep-2: вокал, стемы, гармоничность, чистые вход/выход | `models-v1/htdemucs_6s.onnx` |
-| Mel-Band Roformer Duality (`stems_duality`) | кандидат, не подключена | Apache-2.0 | Detailed deep-2: альтернативные стемы | `models-v1/duality_kara2_student_core_t1100.onnx` + `.onnx.data` |
+| Mel-Band Roformer Duality (`stems_duality`) | 1.0.0 | Apache-2.0 | Detailed deep-2: lead/backing вокала рядом с htdemucs | `models-v1/duality_kara2_student_core_t1100.onnx` + `.onnx.data`; `DJ_DUALITY` для локального пути |
 | CLAP2 large audio tower (`clap2_audio`) | 1.0.0 | Apache-2.0 | Detailed: mood opinion beside the proxy | `models-v1/clap2-audio.onnx`; four fixed text vectors in `crates/dj-clap2/assets/mood_clap2.bin` (15 KB) |
 
 Атрибуция: Beat This! — CPJKU (ISMIR 2024); OpenKeyScan 3 — Alexander Sommer (rekordcloud);

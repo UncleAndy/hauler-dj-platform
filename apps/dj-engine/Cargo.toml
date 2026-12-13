@@ -26,6 +26,7 @@ dj-beatmodel = { path = "../../crates/dj-beatmodel" }
 dj-keymodel = { path = "../../crates/dj-keymodel" }
 dj-stemmodel = { path = "../../crates/dj-stemmodel" }
 dj-clap2 = { path = "../../crates/dj-clap2" }
+dj-duality = { path = "../../crates/dj-duality" }
 dj-mixer = { path = "../../crates/dj-mixer" }
 dj-recording = { path = "../../crates/dj-recording" }
 serde_json.workspace = true

@@ -63,5 +63,13 @@ fn main() {
         "valence {:?} arousal {:?}",
         detailed.valence, detailed.arousal
     );
+    println!(
+        "lead {:?} backing {:?}",
+        detailed.lead_score, detailed.backing_score
+    );
+    println!(
+        "lead_activity {:?}",
+        detailed.lead_activity.as_ref().map(|values| &values[..4])
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

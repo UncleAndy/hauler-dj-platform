@@ -259,6 +259,14 @@ pub struct DetailedFeatures {
     pub intro_end_ms: Option<u32>,
     /// Where the strongest energy drop in the second half sits, milliseconds.
     pub outro_start_ms: Option<u32>,
+    /// Lead share of the vocal energy, when the Duality pass ran.
+    pub lead_score: Option<f32>,
+    /// Backing share of the vocal energy, when the Duality pass ran.
+    pub backing_score: Option<f32>,
+    /// Lead share in 64 positions over the bar grid.
+    pub lead_activity: Option<Vec<f32>>,
+    /// Backing share in the same 64 positions.
+    pub backing_activity: Option<Vec<f32>>,
     /// How harmonic the signal is; filled by the stems layer.
     pub harmonic_ratio: Option<f32>,
     /// How much of the track is vocal; filled by the stems layer.

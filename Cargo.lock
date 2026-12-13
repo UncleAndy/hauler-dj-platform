@@ -543,6 +543,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dj-duality"
+version = "0.3.2"
+dependencies = [
+ "dj-ort",
+ "ort",
+ "rustfft",
+]
+
+[[package]]
 name = "dj-engine"
 version = "0.3.2"
 dependencies = [
@@ -557,6 +566,7 @@ dependencies = [
  "dj-controller-core",
  "dj-deck",
  "dj-domain",
+ "dj-duality",
  "dj-keymodel",
  "dj-library",
  "dj-mixer",
