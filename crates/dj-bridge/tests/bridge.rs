@@ -108,6 +108,7 @@ fn a_page_of_a_large_collection_fits_through_the_wire() {
                     sample_rate: Some(48_000),
                     analysis_lock: false,
                     bpm_trend: String::new(),
+                    analysis_level: "none".to_owned(),
                     last_played_ms: None,
                 })
                 .collect(),

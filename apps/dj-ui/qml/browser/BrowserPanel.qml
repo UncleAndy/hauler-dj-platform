@@ -924,13 +924,33 @@ Pane {
     // The lock column sits beside the number: a locked grid is a fact about the track, and the DJ reads it
     // where he reads the position. Empty for a track nobody locked, so the list stays quiet.
     readonly property real lockWidth: Math.round(browser.listFont * 1.6)
+    // The analysis column sits beside the lock: the level the measurements have reached — a coloured
+    // square, the way a lock is a glyph. It is a fact of the row like the number is, so it is not
+    // sortable or hideable.
+    readonly property real analysisWidth: Math.round(browser.listFont * 1.6)
+
+    /// The colour of the analysis square: four levels, four colours, one rule — the same reading
+    /// everywhere, so a colour is never a surprise. Unknown strings read as `none` (red).
+    function analysisColour(level) {
+        switch (level) {
+        case "base": return "#ffeb3b";           // bright yellow
+        case "detailed": return "#9e9e9e";       // gray
+        case "deep": return "#f2f2f2";           // white
+        default: return "#e0453a";               // red — none
+        }
+    }
+
+    /// The level a row carries, as the engine last knew it.
+    function analysisLevel(entry) {
+        return String(browser.rowField(entry, "analysis_level", "none"));
+    }
     function columnWidth(index, total) {
-        return columnShare(index) * (total - numberWidth - lockWidth);
+        return columnShare(index) * (total - numberWidth - lockWidth - analysisWidth);
     }
     function columnX(index, total) {
-        let x = numberWidth + lockWidth;
+        let x = numberWidth + lockWidth + analysisWidth;
         for (let i = 0; i < index && i < columns.length; ++i) {
-            x += columns[i].width * (total - numberWidth - lockWidth);
+            x += columns[i].width * (total - numberWidth - lockWidth - analysisWidth);
         }
         return x;
     }
@@ -1492,7 +1512,7 @@ Pane {
         // The columns start after the row number and the lock, and share what is left of the header. Summing
         // their shares from the header's left edge counts the gutter twice: the answer comes out one column
         // to the right, and a click on BPM asks the index for Key.
-        const gutter = numberWidth + lockWidth;
+        const gutter = numberWidth + lockWidth + analysisWidth;
         const usable = total - gutter;
         if (usable <= 0 || x < gutter) {
             // The number and the lock are not columns: a press there is neither a sort nor a move.
@@ -3227,7 +3247,7 @@ Pane {
                     // The edge between the number gutter and the first column: the number is a column like the
                     // rest, so its edge takes the pointer too (owner's request, 02.12). -2 is the number's own
                     // index here — the columns themselves are 0..n-1.
-                    if (Math.abs(x - (browser.numberWidth + browser.lockWidth)) <= 5) {
+                    if (Math.abs(x - (browser.numberWidth + browser.lockWidth + browser.analysisWidth)) <= 5) {
                         return -2;
                     }
                     for (let index = 0; index < browser.columns.length; ++index) {
@@ -3257,6 +3277,22 @@ Pane {
                     colour: UiSettings.themeHeaderText
                     width: browser.listFont
                     height: Math.round(browser.listFont * 1.15)
+                }
+                // The analysis header cell: the square column is not sortable, so it carries a hint
+                // instead of a name.
+                Rectangle {
+                    objectName: "collectionHeaderAnalysis"
+                    x: browser.numberWidth + browser.lockWidth
+                    width: browser.analysisWidth
+                    height: parent.height
+                    color: "transparent"
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.NoButton
+                        hoverEnabled: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Analysis")
+                    }
                 }
 
                 // One cell per column, made from the settings rather than written out by hand: the
@@ -3686,6 +3722,29 @@ Pane {
                             anchors.verticalCenter: parent.verticalCenter
                             colour: browser.rowTextColour(row.chosen, row.current,
                                                           UiSettings.themeTextDim)
+                        }
+                        // The analysis square: one for every row, coloured by the level. It answers the tool
+                        // tip with the words, so a colour never has to mean anything by itself.
+                        Rectangle {
+                            id: analysisCell
+                            objectName: "collectionCell_analysis_" + row.index
+                            readonly property string level: browser.analysisLevel(row.modelData)
+                            x: browser.numberWidth + browser.lockWidth
+                                 + Math.round((browser.analysisWidth - width) / 2)
+                            width: Math.round(browser.listFont * 0.75)
+                            height: width
+                            radius: 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: browser.analysisColour(level)
+                            border.width: 1
+                            border.color: "#40000000"
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.NoButton
+                                hoverEnabled: true
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Analysis: %1").arg(analysisCell.level)
+                            }
                         }
                         Label {
                             objectName: "collectionCell_artist_" + row.index

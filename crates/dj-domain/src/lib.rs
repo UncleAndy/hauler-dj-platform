@@ -2278,6 +2278,14 @@ pub struct CollectionRow {
     /// why nothing is written for the ordinary case (owner's request, 26.11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bpm_trend: String,
+    /// How deep the analysis of this track has gone: `none`, `base`, `detailed` or `deep`.
+    ///
+    /// A fact about the record, read off the two side tables and never stored in the row it summarises. The client
+    /// colours from it; whether a track is "analysed" at all is the client's reading of this string.
+    /// The string is always written — the panel draws a colour for every track, and silence would read as "unknown"
+    /// rather than "none".
+    #[serde(default)]
+    pub analysis_level: String,
     /// When the track was last played, milliseconds since the epoch.
     ///
     /// The column that marks a track as "played recently" is decided against the window the engine

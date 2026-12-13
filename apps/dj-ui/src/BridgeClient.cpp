@@ -551,6 +551,10 @@ QVariantList FileBrowser::rowsOf(const QVariantList &rows) const
         // The cell's own text, joined here: a QStringList reaches QML as a list-like object, not as a JS array,
         // and a `join` written in the delegate would have to guess at the type (measured, 02.12).
         made.insert(QStringLiteral("genres_text"), genres.join(QStringLiteral(", ")));
+        // The row's analysis level is drawn by the browser's fixed colour cell; preserve it when the
+        // wire page is converted to the QVariantMap the QML delegate reads.
+        made.insert(QStringLiteral("analysis_level"),
+                    row.value(QStringLiteral("analysis_level")).toString());
         tracks.append(made);
     }
     return tracks;
@@ -926,6 +930,9 @@ QVariantMap rowFromPage(const QVariantMap &row)
                 row.value(QStringLiteral("bpm_trend")).toString().trimmed().isEmpty()
                     ? QString()
                     : row.value(QStringLiteral("bpm_trend")).toString());
+    // Keep the level on the collection/playlist row too: QML never sees the raw wire map.
+    made.insert(QStringLiteral("analysis_level"),
+                row.value(QStringLiteral("analysis_level")).toString());
     return made;
 }
 
@@ -2678,6 +2685,9 @@ void BridgeClient::handleMessage(const QJsonObject &message)
                     continue;
                 }
                 QVariantMap patch;
+                // A freshly completed analysis patches the existing visible row without replacing the page.
+                patch.insert(QStringLiteral("analysis_level"),
+                             row.value(QStringLiteral("analysis_level")).toString());
                 const double bpm = row.value(QStringLiteral("bpm")).toDouble();
                 if (bpm > 0.0) {
                     patch.insert(QStringLiteral("bpm"), bpm);

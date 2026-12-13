@@ -68,6 +68,7 @@ fn row(meta: &TrackMeta, path: &Path, title: &str) -> TrackRow {
         last_played_ms: None,
         analysis_lock: meta.analysis_lock,
         bpm_trend: String::new(),
+        analysis_level: "none".to_owned(),
     }
 }
 

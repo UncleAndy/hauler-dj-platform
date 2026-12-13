@@ -314,6 +314,7 @@ fn row(fingerprint: &str, title: &str) -> TrackRow {
         last_played_ms: None,
         analysis_lock: false,
         bpm_trend: String::new(),
+        analysis_level: "none".to_owned(),
     }
 }
 

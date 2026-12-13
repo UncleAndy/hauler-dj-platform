@@ -14,6 +14,65 @@ use crate::genres::{self, GenreName};
 use crate::meta::{DetailedFeatures, TrackMeta};
 use crate::sidecar;
 
+/// How far the analysis of one track has gone, spelled as the wire carries it.
+///
+/// Four levels: `none`, `base`, `detailed` and `deep` for the stems-or-mood layer. The level is read off the side
+/// tables — it is never written to the tracks table — so the answer a row gets cannot drift from the measurements it
+/// summarises. The SQL expression and the `of_record` rule below are the same rule written twice: the SQL one serves
+/// queries over the database, the other serves a `.djmeta` record on the way in, and the tests compare the two.
+pub mod analysis_level {
+    /// `none` — nothing measured.
+    pub const NONE: &str = "none";
+    /// `base` — tempo and key measured.
+    pub const BASE: &str = "base";
+    /// `detailed` — the cheap Detailed pass ran.
+    pub const DETAILED: &str = "detailed";
+    /// `deep` — the stems or the mood layers ran.
+    pub const DEEP: &str = "deep";
+
+    /// The joins that make the two side tables visible to a row query over `tracks` aliased `alias`.
+    pub fn joins(alias: &str) -> String {
+        format!(
+            "LEFT JOIN track_analysis ta ON ta.fingerprint = {alias}.fingerprint \
+             LEFT JOIN track_detailed td ON td.fingerprint = {alias}.fingerprint"
+        )
+    }
+
+    /// The level, computed in SQL from the same two tables `of_record` reads. Kept in one const so the four row queries
+    /// cannot spell it differently.
+    pub const SELECT_SQL: &str = "CASE \
+        WHEN td.stem_balance IS NOT NULL OR td.vocal_score IS NOT NULL \
+             OR td.mood_clap2_label IS NOT NULL OR td.lead_score IS NOT NULL THEN 'deep' \
+        WHEN td.fingerprint IS NOT NULL THEN 'detailed' \
+        WHEN ta.fingerprint IS NOT NULL THEN 'base' \
+        ELSE 'none' \
+    END";
+
+    /// The same rule, applied to a record on its way in. Reads the same fields `refresh_row` decides by, so the
+    /// level a row built from the record is the level a row built from the side tables: the two are never
+    /// allowed to disagree.
+    pub fn of_record(meta: &crate::meta::TrackMeta) -> &'static str {
+        if let Some(detailed) = meta.detailed.as_ref() {
+            if detailed.stem_balance.is_some()
+                || detailed.vocal_score.is_some()
+                || detailed.mood_clap2_label.is_some()
+                || detailed.lead_score.is_some()
+            {
+                return DEEP;
+            }
+            return DETAILED;
+        }
+        if meta.beatgrid.is_some()
+            || meta.key.is_some()
+            || meta.tempo_confidence.is_some()
+            || meta.key_confidence.is_some()
+        {
+            return BASE;
+        }
+        NONE
+    }
+}
+
 /// A row of the index: the searchable face of one track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackRow {
@@ -55,6 +114,11 @@ pub struct TrackRow {
     /// `bpm` above is then the stretch that plays longest (`dj_domain::BeatGrid::dominant_bpm`), and the symbol says the
     /// number is not the whole track (owner's request, 26.11).
     pub bpm_trend: String,
+    /// How deep the analysis of this track has gone: `none`, `base`, `detailed` or `deep`.
+    ///
+    /// Read off the side tables, never written to the tracks table: a row rebuilt from the file gets the same answer a
+    /// row read from the database gets, because both read the same two tables.
+    pub analysis_level: String,
 }
 
 /// The trust and provenance of a track's measurements, kept apart from the row the list renders.
@@ -1016,7 +1080,7 @@ impl Index {
         );
         // The join is a LEFT one on purpose: a row whose file has gone is still a row of the playlist, and
         // the DJ must see it to know what he lost. Its empty path is how the panel marks it.
-        let mut sql = String::from(
+        let mut sql = String::from(format!(
             "SELECT COALESCE(r.fingerprint, t.fingerprint), COALESCE(t.path, ''), \
                     COALESCE(r.artist, ''), COALESCE(r.title, ''), COALESCE(r.album, ''), \
                     COALESCE((SELECT group_concat(name, ', ') FROM (
@@ -1028,10 +1092,12 @@ impl Index {
                     COALESCE(r.musical_key, ''), COALESCE(r.rating, 0), COALESCE(r.duration_frames, 0), \
                     COALESCE(r.sample_rate, 0), COALESCE(r.gain, 0), COALESCE(r.play_count, 0), \
                     COALESCE(r.last_played_ms, 0), COALESCE(r.analysis_lock, 0), \
-                    COALESCE(r.bpm_trend, '') \
+                    COALESCE(r.bpm_trend, ''), {SELECT_SQL} \
              FROM playlist_tracks t LEFT JOIN tracks r ON r.fingerprint = t.fingerprint \
-             WHERE t.playlist_id = ?1",
-        );
+             {joins} WHERE t.playlist_id = ?1",
+            SELECT_SQL = analysis_level::SELECT_SQL,
+            joins = analysis_level::joins("r"),
+        ));
         let mut args: Vec<Value> = vec![Value::Integer(playlist)];
         if let Some(search) = query
             .search
@@ -1409,9 +1475,15 @@ impl Index {
         let row = self
             .connection
             .query_row(
-                "SELECT fingerprint, path, artist, title, album, genre, year, bpm, musical_key,
-                        rating, duration_frames, sample_rate, gain, play_count, last_played_ms, analysis_lock, bpm_trend
-                 FROM tracks WHERE fingerprint = ?1",
+                &format!(
+                    "SELECT tracks.fingerprint, tracks.path, tracks.artist, tracks.title, tracks.album, tracks.genre, \
+                            tracks.year, tracks.bpm, tracks.musical_key, \
+                            tracks.rating, tracks.duration_frames, tracks.sample_rate, tracks.gain, tracks.play_count, \
+                            tracks.last_played_ms, tracks.analysis_lock, tracks.bpm_trend, {SELECT_SQL} \
+                     FROM tracks {joins} WHERE tracks.fingerprint = ?1",
+                    SELECT_SQL = analysis_level::SELECT_SQL,
+                    joins = analysis_level::joins("tracks"),
+                ),
                 [fingerprint],
                 Self::row,
             )
@@ -1423,12 +1495,18 @@ impl Index {
     pub fn search(&self, needle: &str) -> Result<Vec<TrackRow>, IndexError> {
         let pattern = Self::like_needle(needle);
         let mut statement = self.connection.prepare(
-            "SELECT fingerprint, path, artist, title, album, genre, year, bpm, musical_key,
-                    rating, duration_frames, sample_rate, gain, play_count, last_played_ms, analysis_lock, bpm_trend
-             FROM tracks
-             WHERE dj_lower(title) LIKE ?1 ESCAPE '\\' OR dj_lower(artist) LIKE ?1 ESCAPE '\\'
-                OR dj_lower(album) LIKE ?1 ESCAPE '\\'
-             ORDER BY artist, album, title",
+            &format!(
+                "SELECT tracks.fingerprint, tracks.path, tracks.artist, tracks.title, tracks.album, tracks.genre, \
+                        tracks.year, tracks.bpm, tracks.musical_key, \
+                        tracks.rating, tracks.duration_frames, tracks.sample_rate, tracks.gain, \
+                        tracks.play_count, tracks.last_played_ms, tracks.analysis_lock, tracks.bpm_trend, {SELECT_SQL} \
+                 FROM tracks {joins}
+                 WHERE dj_lower(tracks.title) LIKE ?1 ESCAPE '\\' OR dj_lower(tracks.artist) LIKE ?1 ESCAPE '\\'
+                    OR dj_lower(tracks.album) LIKE ?1 ESCAPE '\\'
+                 ORDER BY tracks.artist, tracks.album, tracks.title",
+                SELECT_SQL = analysis_level::SELECT_SQL,
+                joins = analysis_level::joins("tracks"),
+            ),
         )?;
         let rows = statement
             .query_map([pattern], Self::row)?
@@ -1530,16 +1608,18 @@ impl Index {
         // filter reads `track_genres`, and a list that read `tracks.genre` showed nothing for every track
         // whose styles were split after the import (owner's report, 02.12).
         let sql = format!(
-            "SELECT fingerprint, path, artist, title, album,
+            "SELECT tracks.fingerprint, tracks.path, tracks.artist, tracks.title, tracks.album,
                     COALESCE((SELECT group_concat(name, ', ') FROM (
                         SELECT g.name AS name FROM track_genres tg
                         JOIN genres g ON g.id = tg.genre_id
                         WHERE tg.fingerprint = tracks.fingerprint ORDER BY g.name)),
-                        COALESCE(genre, '')),
-                    year, bpm, musical_key,
-                    rating, duration_frames, sample_rate, gain, play_count, last_played_ms, analysis_lock, bpm_trend
-             FROM tracks{where_sql}{} LIMIT ?{limit_at} OFFSET ?{offset_at}",
-            order_clause(&query.order)
+                        COALESCE(tracks.genre, '')),
+                    tracks.year, tracks.bpm, tracks.musical_key,
+                    tracks.rating, tracks.duration_frames, tracks.sample_rate, tracks.gain, tracks.play_count, tracks.last_played_ms, tracks.analysis_lock, tracks.bpm_trend, {SELECT_SQL}
+             FROM tracks {joins}{where_sql}{} LIMIT ?{limit_at} OFFSET ?{offset_at}",
+            order_clause(&query.order),
+            SELECT_SQL = analysis_level::SELECT_SQL,
+            joins = analysis_level::joins("tracks"),
         );
         let mut statement = self.connection.prepare(&sql)?;
         let rows = statement
@@ -1922,6 +2002,7 @@ impl Index {
             last_played_ms: raw.get::<_, Option<i64>>(14)?.map(|ms| ms.max(0) as u64),
             analysis_lock: raw.get(15)?,
             bpm_trend: raw.get(16)?,
+            analysis_level: raw.get(17)?,
         })
     }
 }
@@ -2295,6 +2376,8 @@ pub fn row_of(meta: &TrackMeta, path: &Path) -> TrackRow {
             .map(crate::meta::BeatGrid::bpm_trend)
             .unwrap_or_default()
             .to_owned(),
+        // The same rule the side tables apply, read off the record.
+        analysis_level: analysis_level::of_record(meta).to_owned(),
     }
 }
 

@@ -736,14 +736,23 @@ pub fn refresh_row(path: &Path, meta: &TrackMeta) {
     let row = row_of(meta, path);
     if let Ok(mut index) = dj_library::Index::open_default() {
         let _ = index.upsert(&row);
-        let notes = dj_library::TrackAnalysis {
-            key_confidence: meta.key_confidence,
-            key_model: meta.key_model.clone().unwrap_or_default(),
-            tempo_confidence: meta.tempo_confidence,
-            tempo_model: meta.tempo_model.clone().unwrap_or_default(),
-            analysis_version: meta.analysis_version,
-        };
-        let _ = index.set_analysis(&row.fingerprint, &notes);
+        // The base side table answers "how deep this track's analysis has gone": a row there means the measure
+        // ran. A lock or a name edit must not write one onto an unmeasured track, or the page would read a
+        // base-level track that was never measured at all.
+        if meta.beatgrid.is_some()
+            || meta.key.is_some()
+            || meta.tempo_confidence.is_some()
+            || meta.key_confidence.is_some()
+        {
+            let notes = dj_library::TrackAnalysis {
+                key_confidence: meta.key_confidence,
+                key_model: meta.key_model.clone().unwrap_or_default(),
+                tempo_confidence: meta.tempo_confidence,
+                tempo_model: meta.tempo_model.clone().unwrap_or_default(),
+                analysis_version: meta.analysis_version,
+            };
+            let _ = index.set_analysis(&row.fingerprint, &notes);
+        }
         let _ = index.set_bounds(&row.fingerprint, meta.start, meta.stop);
         if let Some(detailed) = meta.detailed.as_ref() {
             let _ = index.set_detailed(&row.fingerprint, detailed);
@@ -815,6 +824,8 @@ pub fn row_of(meta: &TrackMeta, path: &Path) -> dj_library::TrackRow {
             .map(dj_library::meta::BeatGrid::bpm_trend)
             .unwrap_or_default()
             .to_owned(),
+        // The same rule the side tables apply, read off the record.
+        analysis_level: dj_library::index::analysis_level::of_record(meta).to_owned(),
     }
 }
 

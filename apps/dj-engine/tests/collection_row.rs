@@ -18,6 +18,7 @@ fn row_with_genre(genre: &str) -> TrackRow {
         sample_rate: None,
         analysis_lock: false,
         bpm_trend: String::new(),
+        analysis_level: "none".to_owned(),
         last_played_ms: None,
         gain: 0.0,
         play_count: 0,

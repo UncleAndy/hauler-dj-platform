@@ -27,6 +27,7 @@ fn row(fingerprint: &str, bpm: Option<f64>, key: Option<&str>) -> TrackRow {
         last_played_ms: None,
         analysis_lock: false,
         bpm_trend: String::new(),
+        analysis_level: "none".to_owned(),
     }
 }
 

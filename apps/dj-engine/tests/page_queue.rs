@@ -25,6 +25,7 @@ fn row(at: usize) -> CollectionRow {
         sample_rate: None,
         analysis_lock: false,
         bpm_trend: String::new(),
+        analysis_level: "none".to_owned(),
         last_played_ms: None,
     }
 }

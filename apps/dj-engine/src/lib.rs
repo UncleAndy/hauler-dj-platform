@@ -2907,6 +2907,7 @@ pub fn collection_row(row: &dj_library::TrackRow) -> dj_domain::CollectionRow {
         sample_rate: row.sample_rate,
         analysis_lock: row.analysis_lock,
         bpm_trend: row.bpm_trend.clone(),
+        analysis_level: row.analysis_level.clone(),
         last_played_ms: row.last_played_ms,
     }
 }

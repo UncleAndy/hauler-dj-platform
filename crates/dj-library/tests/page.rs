@@ -35,6 +35,7 @@ fn row(title: &str, artist: &str, bpm: f64, genres: &[&str]) -> (TrackRow, Vec<S
         last_played_ms: None,
         analysis_lock: false,
         bpm_trend: String::new(),
+        analysis_level: "none".to_owned(),
     };
     let genres = genres.iter().map(|genre| (*genre).to_owned()).collect();
     (row, genres)

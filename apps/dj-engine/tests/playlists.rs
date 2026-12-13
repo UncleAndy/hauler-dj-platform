@@ -383,6 +383,7 @@ fn a_page_of_a_playlist_keeps_the_rows_whose_files_have_gone() {
             last_played_ms: None,
             analysis_lock: false,
             bpm_trend: String::new(),
+            analysis_level: "none".to_owned(),
         })
         .expect("a track the index knows");
 

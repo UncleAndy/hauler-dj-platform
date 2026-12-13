@@ -42,6 +42,8 @@ pub fn index_row(imported: &Imported) -> (TrackRow, Vec<genres::GenreName>) {
         analysis_lock: false,
         // A row built by an import has no grid yet; the flag arrives with the measurement, which rebuilds this row.
         bpm_trend: String::new(),
+        // A row built by an import has no measurements yet.
+        analysis_level: "none".to_owned(),
     };
     (row, genres::split(&imported.tags.genre))
 }

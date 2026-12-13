@@ -81,6 +81,7 @@ fn a_row_keeps_everything_the_list_shows() {
         last_played_ms: None,
         analysis_lock: false,
         bpm_trend: String::new(),
+        analysis_level: "none".to_owned(),
     };
     let wire = dj_engine::collection_row(&row);
     assert_eq!(wire.fingerprint, "10:a:b");
