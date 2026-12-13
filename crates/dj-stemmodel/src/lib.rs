@@ -126,8 +126,19 @@ fn dims(outlet: &ort::value::Outlet) -> Option<Vec<i64>> {
     }
 }
 
+fn sidecar_path(model: &Path) -> Option<std::path::PathBuf> {
+    // The export writes `htdemucs_6s.json` beside the graph. A model-store install may
+    // rename the graph to `model.onnx`, so accept `model.json` as well.
+    let direct = model.with_extension("json");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let generic = model.parent()?.join("model.json");
+    generic.is_file().then_some(generic)
+}
+
 fn read_sidecar(model: &Path) -> Option<serde_json::Value> {
-    let path = model.with_extension("json");
+    let path = sidecar_path(model)?;
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -348,7 +359,7 @@ impl StemModel {
         // The old export keeps STFT/iSTFT inside the graph; its final ConvTranspose is
         // pathological on cuDNN. The split export has a sidecar and can use CUDA with the
         // host-side inverse transform. `auto` therefore means CPU only for the old one.
-        let device = if device == dj_ort::Device::Auto && !model.with_extension("json").is_file() {
+        let device = if device == dj_ort::Device::Auto && sidecar_path(model).is_none() {
             dj_ort::Device::Cpu
         } else {
             device
