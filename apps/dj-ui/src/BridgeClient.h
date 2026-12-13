@@ -629,6 +629,8 @@ public:
     /// Measure the detailed features: Base when missing, then one decode for deep-1. One batch,
     /// the same progress window as `analyzePaths`.
     Q_INVOKABLE int analyzeDetailed(const QStringList &paths);
+    /// Generate and persist hotcues from existing full-deep analysis only.
+    Q_INVOKABLE int autoCues(const QStringList &paths);
     /// Stop the running analysis between files.
     Q_INVOKABLE int cancelAnalysis();
 

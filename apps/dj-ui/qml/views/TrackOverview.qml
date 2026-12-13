@@ -10,6 +10,7 @@ Item {
     id: overview
 
     required property var deckState
+    required property var cuePalette
     property WaveformEnvelope envelope
     /// Where a loop start has been marked but not yet closed, in source frames; negative means none.
     property real pendingLoopStart: -1
@@ -160,7 +161,8 @@ Item {
             }
             marks.push({
                 ratio: Math.max(0.0, Math.min(1.0, frame / total)),
-                color: slot < colors.length && colors[slot] ? String(colors[slot]) : "",
+                color: slot < colors.length && colors[slot] ? String(colors[slot])
+                       : overview.cuePalette[slot % overview.cuePalette.length],
                 label: slot < labels.length && labels[slot] ? String(labels[slot]) : ""
             });
         }

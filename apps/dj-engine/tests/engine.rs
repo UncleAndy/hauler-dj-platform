@@ -1159,6 +1159,108 @@ fn a_load_puts_the_saved_cues_back_on_the_deck() {
 }
 
 #[test]
+fn generated_cues_update_every_loaded_copy_and_keep_manual_slots() {
+    let decks = vec![Deck::new(DeckId::A), Deck::new(DeckId::B)];
+    let (_submissions, submission_rx) = std::sync::mpsc::channel();
+    let (loads, load_rx) = std::sync::mpsc::channel();
+    let cells = Arc::new(StateCells::new());
+    let mut graph = EngineGraph::new(
+        decks,
+        mixer_for(48_000),
+        submission_rx,
+        Arc::clone(&cells),
+        256,
+        load_rx,
+    );
+    let mut statics = Vec::new();
+    for deck in [DeckId::A, DeckId::B] {
+        let mut prepared = prepared_with(deck, vec![(0, 1_000)], None);
+        prepared.cue_meta = vec![(0, Some("Manual".to_owned()), Some("#123456".to_owned()))];
+        statics.push(prepared.static_info.clone());
+        loads
+            .send(GraphLoad::Attach(Box::new(prepared)))
+            .expect("attach");
+    }
+    let mut master = vec![0.0f32; 512];
+    let mut cue = vec![0.0f32; 512];
+    graph.render_pair(&mut master, &mut cue, 256);
+
+    loads
+        .send(GraphLoad::AutoCues {
+            path: std::path::PathBuf::from("/tmp/dj-engine-cue-test.wav"),
+            cues: vec![dj_library::Cue {
+                slot: 1,
+                frame: 24_000,
+                label: Some("Intro end".to_owned()),
+                color: None,
+            }],
+        })
+        .expect("auto cues");
+    graph.render_pair(&mut master, &mut cue, 256);
+
+    for deck in graph.decks() {
+        assert_eq!(
+            deck.hotcues()[0],
+            Some(1_000),
+            "manual cue position survives"
+        );
+        assert_eq!(deck.hotcues()[1], Some(24_000));
+        assert_eq!(deck.cue_labels()[0].as_deref(), Some("Manual"));
+        assert_eq!(deck.cue_labels()[1].as_deref(), Some("Intro end"));
+    }
+    let snapshot = cells.read(&statics, 48_000, 0, 0);
+    assert_eq!(snapshot.decks.len(), 2);
+    assert!(
+        snapshot
+            .decks
+            .iter()
+            .all(|deck| deck.cue_labels[1].as_deref() == Some("Intro end"))
+    );
+}
+
+#[test]
+fn generated_cues_do_not_follow_a_deck_that_has_changed_tracks() {
+    let decks = vec![Deck::new(DeckId::A)];
+    let (_submissions, submission_rx) = std::sync::mpsc::channel();
+    let (loads, load_rx) = std::sync::mpsc::channel();
+    let mut graph = EngineGraph::new(
+        decks,
+        mixer_for(48_000),
+        submission_rx,
+        Arc::new(StateCells::new()),
+        256,
+        load_rx,
+    );
+    let mut original = prepared_with(DeckId::A, Vec::new(), None);
+    original.path = Some(std::path::PathBuf::from("/tmp/old-track.wav"));
+    loads
+        .send(GraphLoad::Attach(Box::new(original)))
+        .expect("attach original");
+    let mut master = vec![0.0f32; 512];
+    let mut cue = vec![0.0f32; 512];
+    graph.render_pair(&mut master, &mut cue, 256);
+
+    let mut replacement = prepared_with(DeckId::A, Vec::new(), None);
+    replacement.path = Some(std::path::PathBuf::from("/tmp/new-track.wav"));
+    loads
+        .send(GraphLoad::Attach(Box::new(replacement)))
+        .expect("attach replacement");
+    loads
+        .send(GraphLoad::AutoCues {
+            path: std::path::PathBuf::from("/tmp/old-track.wav"),
+            cues: vec![dj_library::Cue {
+                slot: 0,
+                frame: 24_000,
+                label: Some("Intro end".to_owned()),
+                color: None,
+            }],
+        })
+        .expect("stale auto cues");
+    graph.render_pair(&mut master, &mut cue, 256);
+    assert_eq!(graph.decks()[0].hotcues()[0], None);
+}
+
+#[test]
 fn a_pad_name_and_colour_reach_the_state_and_the_writer() {
     let decks = vec![Deck::new(DeckId::A)];
     let (submissions, submission_rx) = std::sync::mpsc::channel();

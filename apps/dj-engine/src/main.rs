@@ -1498,6 +1498,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     let (file_requests, file_requests_rx) = std::sync::mpsc::channel::<AnalysisBatch>();
     let analysis_cancel = Arc::new(AtomicBool::new(false));
     let analysis_running = Arc::new(AtomicBool::new(false));
+    let (auto_cue_requests, auto_cue_requests_rx) = std::sync::mpsc::channel::<Vec<String>>();
     {
         let store = store.clone();
         let cells = Arc::clone(&cells);
@@ -1551,6 +1552,44 @@ fn run(argv: &[String]) -> Result<(), String> {
         });
     }
 
+    // Cue generation reads only stored metadata and writes through the metadata store; it never runs on a client
+    // connection or on the audio callback.
+    {
+        let store = store.clone();
+        let graph_loads = graph_loads.clone();
+        std::thread::spawn(move || {
+            while let Ok(paths) = auto_cue_requests_rx.recv() {
+                let mut added = 0_usize;
+                let mut skipped = 0_usize;
+                for path in paths {
+                    match dj_engine::meta::write_auto_cues(
+                        &store,
+                        volume(),
+                        root(),
+                        std::path::Path::new(&path),
+                    ) {
+                        Ok(dj_engine::meta::AutoCueOutcome::Added(cues)) => {
+                            added += cues.len();
+                            if let Err(error) = graph_loads.send(dj_engine::GraphLoad::AutoCues {
+                                path: std::path::PathBuf::from(&path),
+                                cues,
+                            }) {
+                                dj_engine::log::error(format!(
+                                    "Auto cues could not reach loaded decks: {error}"
+                                ));
+                            }
+                        }
+                        Ok(_) => skipped += 1,
+                        Err(error) => dj_engine::log::error(format!("Auto cues failed: {error}")),
+                    }
+                }
+                dj_engine::log::info(format!(
+                    "Auto cues finished: {added} added, {skipped} skipped"
+                ));
+            }
+        });
+    }
+
     // The playlist player's slot: the callback reads it every block, the player's own thread keeps the queue.
     let automix_slot = Arc::new(dj_engine::automix::Slot::new());
 
@@ -1562,6 +1601,7 @@ fn run(argv: &[String]) -> Result<(), String> {
             cells: Arc::clone(&cells),
             store: store.clone(),
             files: file_requests.clone(),
+            auto_cues: auto_cue_requests.clone(),
             analysis_cancel: Arc::clone(&analysis_cancel),
             analysis_running: Arc::clone(&analysis_running),
             loads: load_requests.clone(),
@@ -2688,6 +2728,8 @@ struct Workers {
     store: dj_library::Store,
     /// Files to measure that are not on a deck (DJP-MEDIA-004).
     files: Sender<AnalysisBatch>,
+    /// Generates cue points from existing full-deep metadata off the client and audio threads.
+    auto_cues: Sender<Vec<String>>,
     /// Stops the running batch between files.
     analysis_cancel: Arc<AtomicBool>,
     /// Whether a batch is being measured right now: a second press queues behind it, and the journal says so.
@@ -3820,6 +3862,19 @@ fn serve_client(
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(
                                     command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::AutoCues { command_id, paths } => {
+                            let ack = match work.auto_cues.send(paths) {
+                                Ok(()) => dj_domain::Ack::accepted(command_id),
+                                Err(_) => dj_domain::Ack::rejected(
+                                    command_id,
                                     dj_domain::RejectReason::InvalidValue,
                                 ),
                             };

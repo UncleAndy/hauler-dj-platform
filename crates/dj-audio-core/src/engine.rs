@@ -238,6 +238,7 @@ impl Engine {
             }
             DjCommand::AnalyzeTracks { .. }
             | DjCommand::AnalyzeDetailed { .. }
+            | DjCommand::AutoCues { .. }
             | DjCommand::AnalyzeCancel => Some(Ack::rejected(
                 command_id,
                 dj_domain::RejectReason::NotSupported,

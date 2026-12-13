@@ -1059,6 +1059,7 @@ Pane {
                     Layout.preferredHeight: 44
                     Layout.minimumHeight: 28
                     deckState: panel.deck
+                    cuePalette: panel.cuePalette
                     envelope: envelope
                     pendingLoopStart: panel.loopPending ? panel.loopStartFrame : -1
                 }

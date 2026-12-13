@@ -232,6 +232,7 @@ WaveformStats paintWaveform(QPainter &painter, const Waveform &waveform,
             painter.setFont(font);
             const QString text = cue.label.isEmpty() ? QString::number(slot + 1) : cue.label;
             const int baseline = area.top() + std::max(5, style.markFont) + 1;
+            painter.setPen(colour);
             if (cue.labelShift >= 0) {
                 painter.drawText(x + cue.labelShift, baseline, text);
             } else {

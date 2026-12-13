@@ -333,6 +333,28 @@ Pane {
     // together. Ctrl toggles one, Shift takes the run between the anchor and the click.
     property var selection: []
 
+    /// Auto cues is available only when every selected collection row has the full deep analysis.
+    readonly property bool selectedTracksAreDeep: {
+        const rows = browser.showingRows;
+        const chosen = browser.selection;
+        if (chosen.length === 0) {
+            return false;
+        }
+        for (const path of chosen) {
+            let selectedRow = null;
+            for (const row of rows) {
+                if (row.path === path) {
+                    selectedRow = row;
+                    break;
+                }
+            }
+            if (selectedRow === null || browser.analysisLevel(selectedRow) !== "deep") {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// The rows the rail offers: collection, playlists, the tree under them, files. One flat list, so one index
     /// names the cursor's place and nothing else has to agree with it.
     readonly property var railRows: {
@@ -884,6 +906,25 @@ Pane {
         browser.beginAnalyze();
         Bridge.analyzeDetailed(chosen);
         browser.lastAction = "detailed analysis of %1%2"
+            .arg(chosen.length)
+            .arg(skipped > 0 ? ", %1 locked".arg(skipped) : "");
+        return true;
+    }
+
+    /// Ask the engine to add cues only where full deep analysis exists; the engine owns that gate and the save.
+    function autoCuesSelection() {
+        const chosen = [];
+        for (const path of browser.selection) {
+            if (browser.lockedSelection.indexOf(path) < 0)
+                chosen.push(path);
+        }
+        const skipped = browser.selection.length - chosen.length;
+        if (chosen.length === 0) {
+            browser.lastAction = skipped > 0 ? "all chosen tracks are locked" : "nothing selected";
+            return false;
+        }
+        Bridge.autoCues(chosen);
+        browser.lastAction = "Auto cues requested for %1%2"
             .arg(chosen.length)
             .arg(skipped > 0 ? ", %1 locked".arg(skipped) : "");
         return true;
@@ -2177,6 +2218,14 @@ Pane {
             enabled: browser.section === "collection" && browser.selection.length > 0
                      && browser.lockedSelection.length < browser.selection.length
             onClicked: browser.analyzeDetailedSelection()
+        }
+        MenuEntry {
+            objectName: "autoCuesSelection"
+            text: qsTr("Auto cues")
+            enabled: browser.section === "collection" && browser.selection.length > 0
+                     && browser.lockedSelection.length < browser.selection.length
+                     && browser.selectedTracksAreDeep
+            onClicked: browser.autoCuesSelection()
         }
     }
 

@@ -21,6 +21,7 @@ use dj_domain::{
 use dj_mixer::{ChannelSettings, CrossAssign, CrossfaderCurve, Mixer};
 use dj_sync::{DeckClock, Phase, PitchLimits, RateTrim, Reading, SyncMode, plan as plan_sync};
 
+pub mod auto_cues;
 pub mod automix;
 pub mod beatmodel;
 pub mod clap2model;
@@ -2476,6 +2477,13 @@ pub enum GraphLoad {
         /// The grid, in source frames. Boxed: a grid of segments outweighs the other variants.
         grid: Box<BeatGrid>,
     },
+    /// Cues just written for a file: update every deck still holding that exact path.
+    AutoCues {
+        /// The file whose saved cues changed.
+        path: std::path::PathBuf,
+        /// New cues only; occupied deck slots are never replaced.
+        cues: Vec<dj_library::Cue>,
+    },
 }
 
 /// A reversed window the graph asks the worker for.
@@ -2803,6 +2811,13 @@ pub enum Routed {
         /// The files to measure.
         paths: Vec<String>,
     },
+    /// Assign generated hotcues to tracks with full deep analysis, off the client and audio threads.
+    AutoCues {
+        /// The command being answered.
+        command_id: u64,
+        /// The selected files.
+        paths: Vec<String>,
+    },
     /// Read a page of the collection (DJP-MEDIA-007): the engine owns the index, the browser asks.
     Query {
         /// The command being answered.
@@ -3004,6 +3019,10 @@ pub fn route(command: &ScheduledCommand) -> Routed {
             parallel: *parallel,
         },
         DjCommand::AnalyzeDetailed { paths } => Routed::DetailedFiles {
+            paths: paths.clone(),
+        },
+        DjCommand::AutoCues { paths } => Routed::AutoCues {
+            command_id: command.id,
             paths: paths.clone(),
         },
         DjCommand::AnalyzeCancel => Routed::AnalyzeStop,
@@ -3780,6 +3799,26 @@ impl EngineGraph {
                 GraphLoad::SetGrid { deck, grid } => {
                     if let Some(index) = self.decks.iter().position(|held| held.id() == deck) {
                         self.decks[index].set_beat_grid(*grid);
+                    }
+                }
+                GraphLoad::AutoCues { path, cues } => {
+                    for index in 0..self.decks.len() {
+                        if self.paths[index].as_ref() != Some(&path) {
+                            continue;
+                        }
+                        for cue in &cues {
+                            let slot = usize::from(cue.slot);
+                            if slot >= HOTCUE_SLOTS
+                                || self.decks[index].hotcues()[slot].is_some()
+                                || !self.decks[index].set_hotcue(slot, cue.frame)
+                            {
+                                continue;
+                            }
+                            let label = cue.label.clone();
+                            let color = cue.color.clone();
+                            self.decks[index].set_cue_meta(slot, label.clone(), color.clone());
+                            self.cells.set_cue_meta(index, slot, label, color);
+                        }
                     }
                 }
                 GraphLoad::Clear { deck } => {

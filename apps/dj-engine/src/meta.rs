@@ -1083,6 +1083,49 @@ pub fn write_edit(store: &Store, volume: &str, root: &Path, edit: &MetaEdit) -> 
         .map_err(|error| error.to_string())
 }
 
+/// What happened when the engine tried to add automatic cue points to one record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoCueOutcome {
+    /// These new cues were saved to both metadata copies.
+    Added(Vec<dj_library::Cue>),
+    /// The record does not have the required full deep analysis.
+    SkippedNotDeep,
+    /// No valid candidate or free cue slot was available.
+    SkippedNoCandidates,
+}
+
+/// Add automatic cues to the existing record, preserving every occupied slot and all other metadata.
+pub fn write_auto_cues(
+    store: &Store,
+    volume: &str,
+    root: &Path,
+    path: &Path,
+) -> Result<AutoCueOutcome, String> {
+    let mut meta = store
+        .load(volume, root, path)
+        .map_err(|error| format!("{}: {error}", path.display()))?
+        .meta;
+    if dj_library::index::analysis_level::of_record(&meta)
+        != dj_library::index::analysis_level::DEEP
+    {
+        return Ok(AutoCueOutcome::SkippedNotDeep);
+    }
+    let additions = crate::auto_cues::generate(&meta);
+    if additions.is_empty() {
+        return Ok(AutoCueOutcome::SkippedNoCandidates);
+    }
+    meta.cues.extend(additions.iter().cloned());
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or_default();
+    meta.bump(now_ms);
+    store
+        .save(volume, root, path, &meta)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(AutoCueOutcome::Added(additions))
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {

@@ -652,6 +652,11 @@ pub enum DjCommand {
         /// The files to measure.
         paths: Vec<String>,
     },
+    /// Suggest hotcues for selected tracks that already carry the full `deep` analysis level.
+    AutoCues {
+        /// The files to process; tracks below `deep` are refused by the engine.
+        paths: Vec<String>,
+    },
     /// Stop a running analysis between files: the file in hand is finished.
     AnalyzeCancel,
     /// Внешняя модель удара: скачать или удалить (ADR-0012).
@@ -1070,6 +1075,7 @@ impl DjCommand {
             | DjCommand::AnalyzeTrack { .. }
             | DjCommand::AnalyzeTracks { .. }
             | DjCommand::AnalyzeDetailed { .. }
+            | DjCommand::AutoCues { .. }
             | DjCommand::AnalyzeCancel
             | DjCommand::ImportAnswer { .. }
             | DjCommand::Model { .. }
