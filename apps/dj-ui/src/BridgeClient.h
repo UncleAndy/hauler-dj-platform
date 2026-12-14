@@ -696,6 +696,8 @@ public:
     /// Slip: the sound may jump or repeat while the track under it keeps running (DJP-DECK-007).
     Q_INVOKABLE int setSlip(const QString &deck, bool enabled);
     Q_INVOKABLE int setReverse(const QString &deck, bool enabled);
+    /// The four lanes are Vocal, Drum, Bass, Other; an empty mask selects Original.
+    Q_INVOKABLE int setStemSelection(const QString &deck, const QVariantList &selection);
     /// Follow another deck's beat, or stop following it (DJP-SYNC-002).
     ///
     /// The mode is a word the protocol uses: `off`, `tempo` or `beat`. The engine refuses anything else,

@@ -247,6 +247,10 @@ int main(int argc, char *argv[])
         QStringLiteral("sync-check"),
         QStringLiteral("Load two decks, make one the master through its button, put the other on its "
                        "beat, and require the state and the phase meter to agree with the engine."));
+    const QCommandLineOption stemCheckOption(
+        QStringLiteral("stem-check"),
+        QStringLiteral("With --connect, --load and --load-b: check stem selection, availability, "
+                       "loop switching and return to Original."));
     const QCommandLineOption transportExtrasOption(
         QStringLiteral("transport-extras-check"),
         QStringLiteral("With --connect and --load: press a jump and require the play head on a beat of "
@@ -737,6 +741,7 @@ int main(int argc, char *argv[])
     parser.addOption(soakSecondsOption);
     parser.addOption(syncCheckOption);
     parser.addOption(transportExtrasOption);
+    parser.addOption(stemCheckOption);
     parser.addOption(gridHereOption);
     parser.addOption(tempoRecheckOption);
     parser.addOption(cueWriteOption);
@@ -2023,6 +2028,10 @@ int main(int argc, char *argv[])
         return runLoopBeatsCheck(engine, bridge.get(), parser, loadOption, connectOption);
     }
 
+    if (parser.isSet(stemCheckOption)) {
+        return checks::runStemCheck(engine, bridge.get(), parser.value(connectOption),
+                                    parser.value(loadOption), parser.value(loadSecondOption));
+    }
     if (parser.isSet(transportExtrasOption)) {
         return runTransportExtrasCheck(engine, bridge.get(), parser, loadOption, connectOption);
     }

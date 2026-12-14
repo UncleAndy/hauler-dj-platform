@@ -7922,4 +7922,110 @@ int runScenario(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandLin
     return djui::runScenarios(*bridge, *window, QStringLiteral("A"), path);
 }
 
+int runStemCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, const QString& socket,
+                 const QString& stemmed, const QString& plain)
+{
+    if (stemmed.isEmpty() || plain.isEmpty() || stemmed == plain) {
+        std::fprintf(stderr, "dj-ui: --stem-check needs distinct --load and --load-b files\n");
+        return 1;
+    }
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    if (!window) {
+        return 1;
+    }
+    const auto waitFor = [](const std::function<bool()>& ready, int budget) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < budget) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (ready()) return true;
+            QThread::msleep(10);
+        }
+        return ready();
+    };
+    const auto deck = [&]() { return deckById(bridge->snapshot(), QStringLiteral("A")); };
+    bridge->connectToEngine(socket);
+    if (!waitFor([&]() { return bridge->isConnected(); }, 3000)) {
+        std::fprintf(stderr, "dj-ui: --stem-check has no engine\n");
+        return 1;
+    }
+    bridge->load(QStringLiteral("A"), stemmed);
+    if (!waitFor([&]() { return deck().value(QStringLiteral("path")).toString() == stemmed
+                             && deck().value(QStringLiteral("load")).toString() == QStringLiteral("Ready"); }, 10000)) {
+        std::fprintf(stderr, "dj-ui: stemmed track did not load\n");
+        return 1;
+    }
+    auto* disclosure = findItem(window->contentItem(), QStringLiteral("stemDisclosure_A"));
+    if (!disclosure || !disclosure->property("enabled").toBool()) {
+        std::fprintf(stderr, "dj-ui: the Stem control of a stemmed track is %s; availability %s\n",
+                     disclosure ? "disabled" : "missing",
+                     qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(
+                         deck().value(QStringLiteral("stem_available"))).toJson(QJsonDocument::Compact))));
+        return 1;
+    }
+    const QVariantList available = deck().value(QStringLiteral("stem_available")).toList();
+    if (available.size() != 4 || !available[0].toBool() || !available[1].toBool()
+        || available[2].toBool() || available[3].toBool()) {
+        std::fprintf(stderr, "dj-ui: unexpected stem availability: %s\n",
+                     qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(available).toJson(QJsonDocument::Compact))));
+        return 1;
+    }
+    QMetaObject::invokeMethod(disclosure, "clicked");
+    QCoreApplication::processEvents();
+    const QStringList names = {QStringLiteral("Vocal"), QStringLiteral("Drum"),
+                               QStringLiteral("Bass"), QStringLiteral("Other")};
+    for (int i = 0; i < 4; ++i) {
+        auto* button = findItem(window->contentItem(), QStringLiteral("stem_A_") + names[i]);
+        if (!button || button->property("text").toString() != names[i]
+            || button->property("enabled").toBool() != (i < 2)) {
+            std::fprintf(stderr, "dj-ui: stem button %d missing, mislabelled or incorrectly enabled\n", i);
+            return 1;
+        }
+    }
+    const auto selection = [&]() { return deck().value(QStringLiteral("stem_selection")).toList(); };
+    auto* vocal = findItem(window->contentItem(), QStringLiteral("stem_A_Vocal"));
+    auto* drum = findItem(window->contentItem(), QStringLiteral("stem_A_Drum"));
+    auto* original = findItem(window->contentItem(), QStringLiteral("stem_A_Original"));
+    if (!vocal || !drum || !original || !original->property("enabled").toBool()) return 1;
+    const auto press = [](QQuickItem* item) { QMetaObject::invokeMethod(item, "clicked"); };
+    const auto selected = [&](bool v, bool d) {
+        const QVariantList mask = selection();
+        if (mask.isEmpty()) return !v && !d; // The default empty mask is omitted on the wire.
+        return mask.size() == 4 && mask[0].toBool() == v && mask[1].toBool() == d
+               && !mask[2].toBool() && !mask[3].toBool();
+    };
+    const qlonglong before = deck().value(QStringLiteral("source_frame")).toLongLong();
+    press(vocal);
+    if (!waitFor([&]() { return selected(true, false); }, 3000)
+        || !vocal->property("lit").toBool()
+        || deck().value(QStringLiteral("source_frame")).toLongLong() != before) {
+        std::fprintf(stderr, "dj-ui: vocal selection was not published without a seek\n");
+        return 1;
+    }
+    // An incomplete captured loop must not postpone the change until its boundary.
+    bridge->setLoop(QStringLiteral("A"), true, 0, 48000);
+    press(drum);
+    if (!waitFor([&]() { return selected(true, true); }, 3000)) {
+        std::fprintf(stderr, "dj-ui: drum selection waited for a loop boundary\n");
+        return 1;
+    }
+    press(original);
+    if (!waitFor([&]() { return selected(false, false); }, 3000)) {
+        std::fprintf(stderr, "dj-ui: Original left the mask %s (button %s, engine %s)\n",
+                     qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(selection()).toJson(QJsonDocument::Compact))),
+                     original->property("enabled").toBool() ? "enabled" : "disabled",
+                     qPrintable(bridge->status()));
+        return 1;
+    }
+    bridge->load(QStringLiteral("A"), plain);
+    if (!waitFor([&]() { return deck().value(QStringLiteral("path")).toString() == plain
+                             && deck().value(QStringLiteral("load")).toString() == QStringLiteral("Ready"); }, 10000)
+        || disclosure->property("enabled").toBool()
+        || !selected(false, false)) {
+        std::fprintf(stderr, "dj-ui: plain track kept a playable stem or old selection\n");
+        return 1;
+    }
+    std::fprintf(stdout, "dj-ui: stem controls, selection, loop switching and plain-track fallback passed\n");
+    return 0;
+}
 } // namespace checks

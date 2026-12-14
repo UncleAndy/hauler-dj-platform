@@ -1,6 +1,6 @@
 # Stem playback in a deck
 
-**Status: DRAFT, pending owner approval. No implementation is authorized by this document alone.**
+**Status: APPROVED BY OWNER (2026-12-14). Implementation authorized for the stem-playback scope.**
 
 ## Intent
 

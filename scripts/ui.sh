@@ -759,6 +759,37 @@ case "${1:-}" in
     ;;
 
 
+  --stem-check)
+    # The stems a deck actually plays: sidecars from the engine's own writer, a real engine on a null
+    # sink, and the window's buttons. Availability, the four toggles, Original, a change made inside a
+    # captured loop, and the fall back to Original on a track without sidecars are read from the
+    # engine's snapshot — the panel's own word is not evidence.
+    cargo build --quiet -p dj-engine -p dj-headless
+    engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
+    headless_bin="${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-headless"
+    run_dir="$(mktemp -d)"
+    export XDG_DATA_HOME="$run_dir/data"
+    export XDG_CONFIG_HOME="$run_dir/config"
+    mkdir -p "$run_dir/config" "$run_dir/.dj-stems/stem-track"
+    "$headless_bin" sine --frames 144000 --rate 48000 --out "$run_dir/stem-track.wav" >/dev/null
+    "$headless_bin" sine --frames 144000 --rate 48000 --out "$run_dir/plain-track.wav" >/dev/null
+    cargo run --quiet --locked -p dj-engine --example stem_fixture -- "$run_dir/stem-track.wav"
+    socket="$run_dir/engine.sock"
+    "$engine_bin" --null-sink --socket "$socket" --block 256 &
+    engine_pid=$!
+    cleanup() {
+      kill "$engine_pid" 2>/dev/null || true
+      wait "$engine_pid" 2>/dev/null || true
+      rm -rf "$run_dir"
+    }
+    trap cleanup EXIT
+    for _ in $(seq 1 100); do
+      [ -S "$socket" ] && break
+      sleep 0.05
+    done
+    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --connect "$socket" \
+      --stem-check --load "$run_dir/stem-track.wav" --load-b "$run_dir/plain-track.wav"
+    ;;
   --engine-check)
     # The controller program the checks talk to must be the copy this tree just built, not whatever an older install
     # left on the path: a stale copy answers "--device: no such action" and the window looks broken while the sources

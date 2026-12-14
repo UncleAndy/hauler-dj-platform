@@ -549,6 +549,13 @@ Pane {
     /// not here any more: the two modes are global, and they live in `UiSettings`, where the mixer's
     /// switches and every deck read the one value (owner's decision, 14.11).
     property bool stripOpen: false
+    property bool stemOpen: false
+    readonly property var stemAvailable: panel.deck.stem_available || [false, false, false, false]
+    readonly property var stemSelection: panel.deck.stem_selection || [false, false, false, false]
+    readonly property bool stemReady: panel.stemAvailable[0] === true
+                                       || panel.stemAvailable[1] === true
+                                       || panel.stemAvailable[2] === true
+                                       || panel.stemAvailable[3] === true
 
     /// The nearest line of this deck's grid, or the frame itself when there is no grid to snap to.
     function onTheGrid(frame) {
@@ -792,6 +799,7 @@ Pane {
         // Another track is another set of taps: the head of this one says nothing about the last one.
         const held = panel.deck !== null && panel.deck.path !== undefined ? panel.deck.path : "";
         if (held !== panel.tapPath) {
+            panel.stemOpen = false;
             panel.tapPath = held;
             panel.taps = [];
         }
@@ -1191,6 +1199,17 @@ Pane {
                 ToolTip.text: qsTr("Show the loop sizes and the beatjumps of this deck")
                 onClicked: panel.stripOpen = !panel.stripOpen
             }
+            ToggleButton {
+                objectName: "stemDisclosure_" + panel.deckId
+                text: qsTr("Stem") + (panel.stemOpen ? " ▾" : " ▸")
+                font.pixelSize: 10
+                enabled: panel.live && panel.stemReady
+                focusPolicy: Qt.NoFocus
+                lit: panel.stemOpen
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Choose the stems of this deck")
+                onClicked: panel.stemOpen = !panel.stemOpen
+            }
             // Slip wears the same colour as Loop when it is on: a mode has to look like a mode.
             ToggleButton {
                 objectName: "slip_" + panel.deckId
@@ -1338,6 +1357,48 @@ Pane {
                     Bridge.setAnalysisLock(panel.deckId, panel.lockWanted);
                 }
             }
+        }
+
+        RowLayout {
+            objectName: "stemRow_" + panel.deckId
+            Layout.fillWidth: true
+            visible: panel.stemOpen && !panel.compact
+            spacing: 3
+            Repeater {
+                model: [qsTr("Vocal"), qsTr("Drum"), qsTr("Bass"), qsTr("Other")]
+                ToggleButton {
+                    required property int index
+                    required property string modelData
+                    objectName: "stem_" + panel.deckId + "_" + ["Vocal", "Drum", "Bass", "Other"][index]
+                    text: modelData
+                    font.pixelSize: 10
+                    Layout.preferredWidth: 54
+                    Layout.preferredHeight: 20
+                    enabled: panel.live && panel.stemAvailable[index] === true
+                    focusPolicy: Qt.NoFocus
+                    lit: panel.stemSelection[index] === true
+                    onClicked: {
+                        const mask = [false, false, false, false];
+                        for (let i = 0; i < 4; ++i) {
+                            mask[i] = panel.stemSelection[i] === true;
+                        }
+                        mask[index] = !mask[index];
+                        Bridge.setStemSelection(panel.deckId, mask);
+                    }
+                }
+            }
+            ToggleButton {
+                objectName: "stem_" + panel.deckId + "_Original"
+                text: qsTr("Original")
+                font.pixelSize: 10
+                Layout.preferredWidth: 64
+                Layout.preferredHeight: 20
+                enabled: panel.live && panel.stemReady
+                focusPolicy: Qt.NoFocus
+                lit: !panel.stemSelection.some(selected => selected === true)
+                onClicked: Bridge.setStemSelection(panel.deckId, [false, false, false, false])
+            }
+            Item { Layout.fillWidth: true }
         }
 
         // A loop of the music rather than of the hand: the sizes make a loop of whole beats and the arrows

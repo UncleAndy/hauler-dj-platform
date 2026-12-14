@@ -3698,6 +3698,22 @@ int BridgeClient::setReverse(const QString &deck, bool enabled)
     return sendCommand(deck, command);
 }
 
+int BridgeClient::setStemSelection(const QString &deck, const QVariantList &selection)
+{
+    if (selection.size() != 4) {
+        warn(QStringLiteral("stem selection needs four lanes"));
+        return -1;
+    }
+    QJsonArray mask;
+    for (const QVariant &lane : selection) {
+        mask.append(lane.toBool());
+    }
+    const QJsonObject command{{QStringLiteral("SetStemSelection"),
+                               QJsonObject{{QStringLiteral("deck"), deck},
+                                           {QStringLiteral("selection"), mask}}}};
+    return sendCommand(deck, command);
+}
+
 int BridgeClient::setSync(const QString &deck, const QString &mode)
 {
     QJsonObject options;

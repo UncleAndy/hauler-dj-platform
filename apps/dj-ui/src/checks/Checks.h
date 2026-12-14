@@ -203,6 +203,8 @@ int runMasterCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSettin
                    const QCommandLineOption& connectOption);
 ;
 
+int runStemCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, const QString& socket,
+                 const QString& stemmed, const QString& plain);
 int runTransportExtrasCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
                             QCommandLineParser& parser, const QCommandLineOption& loadOption,
                             const QCommandLineOption& connectOption);

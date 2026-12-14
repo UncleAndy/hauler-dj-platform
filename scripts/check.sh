@@ -36,6 +36,7 @@ step docs            bash scripts/check-docs.sh
 step launcher        bash scripts/launcher-check.sh
 step device-choice   bash scripts/device-choice-check.sh
 step smoke           bash scripts/ui.sh --smoke
+step stem-check      bash scripts/ui.sh --stem-check
 step engine-check    bash scripts/ui.sh --engine-check
 step curve           bash scripts/curve-check.sh
 step fx              bash scripts/fx-check.sh
