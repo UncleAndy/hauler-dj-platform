@@ -1,4 +1,6 @@
 //! Persist separated stems beside a track, without replacing earlier output.
+use dj_codec::{PrefetchConfig, Prefetcher};
+use dj_deck::DeckSource;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -26,18 +28,154 @@ pub fn track_stem_directory(track: &Path) -> Option<PathBuf> {
     Some(parent.join(".dj-stems").join(name))
 }
 
-/// Existing playback sidecars in Vocal, Drum, Bass, Other UI order.
-pub fn playback_stem_paths(track: &Path) -> [Option<PathBuf>; 4] {
-    let Some(directory) = track_stem_directory(track) else {
-        return std::array::from_fn(|_| None);
+/// Sidecars summed into each UI lane, in Vocal, Drum, Bass, Other order.
+///
+/// The separator writes six lanes and a deck has four buttons. Everything that is neither vocals,
+/// drums nor bass belongs to Other — a guitar or a piano must not fall silent just because the deck
+/// has no button of its own for it (owner's rule, 14.12).
+pub fn playback_stem_lanes(track: &Path) -> [Vec<PathBuf>; 4] {
+    let existing = |names: &[&str]| -> Vec<PathBuf> {
+        let Some(directory) = track_stem_directory(track) else {
+            return Vec::new();
+        };
+        names
+            .iter()
+            .map(|name| directory.join(format!("{name}.flac")))
+            .filter(|path| {
+                std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+            })
+            .collect()
     };
-    ["vocals.flac", "drums.flac", "bass.flac", "other.flac"].map(|name| {
-        let path = directory.join(name);
-        std::fs::symlink_metadata(&path)
-            .ok()
-            .filter(|metadata| metadata.file_type().is_file())
-            .map(|_| path)
-    })
+    [
+        existing(&["vocals"]),
+        existing(&["drums"]),
+        existing(&["bass"]),
+        existing(&["other", "guitar", "piano"]),
+    ]
+}
+
+/// One UI lane played as one source: the files summed into it.
+///
+/// The separator can leave three lanes that are neither vocals, drums nor bass, and a deck has one
+/// button for all of them. The sum happens here, off the deck, so the callback still sees one reader
+/// per lane and nothing about the mix depends on how many files a lane happens to hold.
+pub struct LaneReader {
+    readers: Vec<Prefetcher>,
+    /// Room for the second and further files of the lane: `read` never allocates.
+    scratch: Vec<f32>,
+    sample_rate: u32,
+    frames: Option<u64>,
+}
+
+impl LaneReader {
+    /// Open every file of a lane, each resampled onto `target_rate`.
+    pub fn open(
+        paths: &[PathBuf],
+        config: PrefetchConfig,
+        target_rate: u32,
+    ) -> Result<Self, String> {
+        let mut readers = Vec::with_capacity(paths.len());
+        for path in paths {
+            let reader = Prefetcher::open_resampled(path, config, target_rate)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            readers.push(reader);
+        }
+        let first = readers
+            .first()
+            .ok_or_else(|| "a lane needs at least one file".to_string())?;
+        let sample_rate = first.info().sample_rate;
+        let frames = first.info().frames;
+        if readers.iter().any(|reader| {
+            reader.info().sample_rate != sample_rate || reader.info().frames != frames
+        }) {
+            return Err("the files of one lane do not share a timebase".to_string());
+        }
+        Ok(Self {
+            readers,
+            scratch: vec![0.0; config.block_frames * 2],
+            sample_rate,
+            frames,
+        })
+    }
+
+    /// Frames buffered by every file of the lane: the scarcest one decides.
+    pub fn wait_ready(
+        &mut self,
+        frames: usize,
+        timeout: std::time::Duration,
+    ) -> Result<usize, String> {
+        let mut ready = frames;
+        for reader in &mut self.readers {
+            let buffered = reader
+                .wait_ready(frames, timeout)
+                .map_err(|error| error.to_string())?;
+            ready = ready.min(buffered);
+        }
+        Ok(ready)
+    }
+}
+
+impl DeckSource for LaneReader {
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn frames(&self) -> Option<u64> {
+        self.frames
+    }
+
+    /// Read the first file straight into `out` and add the rest a chunk at a time.
+    ///
+    /// The lane is as long as its first file: the loader has already refused a lane whose files
+    /// disagree about the timebase, so a short tail would mean a corrupt file, not a shorter lane.
+    fn read(&mut self, out: &mut [f32]) -> Result<usize, String> {
+        let Some((first, rest)) = self.readers.split_first_mut() else {
+            return Ok(0);
+        };
+        let read = first.read(out)?;
+        let chunk = self.scratch.len().min(out.len());
+        if chunk == 0 {
+            return Ok(read);
+        }
+        for reader in rest {
+            let mut done = 0;
+            while done < read * 2 {
+                let want = (read * 2 - done).min(chunk);
+                let got = reader.read(&mut self.scratch[..want])?;
+                if got == 0 {
+                    break;
+                }
+                for (slot, extra) in out[done..done + got * 2]
+                    .iter_mut()
+                    .zip(&self.scratch[..got * 2])
+                {
+                    *slot += *extra;
+                }
+                done += got * 2;
+            }
+        }
+        Ok(read)
+    }
+
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        for reader in &mut self.readers {
+            // The trait's seek, not the prefetcher's: one answers in frames and a message, the
+            // other in a `SeekOutcome`, and a lane has to behave like any other source here.
+            <Prefetcher as DeckSource>::seek(reader, frame)?;
+        }
+        Ok(frame)
+    }
+
+    fn request_seek(&mut self, frame: u64) -> Result<u64, String> {
+        for reader in &mut self.readers {
+            <Prefetcher as DeckSource>::request_seek(reader, frame)?;
+        }
+        Ok(frame)
+    }
+
+    fn wait_for(&mut self, frames: usize) -> Result<usize, String> {
+        self.wait_ready(frames, std::time::Duration::from_secs(5))
+    }
 }
 
 /// Balance below this share is treated as a model-empty stem and is not encoded.
@@ -433,5 +571,74 @@ mod tests {
         assert!(write_flac_stems(&track, &stems, &[1.0; 6]).is_err());
         assert!(!root.join(".dj-stems").exists());
         fs::remove_dir_all(root).unwrap_or_else(|error| panic!("clean temp dir: {error}"));
+    }
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::{playback_stem_lanes, track_stem_directory};
+    use std::fs;
+    use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_directory() -> std::path::PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("dj-stem-lanes-{nonce}"));
+        fs::create_dir_all(&path).unwrap_or_else(|error| panic!("create temp dir: {error}"));
+        path
+    }
+
+    fn write_lane(directory: &Path, name: &str) {
+        let stem_dir = directory.join(".dj-stems").join("track");
+        fs::create_dir_all(&stem_dir).unwrap_or_else(|error| panic!("create stems: {error}"));
+        fs::write(stem_dir.join(format!("{name}.flac")), b"x")
+            .unwrap_or_else(|error| panic!("write lane: {error}"));
+    }
+
+    #[test]
+    fn other_collects_every_lane_that_is_not_vocal_drum_or_bass() {
+        let directory = temp_directory();
+        let track = directory.join("track.wav");
+        for name in ["other", "guitar", "piano", "vocals"] {
+            write_lane(&directory, name);
+        }
+
+        let lanes = playback_stem_lanes(&track);
+        let names: Vec<Vec<String>> = lanes
+            .iter()
+            .map(|lane| {
+                lane.iter()
+                    .filter_map(|path| {
+                        path.file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned())
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                vec!["vocals".to_string()],
+                Vec::new(),
+                Vec::new(),
+                vec![
+                    "other".to_string(),
+                    "guitar".to_string(),
+                    "piano".to_string()
+                ],
+            ]
+        );
+
+        // A missing piano does not take the guitar down with it.
+        let Some(stem_dir) = track_stem_directory(&track) else {
+            panic!("the track has a stem directory");
+        };
+        fs::remove_file(stem_dir.join("piano.flac"))
+            .unwrap_or_else(|error| panic!("remove piano: {error}"));
+        let lanes = playback_stem_lanes(&track);
+        assert_eq!(lanes[3].len(), 2);
     }
 }

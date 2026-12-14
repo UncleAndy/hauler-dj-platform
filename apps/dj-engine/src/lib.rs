@@ -2530,8 +2530,8 @@ pub enum GraphLoad {
         material: Vec<f32>,
         /// Synchronized lane material, omitted for unavailable or unreadable sidecars.
         stems: Box<[Option<Vec<f32>>; 4]>,
-        /// Sidecar identities that were used to make the lane material.
-        stem_paths: Box<[Option<std::path::PathBuf>; 4]>,
+        /// Sidecars that were summed into each lane of that material.
+        stem_paths: Box<StemPaths>,
     },
     /// The cache finished building this track after the deck had already started streaming it.
     ///
@@ -2583,8 +2583,8 @@ pub struct ReverseRequest {
     pub frames: u64,
     /// Deck source rate; stem windows are resampled to this canonical timeline.
     pub sample_rate: u32,
-    /// Matching sidecar paths in Vocal, Drum, Bass, Other order.
-    pub stem_paths: [Option<std::path::PathBuf>; 4],
+    /// Sidecars summed into each lane, in Vocal, Drum, Bass, Other order.
+    pub stem_paths: StemPaths,
 }
 
 /// What the loader hands back to the graph once the deck is playable.
@@ -2595,8 +2595,8 @@ pub struct PreparedTrack {
     pub source: Box<dyn DeckSource>,
     /// Prepared synchronized lanes in Vocal, Drum, Bass, Other order.
     pub stems: [Option<Box<dyn DeckSource>>; 4],
-    /// Valid sidecar paths in the same order, for the reverse-window worker.
-    pub stem_paths: [Option<std::path::PathBuf>; 4],
+    /// Sidecars summed into each lane, for the reverse-window worker.
+    pub stem_paths: StemPaths,
     /// Display metadata.
     pub track: Option<TrackMeta>,
     /// Static half of the snapshot for this deck.
@@ -3247,7 +3247,9 @@ pub fn prepare_track(
 }
 
 type StemSources = [Option<Box<dyn DeckSource>>; 4];
-type StemPaths = [Option<std::path::PathBuf>; 4];
+/// Files summed into each UI lane, in Vocal, Drum, Bass, Other order: Other holds every lane that is
+/// neither vocals, drums nor bass.
+type StemPaths = [Vec<std::path::PathBuf>; 4];
 
 fn prepare_stem_sources(
     track: &std::path::Path,
@@ -3256,45 +3258,44 @@ fn prepare_stem_sources(
     target_frames: Option<u64>,
 ) -> (StemSources, StemPaths) {
     let mut sources = std::array::from_fn(|_| None);
-    let mut valid_paths = std::array::from_fn(|_| None);
+    let mut valid_lanes = std::array::from_fn(|_| Vec::new());
     let Some(target_frames) = target_frames else {
-        return (sources, valid_paths);
+        return (sources, valid_lanes);
     };
-    for (index, path) in stems::playback_stem_paths(track).into_iter().enumerate() {
-        let Some(path) = path else {
+    for (index, lanes) in stems::playback_stem_lanes(track).into_iter().enumerate() {
+        let Some(first) = lanes.first() else {
             continue;
         };
-        let mut prefetcher = match Prefetcher::open_resampled(&path, config, target_rate) {
-            Ok(prefetcher) => prefetcher,
+        let mut reader = match stems::LaneReader::open(&lanes, config, target_rate) {
+            Ok(reader) => reader,
             Err(error) => {
                 eprintln!(
                     "dj-engine: stem lane {} unavailable: {error}",
-                    path.display()
+                    first.display()
                 );
                 continue;
             }
         };
-        let info = prefetcher.info();
-        if info.sample_rate != target_rate || info.frames != Some(target_frames) {
+        if reader.sample_rate() != target_rate || reader.frames() != Some(target_frames) {
             eprintln!(
                 "dj-engine: stem lane {} is not aligned with the original track; disabling it",
-                path.display()
+                first.display()
             );
             continue;
         }
         if let Err(error) =
-            prefetcher.wait_ready(config.window_frames, std::time::Duration::from_secs(60))
+            reader.wait_ready(config.window_frames, std::time::Duration::from_secs(60))
         {
             eprintln!(
                 "dj-engine: stem lane {} did not become ready: {error}",
-                path.display()
+                first.display()
             );
             continue;
         }
-        sources[index] = Some(Box::new(prefetcher));
-        valid_paths[index] = Some(path);
+        sources[index] = Some(Box::new(reader));
+        valid_lanes[index] = lanes;
     }
-    (sources, valid_paths)
+    (sources, valid_lanes)
 }
 
 /// Prepare a track, told the key the file already records.
@@ -3556,8 +3557,8 @@ pub struct EngineGraph {
     meta: Option<std::sync::mpsc::Sender<MetaEdit>>,
     /// Path of the file on each deck, in deck order.
     paths: Vec<Option<std::path::PathBuf>>,
-    /// Valid stem paths currently attached to each deck, in UI order.
-    stem_paths: Vec<[Option<std::path::PathBuf>; 4]>,
+    /// Sidecars summed into each lane currently attached to a deck, in UI order.
+    stem_paths: Vec<StemPaths>,
     /// Where a request for reversed material goes. `None` in a renderer with no worker (the A01
     /// tone engine, most tests): a deck then simply has to wait for material it will never get.
     reverse_worker: Option<std::sync::mpsc::Sender<ReverseRequest>>,
@@ -3617,7 +3618,7 @@ impl EngineGraph {
             cache_budget: 0,
             paths: vec![None; decks_len],
             stem_paths: (0..decks_len)
-                .map(|_| std::array::from_fn(|_| None))
+                .map(|_| std::array::from_fn(|_| Vec::new()))
                 .collect(),
             metronome: metronome::Metronome::new(mixer_sample_rate),
             click: vec![0.0f32; block * 2],
@@ -4011,7 +4012,7 @@ impl EngineGraph {
                         .position(|candidate| candidate.id() == deck)
                     {
                         self.paths[index] = None;
-                        self.stem_paths[index] = std::array::from_fn(|_| None);
+                        self.stem_paths[index] = std::array::from_fn(|_| Vec::new());
                         let old = self.decks[index].take_source_bundle();
                         self.park_old(old);
                         self.decks[index].eject();

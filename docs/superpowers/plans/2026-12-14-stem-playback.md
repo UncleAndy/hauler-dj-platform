@@ -12,7 +12,9 @@
 
 ## Global Constraints
 
-- Stem order and mappings: Vocal → `vocals.flac`, Drum → `drums.flac`, Bass → `bass.flac`, Other → `other.flac`. Do not expose Guitar or Piano.
+- Stem order and mappings: Vocal → `vocals.flac`, Drum → `drums.flac`, Bass → `bass.flac`, Other → every
+  present file among `other.flac`, `guitar.flac`, `piano.flac`, summed into one lane. Do not expose
+  Guitar or Piano as buttons of their own.
 - Manifest stays at `.dj-stems/<track-name>.json`; audio stays in `.dj-stems/<track-name>/`.
 - Selection mask order is Vocal, Drum, Bass, Other. All-false means Original; any valid subset replaces Original with the selected stem sum; an unavailable selection is rejected without changing state.
 - Apply a selection at the next audio block boundary, never at loop end. Crossfade linearly for 10 ms of audible output time, accounting for deck rate. Latest selection wins during rapid toggles.

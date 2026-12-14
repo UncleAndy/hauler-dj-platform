@@ -29,7 +29,7 @@ Recommended starting transition: a 10 ms linear gain ramp. For Original-to-stems
 
 ## Source layout and state
 
-Playback reads the canonical files from `.dj-stems/<track-name>/vocals.flac`, `drums.flac`, `bass.flac`, and `other.flac`. The existing JSON manifest stays directly in `.dj-stems/`; stem creation, its manifest format, and the browser's `≣` marker are outside this change. The playback loader should use the established stem-directory helper and verify the files themselves before advertising availability.
+Playback reads the canonical files from `.dj-stems/<track-name>/`: `vocals.flac`, `drums.flac` and `bass.flac` each stand alone, while Other is the sum of whichever of `other.flac`, `guitar.flac` and `piano.flac` exist. The files of a lane are summed off the audio callback and played as that one lane, so the callback still sees a single reader per lane. The existing JSON manifest stays directly in `.dj-stems/`; stem creation, its manifest format, and the browser's `≣` marker are outside this change. The playback loader should use the established stem-directory helper and verify the files themselves before advertising availability.
 
 Replace the single-material assumption at the deck source boundary with a layered source that owns the original source plus zero or more synchronized stem sources. The deck retains one transport position. A stem-selection command changes only the requested layer gains and is applied at an audio-block boundary; its ramp then runs sample-by-sample. Loading a track resets the selection to Original. The existing cache-ready transition must replace or update only the original layer and retain the attached stems. Reverse material and asynchronous seeks must be handled for every layer in the same source-frame coordinate system.
 
@@ -40,7 +40,9 @@ Publish stem availability and the active selection in the engine-owned deck stat
 ## Scope and non-goals
 
 - This changes playback and deck UI only. It does not change stem generation, the separation model, browser layout, the existing browser availability marker, or stem file placement.
-- Guitar and Piano remain stored if created, but are not part of this four-button control.
+- Guitar and Piano have no button of their own: they belong to Other, which plays every present
+  lane that is not vocals, drums or bass (owner's clarification, 14.12). A track without a piano
+  keeps its guitar.
 - Do not run stem decoding, resampling, file I/O, blocking waits, or heap allocation on the realtime audio callback.
 - Do not implement stems by swapping the deck source and resetting the playhead, by summing stems on top of the original, by changing stored cue/loop coordinates, or by waiting for a loop boundary.
 - Do not change the browser splitter or its check as part of this work.

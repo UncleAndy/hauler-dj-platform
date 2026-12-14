@@ -2136,8 +2136,7 @@ fn run(argv: &[String]) -> Result<(), String> {
                                 grid,
                                 false,
                             ) {
-                                Ok(true) => {}
-                                Ok(false) => {}
+                                Ok(true) | Ok(false) => {}
                                 Err(message) => eprintln!("dj-engine: {message}"),
                             }
                         }
@@ -2185,44 +2184,6 @@ fn run(argv: &[String]) -> Result<(), String> {
                         {
                             eprintln!("dj-engine: {message}");
                         }
-                        prepared
-                    }) {
-                    Ok(mut prepared_track) => {
-                        dj_engine::log::info(format!(
-                            "load prepared {}: {} frames at {} Hz",
-                            request.path,
-                            prepared_track.static_info.total_frames.unwrap_or(0),
-                            prepared_track.static_info.source_rate
-                        ));
-                        prepared_track.deck = request.deck;
-                        prepared_track.static_info.deck = request.deck;
-                        // Second decode of the file, off the audio path: this is why a load is a
-                        // worker job and not something the callback can do.
-                        match dj_engine::prepare_waveform(&path, &waveform_cache) {
-                            Ok(waveform) => prepared_track.static_info.waveform = Some(waveform),
-                            Err(message) => {
-                                eprintln!("dj-engine: no waveform for {}: {message}", request.path)
-                            }
-                        }
-                        // The attach goes first: whoever hears "Ready" may act on it at once, and
-                        // a cue sent before the deck holds the track would belong to nothing.
-                        let static_info = prepared_track.static_info.clone();
-                        dj_engine::log::info(format!(
-                            "load attaching {} to {:?}",
-                            request.path, request.deck
-                        ));
-                        let _ = prepared.send(GraphLoad::Attach(Box::new(prepared_track)));
-                        // Now the same file again, into memory. The deck is already playing from the
-                        // stream, so this second decode costs the loader thread and nobody's ears.
-                        // Ask for the entry; the cache thread answers with CacheReady when it has one.
-                        let _ = cache_requests.send((path.clone(), request.deck));
-                        // The word "ready" goes out with a number: until the graph has applied as many attaches
-                        // as there were publications, the snapshot keeps saying `Loading`.
-                        load_cells.note_publication(request.deck);
-                        let _ = updates.send(Published::Deck(Box::new(DeckUpdate {
-                            deck: request.deck,
-                            static_info: static_info.clone(),
-                        })));
                     }
                     Err(message) => {
                         // The same line the console gets, and it is the one that explains a deck standing
@@ -2259,8 +2220,10 @@ fn run(argv: &[String]) -> Result<(), String> {
         let prepared = graph_loads.clone();
         std::thread::spawn(move || {
             let mut decoder: Option<(std::path::PathBuf, dj_codec::StreamDecoder)> = None;
-            let mut stem_readers: [Option<(std::path::PathBuf, dj_codec::Prefetcher)>; 4] =
-                std::array::from_fn(|_| None);
+            // One reader per lane, keyed by the files summed into it: a lane whose sidecar set
+            // changed is a lane whose window is stale.
+            let mut stem_lanes: [Option<(Vec<std::path::PathBuf>, dj_engine::stems::LaneReader)>;
+                4] = std::array::from_fn(|_| None);
             while let Ok(request) = reverse_work.recv() {
                 let fresh = !matches!(decoder.as_ref(), Some((path, _)) if path == &request.path);
                 if fresh {
@@ -2295,35 +2258,38 @@ fn run(argv: &[String]) -> Result<(), String> {
                 }
                 material.truncate(read * 2);
                 let mut stems: [Option<Vec<f32>>; 4] = std::array::from_fn(|_| None);
-                for (index, path) in request.stem_paths.iter().enumerate() {
-                    let Some(path) = path else {
+                for (index, lanes) in request.stem_paths.iter().enumerate() {
+                    let Some(first) = lanes.first() else {
                         continue;
                     };
                     let current =
-                        matches!(stem_readers[index].as_ref(), Some((cached, _)) if cached == path);
+                        matches!(stem_lanes[index].as_ref(), Some((cached, _)) if cached == lanes);
                     if !current {
                         let config = dj_codec::PrefetchConfig {
                             window_frames: frames.max(2048),
                             block_frames: 1024,
                         };
-                        match dj_codec::Prefetcher::open_resampled(
-                            path,
-                            config,
-                            request.sample_rate,
-                        ) {
-                            Ok(reader) => stem_readers[index] = Some((path.clone(), reader)),
+                        match dj_engine::stems::LaneReader::open(lanes, config, request.sample_rate)
+                        {
+                            Ok(reader) => stem_lanes[index] = Some((lanes.clone(), reader)),
                             Err(error) => {
-                                eprintln!("dj-engine: reversed stem {}: {error}", path.display());
-                                stem_readers[index] = None;
+                                eprintln!(
+                                    "dj-engine: reversed stem lane {}: {error}",
+                                    first.display()
+                                );
+                                stem_lanes[index] = None;
                                 continue;
                             }
                         }
                     }
-                    let Some((_, reader)) = stem_readers[index].as_mut() else {
+                    let Some((_, reader)) = stem_lanes[index].as_mut() else {
                         continue;
                     };
                     if let Err(error) = reader.seek(request.start) {
-                        eprintln!("dj-engine: reversed stem seek {}: {error}", path.display());
+                        eprintln!(
+                            "dj-engine: reversed stem lane seek {}: {error}",
+                            first.display()
+                        );
                         continue;
                     }
                     let ready = reader
@@ -2335,7 +2301,7 @@ fn run(argv: &[String]) -> Result<(), String> {
                     let mut lane = vec![0.0f32; read * 2];
                     let mut lane_read = 0usize;
                     while lane_read < read {
-                        let got = reader.read_frames(&mut lane[lane_read * 2..]);
+                        let got = reader.read(&mut lane[lane_read * 2..]).unwrap_or(0);
                         if got == 0 {
                             break;
                         }

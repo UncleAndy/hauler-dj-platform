@@ -110,8 +110,8 @@ fn partial_stem_set_disables_only_missing_lane() {
     assert_eq!(vocal.sample_rate(), ORIGINAL_RATE);
     assert_eq!(vocal.frames(), Some(ORIGINAL_FRAMES as u64));
     assert_eq!(
-        prepared.stem_paths.each_ref().map(Option::is_some),
-        [true, false, false, false]
+        prepared.stem_paths.each_ref().map(|lane| lane.len()),
+        [1, 0, 0, 0]
     );
 }
 
@@ -254,6 +254,54 @@ fn original_to_stem_ramp_does_not_step_the_output() {
     );
 }
 
+/// Other is every lane that is not vocals, drums or bass: a guitar must not fall silent because the
+/// deck has no button of its own for it, and a missing piano must not take the guitar with it.
+#[test]
+fn other_lane_plays_every_lane_that_is_not_vocal_drum_or_bass() {
+    let alone = temp_dir("other-alone");
+    let alone_track = write_original(&alone);
+    // Writer order is drums, bass, other, vocals, guitar, piano.
+    write_sidecars(&alone_track, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    let with_guitar = temp_dir("other-guitar");
+    let with_guitar_track = write_original(&with_guitar);
+    write_sidecars(&with_guitar_track, [0.0, 0.0, 1.0, 0.0, 1.0, 0.0]);
+
+    let only_other = prepare(&alone_track);
+    assert_eq!(
+        only_other.stems.each_ref().map(Option::is_some),
+        [false, false, false, true]
+    );
+    let other_and_guitar = prepare(&with_guitar_track);
+    assert_eq!(
+        other_and_guitar.stem_paths[3].len(),
+        2,
+        "other and guitar share the Other lane"
+    );
+
+    let peak = |prepared: PreparedTrack| {
+        let mut deck = Deck::new(DeckId::A);
+        deck.set_output_rate(ORIGINAL_RATE);
+        deck.attach_with_stems(prepared.source, prepared.stems, prepared.track);
+        assert!(deck.set_stem_selection([false, false, false, true]));
+        deck.play();
+        let output = render(&mut deck, 24);
+        output[(RAMP_SAMPLES + 8) * 2..]
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()))
+    };
+    let without = peak(only_other);
+    let with = peak(other_and_guitar);
+    let ratio = with / without;
+    println!(
+        "dj-engine: the Other lane peaks {without:.3} alone and {with:.3} with a guitar \
+         ({ratio:.2}x)"
+    );
+    assert!(
+        (2.4..2.9).contains(&ratio),
+        "the guitar is summed into Other: {with:.3} against {without:.3}"
+    );
+}
+
 fn graph_with_track(
     track: &Path,
 ) -> (
@@ -388,8 +436,8 @@ fn reverse_worker_returns_all_stem_lanes_and_rejects_stale_result() {
     let request = requested.try_recv().expect("reverse window requested");
     assert_eq!(request.sample_rate, ORIGINAL_RATE);
     assert_eq!(
-        request.stem_paths.each_ref().map(Option::is_some),
-        [true, false, true, false]
+        request.stem_paths.each_ref().map(|lane| lane.len()),
+        [1, 0, 1, 0]
     );
     let previous = graph.decks()[0].position();
     loads

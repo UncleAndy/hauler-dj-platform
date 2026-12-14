@@ -3,7 +3,7 @@
 //! The UI check has to play a track whose stems are real FLAC files that the engine's own loader reads.
 //! Downloading a separator to make them would put a model and a network into a gate; the writer under
 //! test is enough, and its 44.1 kHz output exercises the resampling onto a 48 kHz deck on the way.
-use dj_engine::stems::{playback_stem_paths, write_flac_stems};
+use dj_engine::stems::{playback_stem_lanes, write_flac_stems};
 use std::path::Path;
 
 /// Three seconds, the length of the track the check loads.
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     write_flac_stems(path, &stems, &[1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
         .map_err(|error| format!("write deterministic stems: {error}"))?;
-    let written: Vec<String> = playback_stem_paths(path)
+    let written: Vec<String> = playback_stem_lanes(path)
         .into_iter()
         .flatten()
         .filter_map(|lane| {
