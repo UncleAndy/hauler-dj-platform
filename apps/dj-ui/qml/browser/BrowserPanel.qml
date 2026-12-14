@@ -35,6 +35,10 @@ Pane {
     property string pendingDeck: ""
     property string pendingPath: ""
     property int pendingTicks: 0
+    // A load pressed while the page was still on its way: the cursor already names the place, and
+    // the press waits for its row instead of being refused. Loading right after the window opens is
+    // the first thing a DJ does, and a refused press there reads as a dead button (owner's report, 14.12).
+    property string waitingLoadDeck: ""
     // Which section the list is showing. The browser object holds the mode; this is its name, so the
     // rail can light the row the list belongs to instead of guessing.
     readonly property string section: Browser.mode === "playlists" ? "playlists"
@@ -2004,6 +2008,15 @@ Pane {
         return row >= 0 && row < browser.showingRows.length ? browser.showingRows[row] : null;
     }
 
+    onShowingRowsChanged: {
+        if (browser.waitingLoadDeck === "") {
+            return;
+        }
+        const deck = browser.waitingLoadDeck;
+        browser.waitingLoadDeck = "";
+        browser.loadInto(deck);
+    }
+
     // Loading is deliberate: a deck button, or the number key of that deck. A double click only
     // opens a folder — it never puts a track into a deck, because a stray double click during a set
     // is a ruined transition.
@@ -2140,6 +2153,14 @@ Pane {
                     + ' selection ' + browser.selection.length
                     + ' connected ' + Bridge.connected
                     + ' playing ' + browser.deckIsPlaying(deck));
+        if (chosen === null && Browser.cursor !== "" && browser.showingRows.length === 0) {
+            // The list has not arrived yet, so the row is unknown — but the cursor names the place
+            // the DJ highlighted. Keep the deck and send it the moment the page lands.
+            browser.waitingLoadDeck = deck;
+            browser.lastAction = "waiting for " + Browser.cursor;
+            if (Bridge.pressDebug) if (Bridge.pressDebug) Bridge.warn('load-debug: the list is still empty, waiting for the page before loading ' + Browser.cursor);
+            return true;
+        }
         if (chosen === null || chosen.dir === true) {
             if (Bridge.pressDebug) if (Bridge.pressDebug) Bridge.warn('load-debug: refused — nothing to load (selected '
                         + (chosen === null ? 'null' : 'a folder: ' + chosen.path) + ')');
