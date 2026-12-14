@@ -1090,6 +1090,8 @@ fn prepared_with(
         stop: None,
         deck: id,
         source: Box::new(Tone),
+        stems: std::array::from_fn(|_| None),
+        stem_paths: std::array::from_fn(|_| None),
         track: None,
         static_info: DeckStatic {
             deck: id,

@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use dj_audio_io::Renderer;
 use dj_codec::{PcmCache, PrefetchConfig, Prefetcher};
-use dj_deck::{Deck, DeckSource};
+use dj_deck::{Deck, DeckSource, DeckSourceBundle};
 use dj_domain::CommandId;
 use dj_domain::{
     Ack, AckStatus, BeatGrid, BeatSegment, CueAction, DeckId, DeckLoad, DeckSnapshot, DjCommand,
@@ -73,6 +73,7 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
         | DjCommand::Hand { deck, .. }
         | DjCommand::BeatJump { deck, .. }
         | DjCommand::SetSlip { deck, .. }
+        | DjCommand::SetStemSelection { deck, .. }
         | DjCommand::SetReverse { deck, .. }
         | DjCommand::Sync { deck, .. }
         | DjCommand::Metronome { deck, .. }
@@ -288,9 +289,18 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
                 target.set_sync(*mode);
                 Ack::applied(id, at)
             }
-            // Reverse walks the material backwards from the playhead. A track still streaming from disk
-            // has no cheap seek, so the deck refuses — and the client is told, rather than left waiting
-            // for a callback that would have to block on a decoder.
+            DjCommand::SetStemSelection { selection, .. } => {
+                if target.set_stem_selection(*selection) {
+                    Ack::applied(id, at)
+                } else {
+                    Ack {
+                        command_id: id,
+                        status: AckStatus::Rejected(RejectReason::InvalidValue),
+                    }
+                }
+            }
+            // Reverse walks cached material directly or asks the off-callback worker for synchronized
+            // windows when any attached lane cannot seek immediately.
             DjCommand::SetReverse { enabled, .. } => {
                 if target.set_reverse(*enabled) == *enabled {
                     Ack::applied(id, at)
@@ -739,6 +749,9 @@ struct DeckCells {
     // it, and a snapshot that kept saying "Ready" kept a track on screen that was no longer in the
     // deck.
     attached: AtomicBool,
+    /// Four canonical stem lanes packed in Vocal, Drum, Bass, Other order.
+    stem_available: AtomicU8,
+    stem_selection: AtomicU8,
     /// Static infos published for this deck that claim `Ready`, and the attaches the graph has applied.
     ///
     /// `attached` alone answers "the deck holds *a* source", which is true the moment a new load is published
@@ -810,6 +823,8 @@ impl DeckCells {
             metronome: AtomicBool::new(false),
             clicks: AtomicU64::new(0),
             attached: AtomicBool::new(false),
+            stem_available: AtomicU8::new(0),
+            stem_selection: AtomicU8::new(0),
             sent: AtomicU64::new(0),
             attached_loads: AtomicU64::new(0),
             frame: AtomicU64::new(0),
@@ -1946,6 +1961,20 @@ impl StateCells {
                 .underruns
                 .store(deck.stats().underruns, Ordering::Relaxed);
             cells.attached.store(deck.has_source(), Ordering::Relaxed);
+            let stem_mask = |lanes: [bool; 4]| {
+                lanes
+                    .iter()
+                    .enumerate()
+                    .fold(0u8, |mask, (index, enabled)| {
+                        mask | (u8::from(*enabled) << index)
+                    })
+            };
+            cells
+                .stem_available
+                .store(stem_mask(deck.stem_available()), Ordering::Relaxed);
+            cells
+                .stem_selection
+                .store(stem_mask(deck.stem_selection()), Ordering::Relaxed);
             cells.frame.store(deck.position(), Ordering::Relaxed);
             cells
                 .hand
@@ -2126,9 +2155,11 @@ impl StateCells {
                 }
                 _ => (None, None),
             };
+            let stem_mask =
+                |bits: u8| std::array::from_fn(|lane| attached && bits & (1 << lane) != 0);
             decks.push(DeckSnapshot {
-                stem_available: [false; 4],
-                stem_selection: [false; 4],
+                stem_available: stem_mask(cells.stem_available.load(Ordering::Relaxed)),
+                stem_selection: stem_mask(cells.stem_selection.load(Ordering::Relaxed)),
                 // A range point is `None` until the DJ sets one: `EMPTY` is the absence, not a frame.
                 start_point: (cells.range_start.load(Ordering::Relaxed) != EMPTY)
                     .then(|| dj_domain::SourceFrame(cells.range_start.load(Ordering::Relaxed))),
@@ -2482,6 +2513,10 @@ pub enum GraphLoad {
         start: u64,
         /// Forward material from `start`; the deck reverses it on the command thread.
         material: Vec<f32>,
+        /// Synchronized lane material, omitted for unavailable or unreadable sidecars.
+        stems: Box<[Option<Vec<f32>>; 4]>,
+        /// Sidecar identities that were used to make the lane material.
+        stem_paths: Box<[Option<std::path::PathBuf>; 4]>,
     },
     /// The cache finished building this track after the deck had already started streaming it.
     ///
@@ -2531,6 +2566,10 @@ pub struct ReverseRequest {
     pub start: u64,
     /// How many frames to read forward from `start`.
     pub frames: u64,
+    /// Deck source rate; stem windows are resampled to this canonical timeline.
+    pub sample_rate: u32,
+    /// Matching sidecar paths in Vocal, Drum, Bass, Other order.
+    pub stem_paths: [Option<std::path::PathBuf>; 4],
 }
 
 /// What the loader hands back to the graph once the deck is playable.
@@ -2539,6 +2578,10 @@ pub struct PreparedTrack {
     pub deck: DeckId,
     /// Ready-to-stream source; the decode window is already warm.
     pub source: Box<dyn DeckSource>,
+    /// Prepared synchronized lanes in Vocal, Drum, Bass, Other order.
+    pub stems: [Option<Box<dyn DeckSource>>; 4],
+    /// Valid sidecar paths in the same order, for the reverse-window worker.
+    pub stem_paths: [Option<std::path::PathBuf>; 4],
     /// Display metadata.
     pub track: Option<TrackMeta>,
     /// Static half of the snapshot for this deck.
@@ -3188,6 +3231,57 @@ pub fn prepare_track(
     )
 }
 
+type StemSources = [Option<Box<dyn DeckSource>>; 4];
+type StemPaths = [Option<std::path::PathBuf>; 4];
+
+fn prepare_stem_sources(
+    track: &std::path::Path,
+    config: PrefetchConfig,
+    target_rate: u32,
+    target_frames: Option<u64>,
+) -> (StemSources, StemPaths) {
+    let mut sources = std::array::from_fn(|_| None);
+    let mut valid_paths = std::array::from_fn(|_| None);
+    let Some(target_frames) = target_frames else {
+        return (sources, valid_paths);
+    };
+    for (index, path) in stems::playback_stem_paths(track).into_iter().enumerate() {
+        let Some(path) = path else {
+            continue;
+        };
+        let mut prefetcher = match Prefetcher::open_resampled(&path, config, target_rate) {
+            Ok(prefetcher) => prefetcher,
+            Err(error) => {
+                eprintln!(
+                    "dj-engine: stem lane {} unavailable: {error}",
+                    path.display()
+                );
+                continue;
+            }
+        };
+        let info = prefetcher.info();
+        if info.sample_rate != target_rate || info.frames != Some(target_frames) {
+            eprintln!(
+                "dj-engine: stem lane {} is not aligned with the original track; disabling it",
+                path.display()
+            );
+            continue;
+        }
+        if let Err(error) =
+            prefetcher.wait_ready(config.window_frames, std::time::Duration::from_secs(60))
+        {
+            eprintln!(
+                "dj-engine: stem lane {} did not become ready: {error}",
+                path.display()
+            );
+            continue;
+        }
+        sources[index] = Some(Box::new(prefetcher));
+        valid_paths[index] = Some(path);
+    }
+    (sources, valid_paths)
+}
+
 /// Prepare a track, told the key the file already records.
 ///
 /// Measuring a key is a decode of the whole file. A track whose metadata already states one is not
@@ -3231,6 +3325,8 @@ pub fn prepare_track_with_key(
     prefetcher
         .wait_ready(config.window_frames, std::time::Duration::from_secs(60))
         .map_err(|err| err.to_string())?;
+    let (stem_sources, stem_paths) =
+        prepare_stem_sources(path, config, info.sample_rate, info.frames);
 
     let title = path
         .file_stem()
@@ -3382,6 +3478,8 @@ pub fn prepare_track_with_key(
         deck: DeckId::A,
         auto_gain_correction_db: correction_db,
         source,
+        stems: stem_sources,
+        stem_paths,
         track: Some(track),
         grid: measured_grid,
         static_info,
@@ -3434,7 +3532,7 @@ pub struct EngineGraph {
     loads: Receiver<GraphLoad>,
     /// Sources taken off a deck, parked rather than freed in the callback. The vector is
     /// preallocated and released when the engine stops.
-    retired: Vec<Box<dyn DeckSource>>,
+    retired: Vec<DeckSourceBundle>,
     /// Loads applied since start, so the report can say whether a load ever stalled a block.
     loads_applied: u64,
     cache_swaps: u64,
@@ -3443,6 +3541,8 @@ pub struct EngineGraph {
     meta: Option<std::sync::mpsc::Sender<MetaEdit>>,
     /// Path of the file on each deck, in deck order.
     paths: Vec<Option<std::path::PathBuf>>,
+    /// Valid stem paths currently attached to each deck, in UI order.
+    stem_paths: Vec<[Option<std::path::PathBuf>; 4]>,
     /// Where a request for reversed material goes. `None` in a renderer with no worker (the A01
     /// tone engine, most tests): a deck then simply has to wait for material it will never get.
     reverse_worker: Option<std::sync::mpsc::Sender<ReverseRequest>>,
@@ -3501,6 +3601,9 @@ impl EngineGraph {
             reverse_worker: None,
             cache_budget: 0,
             paths: vec![None; decks_len],
+            stem_paths: (0..decks_len)
+                .map(|_| std::array::from_fn(|_| None))
+                .collect(),
             metronome: metronome::Metronome::new(mixer_sample_rate),
             click: vec![0.0f32; block * 2],
             sync_blocks: 0,
@@ -3750,9 +3853,14 @@ impl EngineGraph {
                         .iter()
                         .position(|deck| deck.id() == prepared.deck)
                     {
-                        let old = self.decks[index].take_source();
+                        let old = self.decks[index].take_source_bundle();
                         self.park_old(old);
-                        self.decks[index].attach(prepared.source, prepared.track);
+                        self.stem_paths[index] = prepared.stem_paths;
+                        self.decks[index].attach_with_stems(
+                            prepared.source,
+                            prepared.stems,
+                            prepared.track,
+                        );
                         // What the file remembered goes back on the deck, so a reload looks like a
                         // reload and not like a fresh track (DJP-DATA-006).
                         for (slot, frame) in prepared.cues {
@@ -3825,11 +3933,16 @@ impl EngineGraph {
                     path,
                     start,
                     material,
+                    stems,
+                    stem_paths,
                 } => {
                     if let Some(index) = self.decks.iter().position(|held| held.id() == deck)
                         && self.paths[index].as_ref() == Some(&path)
+                        && self.stem_paths[index] == *stem_paths
                     {
-                        self.decks[index].fill_reverse_window(start, &material);
+                        let stem_refs = stems.each_ref().map(|lane| lane.as_deref());
+                        self.decks[index]
+                            .fill_reverse_window_with_stems(start, &material, stem_refs);
                     }
                 }
                 GraphLoad::CacheReady { deck, path, source } => {
@@ -3837,8 +3950,12 @@ impl EngineGraph {
                     // track's memory under the new one.
                     if let Some(index) = self.decks.iter().position(|held| held.id() == deck)
                         && self.paths[index].as_ref() == Some(&path)
-                        && self.decks[index].swap_source(source)
+                        && let Some(old) = self.decks[index].swap_source_deferred(source)
                     {
+                        self.park_old(Some(DeckSourceBundle {
+                            original: old,
+                            stems: std::array::from_fn(|_| None),
+                        }));
                         self.cache_swaps += 1;
                     }
                 }
@@ -3879,7 +3996,8 @@ impl EngineGraph {
                         .position(|candidate| candidate.id() == deck)
                     {
                         self.paths[index] = None;
-                        let old = self.decks[index].take_source();
+                        self.stem_paths[index] = std::array::from_fn(|_| None);
+                        let old = self.decks[index].take_source_bundle();
                         self.park_old(old);
                         self.decks[index].eject();
                         self.loads_applied += 1;
@@ -3906,6 +4024,8 @@ impl EngineGraph {
                     path,
                     start,
                     frames,
+                    sample_rate: self.decks[index].source_rate(),
+                    stem_paths: self.stem_paths[index].clone(),
                 });
             }
         }
@@ -4296,7 +4416,7 @@ impl EngineGraph {
     /// Move the deck's source into the park, where it is freed after the run rather than inside a
     /// callback. Beyond the preallocated capacity the source is dropped instead, which is the
     /// lesser evil for an engine that ejects dozens of tracks in a session, not thousands.
-    fn park_old(&mut self, old: Option<Box<dyn DeckSource>>) {
+    fn park_old(&mut self, old: Option<DeckSourceBundle>) {
         if let Some(old) = old
             && self.retired.len() < self.retired.capacity()
         {

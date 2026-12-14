@@ -1332,21 +1332,29 @@ impl Deck {
     ///
     /// Refused while the play head is inside a captured loop copy (the copy would be cut short) and for a
     /// reader recorded at another rate (the deck's rate ratio belongs to the file it was attached with).
-    pub fn swap_source(&mut self, mut source: Box<dyn DeckSource>) -> bool {
-        let Some(current) = self.source.as_ref() else {
-            return false;
-        };
+    pub fn swap_source_deferred(
+        &mut self,
+        mut source: Box<dyn DeckSource>,
+    ) -> Option<Box<dyn DeckSource>> {
+        let current = self.source.as_ref()?;
         if current.sample_rate() != source.sample_rate() {
-            return false;
+            return None;
         }
         if self.reading_loop_buffer || self.drain_until.is_some() {
-            return false;
+            return None;
         }
         if source.seek(self.position).is_err() {
-            return false;
+            return None;
         }
-        self.source = Some(source);
-        true
+        self.source.replace(source)
+    }
+
+    /// Replace the source and immediately drop the old reader.
+    ///
+    /// The realtime engine uses [`Deck::swap_source_deferred`] instead, so a streaming decoder is
+    /// never joined or destroyed from the audio callback while a cache reader is installed.
+    pub fn swap_source(&mut self, source: Box<dyn DeckSource>) -> bool {
+        self.swap_source_deferred(source).is_some()
     }
 
     /// Turn loop mode on or off. With it off no region repeats; with it on every saved loop repeats.
@@ -3365,8 +3373,8 @@ impl Deck {
         let beat = self.grid.as_ref().map(|grid| grid.beat_at(heard, rate));
         let local_bpm = self.grid.as_ref().map(|grid| grid.bpm_at(heard));
         DeckSnapshot {
-            stem_available: [false; 4],
-            stem_selection: [false; 4],
+            stem_available: self.stem_available(),
+            stem_selection: self.stem_selection(),
             sends: [0.0; 2],
             start_point: self.start_point.map(SourceFrame),
             stop_point: self.stop_point.map(SourceFrame),

@@ -2211,6 +2211,8 @@ fn run(argv: &[String]) -> Result<(), String> {
         let prepared = graph_loads.clone();
         std::thread::spawn(move || {
             let mut decoder: Option<(std::path::PathBuf, dj_codec::StreamDecoder)> = None;
+            let mut stem_readers: [Option<(std::path::PathBuf, dj_codec::Prefetcher)>; 4] =
+                std::array::from_fn(|_| None);
             while let Ok(request) = reverse_work.recv() {
                 let fresh = !matches!(decoder.as_ref(), Some((path, _)) if path == &request.path);
                 if fresh {
@@ -2244,11 +2246,64 @@ fn run(argv: &[String]) -> Result<(), String> {
                     continue;
                 }
                 material.truncate(read * 2);
+                let mut stems: [Option<Vec<f32>>; 4] = std::array::from_fn(|_| None);
+                for (index, path) in request.stem_paths.iter().enumerate() {
+                    let Some(path) = path else {
+                        continue;
+                    };
+                    let current =
+                        matches!(stem_readers[index].as_ref(), Some((cached, _)) if cached == path);
+                    if !current {
+                        let config = dj_codec::PrefetchConfig {
+                            window_frames: frames.max(2048),
+                            block_frames: 1024,
+                        };
+                        match dj_codec::Prefetcher::open_resampled(
+                            path,
+                            config,
+                            request.sample_rate,
+                        ) {
+                            Ok(reader) => stem_readers[index] = Some((path.clone(), reader)),
+                            Err(error) => {
+                                eprintln!("dj-engine: reversed stem {}: {error}", path.display());
+                                stem_readers[index] = None;
+                                continue;
+                            }
+                        }
+                    }
+                    let Some((_, reader)) = stem_readers[index].as_mut() else {
+                        continue;
+                    };
+                    if let Err(error) = reader.seek(request.start) {
+                        eprintln!("dj-engine: reversed stem seek {}: {error}", path.display());
+                        continue;
+                    }
+                    let ready = reader
+                        .wait_ready(read, std::time::Duration::from_secs(60))
+                        .unwrap_or(0);
+                    if ready < read {
+                        continue;
+                    }
+                    let mut lane = vec![0.0f32; read * 2];
+                    let mut lane_read = 0usize;
+                    while lane_read < read {
+                        let got = reader.read_frames(&mut lane[lane_read * 2..]);
+                        if got == 0 {
+                            break;
+                        }
+                        lane_read += got;
+                    }
+                    if lane_read == read {
+                        stems[index] = Some(lane);
+                    }
+                }
                 let _ = prepared.send(dj_engine::GraphLoad::ReverseWindow {
                     deck: request.deck,
                     path: request.path,
                     start: request.start,
                     material,
+                    stems: Box::new(stems),
+                    stem_paths: Box::new(request.stem_paths),
                 });
             }
         });

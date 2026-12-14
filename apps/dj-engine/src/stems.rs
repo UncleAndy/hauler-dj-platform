@@ -26,6 +26,20 @@ pub fn track_stem_directory(track: &Path) -> Option<PathBuf> {
     Some(parent.join(".dj-stems").join(name))
 }
 
+/// Existing playback sidecars in Vocal, Drum, Bass, Other UI order.
+pub fn playback_stem_paths(track: &Path) -> [Option<PathBuf>; 4] {
+    let Some(directory) = track_stem_directory(track) else {
+        return std::array::from_fn(|_| None);
+    };
+    ["vocals.flac", "drums.flac", "bass.flac", "other.flac"].map(|name| {
+        let path = directory.join(name);
+        std::fs::symlink_metadata(&path)
+            .ok()
+            .filter(|metadata| metadata.file_type().is_file())
+            .map(|_| path)
+    })
+}
+
 /// Balance below this share is treated as a model-empty stem and is not encoded.
 pub const STEM_BALANCE_THRESHOLD: f32 = 0.0001;
 
@@ -287,7 +301,7 @@ fn encode_flac_24(samples: &[f32]) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{STEM_NAMES, track_stem_directory, write_flac_stems};
+    use super::{STEM_NAMES, encode_flac_24, track_stem_directory, write_flac_stems};
     use std::fs;
     use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -320,6 +334,33 @@ mod tests {
     fn a_track_without_a_safe_filename_has_no_stem_directory() {
         assert!(track_stem_directory(Path::new("/collection/..")).is_none());
         assert!(track_stem_directory(Path::new("/collection/")).is_none());
+    }
+    #[test]
+    fn partial_last_block_is_excluded_from_minimum_and_symphonia_opens() {
+        let samples: Vec<f32> = (0..5_000)
+            .flat_map(|frame| {
+                let phase = frame as f32 * 0.01;
+                [phase.sin() * 0.4, phase.cos() * 0.3]
+            })
+            .collect();
+        let bytes = encode_flac_24(&samples).unwrap_or_else(|error| panic!("encode FLAC: {error}"));
+        let minimum = u16::from_be_bytes([bytes[8], bytes[9]]);
+        let maximum = u16::from_be_bytes([bytes[10], bytes[11]]);
+        assert_eq!(minimum, 4096);
+        assert_eq!(maximum, 4096);
+
+        let root = temp_directory();
+        let path = root.join("partial-final-block.flac");
+        fs::write(&path, bytes).unwrap_or_else(|error| panic!("write FLAC: {error}"));
+        let mut decoder = dj_codec::StreamDecoder::open(&path)
+            .unwrap_or_else(|error| panic!("open FLAC with Symphonia: {error}"));
+        let mut decoded = [0.0f32; 512];
+        let frames = decoder
+            .read_frames(&mut decoded)
+            .unwrap_or_else(|error| panic!("decode FLAC: {error}"));
+        assert_eq!(frames, 256);
+        drop(decoder);
+        fs::remove_dir_all(root).unwrap_or_else(|error| panic!("clean temp dir: {error}"));
     }
     #[test]
     fn writer_creates_six_24_bit_stereo_flacs_and_preserves_existing_files_on_retry() {
