@@ -31,7 +31,7 @@ dj-duality = { path = "../../crates/dj-duality" }
 dj-mixer = { path = "../../crates/dj-mixer" }
 dj-recording = { path = "../../crates/dj-recording" }
 serde_json.workspace = true
-flacenc = { git = "https://github.com/yotarok/flacenc-rs" }
+flacenc = { git = "https://github.com/yotarok/flacenc-rs", rev = "f2ebcf85550ce337ceceed7ba25a1e84c034efc1" }
 signal-hook.workspace = true
 
 [lints]
