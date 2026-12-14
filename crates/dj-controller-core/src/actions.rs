@@ -9,6 +9,11 @@
 //! asks deck B's third cue slot, and nothing about the organ's number is implied. That is the whole point of the
 //! profile — the service stops deciding what a pad means by where it sits.
 
+/// The lane names a profile spells after the deck: `deck_a.stem_voice` … `deck_a.stem_other`.
+///
+/// The order is the deck's: the four buttons of the Stem control, vocals first.
+pub const STEM_LANE_NAMES: [&str; 4] = ["stem_voice", "stem_drum", "stem_bass", "stem_other"];
+
 /// One destination a controller organ can be bound to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -64,6 +69,16 @@ pub enum Action {
     DeckReverse { deck: u8 },
     /// Slip as a switch: the playhead keeps running under a loop or a scratch.
     DeckSlip { deck: u8 },
+    /// One stem lane as a switch: the press adds the lane to what the deck plays, or takes it out again.
+    ///
+    /// A press is ignored, not refused, on a deck that holds no stems: the lane has no material to
+    /// switch, and a hand reaching for a silent button should hear nothing (owner's rule, 14.12).
+    DeckStem {
+        /// Which deck, `A` = 0 … `D` = 3.
+        deck: u8,
+        /// Which lane: 0 vocals, 1 drums, 2 bass, 3 everything that is left.
+        lane: u8,
+    },
     /// The loop key: arm a loop and let go of it again.
     DeckLoop { deck: u8 },
     /// Jump a fixed number of beats forward or back.
@@ -106,6 +121,10 @@ impl Action {
                 Some(".master") => Some(Action::DeckMaster { deck }),
                 Some(".reverse") => Some(Action::DeckReverse { deck }),
                 Some(".slip") => Some(Action::DeckSlip { deck }),
+                Some(".stem_voice") => Some(Action::DeckStem { deck, lane: 0 }),
+                Some(".stem_drum") => Some(Action::DeckStem { deck, lane: 1 }),
+                Some(".stem_bass") => Some(Action::DeckStem { deck, lane: 2 }),
+                Some(".stem_other") => Some(Action::DeckStem { deck, lane: 3 }),
                 Some(".loop") => Some(Action::DeckLoop { deck }),
                 Some(".load") => Some(Action::DeckLoad { deck }),
                 Some(".beatjump_forward") => Some(Action::DeckBeatJump {
@@ -225,6 +244,9 @@ impl Action {
             names.push(Action::DeckMaster { deck }.name());
             names.push(Action::DeckReverse { deck }.name());
             names.push(Action::DeckSlip { deck }.name());
+            for lane in 0..4u8 {
+                names.push(Action::DeckStem { deck, lane }.name());
+            }
             names.push(Action::DeckLoop { deck }.name());
             names.push(
                 Action::DeckBeatJump {
@@ -305,6 +327,11 @@ impl Action {
             Action::DeckMaster { deck } => format!("deck_{}.master", deck_letter(deck)),
             Action::DeckReverse { deck } => format!("deck_{}.reverse", deck_letter(deck)),
             Action::DeckSlip { deck } => format!("deck_{}.slip", deck_letter(deck)),
+            Action::DeckStem { deck, lane } => format!(
+                "deck_{}.{}",
+                deck_letter(deck),
+                STEM_LANE_NAMES[usize::from(lane.min(3))]
+            ),
             Action::DeckLoop { deck } => format!("deck_{}.loop", deck_letter(deck)),
             Action::DeckBeatJump { deck, forward } => format!(
                 "deck_{}.beatjump_{}",
@@ -415,6 +442,9 @@ mod tests {
             actions.push(Action::DeckMaster { deck });
             actions.push(Action::DeckReverse { deck });
             actions.push(Action::DeckSlip { deck });
+            for lane in 0..4u8 {
+                actions.push(Action::DeckStem { deck, lane });
+            }
             actions.push(Action::DeckLoop { deck });
             actions.push(Action::DeckLoad { deck });
             actions.push(Action::DeckPitch { deck });

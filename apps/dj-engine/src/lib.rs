@@ -1450,6 +1450,16 @@ impl StateCells {
                 state.hotcues[index][slot] =
                     deck.hotcues[slot].load(std::sync::atomic::Ordering::Relaxed) != 0;
             }
+            let available = deck
+                .stem_available
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let selection = deck
+                .stem_selection
+                .load(std::sync::atomic::Ordering::Relaxed);
+            for lane in 0..4 {
+                state.stem_available[index][lane] = available & (1 << lane) != 0;
+                state.stem_selection[index][lane] = selection & (1 << lane) != 0;
+            }
         }
         // Recording and the browser belong to the window: it says where its cursor stands when it presses.
         state

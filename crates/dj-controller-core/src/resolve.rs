@@ -37,6 +37,11 @@ pub struct ActionState {
     pub browser_cursor: String,
     /// Which hotcue slots hold a point, per deck. A filled slot jumps, an empty one stores — the rule the pads live by.
     pub hotcues: [[bool; 9]; 4],
+    /// Which stem lanes the deck has material for, in Vocal, Drum, Bass, Other order. A lane with no
+    /// material is not switched at all: the press belongs to nothing.
+    pub stem_available: [[bool; 4]; 4],
+    /// Which lanes the deck plays now, in the same order: a press turns one of them over.
+    pub stem_selection: [[bool; 4]; 4],
 }
 
 fn deck_id(deck: u8) -> DeckId {
@@ -106,6 +111,21 @@ pub fn resolve(action: Action, state: &ActionState) -> Vec<DjCommand> {
             deck: deck_id(deck),
             enabled: !state.slip[channel_index(deck)],
         }],
+        Action::DeckStem { deck, lane } => {
+            let index = channel_index(deck);
+            let lane = usize::from(lane.min(3));
+            // No stems on the deck, no command: the name is ignored rather than refused, because a
+            // refusal would name a press that had nothing to do in the first place.
+            if !state.stem_available[index][lane] {
+                return Vec::new();
+            }
+            let mut selection = state.stem_selection[index];
+            selection[lane] = !selection[lane];
+            vec![DjCommand::SetStemSelection {
+                deck: deck_id(deck),
+                selection,
+            }]
+        }
         Action::DeckLoop { deck } => vec![DjCommand::LoopBeats {
             deck: deck_id(deck),
             beats: 4,

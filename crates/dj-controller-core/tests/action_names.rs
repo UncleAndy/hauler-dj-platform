@@ -37,6 +37,9 @@ fn everything() -> Vec<Action> {
         all.push(Action::DeckMaster { deck });
         all.push(Action::DeckReverse { deck });
         all.push(Action::DeckSlip { deck });
+        for lane in 0..4u8 {
+            all.push(Action::DeckStem { deck, lane });
+        }
         all.push(Action::DeckLoop { deck });
         all.push(Action::DeckPitch { deck });
         all.push(Action::DeckBeatJump {
@@ -129,11 +132,59 @@ fn the_discrete_half_names_every_switch_and_no_level() {
     assert_eq!(printed, from_vocabulary);
 }
 
+/// A stem lane with no material is ignored, not refused: no command leaves the resolver, so nothing
+/// reaches the engine and nothing is printed as a refusal on a button that had nothing to switch.
+#[test]
+fn a_stem_lane_without_material_is_ignored() {
+    let bare = dj_controller_core::ActionState::default();
+    for lane in 0..4u8 {
+        let action = Action::DeckStem { deck: 0, lane };
+        assert!(
+            dj_controller_core::resolve(action, &bare).is_empty(),
+            "{action:?} must not send anything to a deck without stems"
+        );
+    }
+
+    let loaded = dj_controller_core::ActionState {
+        stem_available: [[true; 4]; 4],
+        ..dj_controller_core::ActionState::default()
+    };
+    let commands = dj_controller_core::resolve(Action::DeckStem { deck: 0, lane: 1 }, &loaded);
+    assert_eq!(commands.len(), 1);
+    match &commands[0] {
+        dj_domain::DjCommand::SetStemSelection { deck, selection } => {
+            assert_eq!(*deck, dj_domain::DeckId::A);
+            assert_eq!(*selection, [false, true, false, false]);
+        }
+        other => panic!("a stem press must set the selection, not {other:?}"),
+    }
+
+    // A second press of the same lane turns it off again: the press is a switch, and the state it
+    // reads is what the engine published, not what the profile hoped.
+    let again = dj_controller_core::ActionState {
+        stem_selection: [[false, true, false, false]; 4],
+        ..loaded
+    };
+    let commands = dj_controller_core::resolve(Action::DeckStem { deck: 0, lane: 1 }, &again);
+    match &commands[0] {
+        dj_domain::DjCommand::SetStemSelection { selection, .. } => {
+            assert_eq!(*selection, [false; 4]);
+        }
+        other => panic!("a second stem press must clear the lane, not {other:?}"),
+    }
+}
+
 /// Every discrete name resolves to at least one command, and no level resolves to any. The list is the one the service
 /// prints, parsed back — so a name the settings page offers cannot be a key that does nothing.
 #[test]
 fn every_discrete_name_resolves_to_at_least_one_command() {
-    let state = dj_controller_core::ActionState::default();
+    // A deck with stems attached: the stem lanes are the one family whose press is ignored when the
+    // deck holds no material (owner's rule, 14.12), so the state has to offer the material for the
+    // rule below to be about names and not about the track.
+    let state = dj_controller_core::ActionState {
+        stem_available: [[true; 4]; 4],
+        ..dj_controller_core::ActionState::default()
+    };
     for name in Action::discrete_names() {
         let action = Action::parse(&name).unwrap_or_else(|| panic!("{name} did not parse"));
         let commands = dj_controller_core::resolve(action, &state);
