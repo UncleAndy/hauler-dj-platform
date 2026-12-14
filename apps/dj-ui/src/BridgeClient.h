@@ -533,6 +533,8 @@ public:
     /// protocol, not the words of the list. The answer comes back in the snapshot's `collection`, and
     /// the caller recognises its own by the `id` it put here.
     Q_INVOKABLE int queryCollection(const QVariantMap &query);
+    /// Ask for a read-only automatic playlist preview; the answer appears in `snapshot.playlist_plan`.
+    Q_INVOKABLE int planPlaylist(const QVariantMap &request);
     /// Ask for a page of one playlist (DJP-MEDIA-004). The question carries its own marker, so an answer to
     /// an earlier question is never taken for this one.
     Q_INVOKABLE int queryPlaylist(const QVariantMap &query);
@@ -629,6 +631,7 @@ public:
     /// Measure the detailed features: Base when missing, then one decode for deep-1. One batch,
     /// the same progress window as `analyzePaths`.
     Q_INVOKABLE int analyzeDetailed(const QStringList &paths);
+    Q_INVOKABLE int analyzeDetailedWithStemSave(const QStringList &paths);
     /// Generate and persist hotcues from existing full-deep analysis only.
     Q_INVOKABLE int autoCues(const QStringList &paths);
     /// Stop the running analysis between files.

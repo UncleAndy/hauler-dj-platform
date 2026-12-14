@@ -3245,6 +3245,22 @@ fn settle_tempo(envelope: &[f32], per_second: f64, bpm: f64, first: f64) -> Opti
     ))
 }
 
+/// Decode stereo interleaved PCM once for stem separation, preserving both channels.
+pub fn decode_stereo(path: &std::path::Path) -> Result<(Vec<f32>, f64), MediaError> {
+    let mut decoder = StreamDecoder::open(path)?;
+    let rate = decoder.sample_rate();
+    let mut buffer = vec![0.0f32; 4096 * 2];
+    let mut stereo = Vec::with_capacity(1 << 21);
+    loop {
+        let read = decoder.read_frames(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        stereo.extend_from_slice(&buffer[..read * 2]);
+    }
+    Ok((stereo, f64::from(rate)))
+}
+
 /// Read the head of a file as mono and measure its tempo.
 /// Декодировать файл в моно: один проход, тот же поток, что у замера.
 ///

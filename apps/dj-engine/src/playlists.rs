@@ -65,6 +65,70 @@ pub fn page(index: &Index, playlist: i64, query: &PlaylistQuery) -> Result<Colle
     })
 }
 
+/// Plan a playlist without changing either the index or its mirror.
+pub fn preview(
+    index: &Index,
+    input: &dj_domain::PlaylistPlanRequest,
+    id: u64,
+) -> Result<dj_domain::PlaylistPlanResult, String> {
+    if !input.duration_min_seconds.is_finite()
+        || !input.duration_max_seconds.is_finite()
+        || input.duration_min_seconds <= 0.0
+        || input.duration_max_seconds < input.duration_min_seconds
+        || input.energy_segments.is_empty()
+        || input.energy_segments.iter().any(|segment| {
+            !segment.duration_seconds.is_finite()
+                || segment.duration_seconds <= 0.0
+                || !segment.energy.is_finite()
+                || !(0.0..=1.0).contains(&segment.energy)
+        })
+    {
+        return Err("invalid playlist duration or energy curve".to_string());
+    }
+    let request = dj_library::playlist::PlanRequest {
+        genres: input.genres.clone(),
+        duration_min_seconds: Some(input.duration_min_seconds),
+        duration_max_seconds: Some(input.duration_max_seconds),
+        energy_segments: input
+            .energy_segments
+            .iter()
+            .map(|segment| dj_library::playlist::EnergySegment {
+                duration_seconds: segment.duration_seconds,
+                energy: segment.energy,
+            })
+            .collect(),
+        start_fingerprint: input.start_fingerprint.clone(),
+        require_agreement: false,
+        length: usize::MAX,
+        ..dj_library::playlist::PlanRequest::default()
+    };
+    let plan = index
+        .plan_playlist(&request)
+        .map_err(|error| format!("playlist plan: {error}"))?;
+    Ok(dj_domain::PlaylistPlanResult {
+        id,
+        tracks: plan
+            .tracks
+            .iter()
+            .map(|track| dj_domain::PlaylistPlanTrack {
+                fingerprint: track.fingerprint.clone(),
+                path: track.path.clone(),
+                artist: track.artist.clone(),
+                title: track.title.clone(),
+                duration_seconds: track.useful_seconds(),
+                bpm: track.bpm,
+                musical_key: track.musical_key.clone(),
+                energy_curve: track.energy_curve.clone(),
+            })
+            .collect(),
+        duration_seconds: plan.duration_seconds,
+        satisfies_duration_bounds: plan.satisfies_duration_bounds,
+        considered: plan.considered,
+        skipped_uncertain: plan.skipped_uncertain,
+        skipped_filter: plan.skipped_filter,
+    })
+}
+
 /// Every playlist as its file: what the mirror is written from.
 pub fn files(index: &Index) -> Result<Vec<PlaylistFile>, String> {
     let mut files = Vec::new();
@@ -117,6 +181,32 @@ pub fn apply(
             index
                 .playlist_create(name, folder, now_ms)
                 .map_err(|error| format!("create: {error}"))?;
+            index
+                .playlist_folder_create(folder)
+                .map_err(|error| format!("folder: {error}"))?;
+        }
+        PlaylistOp::CreateWithTracks {
+            name,
+            folder,
+            tracks,
+        } => {
+            let name = name.trim();
+            if name.is_empty() || tracks.is_empty() {
+                return Err("a generated playlist needs a name and at least one track".to_string());
+            }
+            let playlist = index
+                .playlist_create(name, folder, now_ms)
+                .map_err(|error| format!("create generated playlist: {error}"))?;
+            let rows: Vec<dj_library::PlaylistTrackRow> = tracks
+                .iter()
+                .map(|track| dj_library::PlaylistTrackRow {
+                    fingerprint: track.fingerprint.clone(),
+                    path: track.path.clone(),
+                })
+                .collect();
+            index
+                .playlist_set_tracks(playlist, &rows, now_ms)
+                .map_err(|error| format!("save generated tracks: {error}"))?;
             index
                 .playlist_folder_create(folder)
                 .map_err(|error| format!("folder: {error}"))?;

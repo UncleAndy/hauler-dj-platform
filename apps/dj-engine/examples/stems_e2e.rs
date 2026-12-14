@@ -38,6 +38,7 @@ fn main() {
         target,
         cancel,
         Arc::clone(&running),
+        false,
     );
     let loaded = store.load("vol", &dir, &track).expect("record");
     let detailed = loaded.meta.detailed.expect("detailed");

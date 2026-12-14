@@ -622,6 +622,7 @@ fn analyze_detailed_collection() -> Result<(), String> {
             },
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
+            false,
         );
         let finished = store
             .load(volume(), root(), music)
@@ -1524,6 +1525,7 @@ fn run(argv: &[String]) -> Result<(), String> {
                             target,
                             Arc::clone(&cancel),
                             Arc::clone(&running),
+                            job.save_stems,
                         );
                     } else {
                         dj_engine::run_analysis(
@@ -2764,6 +2766,8 @@ struct AnalysisBatch {
     parallel: bool,
     /// Run the Detailed pass instead of the Base pass.
     detailed: bool,
+    /// Persist stem audio only for the dedicated save command.
+    save_stems: bool,
 }
 
 /// A request to measure a deck's tempo again (B02).
@@ -3105,6 +3109,35 @@ fn serve_client(
                             // graph, which knows no playlists and refuses it with `NotSupported` — and that
                             // refusal is what the shell read, so an edit looked refused while the index took it
                             // (owner's report, 03.12: the add went in and the panel said no).
+                            continue;
+                        }
+                        dj_engine::Routed::PlaylistPlan {
+                            command_id,
+                            request,
+                        } => {
+                            let plan_cells = Arc::clone(&cells);
+                            let plan_alerts = alerts.clone();
+                            std::thread::spawn(move || {
+                                let outcome = dj_library::Index::reader_default()
+                                    .map_err(|error| error.to_string())
+                                    .and_then(|index| {
+                                        dj_engine::playlists::preview(&index, &request, command_id)
+                                    });
+                                let ack = match outcome {
+                                    Ok(plan) => {
+                                        plan_cells.set_playlist_plan(plan);
+                                        dj_domain::Ack::applied(command_id, 0)
+                                    }
+                                    Err(message) => {
+                                        eprintln!("dj-engine: playlist plan: {message}");
+                                        dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::InvalidValue,
+                                        )
+                                    }
+                                };
+                                let _ = plan_alerts.send(ServerMessage::Ack(ack));
+                            });
                             continue;
                         }
                         dj_engine::Routed::PlaylistQuery { command_id, query } => {
@@ -3856,6 +3889,7 @@ fn serve_client(
                                 paths: vec![path],
                                 parallel: false,
                                 detailed: false,
+                                save_stems: false,
                             }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(
@@ -3892,6 +3926,31 @@ fn serve_client(
                                 paths,
                                 parallel: false,
                                 detailed: true,
+                                save_stems: false,
+                            }) {
+                                Ok(()) => dj_domain::Ack::accepted(command.id),
+                                Err(_) => dj_domain::Ack::rejected(
+                                    command.id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                ),
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        dj_engine::Routed::DetailedWithStemSave { paths } => {
+                            if work.analysis_running.load(Ordering::Relaxed) {
+                                dj_engine::log::info(format!(
+                                    "detailed stem-save analysis queued behind the batch in hand: {} file(s)",
+                                    paths.len()
+                                ));
+                            }
+                            let ack = match work.files.send(AnalysisBatch {
+                                paths,
+                                parallel: false,
+                                detailed: true,
+                                save_stems: true,
                             }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(
@@ -3917,6 +3976,7 @@ fn serve_client(
                                 paths,
                                 parallel,
                                 detailed: false,
+                                save_stems: false,
                             }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(

@@ -150,6 +150,37 @@ pub fn analyse_with_grid(
         .and_then(|model| model.analyse_with_grid(mono, rate, grid).ok())
 }
 
+/// Run the Detailed stem pass once and return its summary and audio for the save-only command.
+pub fn analyse_with_grid_and_stems(
+    mono: &[f32],
+    stereo: &[f32],
+    rate: f64,
+    grid: Option<dj_stemmodel::BeatGrid>,
+) -> Option<(Summary, [Vec<f32>; 6])> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
+    if !session.tried {
+        session.tried = true;
+        if let (Some(path), Some(library)) = (model_path(), library()) {
+            match StemModel::load(&library, &path, device()) {
+                Ok(model) => session.model = Some(model),
+                Err(error) => eprintln!("dj-engine: {error}; stem-save analysis produced no files"),
+            }
+        }
+    }
+    session.model.as_mut().and_then(|model| {
+        match model.analyse_with_grid_and_stems(mono, stereo, rate, grid) {
+            Ok(result) => Some(result),
+            Err(error) => {
+                crate::log::error(format!("stem-save analysis failed: {error}"));
+                None
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {

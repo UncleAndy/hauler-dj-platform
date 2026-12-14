@@ -332,6 +332,26 @@ Pane {
     // The rows the DJ picked: a list of paths, so a folder and a file can travel to the collection
     // together. Ctrl toggles one, Shift takes the run between the anchor and the click.
     property var selection: []
+    property bool playlistPlanPending: false
+    property int playlistPlanCommandId: 0
+    property var playlistPlanResult: null
+    property var playlistPreviewTracks: []
+    property var playlistPlanEnergySegments: []
+    property string playlistPlanFolder: ""
+    property string playlistPlanStartFingerprint: ""
+    property real playlistPlanMinSeconds: 0
+    property real playlistPlanMaxSeconds: 0
+    readonly property real playlistPreviewDuration: {
+        let total = 0;
+        for (const track of browser.playlistPreviewTracks) {
+            total += Number(track.duration_seconds || 0);
+        }
+        return total;
+    }
+    readonly property bool playlistPreviewWithinBounds: browser.playlistPlanResult !== null
+        && browser.playlistPreviewTracks.length > 0
+        && browser.playlistPreviewDuration >= browser.playlistPlanMinSeconds
+        && browser.playlistPreviewDuration <= browser.playlistPlanMaxSeconds
 
     /// Auto cues is available only when every selected collection row has the full deep analysis.
     readonly property bool selectedTracksAreDeep: {
@@ -911,6 +931,137 @@ Pane {
         return true;
     }
 
+    /// Detailed analysis plus persistent six-stem FLAC output, on explicit request only.
+    function analyzeDetailedWithStemSaveSelection() {
+        const chosen = [];
+        for (const path of browser.selection) {
+            if (browser.lockedSelection.indexOf(path) < 0) chosen.push(path);
+        }
+        const skipped = browser.selection.length - chosen.length;
+        if (chosen.length === 0) {
+            browser.lastAction = skipped > 0 ? "all chosen tracks are locked" : "nothing to analyse";
+            return false;
+        }
+        browser.beginAnalyze();
+        Bridge.analyzeDetailedWithStemSave(chosen);
+        browser.lastAction = "detailed analysis with stem save of %1%2".arg(chosen.length).arg(skipped > 0 ? ", %1 locked".arg(skipped) : "");
+        return true;
+    }
+
+    function openPlaylistPlanner(path) {
+        browser.playlistPlanStartFingerprint = "";
+        if (path !== undefined && path.length > 0) {
+            const rows = Browser.trackRows([path]);
+            if (rows.length > 0) {
+                browser.playlistPlanStartFingerprint = String(rows[0].fingerprint || "");
+            }
+        }
+        browser.playlistPlanFolder = browser.playlistPlace === "folder"
+                                     ? browser.playlistPlaceName : "";
+        playlistNameField.text = "";
+        playlistMinField.text = "";
+        playlistMaxField.text = "";
+        playlistGenresField.text = "";
+        playlistEnergyField.text = "30:0.5";
+        playlistPlanInputDialog.open();
+    }
+
+    function submitPlaylistPlan() {
+        const name = playlistNameField.text.trim();
+        const minMinutes = Number(playlistMinField.text);
+        const maxMinutes = Number(playlistMaxField.text);
+        const genres = playlistGenresField.text.split(",").map(value => value.trim()).filter(value => value.length > 0);
+        const segments = [];
+        for (const item of playlistEnergyField.text.split(";")) {
+            const parts = item.trim().split(":");
+            const minutes = parts.length === 2 ? Number(parts[0]) : NaN;
+            const energy = parts.length === 2 ? Number(parts[1]) : NaN;
+            if (!Number.isFinite(minutes) || minutes <= 0 || !Number.isFinite(energy)
+                    || energy < 0 || energy > 1) {
+                browser.lastAction = "energy segments use minutes:energy, separated by semicolons; energy is 0–1";
+                return false;
+            }
+            segments.push({duration_seconds: minutes * 60, energy: energy});
+        }
+        if (name.length === 0 || !Number.isFinite(minMinutes) || minMinutes <= 0
+                || !Number.isFinite(maxMinutes) || maxMinutes < minMinutes || segments.length === 0) {
+            browser.lastAction = "enter a playlist name and valid minimum/maximum durations";
+            return false;
+        }
+        browser.playlistPlanMinSeconds = minMinutes * 60;
+        browser.playlistPlanMaxSeconds = maxMinutes * 60;
+        browser.playlistPlanEnergySegments = segments;
+        browser.playlistPlanResult = null;
+        const request = {
+            genres: genres,
+            duration_min_seconds: browser.playlistPlanMinSeconds,
+            duration_max_seconds: browser.playlistPlanMaxSeconds,
+            energy_segments: segments,
+            start_fingerprint: browser.playlistPlanStartFingerprint.length > 0
+                               ? browser.playlistPlanStartFingerprint : null
+        };
+        browser.playlistPlanCommandId = Bridge.planPlaylist(request);
+        if (browser.playlistPlanCommandId <= 0) {
+            browser.lastAction = "playlist preview could not be sent to the engine";
+            return false;
+        }
+        browser.playlistPlanPending = true;
+        browser.playlistPreviewTracks = [];
+        playlistPlanInputDialog.close();
+        playlistPlanPreviewDialog.open();
+        browser.lastAction = "building playlist preview";
+        return true;
+    }
+
+    function receivePlaylistPlan() {
+        const state = Bridge.snapshot !== undefined && Bridge.snapshot.playlist_plan !== undefined
+                      ? Bridge.snapshot.playlist_plan : null;
+        if (!browser.playlistPlanPending || state === null
+                || Number(state.id) !== browser.playlistPlanCommandId) {
+            return;
+        }
+        browser.playlistPlanPending = false;
+        browser.playlistPlanResult = state;
+        browser.playlistPreviewTracks = state.tracks ? state.tracks.slice() : [];
+        playlistEnergyCanvas.requestPaint();
+    }
+
+    function movePlaylistPreview(index, delta) {
+        const target = index + delta;
+        if (target < 0 || target >= browser.playlistPreviewTracks.length) {
+            return;
+        }
+        const tracks = browser.playlistPreviewTracks.slice();
+        const moved = tracks.splice(index, 1)[0];
+        tracks.splice(target, 0, moved);
+        browser.playlistPreviewTracks = tracks;
+        playlistEnergyCanvas.requestPaint();
+    }
+
+    function removePlaylistPreview(index) {
+        const tracks = browser.playlistPreviewTracks.slice();
+        tracks.splice(index, 1);
+        browser.playlistPreviewTracks = tracks;
+        playlistEnergyCanvas.requestPaint();
+    }
+
+    function savePlaylistPreview() {
+        if (!browser.playlistPreviewWithinBounds) {
+            return;
+        }
+        const tracks = browser.playlistPreviewTracks.map(track => ({
+            fingerprint: track.fingerprint,
+            path: track.path
+        }));
+        Bridge.editPlaylists({CreateWithTracks: {
+            name: playlistNameField.text.trim(),
+            folder: browser.playlistPlanFolder,
+            tracks: tracks
+        }});
+        browser.lastAction = "generated playlist requested: " + playlistNameField.text.trim();
+        playlistPlanPreviewDialog.close();
+    }
+
     /// Ask the engine to add cues only where full deep analysis exists; the engine owns that gate and the save.
     function autoCuesSelection() {
         const chosen = [];
@@ -1043,6 +1194,7 @@ Pane {
     Connections {
         target: Bridge
         function onSnapshotChanged() {
+            browser.receivePlaylistPlan();
             const revision = Bridge.snapshot !== undefined && Bridge.snapshot.library_revision !== undefined
                              ? Number(Bridge.snapshot.library_revision) : 0;
             if (browser.librarySeen >= 0 && revision > browser.librarySeen) {
@@ -2111,11 +2263,16 @@ Pane {
         MenuItem {
             objectName: "playlistAnalyzeDetailed"
             text: qsTr("Detailed Analyze…")
-            // The same selection and the same lock rule as Analyze: Detailed includes Base, so a
-            // locked track is left out rather than measured again.
             enabled: Browser.inPlaylists && browser.selection.length > 0
                      && browser.lockedSelection.length < browser.selection.length
             onTriggered: browser.analyzeDetailedSelection()
+        }
+        MenuItem {
+            objectName: "playlistAnalyzeDetailedWithStemSave"
+            text: qsTr("Detailed Analyze with Stem Save…")
+            enabled: Browser.inPlaylists && browser.selection.length > 0
+                     && browser.lockedSelection.length < browser.selection.length
+            onTriggered: browser.analyzeDetailedWithStemSaveSelection()
         }
     }
 
@@ -2150,6 +2307,150 @@ Pane {
                     text: qsTr("Cancel")
                     onClicked: askNameDialog.close()
                 }
+            }
+        }
+    }
+
+    Dialog {
+        id: playlistPlanInputDialog
+        objectName: "playlistPlanInputDialog"
+        title: qsTr("Generate playlist")
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        standardButtons: Dialog.NoButton
+        contentItem: ColumnLayout {
+            spacing: 8
+            Label { text: qsTr("Name") }
+            TextField { id: playlistNameField; objectName: "playlistNameField"; Layout.fillWidth: true }
+            RowLayout {
+                Label { text: qsTr("Duration (minutes)") }
+                TextField { id: playlistMinField; objectName: "playlistMinField"; placeholderText: qsTr("Minimum"); Layout.preferredWidth: 100 }
+                TextField { id: playlistMaxField; objectName: "playlistMaxField"; placeholderText: qsTr("Maximum"); Layout.preferredWidth: 100 }
+            }
+            Label { text: qsTr("Allowed genres, comma-separated; leave blank for any genre") }
+            TextField { id: playlistGenresField; objectName: "playlistGenresField"; Layout.fillWidth: true }
+            Label { text: qsTr("Energy: minutes:level, separated by semicolons (level 0–1)") }
+            TextField { id: playlistEnergyField; objectName: "playlistEnergyField"; Layout.fillWidth: true }
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                HoverButton { objectName: "playlistPlanCancel"; text: qsTr("Cancel"); onClicked: playlistPlanInputDialog.close() }
+                HoverButton { objectName: "playlistPlanSubmit"; text: qsTr("Preview"); onClicked: browser.submitPlaylistPlan() }
+            }
+        }
+    }
+
+    Dialog {
+        id: playlistPlanPreviewDialog
+        objectName: "playlistPlanDialog"
+        title: qsTr("Playlist preview")
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        standardButtons: Dialog.NoButton
+        contentItem: ColumnLayout {
+            spacing: 8
+            Label {
+                objectName: "playlistPlanSummary"
+                text: browser.playlistPlanPending ? qsTr("Building preview…")
+                      : (browser.playlistPlanResult === null ? ""
+                         : qsTr("%1 tracks · %2 min · %3 candidates skipped as uncertain")
+                           .arg(browser.playlistPreviewTracks.length)
+                           .arg((browser.playlistPreviewDuration / 60).toFixed(1))
+                           .arg(browser.playlistPlanResult.skipped_uncertain || 0))
+            }
+            Label {
+                objectName: "playlistPlanBoundsStatus"
+                text: browser.playlistPlanPending ? ""
+                      : (browser.playlistPreviewTracks.length === 0 ? qsTr("No tracks fit these settings; adjust them and try again.")
+                         : (browser.playlistPreviewWithinBounds ? qsTr("Duration is within the requested bounds.")
+                            : qsTr("The edited preview is outside the requested duration bounds.")))
+            }
+            Canvas {
+                id: playlistEnergyCanvas
+                objectName: "playlistEnergyCanvas"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 88
+                onPaint: {
+                    const context = getContext("2d");
+                    context.clearRect(0, 0, width, height);
+                    const tracks = browser.playlistPreviewTracks;
+                    const total = browser.playlistPreviewDuration;
+                    if (total <= 0 || width <= 0 || height <= 0) return;
+                    const target = browser.playlistPlanEnergySegments;
+                    const targetAt = time => {
+                        let elapsed = 0;
+                        let value = target.length > 0 ? target[target.length - 1].energy : 0.5;
+                        for (const segment of target) {
+                            if (time < elapsed + segment.duration_seconds) return segment.energy;
+                            elapsed += segment.duration_seconds;
+                            value = segment.energy;
+                        }
+                        return value;
+                    };
+                    context.lineWidth = 2;
+                    context.strokeStyle = "#65c7ff";
+                    context.beginPath();
+                    for (let point = 0; point <= 100; ++point) {
+                        const x = width * point / 100;
+                        const y = height * (1 - targetAt(total * point / 100));
+                        if (point === 0) context.moveTo(x, y); else context.lineTo(x, y);
+                    }
+                    context.stroke();
+                    context.strokeStyle = "#ffb45c";
+                    context.beginPath();
+                    let elapsed = 0;
+                    let started = false;
+                    for (const track of tracks) {
+                        const curve = track.energy_curve || [];
+                        const duration = Number(track.duration_seconds || 0);
+                        if (curve.length > 0 && duration > 0) {
+                            for (let point = 0; point < curve.length; ++point) {
+                                const x = width * (elapsed + duration * point / Math.max(1, curve.length - 1)) / total;
+                                const y = height * (1 - Math.max(0, Math.min(1, Number(curve[point]))));
+                                if (!started) { context.moveTo(x, y); started = true; }
+                                else context.lineTo(x, y);
+                            }
+                        }
+                        elapsed += duration;
+                    }
+                    if (started) context.stroke();
+                }
+            }
+            Label { text: qsTr("Target energy") + "  ·  " + qsTr("Track energy") }
+            ListView {
+                objectName: "playlistPreviewList"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 220
+                model: browser.playlistPreviewTracks
+                delegate: RowLayout {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    Label {
+                        Layout.fillWidth: true
+                        text: (index + 1) + ". " + (modelData.artist || "") + " — " + (modelData.title || modelData.path)
+                        elide: Text.ElideRight
+                    }
+                    Label { text: (Number(modelData.duration_seconds || 0) / 60).toFixed(1) + " min" }
+                    HoverButton { text: "↑"; enabled: index > 0; onClicked: browser.movePlaylistPreview(index, -1) }
+                    HoverButton { text: "↓"; enabled: index + 1 < browser.playlistPreviewTracks.length; onClicked: browser.movePlaylistPreview(index, 1) }
+                    HoverButton { text: qsTr("Remove"); onClicked: browser.removePlaylistPreview(index) }
+                }
+            }
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                HoverButton {
+                    objectName: "playlistPlanAgain"
+                    text: qsTr("Adjust settings…")
+                    enabled: !browser.playlistPlanPending
+                    onClicked: { playlistPlanPreviewDialog.close(); playlistPlanInputDialog.open(); }
+                }
+                HoverButton {
+                    objectName: "playlistPlanSave"
+                    text: qsTr("Create playlist")
+                    enabled: browser.playlistPreviewWithinBounds
+                    onClicked: browser.savePlaylistPreview()
+                }
+                HoverButton { text: qsTr("Close"); onClicked: playlistPlanPreviewDialog.close() }
             }
         }
     }
@@ -2218,6 +2519,19 @@ Pane {
             enabled: browser.section === "collection" && browser.selection.length > 0
                      && browser.lockedSelection.length < browser.selection.length
             onClicked: browser.analyzeDetailedSelection()
+        }
+        MenuEntry {
+            objectName: "analyzeDetailedWithStemSaveSelection"
+            text: qsTr("Detailed Analyze with Stem Save…")
+            enabled: browser.section === "collection" && browser.selection.length > 0
+                     && browser.lockedSelection.length < browser.selection.length
+            onClicked: browser.analyzeDetailedWithStemSaveSelection()
+        }
+        MenuEntry {
+            objectName: "playlistPlanMenu"
+            text: browser.selection.length === 1 ? qsTr("Playlist from this…") : qsTr("Generate playlist…")
+            enabled: browser.section === "collection"
+            onClicked: browser.openPlaylistPlanner(browser.selection.length === 1 ? browser.selection[0] : "")
         }
         MenuEntry {
             objectName: "autoCuesSelection"

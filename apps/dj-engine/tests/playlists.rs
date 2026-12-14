@@ -108,6 +108,41 @@ fn a_playlist_is_written_to_the_index_and_to_its_file() {
 }
 
 #[test]
+fn a_reviewed_generated_playlist_is_created_with_its_exact_preview_order() {
+    let stand = stand("generated");
+    let mut index = stand.index();
+    let tree = playlists::apply(
+        &mut index,
+        &stand.mirror,
+        &PlaylistOp::CreateWithTracks {
+            name: "Night drive".to_string(),
+            folder: "Sets".to_string(),
+            tracks: vec![add("c"), add("a"), add("b")],
+        },
+        1_794_000_000_000,
+    )
+    .expect("create from preview");
+
+    let id = only_playlist(&index);
+    assert_eq!(tree.playlists[0].name, "Night drive");
+    assert_eq!(tree.playlists[0].tracks, 3);
+    assert_eq!(fingerprints(&index, id), vec!["c", "a", "b"]);
+    let file = playlist_file::read(&playlist_file::path_of(
+        &stand.mirror,
+        "Sets",
+        "Night drive",
+    ))
+    .expect("mirrored playlist");
+    let mirrored: Vec<String> = file
+        .tracks
+        .iter()
+        .map(|track| track.fingerprint.clone())
+        .collect();
+    assert_eq!(mirrored, vec!["c", "a", "b"]);
+    stand.cleanup();
+}
+
+#[test]
 fn renaming_a_playlist_moves_its_file_and_leaves_nothing_behind() {
     let stand = stand("rename");
     let mut index = stand.index();

@@ -203,7 +203,9 @@ impl Engine {
             | DjCommand::BrowserPlaceToggle => {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
-            DjCommand::QueryPlaylist { .. } | DjCommand::Playlists { .. } => {
+            DjCommand::PlanPlaylist { .. }
+            | DjCommand::QueryPlaylist { .. }
+            | DjCommand::Playlists { .. } => {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
             // The A01 renderer holds one tone and no beat: a deck to follow or to lead does not exist
@@ -238,6 +240,7 @@ impl Engine {
             }
             DjCommand::AnalyzeTracks { .. }
             | DjCommand::AnalyzeDetailed { .. }
+            | DjCommand::AnalyzeDetailedWithStemSave { .. }
             | DjCommand::AutoCues { .. }
             | DjCommand::AnalyzeCancel => Some(Ack::rejected(
                 command_id,
@@ -332,6 +335,7 @@ impl Engine {
             collection: None,
             playlists: None,
             playlist_page: None,
+            playlist_plan: None,
             automix: None,
             genres: Vec::new(),
             protocol: STATE_PROTOCOL.to_string(),

@@ -356,6 +356,8 @@ impl Split {
     }
 }
 
+type AnalysisResult = Result<(Summary, Option<[Vec<f32>; STEMS]>), ModelError>;
+
 impl StemModel {
     /// Load the model from `model`, with the ONNX Runtime library at `library`.
     pub fn load(library: &Path, model: &Path, device: dj_ort::Device) -> Result<Self, ModelError> {
@@ -414,23 +416,81 @@ impl StemModel {
         rate: f64,
         grid: Option<BeatGrid>,
     ) -> Result<Summary, ModelError> {
-        if mono.is_empty() {
-            return Ok(Summary::silent());
+        self.analyse_with_grid_impl(mono, None, rate, grid, false)
+            .map(|(summary, _)| summary)
+    }
+
+    /// Separate stereo input and return its summary plus six interleaved stereo stems.
+    pub fn analyse_with_grid_and_stems(
+        &mut self,
+        mono: &[f32],
+        stereo: &[f32],
+        rate: f64,
+        grid: Option<BeatGrid>,
+    ) -> Result<(Summary, [Vec<f32>; STEMS]), ModelError> {
+        if stereo.len() != mono.len().saturating_mul(CHANNELS) {
+            return Err(ModelError::Shape(format!(
+                "{} stereo samples do not match {} mono frames",
+                stereo.len(),
+                mono.len()
+            )));
         }
-        let resampled;
+        let (summary, stems) = self.analyse_with_grid_impl(mono, Some(stereo), rate, grid, true)?;
+        let stems =
+            stems.ok_or_else(|| ModelError::Shape("stem audio was not retained".to_string()))?;
+        Ok((summary, stems))
+    }
+
+    fn analyse_with_grid_impl(
+        &mut self,
+        mono: &[f32],
+        stereo: Option<&[f32]>,
+        rate: f64,
+        grid: Option<BeatGrid>,
+        retain_audio: bool,
+    ) -> AnalysisResult {
+        if mono.is_empty() {
+            return Ok((
+                Summary::silent(),
+                retain_audio.then(|| std::array::from_fn(|_| Vec::new())),
+            ));
+        }
+        if stereo.is_some_and(|audio| audio.len() != mono.len().saturating_mul(CHANNELS)) {
+            return Err(ModelError::Shape(
+                "stereo input does not match mono frames".to_string(),
+            ));
+        }
+        let resampled_mono;
         let mono = if (rate - SAMPLE_RATE).abs() > 0.5 {
-            resampled = resample(mono, rate);
-            resampled.as_slice()
+            resampled_mono = resample(mono, rate);
+            resampled_mono.as_slice()
         } else {
             mono
         };
+        let resampled_stereo = if (rate - SAMPLE_RATE).abs() > 0.5 {
+            stereo.map(|audio| resample_stereo(audio, rate))
+        } else {
+            None
+        };
+        let stereo = resampled_stereo.as_deref().or(stereo);
         if mono.is_empty() {
-            return Ok(Summary::silent());
+            return Ok((
+                Summary::silent(),
+                retain_audio.then(|| std::array::from_fn(|_| Vec::new())),
+            ));
         }
         let total = mono.len();
+        if stereo.is_some_and(|audio| audio.len() != total.saturating_mul(CHANNELS)) {
+            return Err(ModelError::Shape(
+                "resampled stereo length does not match mono frames".to_string(),
+            ));
+        }
         let chunks = total.div_ceil(STRIDE).max(1);
         let mut energy = [[0.0_f64; BINS]; STEMS];
         let mut drum_frames = vec![0.0_f64; total.div_ceil(DRUM_FRAME_SAMPLES)];
+        let mut separated =
+            retain_audio.then(|| std::array::from_fn(|_| vec![0.0_f32; total * CHANNELS]));
+        let mut audio_weights = retain_audio.then(|| vec![0.0_f32; total]);
         let beat_grid = grid.filter(|grid| {
             grid.bpm.is_finite() && grid.bpm > 0.0 && grid.first_beat_seconds.is_finite()
         });
@@ -451,30 +511,35 @@ impl StemModel {
             let length = end - start;
             let mut planar = vec![0.0_f32; CHANNELS * SEGMENT];
             for index in 0..length {
-                let sample = mono[start + index];
-                planar[index] = sample;
-                planar[SEGMENT + index] = sample;
+                if let Some(stereo) = stereo {
+                    planar[index] = stereo[(start + index) * CHANNELS];
+                    planar[SEGMENT + index] = stereo[(start + index) * CHANNELS + 1];
+                } else {
+                    let sample = mono[start + index];
+                    planar[index] = sample;
+                    planar[SEGMENT + index] = sample;
+                }
             }
-            let stems = self.separate_chunk(&planar)?;
+            let model_stems = self.separate_chunk(&planar)?;
             for (stem, bins) in energy.iter_mut().enumerate() {
                 let left = stem * CHANNELS * SEGMENT;
                 let right = left + SEGMENT;
                 for index in 0..length {
                     let weight = f64::from(window(index));
-                    let value = (f64::from(stems[left + index]).powi(2)
-                        + f64::from(stems[right + index]).powi(2))
+                    let value = (f64::from(model_stems[left + index]).powi(2)
+                        + f64::from(model_stems[right + index]).powi(2))
                         * weight;
-                    let bin = (((start + index) * BINS) / total).min(BINS - 1);
+                    let position = start + index;
+                    let bin = ((position * BINS) / total).min(BINS - 1);
                     bins[bin] += value;
                     if stem == DRUMS {
-                        let frame =
-                            ((start + index) / DRUM_FRAME_SAMPLES).min(drum_frames.len() - 1);
+                        let frame = (position / DRUM_FRAME_SAMPLES).min(drum_frames.len() - 1);
                         drum_frames[frame] += value;
                     }
                     if let (Some(grid), Some(vocal), Some(total)) =
                         (beat_grid, bar_vocal.as_mut(), bar_total.as_mut())
                     {
-                        let seconds = (start + index) as f64 / SAMPLE_RATE;
+                        let seconds = position as f64 / SAMPLE_RATE;
                         let period = 60.0 / grid.bpm * f64::from(grid.beats_per_bar.max(1));
                         let bar = ((seconds - grid.first_beat_seconds) / period).floor() as isize;
                         if bar >= 0 && (bar as usize) < total.len() {
@@ -485,56 +550,96 @@ impl StemModel {
                             }
                         }
                     }
+                    if let (Some(audio), Some(weights)) =
+                        (separated.as_mut(), audio_weights.as_mut())
+                    {
+                        let audio_weight = window(index).max(f32::EPSILON);
+                        if stem == 0 {
+                            weights[position] += audio_weight;
+                        }
+                        audio[stem][position * CHANNELS] +=
+                            model_stems[left + index] * audio_weight;
+                        audio[stem][position * CHANNELS + 1] +=
+                            model_stems[right + index] * audio_weight;
+                    }
                 }
             }
         }
-
         let mut stem_total = [0.0_f64; STEMS];
         for (stem, bins) in energy.iter().enumerate() {
             stem_total[stem] = bins.iter().sum();
         }
         let total_energy: f64 = stem_total.iter().sum();
-        if total_energy <= 0.0 {
-            return Ok(Summary::silent());
-        }
-        let mut bin_total = [0.0_f64; BINS];
-        for bins in &energy {
-            for (bin, value) in bins.iter().enumerate() {
-                bin_total[bin] += value;
-            }
-        }
-        let vocal_activity = match (bar_vocal.as_deref(), bar_total.as_deref()) {
-            (Some(vocal), Some(total)) if !vocal.is_empty() => resample_shares(vocal, total, BINS),
-            _ => {
-                let mut activity = vec![0.0_f32; BINS];
-                for (bin, value) in activity.iter_mut().enumerate() {
-                    if bin_total[bin] > 0.0 {
-                        *value = (energy[VOCALS][bin] / bin_total[bin]) as f32;
-                    }
+        let summary = if total_energy <= 0.0 {
+            Summary::silent()
+        } else {
+            let mut bin_total = [0.0_f64; BINS];
+            for bins in &energy {
+                for (bin, value) in bins.iter().enumerate() {
+                    bin_total[bin] += value;
                 }
-                activity
+            }
+            let vocal_activity = match (bar_vocal.as_deref(), bar_total.as_deref()) {
+                (Some(vocal), Some(total)) if !vocal.is_empty() => {
+                    resample_shares(vocal, total, BINS)
+                }
+                _ => {
+                    let mut activity = vec![0.0_f32; BINS];
+                    for (bin, value) in activity.iter_mut().enumerate() {
+                        if bin_total[bin] > 0.0 {
+                            *value = (energy[VOCALS][bin] / bin_total[bin]) as f32;
+                        }
+                    }
+                    activity
+                }
+            };
+            let mut stem_balance = [0.0_f32; STEMS];
+            for (stem, share) in stem_balance.iter_mut().enumerate() {
+                *share = (stem_total[stem] / total_energy) as f32;
+            }
+            let seconds = total as f64 / SAMPLE_RATE;
+            let span = ((CLEAN_SECONDS / seconds) * BINS as f64)
+                .ceil()
+                .clamp(1.0, BINS as f64) as usize;
+            Summary {
+                vocal_score: (stem_total[VOCALS] / total_energy) as f32,
+                vocal_activity,
+                stem_balance,
+                harmonic_ratio: ((total_energy - stem_total[DRUMS]) / total_energy) as f32,
+                clean_intro: clean_end(&energy, 0..span),
+                clean_outro: clean_end(&energy, (BINS - span)..BINS),
+                drum_onset_density: onset_rate(&drum_frames, DRUM_FRAME_SECONDS),
             }
         };
-        let mut stem_balance = [0.0_f32; STEMS];
-        for (stem, share) in stem_balance.iter_mut().enumerate() {
-            *share = (stem_total[stem] / total_energy) as f32;
-        }
-        let seconds = total as f64 / SAMPLE_RATE;
-        let span = ((CLEAN_SECONDS / seconds) * BINS as f64)
-            .ceil()
-            .clamp(1.0, BINS as f64) as usize;
-        let intro = clean_end(&energy, 0..span);
-        let outro = clean_end(&energy, (BINS - span)..BINS);
-        Ok(Summary {
-            vocal_score: (stem_total[VOCALS] / total_energy) as f32,
-            vocal_activity,
-            stem_balance,
-            harmonic_ratio: ((total_energy - stem_total[DRUMS]) / total_energy) as f32,
-            clean_intro: intro,
-            clean_outro: outro,
-            drum_onset_density: onset_rate(&drum_frames, DRUM_FRAME_SECONDS),
-        })
+        let separated = match (separated, audio_weights) {
+            (Some(mut audio), Some(weights)) => {
+                for position in 0..total {
+                    let weight = weights[position];
+                    if weight > 0.0 {
+                        for stem in &mut audio {
+                            stem[position * CHANNELS] /= weight;
+                            stem[position * CHANNELS + 1] /= weight;
+                        }
+                    }
+                }
+                Some(audio)
+            }
+            _ => None,
+        };
+        Ok((summary, separated))
     }
+}
+
+/// Linear resampling of interleaved stereo, independently per channel.
+fn resample_stereo(stereo: &[f32], rate: f64) -> Vec<f32> {
+    let left: Vec<f32> = stereo.iter().step_by(CHANNELS).copied().collect();
+    let right: Vec<f32> = stereo.iter().skip(1).step_by(CHANNELS).copied().collect();
+    let left = resample(&left, rate);
+    let right = resample(&right, rate);
+    left.into_iter()
+        .zip(right)
+        .flat_map(|(left, right)| [left, right])
+        .collect()
 }
 
 /// Vocal share in `bins` positions over a beat-indexed series.
@@ -635,6 +740,14 @@ mod tests {
     fn a_48_k_track_is_resampled_to_the_model_rate() {
         let resampled = resample(&[0.0_f32; 48_000], 48_000.0);
         assert_eq!(resampled.len(), 44_100);
+    }
+
+    #[test]
+    fn stereo_resampling_keeps_the_channels_separate() {
+        let input: Vec<f32> = (0..48_000).flat_map(|_| [0.25_f32, -0.5_f32]).collect();
+        let output = resample_stereo(&input, 48_000.0);
+        assert_eq!(output.len(), 44_100 * CHANNELS);
+        assert!(output.chunks_exact(2).all(|frame| frame == [0.25, -0.5]));
     }
 
     #[test]

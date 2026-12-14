@@ -36,6 +36,7 @@ pub mod model_files;
 pub mod playlists;
 pub mod plays;
 pub mod stemmodel;
+pub mod stems;
 
 /// What a pad carries besides its frame: a name and a colour, each optional.
 type CuePad = (Option<String>, Option<String>);
@@ -555,6 +556,7 @@ pub fn snapshot(
         model: Default::default(),
         playlists: None,
         playlist_page: None,
+        playlist_plan: None,
         automix: None,
         plays: Vec::new(),
         recent_window_ms: 0,
@@ -1383,6 +1385,8 @@ pub struct StateCells {
     playlists: std::sync::Mutex<Option<dj_domain::PlaylistTree>>,
     /// The playlist pages no snapshot has carried yet, oldest first: the same queue for the same reason.
     playlist_page: std::sync::Mutex<Vec<dj_domain::CollectionPage>>,
+    /// Playlist plans awaiting publication, one response per command id.
+    playlist_plan: std::sync::Mutex<Vec<dj_domain::PlaylistPlanResult>>,
     /// What the playlist player is doing, and on which row (owner's request, 03.12).
     automix: std::sync::Mutex<Option<dj_domain::AutoMixState>>,
     /// Rows that moved and no snapshot has carried yet: a tempo measured on load, a key written on the way
@@ -1751,6 +1755,7 @@ impl StateCells {
             collection: std::sync::Mutex::new(Vec::new()),
             playlists: std::sync::Mutex::new(None),
             playlist_page: std::sync::Mutex::new(Vec::new()),
+            playlist_plan: std::sync::Mutex::new(Vec::new()),
             automix: std::sync::Mutex::new(None),
             rows_changed: std::sync::Mutex::new(Vec::new()),
             preview: std::sync::Mutex::new(None),
@@ -1859,6 +1864,20 @@ impl StateCells {
     pub fn set_playlist_page(&self, page: dj_domain::CollectionPage) {
         if let Ok(mut queue) = self.playlist_page.lock() {
             Self::enqueue(&mut queue, page);
+        }
+    }
+
+    /// Publish a playlist-plan answer, preserving its requesting command id.
+    pub fn set_playlist_plan(&self, plan: dj_domain::PlaylistPlanResult) {
+        if let Ok(mut queue) = self.playlist_plan.lock() {
+            if let Some(at) = queue.iter().position(|held| held.id == plan.id) {
+                queue[at] = plan;
+            } else {
+                queue.push(plan);
+            }
+            while queue.len() > Self::PAGE_QUEUE {
+                queue.remove(0);
+            }
         }
     }
 
@@ -2357,6 +2376,17 @@ impl StateCells {
                     .lock()
                     .unwrap_or_else(|error| error.into_inner()),
             ),
+            playlist_plan: {
+                let mut queue = self
+                    .playlist_plan
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if queue.is_empty() {
+                    None
+                } else {
+                    Some(queue.remove(0))
+                }
+            },
             genres: self
                 .genres
                 .lock()
@@ -2811,6 +2841,18 @@ pub enum Routed {
         /// The files to measure.
         paths: Vec<String>,
     },
+    /// Run Detailed and persist the six stem files for each track.
+    DetailedWithStemSave {
+        /// The files to measure.
+        paths: Vec<String>,
+    },
+    /// Build a playlist preview on a reader thread, without modifying the collection.
+    PlaylistPlan {
+        /// The command being answered.
+        command_id: u64,
+        /// Requested filters, hard duration bounds and target curve.
+        request: dj_domain::PlaylistPlanRequest,
+    },
     /// Assign generated hotcues to tracks with full deep analysis, off the client and audio threads.
     AutoCues {
         /// The command being answered.
@@ -3020,6 +3062,13 @@ pub fn route(command: &ScheduledCommand) -> Routed {
         },
         DjCommand::AnalyzeDetailed { paths } => Routed::DetailedFiles {
             paths: paths.clone(),
+        },
+        DjCommand::AnalyzeDetailedWithStemSave { paths } => Routed::DetailedWithStemSave {
+            paths: paths.clone(),
+        },
+        DjCommand::PlanPlaylist { request } => Routed::PlaylistPlan {
+            command_id: command.id,
+            request: request.clone(),
         },
         DjCommand::AutoCues { paths } => Routed::AutoCues {
             command_id: command.id,
@@ -5057,6 +5106,7 @@ pub fn run_detailed(
     target: AnalysisTarget,
     cancel: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
+    save_stems: bool,
 ) {
     let (locked, open): (Vec<String>, Vec<String>) = paths.into_iter().partition(|path| {
         crate::meta::analysis_locked(
@@ -5143,24 +5193,44 @@ pub fn run_detailed(
         });
         {
             let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-            guard.phase = "deep-1".to_string();
+            guard.phase = if save_stems { "stems" } else { "deep-1" }.to_string();
         }
         publish();
         let started = std::time::Instant::now();
-        let measured = guarded(|| match dj_analysis::tempo::decode_mono(&file) {
-            Ok((mono, rate)) => {
+        let decoded = if save_stems {
+            dj_analysis::tempo::decode_stereo(&file).map(|(stereo, rate)| {
+                let mono = stereo
+                    .chunks_exact(2)
+                    .map(|frame| (frame[0] + frame[1]) * 0.5)
+                    .collect();
+                (mono, Some(stereo), rate)
+            })
+        } else {
+            dj_analysis::tempo::decode_mono(&file).map(|(mono, rate)| (mono, None, rate))
+        };
+        let mut stems_saved = false;
+        let measured = guarded(|| match decoded {
+            Ok((mono, stereo, rate)) => {
                 match dj_analysis::detailed::analyse_with_grid(&mono, rate, key, confidence, grid) {
                     Some(features) => {
                         let mut record = crate::meta::detailed_of(&features);
-                        if let Some(stems) = crate::stemmodel::analyse_with_grid(
-                            &mono,
-                            rate,
-                            grid.map(|grid| dj_stemmodel::BeatGrid {
-                                first_beat_seconds: grid.first_beat_seconds,
-                                bpm: grid.bpm,
-                                beats_per_bar: grid.beats_per_bar,
-                            }),
-                        ) {
+                        let model_grid = grid.map(|grid| dj_stemmodel::BeatGrid {
+                            first_beat_seconds: grid.first_beat_seconds,
+                            bpm: grid.bpm,
+                            beats_per_bar: grid.beats_per_bar,
+                        });
+                        let stem_result = if save_stems {
+                            stereo.as_deref().and_then(|audio| {
+                                crate::stemmodel::analyse_with_grid_and_stems(
+                                    &mono, audio, rate, model_grid,
+                                )
+                                .map(|(summary, audio)| (summary, Some(audio)))
+                            })
+                        } else {
+                            crate::stemmodel::analyse_with_grid(&mono, rate, model_grid)
+                                .map(|summary| (summary, None))
+                        };
+                        if let Some((stems, audio)) = stem_result {
                             record.vocal_score = Some(stems.vocal_score);
                             record.vocal_activity = Some(stems.vocal_activity);
                             record.stem_balance = Some(stems.stem_balance);
@@ -5169,6 +5239,26 @@ pub fn run_detailed(
                             record.clean_intro = Some(stems.clean_intro);
                             record.clean_outro = Some(stems.clean_outro);
                             record.model = Some("deep-1+htdemucs_6s".to_string());
+                            if let Some(audio) = audio {
+                                match crate::stems::write_flac_stems(&file, &audio) {
+                                    Ok(directory) => {
+                                        stems_saved = true;
+                                        crate::log::info(format!(
+                                            "saved six FLAC stems: {}",
+                                            directory.display()
+                                        ));
+                                    }
+                                    Err(error) => crate::log::error(format!(
+                                        "{}: stem save failed: {error}",
+                                        file.display()
+                                    )),
+                                }
+                            }
+                        } else if save_stems {
+                            crate::log::error(format!(
+                                "{}: stem model unavailable; no stem files were saved",
+                                file.display()
+                            ));
                         }
                         if let Some(split) = crate::duality::analyse(
                             &mono,
@@ -5224,6 +5314,9 @@ pub fn run_detailed(
             guard.deep += 1;
             if measured {
                 guard.measured += 1;
+            }
+            if stems_saved {
+                guard.stems += 1;
             }
         }
         publish();

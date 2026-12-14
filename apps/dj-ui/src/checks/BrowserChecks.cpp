@@ -50,6 +50,13 @@ int runBrowserCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutS
         std::fprintf(stderr, "dj-ui: the shell has no browser\n");
         return 1;
     }
+    if (window->findChild<QObject*>(QStringLiteral("analyzeDetailedWithStemSaveSelection")) == nullptr ||
+        window->findChild<QObject*>(QStringLiteral("playlistAnalyzeDetailedWithStemSave")) == nullptr ||
+        window->findChild<QObject*>(QStringLiteral("playlistPlanMenu")) == nullptr ||
+        window->findChild<QObject*>(QStringLiteral("playlistPlanDialog")) == nullptr) {
+        std::fprintf(stderr, "dj-ui: playlist planning is missing its menu entry or dialog\n");
+        return 1;
+    }
     const QVariantList entries = browser.entries();
     int fileIndex = -1;
     int folderIndex = -1;

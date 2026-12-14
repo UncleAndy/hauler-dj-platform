@@ -88,6 +88,23 @@ pub struct PlanRequest {
     pub band_target: Option<[f32; 3]>,
     /// Preferred energy arc in 32 bar positions.
     pub energy_curve_target: Option<Vec<f32>>,
+    /// Desired energy by elapsed playlist time. If non-empty, this uses the v1 80/10/10 score.
+    pub energy_segments: Vec<EnergySegment>,
+    /// Hard lower bound for the sum of track durations, in seconds.
+    pub duration_min_seconds: Option<f64>,
+    /// Hard upper bound for the sum of track durations, in seconds.
+    pub duration_max_seconds: Option<f64>,
+    /// Fingerprint to pin as the first track; it must pass the same candidate filters.
+    pub start_fingerprint: Option<String>,
+}
+
+/// A piecewise-constant energy target on the playlist timeline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnergySegment {
+    /// Length of this segment, in seconds.
+    pub duration_seconds: f64,
+    /// Relative energy from 0.0 to 1.0.
+    pub energy: f32,
 }
 
 impl Default for PlanRequest {
@@ -133,6 +150,10 @@ impl Default for PlanRequest {
             stem_target: None,
             band_target: None,
             energy_curve_target: None,
+            energy_segments: Vec::new(),
+            duration_min_seconds: None,
+            duration_max_seconds: None,
+            start_fingerprint: None,
         }
     }
 }
@@ -148,6 +169,10 @@ pub struct Plan {
     pub skipped_uncertain: usize,
     /// Rows dropped by tempo, energy, mood, vocal or missing measurements.
     pub skipped_filter: usize,
+    /// Sum of the selected tracks' useful durations, in seconds.
+    pub duration_seconds: f64,
+    /// Whether the selected duration satisfies every requested hard bound.
+    pub satisfies_duration_bounds: bool,
 }
 
 /// Filter and order a set of Detailed rows without touching the database.
@@ -262,18 +287,95 @@ pub fn plan(rows: &[DetailedRow], request: &PlanRequest) -> Plan {
         candidates.push(row.clone());
     }
 
+    let bounded = request.duration_min_seconds.is_some() || request.duration_max_seconds.is_some();
+    let invalid_duration_bounds = request
+        .duration_min_seconds
+        .is_some_and(|value| !value.is_finite() || value < 0.0)
+        || request
+            .duration_max_seconds
+            .is_some_and(|value| !value.is_finite() || value <= 0.0)
+        || matches!(
+            (request.duration_min_seconds, request.duration_max_seconds),
+            (Some(min), Some(max)) if min > max
+        );
+    let invalid_energy_segments = request.energy_segments.iter().any(|segment| {
+        !segment.duration_seconds.is_finite()
+            || segment.duration_seconds <= 0.0
+            || !segment.energy.is_finite()
+            || !(0.0..=1.0).contains(&segment.energy)
+    });
+    if invalid_duration_bounds || invalid_energy_segments {
+        skipped_filter += candidates.len();
+        candidates.clear();
+    }
+    if bounded {
+        let before = candidates.len();
+        candidates.retain(|candidate| {
+            candidate
+                .useful_seconds()
+                .is_some_and(|seconds| seconds.is_finite() && seconds > 0.0)
+        });
+        skipped_filter += before - candidates.len();
+    }
+
     let mut selected: Vec<DetailedRow> = Vec::new();
+    let mut pinned_missing = false;
+    if let Some(fingerprint) = request.start_fingerprint.as_deref() {
+        if let Some(position) = candidates
+            .iter()
+            .position(|candidate| candidate.fingerprint == fingerprint)
+        {
+            let pinned = candidates.remove(position);
+            let pinned_duration = pinned.useful_seconds().unwrap_or(0.0);
+            if request
+                .duration_max_seconds
+                .is_none_or(|maximum| pinned_duration <= maximum)
+            {
+                selected.push(pinned);
+            } else {
+                pinned_missing = true;
+                skipped_filter += 1;
+            }
+        } else {
+            pinned_missing = true;
+            skipped_filter += 1;
+        }
+    }
+
     while selected.len() < request.length && !candidates.is_empty() {
+        let elapsed = selected
+            .iter()
+            .filter_map(DetailedRow::useful_seconds)
+            .sum::<f64>();
+        if request
+            .duration_min_seconds
+            .is_some_and(|minimum| elapsed >= minimum)
+        {
+            break;
+        }
         let current = selected.last().and_then(camelot_of);
-        let mut best = 0;
-        let mut best_score = f32::NEG_INFINITY;
+        let current_bpm = selected.last().and_then(|row| row.bpm);
+        let mut best: Option<(usize, f32)> = None;
         for (index, candidate) in candidates.iter().enumerate() {
-            let score = score(candidate, current, wanted_key, selected.is_empty(), request);
-            if score > best_score {
-                best_score = score;
-                best = index;
+            let duration = candidate.useful_seconds().unwrap_or(0.0);
+            if request
+                .duration_max_seconds
+                .is_some_and(|maximum| elapsed + duration > maximum)
+            {
+                continue;
+            }
+            let candidate_score = if request.energy_segments.is_empty() {
+                score(candidate, current, wanted_key, selected.is_empty(), request)
+            } else {
+                timeline_score(candidate, current, current_bpm, elapsed, request)
+            };
+            if best.is_none_or(|(_, best_score)| candidate_score > best_score) {
+                best = Some((index, candidate_score));
             }
         }
+        let Some((best, _)) = best else {
+            break;
+        };
         selected.push(candidates.remove(best));
     }
 
@@ -290,12 +392,91 @@ pub fn plan(rows: &[DetailedRow], request: &PlanRequest) -> Plan {
         selected.swap(clean, last);
     }
 
+    let duration_seconds = selected
+        .iter()
+        .filter_map(DetailedRow::useful_seconds)
+        .sum::<f64>();
+    let satisfies_duration_bounds = !invalid_duration_bounds
+        && !invalid_energy_segments
+        && !pinned_missing
+        && request
+            .duration_min_seconds
+            .is_none_or(|minimum| duration_seconds >= minimum)
+        && request
+            .duration_max_seconds
+            .is_none_or(|maximum| duration_seconds <= maximum);
     Plan {
         tracks: selected,
         considered: rows.len(),
         skipped_uncertain,
         skipped_filter,
+        duration_seconds,
+        satisfies_duration_bounds,
     }
+}
+
+fn timeline_score(
+    candidate: &DetailedRow,
+    current_key: Option<Camelot>,
+    current_bpm: Option<f64>,
+    elapsed_seconds: f64,
+    request: &PlanRequest,
+) -> f32 {
+    let energy = timeline_energy_score(candidate, elapsed_seconds, &request.energy_segments);
+    let bpm = match (current_bpm, candidate.bpm) {
+        (Some(from), Some(to)) => (1.0 - ((to - from).abs() as f32 / 6.0)).clamp(0.0, 1.0),
+        _ => 0.5,
+    };
+    let key = if current_key.is_some() {
+        key_score(current_key, camelot_of(candidate))
+    } else {
+        0.5
+    };
+    0.80 * energy + 0.10 * bpm + 0.10 * key
+}
+
+fn timeline_energy_score(
+    candidate: &DetailedRow,
+    elapsed_seconds: f64,
+    segments: &[EnergySegment],
+) -> f32 {
+    let Some(curve) = candidate
+        .energy_curve
+        .as_deref()
+        .filter(|curve| !curve.is_empty())
+    else {
+        return 0.5;
+    };
+    let duration = candidate.useful_seconds().unwrap_or(0.0);
+    if duration <= 0.0 || segments.is_empty() {
+        return 0.5;
+    }
+    let distance = curve
+        .iter()
+        .enumerate()
+        .map(|(index, actual)| {
+            let fraction = if curve.len() == 1 {
+                0.0
+            } else {
+                index as f64 / (curve.len() - 1) as f64
+            };
+            let target = target_energy_at(segments, elapsed_seconds + duration * fraction);
+            (actual - target).abs()
+        })
+        .sum::<f32>()
+        / curve.len() as f32;
+    (1.0 - distance).clamp(0.0, 1.0)
+}
+
+fn target_energy_at(segments: &[EnergySegment], elapsed_seconds: f64) -> f32 {
+    let mut elapsed = 0.0;
+    for segment in segments {
+        elapsed += segment.duration_seconds;
+        if elapsed_seconds < elapsed {
+            return segment.energy;
+        }
+    }
+    segments.last().map_or(0.5, |segment| segment.energy)
 }
 
 /// How well one candidate follows the current track.
@@ -528,8 +709,19 @@ impl Index {
         if request.require_agreement {
             query.mood_status = Some(MoodStatus::Agreed);
         }
-        let page = self.detailed_page(&query)?;
-        Ok(plan(&page.rows, request))
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        loop {
+            query.offset = offset;
+            let page = self.detailed_page(&query)?;
+            let received = page.rows.len();
+            rows.extend(page.rows);
+            offset += received;
+            if received == 0 || offset >= page.total {
+                break;
+            }
+        }
+        Ok(plan(&rows, request))
     }
 
     /// Plan a playlist and save it as one new playlist in `folder`.
@@ -701,6 +893,68 @@ mod tests {
         );
         assert_eq!(plan.tracks[0].fingerprint, "a");
         assert_eq!(plan.tracks[1].fingerprint, "b");
+    }
+
+    #[test]
+    fn pinned_start_and_hard_total_duration_bounds_are_respected() {
+        let mut short = row("short", 128.0, 0.5, "8A", "euphoric", true);
+        short.duration_frames = Some(300 * 44_100);
+        short.stop_frame = short.duration_frames;
+        let mut pinned = row("pinned", 128.0, 0.5, "8A", "euphoric", true);
+        pinned.duration_frames = Some(400 * 44_100);
+        pinned.stop_frame = pinned.duration_frames;
+        let mut too_long = row("too-long", 128.0, 0.5, "8A", "euphoric", true);
+        too_long.duration_frames = Some(600 * 44_100);
+        too_long.stop_frame = too_long.duration_frames;
+
+        let plan = plan(
+            &[short, pinned, too_long],
+            &PlanRequest {
+                duration_min_seconds: Some(700.0),
+                duration_max_seconds: Some(800.0),
+                start_fingerprint: Some("pinned".to_string()),
+                ..PlanRequest::default()
+            },
+        );
+
+        assert_eq!(
+            plan.tracks
+                .iter()
+                .map(|track| track.fingerprint.as_str())
+                .collect::<Vec<_>>(),
+            ["pinned", "short"]
+        );
+        assert_eq!(plan.duration_seconds, 700.0);
+        assert!(plan.satisfies_duration_bounds);
+    }
+
+    #[test]
+    fn energy_segments_select_the_track_curve_that_matches_elapsed_playlist_time() {
+        let mut low = row("low", 128.0, 0.5, "8A", "euphoric", true);
+        low.duration_frames = Some(600 * 44_100);
+        low.stop_frame = low.duration_frames;
+        low.energy_curve = Some(vec![0.1; 32]);
+        let mut high = row("high", 128.0, 0.5, "8A", "euphoric", true);
+        high.duration_frames = Some(600 * 44_100);
+        high.stop_frame = high.duration_frames;
+        high.energy_curve = Some(vec![0.9; 32]);
+
+        let plan = plan(
+            &[low, high],
+            &PlanRequest {
+                duration_min_seconds: Some(600.0),
+                duration_max_seconds: Some(600.0),
+                energy_segments: vec![EnergySegment {
+                    duration_seconds: 600.0,
+                    energy: 0.9,
+                }],
+                ..PlanRequest::default()
+            },
+        );
+
+        assert_eq!(plan.tracks[0].fingerprint, "high");
+        assert_eq!(plan.duration_seconds, 600.0);
+        assert!(plan.satisfies_duration_bounds);
     }
 
     #[test]

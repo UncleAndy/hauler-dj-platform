@@ -1779,6 +1779,15 @@ int BridgeClient::queryPlaylist(const QVariantMap &query)
     return sendCommand(QString(), command);
 }
 
+int BridgeClient::planPlaylist(const QVariantMap &request)
+{
+    QJsonObject body;
+    body.insert(QStringLiteral("request"), QJsonObject::fromVariantMap(request));
+    QJsonObject command;
+    command.insert(QStringLiteral("PlanPlaylist"), body);
+    return sendCommand(QString(), command);
+}
+
 QVariantMap BridgeClient::autoMix() const
 {
     const QVariant value = m_snapshot.value(QStringLiteral("automix"));
@@ -2664,7 +2673,7 @@ void BridgeClient::handleMessage(const QJsonObject &message)
         // or any part of the shell that is not on the snapshot's own signal — still finds the list it was given rather
         // than a hole (owner's report, 02.12: a thirty-thousand-row page republished twenty times a second could not be
         // delivered at all).
-        for (const char *slot : {"collection", "playlist_page"}) {
+        for (const char *slot : {"collection", "playlist_page", "playlist_plan"}) {
             const QString name = QString::fromLatin1(slot);
             const QVariant kept = m_snapshot.value(name);
             if (!arriving.contains(name) && kept.isValid()) {
@@ -3204,6 +3213,17 @@ int BridgeClient::analyzeDetailed(const QStringList &paths)
     options.insert(QStringLiteral("paths"), list);
     QJsonObject command;
     command.insert(QStringLiteral("AnalyzeDetailed"), options);
+    return sendCommand(QString(), command);
+}
+
+int BridgeClient::analyzeDetailedWithStemSave(const QStringList &paths)
+{
+    QJsonArray list;
+    for (const QString &path : paths) { list.append(path); }
+    QJsonObject options;
+    options.insert(QStringLiteral("paths"), list);
+    QJsonObject command;
+    command.insert(QStringLiteral("AnalyzeDetailedWithStemSave"), options);
     return sendCommand(QString(), command);
 }
 

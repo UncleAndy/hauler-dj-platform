@@ -652,6 +652,11 @@ pub enum DjCommand {
         /// The files to measure.
         paths: Vec<String>,
     },
+    /// Run Detailed analysis and persist the six model stems for the selected tracks.
+    AnalyzeDetailedWithStemSave {
+        /// The files to measure.
+        paths: Vec<String>,
+    },
     /// Suggest hotcues for selected tracks that already carry the full `deep` analysis level.
     AutoCues {
         /// The files to process; tracks below `deep` are refused by the engine.
@@ -997,6 +1002,11 @@ pub enum DjCommand {
         /// What to show: the order, the genres, the search and the page.
         query: CollectionQuery,
     },
+    /// Build a non-persistent playlist preview from Detailed analysis.
+    PlanPlaylist {
+        /// The user's hard constraints and target curve.
+        request: PlaylistPlanRequest,
+    },
     /// Play a playlist by itself: one track after another, joined by a fade of the channel faders
     /// (owner's request, 03.12).
     ///
@@ -1075,11 +1085,13 @@ impl DjCommand {
             | DjCommand::AnalyzeTrack { .. }
             | DjCommand::AnalyzeTracks { .. }
             | DjCommand::AnalyzeDetailed { .. }
+            | DjCommand::AnalyzeDetailedWithStemSave { .. }
             | DjCommand::AutoCues { .. }
             | DjCommand::AnalyzeCancel
             | DjCommand::ImportAnswer { .. }
             | DjCommand::Model { .. }
             | DjCommand::QueryCollection { .. }
+            | DjCommand::PlanPlaylist { .. }
             | DjCommand::QueryPlaylist { .. }
             | DjCommand::Playlists { .. }
             // A start, a stop and a next are presses: dropping one loses the row the DJ asked for.
@@ -2325,6 +2337,74 @@ pub struct PlaylistStub {
     pub tracks: usize,
 }
 
+/// One interval of the playlist's desired relative energy.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PlaylistEnergySegment {
+    /// Length of the interval in seconds.
+    pub duration_seconds: f64,
+    /// Relative energy from 0.0 to 1.0.
+    pub energy: f32,
+}
+
+/// Inputs for one automatic playlist preview.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlaylistPlanRequest {
+    /// Any one of these genres is allowed; empty means all genres.
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// Hard minimum duration of the complete playlist, in seconds.
+    pub duration_min_seconds: f64,
+    /// Hard maximum duration of the complete playlist, in seconds.
+    pub duration_max_seconds: f64,
+    /// Piecewise-constant energy target.
+    #[serde(default)]
+    pub energy_segments: Vec<PlaylistEnergySegment>,
+    /// Optional fingerprint pinned to the first position.
+    #[serde(default)]
+    pub start_fingerprint: Option<String>,
+}
+
+/// One row returned by a generated playlist preview.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaylistPlanTrack {
+    /// Stable library identity.
+    pub fingerprint: String,
+    /// Current file path.
+    pub path: String,
+    /// Artist shown in the preview.
+    pub artist: String,
+    /// Track title shown in the preview.
+    pub title: String,
+    /// Useful duration in seconds, when known.
+    pub duration_seconds: Option<f64>,
+    /// Measured tempo in BPM, when known.
+    pub bpm: Option<f64>,
+    /// Measured musical key, when known.
+    pub musical_key: Option<String>,
+    /// The 32-point analyzed energy curve, when available.
+    pub energy_curve: Option<Vec<f32>>,
+}
+
+/// The answer to one playlist plan request.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlaylistPlanResult {
+    /// The command id that requested this result.
+    pub id: u64,
+    /// Proposed tracks in playback order.
+    #[serde(default)]
+    pub tracks: Vec<PlaylistPlanTrack>,
+    /// Sum of the track durations, in seconds.
+    pub duration_seconds: f64,
+    /// False means the requested hard bounds were not met; the plan cannot be saved.
+    pub satisfies_duration_bounds: bool,
+    /// Number of Detailed rows considered.
+    pub considered: usize,
+    /// Rows excluded because the mood classifiers disagreed.
+    pub skipped_uncertain: usize,
+    /// Rows excluded by requested filters or missing required measurements.
+    pub skipped_filter: usize,
+}
+
 /// The folders and the playlists the DJ has, in his order (DJP-MEDIA-004).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PlaylistTree {
@@ -2411,6 +2491,15 @@ pub enum PlaylistOp {
         name: String,
         /// The folder it goes in; empty is the root.
         folder: String,
+    },
+    /// Create a new playlist from an already reviewed preview, preserving its exact row order.
+    CreateWithTracks {
+        /// The name the DJ typed.
+        name: String,
+        /// The folder it goes in; empty is the root.
+        folder: String,
+        /// The edited preview rows, in the order they are to play.
+        tracks: Vec<PlaylistAdd>,
     },
     /// Give a playlist another name.
     Rename {
@@ -2946,6 +3035,9 @@ pub struct Snapshot {
     /// must not overwrite each other's answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist_page: Option<CollectionPage>,
+    /// One answer to a playlist-plan request; its command id lets the caller reject stale previews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playlist_plan: Option<PlaylistPlanResult>,
     /// The playlist player, when a playlist is playing itself (owner's request, 03.12).
     ///
     /// Absent when no playthrough runs, so a snapshot from a build without the player reads the same.
@@ -3018,6 +3110,18 @@ mod tests {
     }
 
     #[test]
+    fn detailed_with_stem_save_is_a_critical_round_trip_command() {
+        let command = DjCommand::AnalyzeDetailedWithStemSave {
+            paths: vec!["/music/track.flac".to_string()],
+        };
+        assert!(command.is_critical());
+        let json = serde_json::to_string(&command).unwrap_or_else(|err| panic!("serialise: {err}"));
+        let decoded: DjCommand =
+            serde_json::from_str(&json).unwrap_or_else(|err| panic!("deserialise: {err}"));
+        assert_eq!(decoded, command);
+    }
+
+    #[test]
     fn a_command_survives_a_json_round_trip() {
         let command = DjCommand::SetLoop {
             deck: DeckId::B,
@@ -3027,6 +3131,50 @@ mod tests {
         let decoded: DjCommand =
             serde_json::from_str(&json).unwrap_or_else(|err| panic!("deserialise: {err}"));
         assert_eq!(decoded, command);
+    }
+
+    #[test]
+    fn playlist_plan_request_is_non_critical_and_round_trips_with_energy_segments() {
+        let command = DjCommand::PlanPlaylist {
+            request: PlaylistPlanRequest {
+                genres: vec!["House".to_string(), "Disco".to_string()],
+                duration_min_seconds: 3_600.0,
+                duration_max_seconds: 5_400.0,
+                energy_segments: vec![PlaylistEnergySegment {
+                    duration_seconds: 900.0,
+                    energy: 0.7,
+                }],
+                start_fingerprint: Some("track-fp".to_string()),
+            },
+        };
+
+        assert!(command.is_critical());
+        let json = serde_json::to_string(&command).unwrap_or_else(|err| panic!("serialise: {err}"));
+        let decoded: DjCommand =
+            serde_json::from_str(&json).unwrap_or_else(|err| panic!("deserialise: {err}"));
+        assert_eq!(decoded, command);
+    }
+
+    #[test]
+    fn create_with_tracks_keeps_the_preview_order_on_the_wire() {
+        let op = PlaylistOp::CreateWithTracks {
+            name: "Night drive".to_string(),
+            folder: "Sets".to_string(),
+            tracks: vec![
+                PlaylistAdd {
+                    fingerprint: "second".to_string(),
+                    path: "/music/second.flac".to_string(),
+                },
+                PlaylistAdd {
+                    fingerprint: "first".to_string(),
+                    path: "/music/first.flac".to_string(),
+                },
+            ],
+        };
+        let json = serde_json::to_string(&op).unwrap_or_else(|err| panic!("serialise: {err}"));
+        let decoded: PlaylistOp =
+            serde_json::from_str(&json).unwrap_or_else(|err| panic!("deserialise: {err}"));
+        assert_eq!(decoded, op);
     }
 
     #[test]
