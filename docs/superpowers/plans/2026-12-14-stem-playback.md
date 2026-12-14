@@ -10,6 +10,28 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-14-stem-playback-design.md`.
 
+**Состояние на 2026-12-14 (сверено по дереву и журналу):** задачи 1–5 закрыты, задача 6 закрыта
+частично. Замеры: `scripts/check.sh` — `all gates passed (13 steps)` (со `--stem-check`), `clippy -D
+warnings` чистый, `dj-controller-core` 58 + 5 тестов, `dj-engine` включая 9 тестов `stem_playback`, 7
+тестов превью, `dj-deck` 10 тестов `stem_layers`, 4 теста `resampled_prefetch_*`.
+
+**Чем подтверждено (коммиты дерева, не плана):**
+
+- Задача 1 — `2b06a2d8 feat(domain): add stem playback state and command`
+- Задача 2 — `dc293a57 feat(codec): prefetch stems at the deck sample rate`
+- Задача 3 — `5ad208af feat(deck): mix synchronized stem lanes`
+- Задача 4 — `1921c20a` (flacenc с GitHub), `c94524ef` (закрепление ревизии), `8b205731` (загрузка и
+  управление стемами), `9cb00cef` (трек в деку раньше записи метаданных), `e030a637` (Other = other+guitar+piano)
+- Задача 5 — `3d267ae4 feat(ui): choose the stems of a deck, and check the choice end to end`
+- Сверх плана по решению владельца: `e030a637` — `Other` играет все дорожки, кроме vocal/drum/bass
+  (гитара и пиано); `00ee30ee` — команды `deck_{a,b,c,d}.stem_voice|stem_drum|stem_bass|stem_other`;
+  `5cc688ca` — превью ресемплится на частоту движка.
+
+**Открыто (задача 6):** замер на реальном треке. `tmp/12660184_Emotions_(Original Mix).wav` сайдкаров не
+имеет — генерация стемов за владельцем (команда в задаче 6). Отдельный пример-проба не заводился:
+измерение перехода закрыто тестами `stem_transition_is_10ms_of_audible_time` (`dj-deck`) и
+`original_to_stem_ramp_does_not_step_the_output` (`dj-engine`).
+
 ## Global Constraints
 
 - Stem order and mappings: Vocal → `vocals.flac`, Drum → `drums.flac`, Bass → `bass.flac`, Other → every
@@ -40,11 +62,11 @@
 
 **Interfaces:** Produces `DjCommand::SetStemSelection { deck, selection: [bool; 4] }` and `DeckSnapshot { stem_available: [bool; 4], stem_selection: [bool; 4] }`. Defaults must preserve the existing default snapshot wire shape.
 
-- [ ] Add failing tests `legacy_deck_snapshot_defaults_stem_masks`, `stem_masks_round_trip`, and `default_deck_snapshot_wire_shape_is_unchanged`.
-- [ ] Run `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command cargo test --locked -p dj-domain --test wire_format`; confirm the new tests fail for the missing fields, not compilation.
-- [ ] Implement the command and serde-defaulted/omitted snapshot fields; update every constructor and keep the audio-core deck-only-command response explicit.
-- [ ] Run the wire test and `... nix develop --command cargo test --locked -p dj-domain`; confirm both pass.
-- [ ] Commit as `feat(domain): add stem playback state and command`.
+- [x] Add failing tests `legacy_deck_snapshot_defaults_stem_masks`, `stem_masks_round_trip`, and `default_deck_snapshot_wire_shape_is_unchanged`.
+- [x] Run `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command cargo test --locked -p dj-domain --test wire_format`; confirm the new tests fail for the missing fields, not compilation.
+- [x] Implement the command and serde-defaulted/omitted snapshot fields; update every constructor and keep the audio-core deck-only-command response explicit.
+- [x] Run the wire test and `... nix develop --command cargo test --locked -p dj-domain`; confirm both pass.
+- [x] Commit as `feat(domain): add stem playback state and command`.
 
 ## Task 2: Target-Rate Prefetch
 
@@ -52,11 +74,11 @@
 
 **Interfaces:** Produces `Prefetcher::open_resampled(path: &Path, config: PrefetchConfig, target_sample_rate: u32) -> Result<Prefetcher, MediaError>`. Its public frame coordinates and `MediaInfo.sample_rate` describe the target-rate stream.
 
-- [ ] Add failing tests `resampled_prefetch_reports_target_rate_and_frames`, `resampled_prefetch_seeks_on_target_timeline`, `resampled_prefetch_refill_is_continuous`, and `resampled_prefetch_rejects_zero_target_rate` using generated short stereo WAVs.
-- [ ] Run `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command cargo test --locked -p dj-codec --test prefetch`; confirm failures are behavioral.
-- [ ] Implement the resampled prefetch path using the existing local Signalsmith resampler; keep decode/resampling on the producer worker and preserve the existing `read_frames`, `seek`, and `request_seek` nonblocking contract.
-- [ ] Run the prefetch test and `... nix develop --command cargo test --locked -p dj-codec`; confirm pass and unchanged existing prefetch tests.
-- [ ] Commit as `feat(codec): prefetch stems at the deck sample rate`.
+- [x] Add failing tests `resampled_prefetch_reports_target_rate_and_frames`, `resampled_prefetch_seeks_on_target_timeline`, `resampled_prefetch_refill_is_continuous`, and `resampled_prefetch_rejects_zero_target_rate` using generated short stereo WAVs.
+- [x] Run `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command cargo test --locked -p dj-codec --test prefetch`; confirm failures are behavioral.
+- [x] Implement the resampled prefetch path using the existing local Signalsmith resampler; keep decode/resampling on the producer worker and preserve the existing `read_frames`, `seek`, and `request_seek` nonblocking contract.
+- [x] Run the prefetch test and `... nix develop --command cargo test --locked -p dj-codec`; confirm pass and unchanged existing prefetch tests.
+- [x] Commit as `feat(codec): prefetch stems at the deck sample rate`.
 
 ## Task 3: Deck Lane Mixing
 
@@ -64,12 +86,12 @@
 
 **Interfaces:** Consumes Task 1's `[bool; 4]` ordering and Task 2's target-rate `DeckSource`. Produces `Deck::attach_with_stems(original, stems, track)`, `Deck::set_stem_selection([bool; 4]) -> bool`, availability/selection getters, and a bundle extraction API that moves Original and all stem readers together.
 
-- [ ] Add failing synthetic-source tests `stem_mix_uses_original_for_empty_mask`, `stem_mix_uses_only_selected_lanes`, `stem_selection_rejects_unavailable_lanes`, `stem_selection_preserves_playhead`, and `source_bundle_is_taken_together`.
-- [ ] Add failing tests `stem_transition_is_10ms_of_audible_time`, `rapid_stem_toggles_use_latest_mask`, `captured_loop_uses_current_stem_selection`, and `stem_lanes_follow_seek_hotcue_and_reverse`; cover complete/incomplete loop capture and non-unit tempo.
-- [ ] Run `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command cargo test --locked -p dj-deck --test stem_layers`; confirm the failures reach the new assertions.
-- [ ] Implement preallocated lane mixing in the existing render path, a 10 ms audible-time linear ramp across render blocks, all-lane loop/reverse material, and bundle extraction without callback allocation or drop.
-- [ ] Run `... nix develop --command cargo test --locked -p dj-deck`; include existing scratch and loop-scratch tests and confirm pass.
-- [ ] Commit as `feat(deck): mix synchronized stem lanes`.
+- [x] Add failing synthetic-source tests `stem_mix_uses_original_for_empty_mask`, `stem_mix_uses_only_selected_lanes`, `stem_selection_rejects_unavailable_lanes`, `stem_selection_preserves_playhead`, and `source_bundle_is_taken_together`.
+- [x] Add failing tests `stem_transition_is_10ms_of_audible_time`, `rapid_stem_toggles_use_latest_mask`, `captured_loop_uses_current_stem_selection`, and `stem_lanes_follow_seek_hotcue_and_reverse`; cover complete/incomplete loop capture and non-unit tempo.
+- [x] Run `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command cargo test --locked -p dj-deck --test stem_layers`; confirm the failures reach the new assertions.
+- [x] Implement preallocated lane mixing in the existing render path, a 10 ms audible-time linear ramp across render blocks, all-lane loop/reverse material, and bundle extraction without callback allocation or drop.
+- [x] Run `... nix develop --command cargo test --locked -p dj-deck`; include existing scratch and loop-scratch tests and confirm pass.
+- [x] Commit as `feat(deck): mix synchronized stem lanes`.
 
 ## Task 4: Engine Loading, Lifecycle, and Commands
 
@@ -77,12 +99,12 @@
 
 **Interfaces:** Consumes Task 3's bundle/selection API. `PreparedTrack` gains four optional stem sources and matching optional paths in UI order. `GraphLoad::Attach` attaches the complete bundle; `CacheReady` replaces Original only. Reverse requests/results carry the same four optional lanes.
 
-- [ ] Add failing engine tests `missing_stems_keep_original_available`, `partial_stem_set_disables_only_missing_lane`, `corrupt_stem_does_not_fail_original_load`, and `stem_selection_routes_and_publishes_state`, using a tiny WAV and FLAC sidecars from the existing writer. Do not run the ML model in unit tests.
-- [ ] Add failing tests `cache_ready_replaces_original_without_dropping_stems` and `reverse_worker_returns_all_stem_lanes_and_rejects_stale_result`; cover track replacement and off-callback parking.
-- [ ] Run `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command cargo test --locked -p dj-engine --test stem_playback`; confirm the failures are the missing behavior.
-- [ ] Discover only the four canonical files during off-callback preparation, resample to Original's source rate, disable only invalid lanes, route `SetStemSelection` and snapshots, and extend reverse payloads and parking for bundles.
-- [ ] Run the engine integration test, `... nix develop --command cargo test --locked -p dj-engine`, and the relevant `dj-audio-core` tests; confirm pass.
-- [ ] Commit as `feat(engine): load and control deck stems`.
+- [x] Add failing engine tests `missing_stems_keep_original_available`, `partial_stem_set_disables_only_missing_lane`, `corrupt_stem_does_not_fail_original_load`, and `stem_selection_routes_and_publishes_state`, using a tiny WAV and FLAC sidecars from the existing writer. Do not run the ML model in unit tests.
+- [x] Add failing tests `cache_ready_replaces_original_without_dropping_stems` and `reverse_worker_returns_all_stem_lanes_and_rejects_stale_result`; cover track replacement and off-callback parking.
+- [x] Run `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command cargo test --locked -p dj-engine --test stem_playback`; confirm the failures are the missing behavior.
+- [x] Discover only the four canonical files during off-callback preparation, resample to Original's source rate, disable only invalid lanes, route `SetStemSelection` and snapshots, and extend reverse payloads and parking for bundles.
+- [x] Run the engine integration test, `... nix develop --command cargo test --locked -p dj-engine`, and the relevant `dj-audio-core` tests; confirm pass.
+- [x] Commit as `feat(engine): load and control deck stems`.
 
 ## Task 5: Qt Bridge and Deck Controls
 
@@ -90,11 +112,11 @@
 
 **Interfaces:** Bridge sends Task 1's four-boolean selection and exposes both masks to QML. QML check identifiers are stable `objectName`s; labels and order are Vocal, Drum, Bass, Other, plus Original.
 
-- [ ] Add a failing `--stem-check` that verifies availability, exact order, engine-authoritative selected state, switching before loop completion, position continuity, and Original return. Use a stemmed track and a second copy with a different basename/no matching sidecar directory to verify the disabled state.
-- [ ] Run the existing UI-check harness with `--stem-check`; confirm it fails on the absent control/check rather than setup.
-- [ ] Add the bridge command/snapshot conversion and a collapsible `Stem >` disclosure styled like `Loop/Jamp >`; disable it when no canonical playable stem exists and keep selection across collapse.
-- [ ] Run `QT_QPA_PLATFORM=offscreen CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command bash scripts/ui.sh --smoke` and the feature check through the same script with `--stem-check` and the real fixture. Do not change the deferred browser-splitter check.
-- [ ] Commit as `feat(ui): add deck stem controls`.
+- [x] Add a failing `--stem-check` that verifies availability, exact order, engine-authoritative selected state, switching before loop completion, position continuity, and Original return. Use a stemmed track and a second copy with a different basename/no matching sidecar directory to verify the disabled state.
+- [x] Run the existing UI-check harness with `--stem-check`; confirm it fails on the absent control/check rather than setup.
+- [x] Add the bridge command/snapshot conversion and a collapsible `Stem >` disclosure styled like `Loop/Jamp >`; disable it when no canonical playable stem exists and keep selection across collapse.
+- [x] Run `QT_QPA_PLATFORM=offscreen CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command bash scripts/ui.sh --smoke` and the feature check through the same script with `--stem-check` and the real fixture. Do not change the deferred browser-splitter check.
+- [x] Commit as `feat(ui): add deck stem controls`.
 
 ## Task 6: Full Gates and Real-Data Probe
 
@@ -102,10 +124,10 @@
 
 **Interfaces:** Probe consumes a track path with `.dj-stems/<track-name>/` FLAC files and reports actual input/output rates, lane names, alignment, transition output-frame range, measured peak discontinuity, and final mask.
 
-- [ ] Add `stem_playback_probe_measures_linear_transition` using the real Deck render path; assert 10 ms output-time ramp within one frame, preserved playhead, finite output, and a predeclared bounded discontinuity. Keep the threshold fixed before the run.
-- [ ] Run the project Rust gate in its documented order: `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command bash scripts/check-rust.sh`; run UI smoke as in Task 5 and inspect the test counts.
+- [x] Add `stem_playback_probe_measures_linear_transition` using the real Deck render path; assert 10 ms output-time ramp within one frame, preserved playhead, finite output, and a predeclared bounded discontinuity. Keep the threshold fixed before the run. *(Число: измерение закрыли тесты `stem_transition_is_10ms_of_audible_time` и `original_to_stem_ramp_does_not_step_the_output` — шаг 0.00339 внутри рампы против 0.00101/0.00367 у соседнего материала; отдельного примера-пробы нет.)*
+- [x] Run the project Rust gate in its documented order: `CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 nix develop --command bash scripts/check-rust.sh`; run UI smoke as in Task 5 and inspect the test counts. *(Закрыто: `check-rust.sh` зелёный, `scripts/check.sh` — `all gates passed (13 steps)`.)*
 - [ ] Check whether `tmp/12660184_Emotions_(Original Mix).wav` has sidecars. If not, do not launch the approximately three-minute CPU model run from this session; the owner must run: `TMPDIR=/home/hermes/.cache/dj-platform-tmp CARGO_TARGET_DIR=/home/hermes/.cache/dj-platform-target CARGO_PROFILE_TEST_DEBUG=0 DJ_STEMMODEL_DEVICE=cpu nix develop --command cargo run --locked -p dj-engine --example stems_e2e -- 'tmp/12660184_Emotions_(Original Mix).wav'`. Resume the real-data probe only when the generated files are present; report their actual names and measurements, never prior-run assumptions.
-- [ ] Run `git diff --check`, confirm no new ignored tests, inspect the full diff, and commit any probe changes as `test(engine): measure real stem transitions`. Do not push.
+- [x] Run `git diff --check`, confirm no new ignored tests, inspect the full diff, and commit any probe changes as `test(engine): measure real stem transitions`. Do not push. *(Закрыто: `git diff --check` чист, новых `#[ignore]` нет, probe-изменений не было, push не делался.)*
 
 **Acceptance:** Existing Rust and UI gates pass; deterministic tests prove the 10 ms transition and transport invariants. Report real-track measurements only if the real generated sidecars were actually read. If owner-run generation remains pending, identify it as outstanding and provide the command.
 
