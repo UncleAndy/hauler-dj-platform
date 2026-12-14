@@ -2127,6 +2127,8 @@ impl StateCells {
                 _ => (None, None),
             };
             decks.push(DeckSnapshot {
+                stem_available: [false; 4],
+                stem_selection: [false; 4],
                 // A range point is `None` until the DJ sets one: `EMPTY` is the absence, not a frame.
                 start_point: (cells.range_start.load(Ordering::Relaxed) != EMPTY)
                     .then(|| dj_domain::SourceFrame(cells.range_start.load(Ordering::Relaxed))),

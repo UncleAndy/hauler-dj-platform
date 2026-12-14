@@ -82,6 +82,7 @@ impl Engine {
             | DjCommand::SetLoopMode { .. }
             | DjCommand::SeekFrames { .. }
             | DjCommand::SetLoop { .. }
+            | DjCommand::SetStemSelection { .. }
             | DjCommand::Metronome { .. } => {
                 Ack::rejected(scheduled.id, RejectReason::NotSupported)
             }
@@ -296,6 +297,7 @@ impl Engine {
             | DjCommand::BeatJump { .. }
             | DjCommand::Nudge { .. }
             | DjCommand::SetSlip { .. }
+            | DjCommand::SetStemSelection { .. }
             | DjCommand::SetReverse { .. }
             | DjCommand::Load { .. }
             | DjCommand::AnalyzeTempo { .. }
@@ -366,6 +368,8 @@ impl Engine {
             fx_sections: Vec::new(),
             fx_catalogue: Vec::new(),
             decks: vec![DeckSnapshot {
+                stem_available: [false; 4],
+                stem_selection: [false; 4],
                 sends: [0.0; 2],
                 start_point: None,
                 stop_point: None,
@@ -535,6 +539,24 @@ mod tests {
             render_offline(&mut engine, 4_800, 256)
         };
         assert_eq!(render(), render());
+    }
+
+    #[test]
+    fn stem_selection_is_rejected_at_submit_by_the_tone_only_engine() {
+        let mut engine = Engine::new(48_000, 440.0);
+        let ack = engine.submit(scheduled(
+            2,
+            0,
+            DjCommand::SetStemSelection {
+                deck: DeckId::A,
+                selection: [true, false, false, false],
+            },
+        ));
+        assert!(matches!(
+            ack.status,
+            dj_domain::AckStatus::Rejected(RejectReason::NotSupported)
+        ));
+        assert_eq!(engine.queue_len(), 0);
     }
 
     #[test]

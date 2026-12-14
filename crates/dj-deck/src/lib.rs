@@ -3048,6 +3048,8 @@ impl Deck {
         let beat = self.grid.as_ref().map(|grid| grid.beat_at(heard, rate));
         let local_bpm = self.grid.as_ref().map(|grid| grid.bpm_at(heard));
         DeckSnapshot {
+            stem_available: [false; 4],
+            stem_selection: [false; 4],
             sends: [0.0; 2],
             start_point: self.start_point.map(SourceFrame),
             stop_point: self.stop_point.map(SourceFrame),

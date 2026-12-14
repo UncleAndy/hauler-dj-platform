@@ -772,6 +772,13 @@ pub enum DjCommand {
         /// Whether slip is on.
         enabled: bool,
     },
+    /// Select playable lanes in Vocal, Drum, Bass, Other order; an empty mask returns to Original.
+    SetStemSelection {
+        /// Target deck.
+        deck: DeckId,
+        /// Which available lanes replace the original mix.
+        selection: [bool; 4],
+    },
     /// Beatjump: move the play head by a musical distance (DJP-DECK-006).
     ///
     /// Fractions and multiples of a beat are one command: `beats` is a number and its sign says which
@@ -1054,6 +1061,7 @@ impl DjCommand {
             | DjCommand::LoopPress { .. }
             | DjCommand::BeatJump { .. }
             | DjCommand::SetSlip { .. }
+            | DjCommand::SetStemSelection { .. }
             | DjCommand::SetReverse { .. }
             // A hand's speed is a continuous control: the next update is a millisecond away, and the one
             // that matters is the last before the hand stops.
@@ -1477,6 +1485,11 @@ fn is_true(value: &bool) -> bool {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+/// Whether a lane mask selects nothing, so its default stays off the wire.
+fn is_no_stems(value: &[bool; 4]) -> bool {
+    value.iter().all(|selected| !selected)
 }
 
 /// Whether a count of events is zero: a deck that has never clicked says nothing about clicks.
@@ -2027,6 +2040,12 @@ pub struct DeckSnapshot {
     /// has about it: will the next track fit.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub cached_bytes: u64,
+    /// Playable canonical lanes in Vocal, Drum, Bass, Other order.
+    #[serde(default, skip_serializing_if = "is_no_stems")]
+    pub stem_available: [bool; 4],
+    /// Selected canonical lanes in the same order; an empty mask selects Original.
+    #[serde(default, skip_serializing_if = "is_no_stems")]
+    pub stem_selection: [bool; 4],
     /// Whether the material plays backwards (DJP-DECK-007). Left off the wire when forward.
     #[serde(default, skip_serializing_if = "is_false")]
     pub reverse: bool,

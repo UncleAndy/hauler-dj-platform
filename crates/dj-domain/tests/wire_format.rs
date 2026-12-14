@@ -112,6 +112,66 @@ fn a_snapshot_from_before_the_eq_still_reads_as_flat() {
 }
 
 #[test]
+fn stem_selection_command_is_serializable_and_critical() {
+    let wire = r#"{"SetStemSelection":{"deck":"B","selection":[true,false,true,false]}}"#;
+    let command: DjCommand = serde_json::from_str(wire).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(serde_json::to_string(&command).unwrap_or_default(), wire);
+    assert!(
+        command.is_critical(),
+        "a stem selection is a discrete deck decision"
+    );
+}
+
+#[test]
+fn legacy_deck_snapshot_defaults_stem_masks() {
+    let json = r#"{"deck":"A","load":"Empty","playing":false,"source_frame":0,
+        "remaining_frames":null,"position_ratio":null,"track":null,"loop_region":null,
+        "hotcues":[null,null,null,null,null,null,null,null],
+        "levels":{"peak_left":0.0,"peak_right":0.0},"linear_gain":1.0,"tempo_ratio":1.0}"#;
+    let deck: DeckSnapshot = serde_json::from_str(json).unwrap_or_else(|err| panic!("{err}"));
+    let debug = format!("{deck:?}");
+    assert!(
+        debug.contains("stem_available: [false, false, false, false]"),
+        "{debug}"
+    );
+    assert!(
+        debug.contains("stem_selection: [false, false, false, false]"),
+        "{debug}"
+    );
+}
+
+#[test]
+fn stem_masks_round_trip() {
+    let json = r#"{"deck":"A","load":"Empty","playing":false,"source_frame":0,
+        "remaining_frames":null,"position_ratio":null,"track":null,"loop_region":null,
+        "hotcues":[null,null,null,null,null,null,null,null],
+        "levels":{"peak_left":0.0,"peak_right":0.0},"linear_gain":1.0,"tempo_ratio":1.0,
+        "stem_available":[true,false,true,false],"stem_selection":[false,true,false,true]}"#;
+    let deck: DeckSnapshot = serde_json::from_str(json).unwrap_or_else(|err| panic!("{err}"));
+    let encoded = serde_json::to_value(deck).unwrap_or(serde_json::Value::Null);
+    assert_eq!(
+        encoded["stem_available"],
+        serde_json::json!([true, false, true, false])
+    );
+    assert_eq!(
+        encoded["stem_selection"],
+        serde_json::json!([false, true, false, true])
+    );
+}
+
+#[test]
+fn default_deck_snapshot_wire_shape_is_unchanged() {
+    let json = r#"{"deck":"A","load":"Empty","playing":false,"source_frame":0,
+        "remaining_frames":null,"position_ratio":null,"track":null,"loop_region":null,
+        "hotcues":[null,null,null,null,null,null,null,null],
+        "levels":{"peak_left":0.0,"peak_right":0.0},"linear_gain":1.0,"tempo_ratio":1.0}"#;
+    let deck: DeckSnapshot = serde_json::from_str(json).unwrap_or_else(|err| panic!("{err}"));
+    let encoded = serde_json::to_value(deck).unwrap_or(serde_json::Value::Null);
+    assert!(encoded.get("stem_available").is_none(), "{encoded}");
+    assert!(encoded.get("stem_selection").is_none(), "{encoded}");
+}
+
+#[test]
 fn a_loop_region_is_a_pair_of_source_frames() {
     let command = DjCommand::SetLoop {
         deck: DeckId::A,
@@ -189,6 +249,8 @@ fn a_snapshot_is_self_describing_enough_to_be_refused() {
         headphones: dj_domain::HeadphoneLevels::default(),
         cache_budget_bytes: 0,
         decks: vec![DeckSnapshot {
+            stem_available: [false; 4],
+            stem_selection: [false; 4],
             end_warning: false,
             auto_gain_correction_db: None,
             fx: dj_domain::FxPatch::default(),
