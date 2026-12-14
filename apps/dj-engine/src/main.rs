@@ -622,7 +622,6 @@ fn analyze_detailed_collection() -> Result<(), String> {
             },
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
-            false,
         );
         let finished = store
             .load(volume(), root(), music)
@@ -1513,34 +1512,42 @@ fn run(argv: &[String]) -> Result<(), String> {
                 // still and every later press queued behind a thread that no longer existed. The batch is healed
                 // here, and the journal says what happened.
                 let healed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let target = dj_engine::AnalysisTarget {
-                        store: store.clone(),
-                        volume: volume().to_string(),
-                        root: root().to_path_buf(),
-                    };
-                    if job.detailed {
-                        dj_engine::run_detailed(
+                    if job.create_stems {
+                        dj_engine::run_stem_creation(
                             job.paths,
                             Arc::clone(&cells),
-                            target,
                             Arc::clone(&cancel),
                             Arc::clone(&running),
-                            job.save_stems,
                         );
                     } else {
-                        dj_engine::run_analysis(
-                            job.paths,
-                            Arc::clone(&cells),
-                            target,
-                            Arc::clone(&cancel),
-                            Arc::clone(&running),
-                            job.parallel,
-                        );
+                        let target = dj_engine::AnalysisTarget {
+                            store: store.clone(),
+                            volume: volume().to_string(),
+                            root: root().to_path_buf(),
+                        };
+                        if job.detailed {
+                            dj_engine::run_detailed(
+                                job.paths,
+                                Arc::clone(&cells),
+                                target,
+                                Arc::clone(&cancel),
+                                Arc::clone(&running),
+                            );
+                        } else {
+                            dj_engine::run_analysis(
+                                job.paths,
+                                Arc::clone(&cells),
+                                target,
+                                Arc::clone(&cancel),
+                                Arc::clone(&running),
+                                job.parallel,
+                            );
+                        }
                     }
                 }));
                 if healed.is_err() {
                     dj_engine::log::error(
-                        "the analysis batch panicked; the worker stays up and the next press is heard",
+                        "the file operation panicked; the worker stays up and the next press is heard",
                     );
                     // The state must not stay `running` after a fault: the window would never close.
                     if let Some(mut state) = cells.analysis() {
@@ -2757,17 +2764,17 @@ struct Workers {
     preview: Sender<dj_domain::PreviewAction>,
 }
 
-/// Files to measure off the deck: a batch, and whether to spread it over threads.
+/// Files for one collection worker operation: Base, Detailed, or stem creation.
 #[derive(Debug, Clone)]
 struct AnalysisBatch {
-    /// The files to measure.
+    /// The files to process.
     paths: Vec<String>,
-    /// Spread the batch over several workers.
+    /// Spread a Base pass over several workers.
     parallel: bool,
     /// Run the Detailed pass instead of the Base pass.
     detailed: bool,
-    /// Persist stem audio only for the dedicated save command.
-    save_stems: bool,
+    /// Create audio stems without writing analysis metadata.
+    create_stems: bool,
 }
 
 /// A request to measure a deck's tempo again (B02).
@@ -3889,7 +3896,7 @@ fn serve_client(
                                 paths: vec![path],
                                 parallel: false,
                                 detailed: false,
-                                save_stems: false,
+                                create_stems: false,
                             }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(
@@ -3926,7 +3933,7 @@ fn serve_client(
                                 paths,
                                 parallel: false,
                                 detailed: true,
-                                save_stems: false,
+                                create_stems: false,
                             }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(
@@ -3939,18 +3946,18 @@ fn serve_client(
                             }
                             continue;
                         }
-                        dj_engine::Routed::DetailedWithStemSave { paths } => {
+                        dj_engine::Routed::CreateStems { paths } => {
                             if work.analysis_running.load(Ordering::Relaxed) {
                                 dj_engine::log::info(format!(
-                                    "detailed stem-save analysis queued behind the batch in hand: {} file(s)",
+                                    "stem creation queued behind the file operation in hand: {} file(s)",
                                     paths.len()
                                 ));
                             }
                             let ack = match work.files.send(AnalysisBatch {
                                 paths,
                                 parallel: false,
-                                detailed: true,
-                                save_stems: true,
+                                detailed: false,
+                                create_stems: true,
                             }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(
@@ -3976,7 +3983,7 @@ fn serve_client(
                                 paths,
                                 parallel,
                                 detailed: false,
-                                save_stems: false,
+                                create_stems: false,
                             }) {
                                 Ok(()) => dj_domain::Ack::accepted(command.id),
                                 Err(_) => dj_domain::Ack::rejected(

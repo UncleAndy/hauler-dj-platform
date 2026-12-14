@@ -240,7 +240,7 @@ impl Engine {
             }
             DjCommand::AnalyzeTracks { .. }
             | DjCommand::AnalyzeDetailed { .. }
-            | DjCommand::AnalyzeDetailedWithStemSave { .. }
+            | DjCommand::CreateStems { .. }
             | DjCommand::AutoCues { .. }
             | DjCommand::AnalyzeCancel => Some(Ack::rejected(
                 command_id,

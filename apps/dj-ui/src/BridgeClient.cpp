@@ -80,6 +80,25 @@ bool looksLikeAudio(const QString &name)
     return suffixes.contains(QFileInfo(name).suffix().toLower());
 }
 
+bool hasStemAudio(const QString &path)
+{
+    const QFileInfo source(path);
+    const QString baseName = source.completeBaseName();
+    if (source.fileName().isEmpty() || baseName.isEmpty()) {
+        return false;
+    }
+    const QDir stems(source.dir().filePath(QStringLiteral(".dj-stems/%1").arg(baseName)));
+    for (const QString &name : {QStringLiteral("drums.flac"), QStringLiteral("bass.flac"),
+                                QStringLiteral("other.flac"), QStringLiteral("vocals.flac"),
+                                QStringLiteral("guitar.flac"), QStringLiteral("piano.flac")}) {
+        const QFileInfo stem(stems.filePath(name));
+        if (stem.isFile() && !stem.isSymLink()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 FileBrowser::FileBrowser(QObject *parent)
@@ -519,6 +538,7 @@ QVariantList FileBrowser::rowsOf(const QVariantList &rows) const
         const double rate = row.value(QStringLiteral("sample_rate")).toDouble();
         QVariantMap made{{QStringLiteral("name"), QFileInfo(path).completeBaseName()},
                          {QStringLiteral("path"), path},
+                         {QStringLiteral("has_stems"), hasStemAudio(path)},
                          {QStringLiteral("dir"), false},
                          {QStringLiteral("artist"), row.value(QStringLiteral("artist"))},
                          {QStringLiteral("album"), row.value(QStringLiteral("album"))},
@@ -885,6 +905,7 @@ QVariantMap rowFromPage(const QVariantMap &row)
     const double rate = row.value(QStringLiteral("sample_rate")).toDouble();
     QVariantMap made{{QStringLiteral("name"), QFileInfo(path).completeBaseName()},
                      {QStringLiteral("path"), path},
+                     {QStringLiteral("has_stems"), hasStemAudio(path)},
                      {QStringLiteral("dir"), false},
                      {QStringLiteral("artist"), row.value(QStringLiteral("artist"))},
                      {QStringLiteral("album"), row.value(QStringLiteral("album"))},
@@ -3216,15 +3237,46 @@ int BridgeClient::analyzeDetailed(const QStringList &paths)
     return sendCommand(QString(), command);
 }
 
-int BridgeClient::analyzeDetailedWithStemSave(const QStringList &paths)
+int BridgeClient::createStems(const QStringList &paths)
 {
     QJsonArray list;
     for (const QString &path : paths) { list.append(path); }
     QJsonObject options;
     options.insert(QStringLiteral("paths"), list);
     QJsonObject command;
-    command.insert(QStringLiteral("AnalyzeDetailedWithStemSave"), options);
+    command.insert(QStringLiteral("CreateStems"), options);
     return sendCommand(QString(), command);
+}
+
+void BridgeClient::refreshStemPresence()
+{
+    bool moved = false;
+    for (const QString &pageName : {QStringLiteral("collection"), QStringLiteral("playlist_page")}) {
+        const QVariantMap page = m_snapshot.value(pageName).toMap();
+        for (const QVariant &entry : page.value(QStringLiteral("rows")).toList()) {
+            const QVariantMap row = entry.toMap();
+            const QString fingerprint = row.value(QStringLiteral("fingerprint")).toString();
+            if (fingerprint.isEmpty()) {
+                continue;
+            }
+            QVariantMap patch = m_rowPatches.value(fingerprint).toMap();
+            const bool present = hasStemAudio(row.value(QStringLiteral("path")).toString());
+            if (patch.contains(QStringLiteral("has_stems"))
+                && patch.value(QStringLiteral("has_stems")).toBool() == present) {
+                continue;
+            }
+            patch.insert(QStringLiteral("has_stems"), present);
+            m_rowPatches.insert(fingerprint, patch);
+            moved = true;
+        }
+    }
+    if (!moved) {
+        return;
+    }
+    while (m_rowPatches.size() > 2000) {
+        m_rowPatches.erase(m_rowPatches.begin());
+    }
+    emit rowPatchesChanged();
 }
 
 int BridgeClient::autoCues(const QStringList &paths)

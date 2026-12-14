@@ -652,9 +652,9 @@ pub enum DjCommand {
         /// The files to measure.
         paths: Vec<String>,
     },
-    /// Run Detailed analysis and persist the six model stems for the selected tracks.
-    AnalyzeDetailedWithStemSave {
-        /// The files to measure.
+    /// Create model stems for selected tracks without running Detailed analysis.
+    CreateStems {
+        /// The files to create stems for.
         paths: Vec<String>,
     },
     /// Suggest hotcues for selected tracks that already carry the full `deep` analysis level.
@@ -1085,7 +1085,7 @@ impl DjCommand {
             | DjCommand::AnalyzeTrack { .. }
             | DjCommand::AnalyzeTracks { .. }
             | DjCommand::AnalyzeDetailed { .. }
-            | DjCommand::AnalyzeDetailedWithStemSave { .. }
+            | DjCommand::CreateStems { .. }
             | DjCommand::AutoCues { .. }
             | DjCommand::AnalyzeCancel
             | DjCommand::ImportAnswer { .. }
@@ -3110,8 +3110,8 @@ mod tests {
     }
 
     #[test]
-    fn detailed_with_stem_save_is_a_critical_round_trip_command() {
-        let command = DjCommand::AnalyzeDetailedWithStemSave {
+    fn create_stems_is_a_critical_round_trip_command() {
+        let command = DjCommand::CreateStems {
             paths: vec!["/music/track.flac".to_string()],
         };
         assert!(command.is_critical());

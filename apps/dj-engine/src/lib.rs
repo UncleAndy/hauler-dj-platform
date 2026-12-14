@@ -2841,9 +2841,9 @@ pub enum Routed {
         /// The files to measure.
         paths: Vec<String>,
     },
-    /// Run Detailed and persist the six stem files for each track.
-    DetailedWithStemSave {
-        /// The files to measure.
+    /// Create stems for each track without writing detailed-analysis metadata.
+    CreateStems {
+        /// The files to separate.
         paths: Vec<String>,
     },
     /// Build a playlist preview on a reader thread, without modifying the collection.
@@ -3063,7 +3063,7 @@ pub fn route(command: &ScheduledCommand) -> Routed {
         DjCommand::AnalyzeDetailed { paths } => Routed::DetailedFiles {
             paths: paths.clone(),
         },
-        DjCommand::AnalyzeDetailedWithStemSave { paths } => Routed::DetailedWithStemSave {
+        DjCommand::CreateStems { paths } => Routed::CreateStems {
             paths: paths.clone(),
         },
         DjCommand::PlanPlaylist { request } => Routed::PlaylistPlan {
@@ -5106,7 +5106,6 @@ pub fn run_detailed(
     target: AnalysisTarget,
     cancel: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
-    save_stems: bool,
 ) {
     let (locked, open): (Vec<String>, Vec<String>) = paths.into_iter().partition(|path| {
         crate::meta::analysis_locked(
@@ -5193,24 +5192,13 @@ pub fn run_detailed(
         });
         {
             let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-            guard.phase = if save_stems { "stems" } else { "deep-1" }.to_string();
+            guard.phase = "deep-1".to_string();
         }
         publish();
         let started = std::time::Instant::now();
-        let decoded = if save_stems {
-            dj_analysis::tempo::decode_stereo(&file).map(|(stereo, rate)| {
-                let mono = stereo
-                    .chunks_exact(2)
-                    .map(|frame| (frame[0] + frame[1]) * 0.5)
-                    .collect();
-                (mono, Some(stereo), rate)
-            })
-        } else {
-            dj_analysis::tempo::decode_mono(&file).map(|(mono, rate)| (mono, None, rate))
-        };
-        let mut stems_saved = false;
+        let decoded = dj_analysis::tempo::decode_mono(&file);
         let measured = guarded(|| match decoded {
-            Ok((mono, stereo, rate)) => {
+            Ok((mono, rate)) => {
                 match dj_analysis::detailed::analyse_with_grid(&mono, rate, key, confidence, grid) {
                     Some(features) => {
                         let mut record = crate::meta::detailed_of(&features);
@@ -5219,18 +5207,9 @@ pub fn run_detailed(
                             bpm: grid.bpm,
                             beats_per_bar: grid.beats_per_bar,
                         });
-                        let stem_result = if save_stems {
-                            stereo.as_deref().and_then(|audio| {
-                                crate::stemmodel::analyse_with_grid_and_stems(
-                                    &mono, audio, rate, model_grid,
-                                )
-                                .map(|(summary, audio)| (summary, Some(audio)))
-                            })
-                        } else {
+                        if let Some(stems) =
                             crate::stemmodel::analyse_with_grid(&mono, rate, model_grid)
-                                .map(|summary| (summary, None))
-                        };
-                        if let Some((stems, audio)) = stem_result {
+                        {
                             record.vocal_score = Some(stems.vocal_score);
                             record.vocal_activity = Some(stems.vocal_activity);
                             record.stem_balance = Some(stems.stem_balance);
@@ -5239,26 +5218,6 @@ pub fn run_detailed(
                             record.clean_intro = Some(stems.clean_intro);
                             record.clean_outro = Some(stems.clean_outro);
                             record.model = Some("deep-1+htdemucs_6s".to_string());
-                            if let Some(audio) = audio {
-                                match crate::stems::write_flac_stems(&file, &audio) {
-                                    Ok(directory) => {
-                                        stems_saved = true;
-                                        crate::log::info(format!(
-                                            "saved six FLAC stems: {}",
-                                            directory.display()
-                                        ));
-                                    }
-                                    Err(error) => crate::log::error(format!(
-                                        "{}: stem save failed: {error}",
-                                        file.display()
-                                    )),
-                                }
-                            }
-                        } else if save_stems {
-                            crate::log::error(format!(
-                                "{}: stem model unavailable; no stem files were saved",
-                                file.display()
-                            ));
                         }
                         if let Some(split) = crate::duality::analyse(
                             &mono,
@@ -5315,7 +5274,117 @@ pub fn run_detailed(
             if measured {
                 guard.measured += 1;
             }
-            if stems_saved {
+        }
+        publish();
+    }
+
+    let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+    guard.running = false;
+    guard.current = None;
+    guard.phase = "done".to_string();
+    let finished = guard.clone();
+    drop(guard);
+    cells.set_analysis(Some(finished));
+    running.store(false, Ordering::Relaxed);
+}
+
+/// Separate and persist the model stems without running any other analysis or touching metadata.
+pub fn run_stem_creation(
+    paths: Vec<String>,
+    cells: Arc<StateCells>,
+    cancel: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+) {
+    let total = paths.len();
+    crate::log::info(format!("stem creation batch: {total} file(s)"));
+    let state = Arc::new(std::sync::Mutex::new(dj_domain::AnalyzeState {
+        total,
+        done: 0,
+        grids: 0,
+        keys: 0,
+        measured: 0,
+        tier: "stems".to_string(),
+        phase: "stems".to_string(),
+        deep: 0,
+        stems: 0,
+        mood: 0,
+        running: true,
+        current: None,
+    }));
+    let publish = {
+        let state = Arc::clone(&state);
+        let cells = Arc::clone(&cells);
+        move || {
+            let snapshot = state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            cells.set_analysis(Some(snapshot));
+        }
+    };
+    running.store(true, Ordering::Relaxed);
+    publish();
+
+    for path in paths {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let file = std::path::PathBuf::from(&path);
+        {
+            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+            guard.current = Some(path.clone());
+            guard.phase = "stems".to_string();
+        }
+        publish();
+        let started = std::time::Instant::now();
+        let created = guarded(|| match dj_analysis::tempo::decode_stereo(&file) {
+            Ok((stereo, rate)) => {
+                let mono: Vec<f32> = stereo
+                    .chunks_exact(2)
+                    .map(|frame| (frame[0] + frame[1]) * 0.5)
+                    .collect();
+                match crate::stemmodel::analyse_with_grid_and_stems(&mono, &stereo, rate, None) {
+                    Some((summary, audio)) => {
+                        match crate::stems::write_flac_stems(&file, &audio, &summary.stem_balance) {
+                            Ok(directory) => {
+                                crate::log::info(format!(
+                                    "created stem set: {}",
+                                    directory.display()
+                                ));
+                                true
+                            }
+                            Err(error) => {
+                                crate::log::error(format!(
+                                    "{}: stem creation failed: {error}",
+                                    file.display()
+                                ));
+                                false
+                            }
+                        }
+                    }
+                    None => {
+                        crate::log::error(format!(
+                            "{}: stem model unavailable; no stem files were created",
+                            file.display()
+                        ));
+                        false
+                    }
+                }
+            }
+            Err(error) => {
+                crate::log::error(format!("{}: {error}", file.display()));
+                false
+            }
+        });
+        crate::log::info(format!(
+            "stem creation of {} took {} ms",
+            file.display(),
+            started.elapsed().as_millis()
+        ));
+        {
+            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+            guard.done += 1;
+            if created {
                 guard.stems += 1;
             }
         }

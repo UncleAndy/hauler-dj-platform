@@ -39,7 +39,6 @@ fn a_detailed_pass_writes_the_cheap_features() {
         target,
         cancel,
         Arc::clone(&running),
-        false,
     );
 
     assert!(!running.load(Ordering::Relaxed), "the batch must stop");

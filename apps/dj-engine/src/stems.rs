@@ -26,8 +26,18 @@ pub fn track_stem_directory(track: &Path) -> Option<PathBuf> {
     Some(parent.join(".dj-stems").join(name))
 }
 
-/// Encode the six stereo model stems and install them without replacing existing output.
-pub fn write_flac_stems(track: &Path, stems: &[Vec<f32>; 6]) -> Result<PathBuf, String> {
+/// Balance below this share is treated as a model-empty stem and is not encoded.
+pub const STEM_BALANCE_THRESHOLD: f32 = 0.0001;
+
+/// Encode the audible stereo model stems and install them without replacing existing output.
+///
+/// Missing files are filled on a retry. Existing files are never replaced, even if a later model
+/// result would classify that stem below the threshold.
+pub fn write_flac_stems(
+    track: &Path,
+    stems: &[Vec<f32>; 6],
+    stem_balance: &[f32; 6],
+) -> Result<PathBuf, String> {
     let destination = track_stem_directory(track)
         .ok_or_else(|| format!("not a track file path: {}", track.display()))?;
     let samples_len = stems[0].len();
@@ -40,6 +50,13 @@ pub fn write_flac_stems(track: &Path, stems: &[Vec<f32>; 6]) -> Result<PathBuf, 
                 .to_string(),
         );
     }
+    if stem_balance
+        .iter()
+        .any(|share| !share.is_finite() || *share < 0.0)
+    {
+        return Err("stem balances must be finite and non-negative".to_string());
+    }
+
     let base = destination
         .parent()
         .ok_or_else(|| "stem directory has no parent".to_string())?;
@@ -56,57 +73,155 @@ pub fn write_flac_stems(track: &Path, stems: &[Vec<f32>; 6]) -> Result<PathBuf, 
         }
         Err(error) => return Err(format!("inspect {}: {error}", base.display())),
     }
-    let staging = create_staging_directory(base)?;
-    let mut staged_names = Vec::with_capacity(STEM_NAMES.len());
-    for (name, samples) in STEM_NAMES.iter().zip(stems) {
-        let encoded = match encode_flac_24(samples) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staging);
-                return Err(error);
+    match fs::symlink_metadata(&destination) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(format!(
+                "stem destination is not a real directory: {}",
+                destination.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&destination)
+                .map_err(|error| format!("create {}: {error}", destination.display()))?;
+        }
+        Err(error) => return Err(format!("inspect {}: {error}", destination.display())),
+    }
+
+    let mut staged = Vec::new();
+    let mut staging: Option<StagingDirectory> = None;
+    for (index, (name, samples)) in STEM_NAMES.iter().zip(stems).enumerate() {
+        let target = destination.join(format!("{name}.flac"));
+        match fs::symlink_metadata(&target) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err(format!(
+                    "stem output is not a regular file: {}",
+                    target.display()
+                ));
+            }
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("inspect {}: {error}", target.display())),
+        }
+        if stem_balance[index] < STEM_BALANCE_THRESHOLD {
+            continue;
+        }
+        let stage_dir = match &staging {
+            Some(staging) => staging.0.clone(),
+            None => {
+                let path = create_staging_directory(base)?;
+                staging = Some(StagingDirectory(path.clone()));
+                path
             }
         };
-        let path = staging.join(format!("{name}.flac"));
+        let encoded = encode_flac_24(samples)?;
+        let staged_path = stage_dir.join(format!("{name}.flac"));
         let result = (|| -> std::io::Result<()> {
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .open(&path)?;
+                .open(&staged_path)?;
             file.write_all(&encoded)?;
             file.sync_all()
         })();
-        if let Err(error) = result {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(format!("write staged stem {}: {error}", path.display()));
-        }
-        staged_names.push(format!("{name}.flac"));
+        result.map_err(|error| format!("write staged stem {}: {error}", staged_path.display()))?;
+        staged.push((staged_path, target));
     }
-    if let Err(error) = fs::create_dir(&destination) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!(
-            "create stem directory {}: {error}",
-            destination.display()
-        ));
-    }
-    let mut installed = Vec::new();
-    for name in &staged_names {
-        let target = destination.join(name);
-        if let Err(error) = fs::hard_link(staging.join(name), &target) {
-            for path in installed {
-                let _ = fs::remove_file(path);
+
+    for (staged_path, target) in &staged {
+        if let Err(error) = fs::hard_link(staged_path, target) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(format!("install stem {}: {error}", target.display()));
             }
-            let _ = fs::remove_dir(&destination);
-            let _ = fs::remove_dir_all(&staging);
-            return Err(format!("install stem {}: {error}", target.display()));
+            let metadata = fs::symlink_metadata(target)
+                .map_err(|error| format!("inspect {}: {error}", target.display()))?;
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(format!(
+                    "stem output is not a regular file: {}",
+                    target.display()
+                ));
+            }
         }
-        installed.push(target);
     }
-    File::open(&destination)
+    if let Some(staging) = staging {
+        fs::remove_dir_all(&staging.0)
+            .map_err(|error| format!("remove staging {}: {error}", staging.0.display()))?;
+    }
+
+    let track_name = track
+        .file_stem()
+        .ok_or_else(|| format!("track has no filename: {}", track.display()))?
+        .to_string_lossy();
+    let manifest_path = base.join(format!("{track_name}.json"));
+    let manifest = serde_json::json!({
+        "version": 1,
+        "track": track_name,
+        "threshold": 0.0001_f64,
+        "stems": STEM_NAMES.iter().enumerate().map(|(index, name)| {
+            let file = format!("{name}.flac");
+            let present = destination.join(&file).is_file();
+            serde_json::json!({
+                "name": name,
+                "stem_balance": stem_balance[index],
+                "present": present,
+                "file": if present { Some(file) } else { None },
+            })
+        }).collect::<Vec<_>>(),
+    });
+    write_manifest(base, &manifest_path, &manifest)?;
+    File::open(base)
         .and_then(|directory| directory.sync_all())
-        .map_err(|error| format!("sync stem directory {}: {error}", destination.display()))?;
-    fs::remove_dir_all(&staging)
-        .map_err(|error| format!("remove staging {}: {error}", staging.display()))?;
+        .map_err(|error| format!("sync stem catalog {}: {error}", base.display()))?;
     Ok(destination)
+}
+
+fn write_manifest(
+    destination: &Path,
+    manifest_path: &Path,
+    manifest: &serde_json::Value,
+) -> Result<(), String> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("system clock: {error}"))?
+        .as_nanos();
+    let temporary = destination.join(format!(".manifest-{}-{nonce}.tmp", std::process::id()));
+    let bytes = serde_json::to_vec_pretty(manifest)
+        .map_err(|error| format!("serialize stem manifest: {error}"))?;
+    let result = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        match fs::rename(&temporary, manifest_path) {
+            Ok(()) => Ok(()),
+            Err(error) if manifest_path.exists() => {
+                let metadata = fs::symlink_metadata(manifest_path)?;
+                if metadata.file_type().is_symlink() || !metadata.is_file() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "stem manifest is not a regular file",
+                    ));
+                }
+                fs::remove_file(manifest_path)?;
+                fs::rename(&temporary, manifest_path).map_err(|_| error)
+            }
+            Err(error) => Err(error),
+        }
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(|error| format!("write stem manifest {}: {error}", manifest_path.display()))
+}
+
+struct StagingDirectory(PathBuf);
+
+impl Drop for StagingDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn create_staging_directory(base: &Path) -> Result<PathBuf, String> {
@@ -207,12 +322,12 @@ mod tests {
         assert!(track_stem_directory(Path::new("/collection/")).is_none());
     }
     #[test]
-    fn writer_creates_six_24_bit_stereo_flacs_and_refuses_overwrite() {
+    fn writer_creates_six_24_bit_stereo_flacs_and_preserves_existing_files_on_retry() {
         let root = temp_directory();
         let track = root.join("example.flac");
         let stems = test_stems();
-        let output =
-            write_flac_stems(&track, &stems).unwrap_or_else(|error| panic!("save stems: {error}"));
+        let output = write_flac_stems(&track, &stems, &[1.0; 6])
+            .unwrap_or_else(|error| panic!("save stems: {error}"));
         assert_eq!(output, root.join(".dj-stems/example"));
         for name in STEM_NAMES {
             let bytes = fs::read(output.join(format!("{name}.flac")))
@@ -229,20 +344,52 @@ mod tests {
         }
         let original = fs::read(output.join("drums.flac"))
             .unwrap_or_else(|error| panic!("read saved stem: {error}"));
-        assert!(write_flac_stems(&track, &stems).is_err());
+        fs::remove_file(output.join("bass.flac"))
+            .unwrap_or_else(|error| panic!("remove stem for retry: {error}"));
+        write_flac_stems(&track, &stems, &[1.0; 6])
+            .unwrap_or_else(|error| panic!("retry stem creation: {error}"));
         assert_eq!(
             fs::read(output.join("drums.flac")).unwrap_or_default(),
             original
         );
+        assert!(output.join("bass.flac").is_file());
         fs::remove_dir_all(root).unwrap_or_else(|error| panic!("clean temp dir: {error}"));
     }
+    #[test]
+    fn stems_below_the_balance_threshold_are_omitted_and_manifest_records_every_stem() {
+        let root = temp_directory();
+        let track = root.join("example.flac");
+        let stems = test_stems();
+        let balances = [0.3, 0.2, 0.2, 0.2, 0.0001, 0.00009999];
+        let output = write_flac_stems(&track, &stems, &balances)
+            .unwrap_or_else(|error| panic!("save stems: {error}"));
+
+        for name in ["drums", "bass", "other", "vocals", "guitar"] {
+            assert!(output.join(format!("{name}.flac")).is_file(), "{name}");
+        }
+        assert!(!output.join("piano.flac").exists());
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &fs::read(root.join(".dj-stems/example.json"))
+                .unwrap_or_else(|error| panic!("read manifest: {error}")),
+        )
+        .unwrap_or_else(|error| panic!("parse manifest: {error}"));
+        assert!(!output.join("example.json").exists());
+        assert_eq!(manifest["threshold"], 0.0001);
+        assert_eq!(manifest["stems"][4]["name"], "guitar");
+        assert_eq!(manifest["stems"][4]["present"], true);
+        assert_eq!(manifest["stems"][5]["name"], "piano");
+        assert_eq!(manifest["stems"][5]["stem_balance"], balances[5]);
+        assert_eq!(manifest["stems"][5]["present"], false);
+        fs::remove_dir_all(root).unwrap_or_else(|error| panic!("clean temp dir: {error}"));
+    }
+
     #[test]
     fn invalid_stem_shapes_do_not_create_any_output() {
         let root = temp_directory();
         let track = root.join("example.flac");
         let mut stems = test_stems();
         stems[5].pop();
-        assert!(write_flac_stems(&track, &stems).is_err());
+        assert!(write_flac_stems(&track, &stems, &[1.0; 6]).is_err());
         assert!(!root.join(".dj-stems").exists());
         fs::remove_dir_all(root).unwrap_or_else(|error| panic!("clean temp dir: {error}"));
     }

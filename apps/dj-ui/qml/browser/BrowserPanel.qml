@@ -765,6 +765,7 @@ Pane {
     }
 
     function refreshAfterAnalysis() {
+        Bridge.refreshStemPresence();
         if (!browser.orderFollowsTheMeasure()) {
             // Nothing to reorder: the rows in hand take the numbers, and the list is left where the DJ has it.
             Browser.foldRows(Bridge.rowPatches);
@@ -931,20 +932,16 @@ Pane {
         return true;
     }
 
-    /// Detailed analysis plus persistent six-stem FLAC output, on explicit request only.
-    function analyzeDetailedWithStemSaveSelection() {
-        const chosen = [];
-        for (const path of browser.selection) {
-            if (browser.lockedSelection.indexOf(path) < 0) chosen.push(path);
-        }
-        const skipped = browser.selection.length - chosen.length;
+    /// Create stem audio only; analysis locks protect metadata edits, not derived audio files.
+    function createStemsSelection() {
+        const chosen = browser.selection.slice();
         if (chosen.length === 0) {
-            browser.lastAction = skipped > 0 ? "all chosen tracks are locked" : "nothing to analyse";
+            browser.lastAction = "nothing selected";
             return false;
         }
         browser.beginAnalyze();
-        Bridge.analyzeDetailedWithStemSave(chosen);
-        browser.lastAction = "detailed analysis with stem save of %1%2".arg(chosen.length).arg(skipped > 0 ? ", %1 locked".arg(skipped) : "");
+        Bridge.createStems(chosen);
+        browser.lastAction = "creating stems for %1 track(s)".arg(chosen.length);
         return true;
     }
 
@@ -1116,10 +1113,9 @@ Pane {
     // The lock column sits beside the number: a locked grid is a fact about the track, and the DJ reads it
     // where he reads the position. Empty for a track nobody locked, so the list stays quiet.
     readonly property real lockWidth: Math.round(browser.listFont * 1.6)
-    // The analysis column sits beside the lock: the level the measurements have reached — a coloured
-    // square, the way a lock is a glyph. It is a fact of the row like the number is, so it is not
-    // sortable or hideable.
-    readonly property real analysisWidth: Math.round(browser.listFont * 1.6)
+    // Fixed status gutter: the analysis-level square and the optional stem glyph sit together beside
+    // the lock. Neither is sortable or hideable.
+    readonly property real analysisWidth: Math.round(browser.listFont * 2.4)
 
     /// The colour of the analysis square: four levels, four colours, one rule — the same reading
     /// everywhere, so a colour is never a surprise. Unknown strings read as `none` (red).
@@ -2268,11 +2264,10 @@ Pane {
             onTriggered: browser.analyzeDetailedSelection()
         }
         MenuItem {
-            objectName: "playlistAnalyzeDetailedWithStemSave"
-            text: qsTr("Detailed Analyze with Stem Save…")
+            objectName: "playlistCreateStems"
+            text: qsTr("Stem Create…")
             enabled: Browser.inPlaylists && browser.selection.length > 0
-                     && browser.lockedSelection.length < browser.selection.length
-            onTriggered: browser.analyzeDetailedWithStemSaveSelection()
+            onTriggered: browser.createStemsSelection()
         }
     }
 
@@ -2521,11 +2516,10 @@ Pane {
             onClicked: browser.analyzeDetailedSelection()
         }
         MenuEntry {
-            objectName: "analyzeDetailedWithStemSaveSelection"
-            text: qsTr("Detailed Analyze with Stem Save…")
-            enabled: browser.section === "collection" && browser.selection.length > 0
-                     && browser.lockedSelection.length < browser.selection.length
-            onClicked: browser.analyzeDetailedWithStemSaveSelection()
+            objectName: "createStemsSelection"
+            text: qsTr("Stem Create…")
+            enabled: browser.selection.length > 0
+            onClicked: browser.createStemsSelection()
         }
         MenuEntry {
             objectName: "playlistPlanMenu"
@@ -3654,7 +3648,7 @@ Pane {
                         acceptedButtons: Qt.NoButton
                         hoverEnabled: true
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Analysis")
+                        ToolTip.text: qsTr("Analysis and stems")
                     }
                 }
 
@@ -4092,8 +4086,10 @@ Pane {
                             id: analysisCell
                             objectName: "collectionCell_analysis_" + row.index
                             readonly property string level: browser.analysisLevel(row.modelData)
+                            readonly property real markerWidth: Math.round(browser.listFont * 0.85)
+                            readonly property real markerGap: Math.round(browser.listFont * 0.18)
                             x: browser.numberWidth + browser.lockWidth
-                                 + Math.round((browser.analysisWidth - width) / 2)
+                                 + Math.round((browser.analysisWidth - width - markerGap - markerWidth) / 2)
                             width: Math.round(browser.listFont * 0.75)
                             height: width
                             radius: 2
@@ -4107,6 +4103,33 @@ Pane {
                                 hoverEnabled: true
                                 ToolTip.visible: hovered
                                 ToolTip.text: qsTr("Analysis: %1").arg(analysisCell.level)
+                            }
+                        }
+                        Label {
+                            objectName: "collectionCell_stems_" + row.index
+                            readonly property bool present: browser.rowField(row.modelData, "has_stems", false)
+                            readonly property real markerWidth: Math.round(browser.listFont * 0.85)
+                            readonly property real markerGap: Math.round(browser.listFont * 0.18)
+                            x: browser.numberWidth + browser.lockWidth
+                                 + Math.round((browser.analysisWidth - Math.round(browser.listFont * 0.75)
+                                               - markerGap - markerWidth) / 2)
+                                 + Math.round(browser.listFont * 0.75) + markerGap
+                            width: markerWidth
+                            height: Math.round(browser.listFont * 1.2)
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: present
+                            text: "≣"
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            font: browser.listFace
+                            color: browser.rowTextColour(row.chosen, row.current, UiSettings.themeTextDim)
+                            Accessible.name: qsTr("Stems available")
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.NoButton
+                                hoverEnabled: true
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Stems available")
                             }
                         }
                         Label {

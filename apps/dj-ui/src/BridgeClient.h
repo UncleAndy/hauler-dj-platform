@@ -631,7 +631,10 @@ public:
     /// Measure the detailed features: Base when missing, then one decode for deep-1. One batch,
     /// the same progress window as `analyzePaths`.
     Q_INVOKABLE int analyzeDetailed(const QStringList &paths);
-    Q_INVOKABLE int analyzeDetailedWithStemSave(const QStringList &paths);
+    /// Separate and persist model stems; does not run Detailed analysis.
+    Q_INVOKABLE int createStems(const QStringList &paths);
+    /// Recheck stem files for rows already on screen after a create-stems batch finishes.
+    Q_INVOKABLE void refreshStemPresence();
     /// Generate and persist hotcues from existing full-deep analysis only.
     Q_INVOKABLE int autoCues(const QStringList &paths);
     /// Stop the running analysis between files.

@@ -166,7 +166,7 @@ pub fn analyse_with_grid_and_stems(
         if let (Some(path), Some(library)) = (model_path(), library()) {
             match StemModel::load(&library, &path, device()) {
                 Ok(model) => session.model = Some(model),
-                Err(error) => eprintln!("dj-engine: {error}; stem-save analysis produced no files"),
+                Err(error) => eprintln!("dj-engine: {error}; stem creation produced no files"),
             }
         }
     }
@@ -174,7 +174,7 @@ pub fn analyse_with_grid_and_stems(
         match model.analyse_with_grid_and_stems(mono, stereo, rate, grid) {
             Ok(result) => Some(result),
             Err(error) => {
-                crate::log::error(format!("stem-save analysis failed: {error}"));
+                crate::log::error(format!("stem creation failed: {error}"));
                 None
             }
         }

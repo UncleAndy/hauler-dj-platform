@@ -50,11 +50,23 @@ int runBrowserCheck(QQmlApplicationEngine& engine, FileBrowser& browser, LayoutS
         std::fprintf(stderr, "dj-ui: the shell has no browser\n");
         return 1;
     }
-    if (window->findChild<QObject*>(QStringLiteral("analyzeDetailedWithStemSaveSelection")) == nullptr ||
-        window->findChild<QObject*>(QStringLiteral("playlistAnalyzeDetailedWithStemSave")) == nullptr ||
+    QObject* createStems = window->findChild<QObject*>(QStringLiteral("createStemsSelection"));
+    if (createStems == nullptr ||
+        window->findChild<QObject*>(QStringLiteral("playlistCreateStems")) == nullptr ||
         window->findChild<QObject*>(QStringLiteral("playlistPlanMenu")) == nullptr ||
         window->findChild<QObject*>(QStringLiteral("playlistPlanDialog")) == nullptr) {
-        std::fprintf(stderr, "dj-ui: playlist planning is missing its menu entry or dialog\n");
+        std::fprintf(stderr, "dj-ui: stem creation or playlist planning is missing its menu entry or dialog\n");
+        return 1;
+    }
+    const QVariant savedSelection = panel->property("selection");
+    panel->setProperty("selection", QVariant::fromValue(QStringList{track}));
+    browser.setLocked(track, true);
+    QCoreApplication::processEvents();
+    const bool createStemsEnabledForLockedTrack = createStems->property("enabled").toBool();
+    browser.setLocked(track, false);
+    panel->setProperty("selection", savedSelection);
+    if (!createStemsEnabledForLockedTrack) {
+        std::fprintf(stderr, "dj-ui: stem creation was disabled for a selected locked track\n");
         return 1;
     }
     const QVariantList entries = browser.entries();
