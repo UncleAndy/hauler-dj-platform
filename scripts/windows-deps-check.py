@@ -96,10 +96,11 @@ def main() -> int:
                 continue
             queue.append(target)
 
-    # Библиотеки, которых в пакете может не быть по делу: MSVC runtime ставится Redistributable-пакетом (Microsoft
-    # разрешает и app-local, тогда их приносит `--ort` с ORT_CRT_DIR), а dbghelp.dll есть в любой Windows.
-    allowed_missing = {"dbghelp.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll",
-                       "vcruntime140_1.dll"}
+    # Библиотеки, которых в пакете может не быть по делу: dbghelp.dll есть в любой Windows. MSVC runtime
+    # (msvcp140/msvcp140_1/vcruntime140/vcruntime140_1) обязана класть сборка через
+    # scripts/windows-msvc-runtime.sh: onnxruntime.dll без них не загрузится, а тихий откат на встроенный
+    # детектор — ошибка, которую видно только по другому уровню темпа на части треков.
+    allowed_missing = {"dbghelp.dll"}
     # Что из этого действительно пропало — запоминаем, но объяснение печатаем только в отчёте для человека: в
     # режиме `--only-missing` этот поток читает цикл сборки, и любая фраза в нём принимается за имя библиотеки
     # (сборка печатала «не нашлось: DJ», «не нашлось: Windows»).

@@ -246,7 +246,8 @@ DLL Windows — в самом скрипте. Сейчас: 2 exe, 119 библ�
 
 `onnxruntime.dll` собран MSVC и требует `MSVCP140.dll`, `MSVCP140_1.dll`, `VCRUNTIME140.dll`,
 `VCRUNTIME140_1.dll`. Microsoft разрешает распространять их вместе с приложением (app-local), поэтому
-сборка берёт их из каталога, названного `ORT_CRT_DIR`; если каталога нет, скрипт печатает, чего не хватает.
+`--ort` и `--dist` (и `--all`) сами вызывают `scripts/windows-msvc-runtime.sh` и кладут четыре DLL рядом с
+exe; без них `windows-deps-check.py` теперь валит сборку, а не помечает пропажу допустимой.
 
 Чтобы это не оставалось заботой упаковщика, есть отдельная команда:
 
@@ -265,7 +266,7 @@ redistributable.
 скажет это: версию рантайма не меняют молча.
 
 Старый путь тоже работает: `ORT_CRT_DIR=<каталог>` берёт файлы из установленного Redistributable
-(`C:\Windows\System32`).
+(`C:\Windows\System32`) до обращения к bundle.
 
 Проверка зависимостей дистрибутива (`--dist` → `scripts/windows-deps-check.py`) считает `dbghelp.dll` системным: он
 приходит из Windows или из того же Redistributable и рядом не нужен.

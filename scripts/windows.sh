@@ -24,10 +24,10 @@ scripts/windows.sh <команда>
   --engine     собрать dist/windows/dj-engine.exe
   --ui         собрать dist/windows/dj-ui.exe (Qt под mingw, скачивается один раз)
   --launcher   собрать dist/windows/hauler-dj.exe (запускатор: движок и оболочка одним действием)
-  --ort        положить onnxruntime.dll (MIT) и, если дан ORT_CRT_DIR, MSVC runtime рядом с бинарями
+  --ort        положить onnxruntime.dll (MIT) и MSVC runtime (MSVCP140/VCRUNTIME140) рядом с бинарями
   --dist       положить рядом с exe всё нужное и собрать zip
   --msi        собрать установочный пакет (нужен готовый дистрибутив)
-  --all        --engine --ui --dist --msi
+  --all        --engine --ui --launcher --ort --dist --msi
   --clean      удалить dist/windows, кэш Qt и сборку UI
 
 Переменные: HAULER_QT_VERSION (по умолчанию 6.8.1), HAULER_QT_ROOT, HAULER_ORT_DLL.
@@ -144,9 +144,14 @@ launcher() {
 # официального пакета Microsoft (NuGet, MIT), версия и хеш закреплены: другая версия не загрузится, и откат
 # на встроенный детектор будет тихим.
 #
-# `onnxruntime.dll` собран MSVC и требует MSVCP140.dll / MSVCP140_1.dll из Visual C++ Redistributable. Их
-# кладём из каталога, который назван `--crt-dir` (app-local распространение разрешено Microsoft), а если
-# каталога нет — печатаем, чего не хватает: пакет без них запустится не на всякой машине.
+# `onnxruntime.dll` собран MSVC и требует MSVCP140.dll / MSVCP140_1.dll / VCRUNTIME140(_1). Их кладёт
+# scripts/windows-msvc-runtime.sh (app-local распространение разрешено Microsoft); ORT_CRT_DIR, если задан,
+# берёт файлы из установленного Redistributable первым. Нужны и CPU-сборке из dist, и GPU-сборке, которую
+# панель ставит в хранилище: обе собраны MSVC.
+msvc_runtime() {
+    bash "$repo/scripts/windows-msvc-runtime.sh" --dist "$dist" --cache "$repo/.cache/win-msvc"
+}
+
 ort_version="1.22.0"
 ort_dll_sha256="579b636403983254346a5c1d80bd28f1519cd1e284cd204f8d4ff41f8d711559"
 crt_dlls="MSVCP140.dll MSVCP140_1.dll VCRUNTIME140.dll VCRUNTIME140_1.dll"
@@ -186,9 +191,8 @@ ort() {
         fi
     done
     if [ -n "$missing" ]; then
-        echo "внимание: в пакете нет$missing" >&2
-        echo "  onnxruntime.dll без них не загрузится. Возьмите файлы из установленного Visual C++" >&2
-        echo "  Redistributable (C:\\Windows\\System32) и повторите с ORT_CRT_DIR=<каталог>." >&2
+        # Не полагаемся на установленный на машине Redistributable: четыре DLL кладутся рядом с exe.
+        msvc_runtime
     else
         echo "готово: MSVC runtime рядом с движком"
     fi
@@ -380,6 +384,9 @@ deploy() {
     if [ -n "${HAULER_ORT_DLL:-}" ] && [ -f "${HAULER_ORT_DLL}" ]; then
         cp "$HAULER_ORT_DLL" "$dist/onnxruntime.dll"
     fi
+    if [ -f "$dist/onnxruntime.dll" ]; then
+        msvc_runtime
+    fi
     # C++-рантайм: два разных набора, и нужны оба. Наши exe собраны mingw из nix — его libstdc++ работает через
     # mcfgthread (libmcfgthread-2.dll). Qt собран mingw с winpthreads — Qt6*.dll требуют libwinpthread-1.dll.
     # Без первого не стартует наш код, без второго — Qt.
@@ -441,8 +448,8 @@ Hauler DJ для Windows.
 Запуск: hauler-dj.exe (движок и оболочка вместе) или hauler-dj.bat — то же, но с консолью для диагностики.
 
 Темп и сетку считает внешняя модель удара Beat This! (MIT) через ONNX Runtime (MIT). Рядом лежат
-onnxruntime.dll и, если сборка их положила, MSVCP140/VCRUNTIME140 из Visual C++ Redistributable:
-без runtime движок молча считает встроенным детектором, и на части треков это другой уровень темпа.
+onnxruntime.dll и MSVCP140/VCRUNTIME140 из Visual C++ Redistributable (app-local): без runtime
+движок молча считает встроенным детектором, и на части треков это другой уровень темпа.
 Тексты лицензий — в LICENSES/.
 
 Каталоги:
