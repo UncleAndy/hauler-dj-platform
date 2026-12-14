@@ -35,6 +35,57 @@ impl dj_deck::DeckSource for Tone {
     }
 }
 
+/// The preview follows the same clock as a deck: a file of another sample rate is resampled onto the
+/// engine's, not played at its own rate. Read as 48 kHz, a second of 44.1 kHz material lasted 0.92 s
+/// and the same track was heard faster in the preview than in the deck (owner's report, 14.12).
+#[test]
+fn a_preview_of_another_rate_keeps_its_own_length_in_time() {
+    let dir = std::env::temp_dir().join(format!(
+        "dj-preview-rate-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp directory");
+    let track = dir.join("one-second-44100.wav");
+    let samples: Vec<f32> = (0..44_100)
+        .flat_map(|frame| {
+            let value = 0.2 * (frame as f32 * 0.01).sin();
+            [value, value]
+        })
+        .collect();
+    let file = std::fs::File::create(&track).expect("create preview WAV");
+    let mut writer = std::io::BufWriter::new(file);
+    dj_audio_core::wav::write_pcm16_interleaved(&mut writer, 44_100, 2, &samples)
+        .expect("write preview WAV");
+
+    let mut preview = dj_engine::open_preview(&track, 48_000).expect("open the preview");
+    assert_eq!(preview.source.sample_rate(), 48_000);
+    assert_eq!(
+        preview.duration_frames, 48_000,
+        "a second at 44.1 kHz is a second at 48 kHz"
+    );
+
+    // What the callback would hear: one second of output frames, and then nothing. Read at the
+    // file's own rate this stopped at 44 100 and the material was 8.8 % short.
+    let mut block = vec![0.0f32; 512];
+    let mut frames = 0usize;
+    loop {
+        let got = preview.source.read(&mut block).expect("read the preview");
+        if got == 0 {
+            break;
+        }
+        frames += got;
+        assert!(frames <= 60_000, "the preview never ended");
+    }
+    assert!(
+        frames.abs_diff(48_000) <= 2,
+        "one second of material came out as {frames} frames at 48 kHz"
+    );
+    std::fs::remove_dir_all(&dir).expect("clean temp directory");
+}
+
 fn mixer_for(rate: u32) -> Mixer {
     let mut mixer = Mixer::new(2);
     mixer.prepare(rate, 256);

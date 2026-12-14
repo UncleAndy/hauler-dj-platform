@@ -1212,7 +1212,12 @@ fn curve_at(index: u8) -> CrossfaderCurve {
 /// track, and every measurement here would be a decode he did not ask for.
 pub fn open_preview(path: &std::path::Path, rate: u32) -> Result<PreviewTrack, String> {
     let config = PrefetchConfig::for_sample_rate(rate, 2.0);
-    let mut prefetcher = Prefetcher::open(path, config).map_err(|error| error.to_string())?;
+    // Resampled onto the engine's rate, like a deck: a 44.1 kHz file read at a 48 kHz clock played
+    // 8.8 % fast, and the DJ heard the same track at two speeds in one pair of headphones
+    // (owner's report, 14.12). `info` then describes the output timeline, so the bar's duration and
+    // the playhead counted by the callback are the same frames.
+    let mut prefetcher =
+        Prefetcher::open_resampled(path, config, rate).map_err(|error| error.to_string())?;
     let info = prefetcher.info().clone();
     prefetcher
         .wait_ready(config.window_frames, std::time::Duration::from_secs(30))
