@@ -2076,9 +2076,58 @@ fn run(argv: &[String]) -> Result<(), String> {
                         {
                             eprintln!("dj-engine: {problem}");
                         }
-                        // The grid is worth keeping: measuring it is a decode of the whole file, and the
-                        // next load should not pay for it again. A stored grid is left alone by the write.
-                        if let Some(grid) = prepared.grid.as_ref() {
+                        prepared
+                    }) {
+                    Ok(mut prepared_track) => {
+                        // What this load measured, kept for the next one. It is written below, after the
+                        // deck already holds the track: the record and the library index are files like
+                        // any other, and a disk busy with another job must not hold a load at
+                        // "loading" while the track itself is ready underneath.
+                        let taught_grid = prepared_track.grid.clone();
+                        let taught_key = prepared_track
+                            .track
+                            .as_ref()
+                            .and_then(|track| track.key.clone());
+                        let taught_correction = prepared_track.auto_gain_correction_db;
+                        dj_engine::log::info(format!(
+                            "load prepared {}: {} frames at {} Hz",
+                            request.path,
+                            prepared_track.static_info.total_frames.unwrap_or(0),
+                            prepared_track.static_info.source_rate
+                        ));
+                        prepared_track.deck = request.deck;
+                        prepared_track.static_info.deck = request.deck;
+                        // Second decode of the file, off the audio path: this is why a load is a
+                        // worker job and not something the callback can do.
+                        match dj_engine::prepare_waveform(&path, &waveform_cache) {
+                            Ok(waveform) => prepared_track.static_info.waveform = Some(waveform),
+                            Err(message) => {
+                                eprintln!("dj-engine: no waveform for {}: {message}", request.path)
+                            }
+                        }
+                        // The attach goes first: whoever hears "Ready" may act on it at once, and
+                        // a cue sent before the deck holds the track would belong to nothing.
+                        let static_info = prepared_track.static_info.clone();
+                        dj_engine::log::info(format!(
+                            "load attaching {} to {:?}",
+                            request.path, request.deck
+                        ));
+                        let _ = prepared.send(GraphLoad::Attach(Box::new(prepared_track)));
+                        // Now the same file again, into memory. The deck is already playing from the
+                        // stream, so this second decode costs the loader thread and nobody's ears.
+                        // Ask for the entry; the cache thread answers with CacheReady when it has one.
+                        let _ = cache_requests.send((path.clone(), request.deck));
+                        // The word "ready" goes out with a number: until the graph has applied as many attaches
+                        // as there were publications, the snapshot keeps saying `Loading`.
+                        load_cells.note_publication(request.deck);
+                        let _ = updates.send(Published::Deck(Box::new(DeckUpdate {
+                            deck: request.deck,
+                            static_info: static_info.clone(),
+                        })));
+                        // Now the writing. The grid is worth keeping: measuring it is a decode of the
+                        // whole file, and the next load should not pay for it again. A stored grid is
+                        // left alone by the write.
+                        if let Some(grid) = taught_grid.as_ref() {
                             match dj_engine::meta::write_beatgrid(
                                 &store,
                                 volume(),
@@ -2104,11 +2153,9 @@ fn run(argv: &[String]) -> Result<(), String> {
                             false,
                             index.as_mut(),
                         );
-                        // The key is worth keeping for the same reason: measuring it is a decode of the
-                        // whole file. A key already in the file is left alone by the write.
-                        // The correction, for the same reason as the key: measuring it is a full decode of the
-                        // file, and a track loaded twice should pay for it once.
-                        if let Some(correction) = prepared.auto_gain_correction_db
+                        // The correction, for the same reason as the key: measuring it is a full decode
+                        // of the file, and a track loaded twice should pay for it once.
+                        if let Some(correction) = taught_correction
                             && let Err(message) = dj_engine::meta::write_auto_gain(
                                 &store,
                                 volume(),
@@ -2120,8 +2167,9 @@ fn run(argv: &[String]) -> Result<(), String> {
                         {
                             eprintln!("dj-engine: {message}");
                         }
-                        if let Some(key) =
-                            prepared.track.as_ref().and_then(|track| track.key.clone())
+                        // The key is worth keeping for the same reason: a key already in the file is
+                        // left alone by the write.
+                        if let Some(key) = taught_key
                             && let Err(message) = dj_engine::meta::write_key(
                                 &store,
                                 volume(),
