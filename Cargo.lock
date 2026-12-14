@@ -492,6 +492,7 @@ version = "0.3.2"
 name = "dj-codec"
 version = "0.3.2"
 dependencies = [
+ "dj-signalsmith-sys",
  "symphonia",
 ]
 

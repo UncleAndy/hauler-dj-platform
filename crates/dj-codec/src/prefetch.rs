@@ -20,9 +20,11 @@ use std::time::{Duration, Instant};
 use crate::cache::{CachedReader, PcmCache};
 use crate::decode::StreamDecoder;
 use crate::info::{MediaError, MediaInfo};
+use dj_signalsmith_sys::{Interpolation, Resampler};
 
 /// Sentinel for "no seek pending".
 const NO_SEEK: u64 = u64::MAX;
+const RESAMPLED_INPUT_CHUNK_FRAMES: usize = 4096;
 
 /// Window and refill granularity, in frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +175,7 @@ impl Ring {
 enum Source {
     Stream(StreamDecoder),
     Cached(CachedReader),
+    Resampled(ResampledStream),
 }
 
 impl Source {
@@ -180,6 +183,7 @@ impl Source {
         match self {
             Source::Stream(decoder) => decoder.read_frames(out),
             Source::Cached(reader) => reader.read_frames(out),
+            Source::Resampled(stream) => stream.read_frames(out),
         }
     }
 
@@ -187,6 +191,7 @@ impl Source {
         match self {
             Source::Stream(decoder) => decoder.seek(frame),
             Source::Cached(reader) => reader.seek(frame),
+            Source::Resampled(stream) => stream.seek(frame),
         }
     }
 
@@ -195,8 +200,238 @@ impl Source {
             Source::Stream(decoder) => decoder.stats().decoder_calls,
             // A cached source has no decoder at all; that is the point of the cache.
             Source::Cached(_) => 0,
+            Source::Resampled(stream) => stream.decoder.stats().decoder_calls,
         }
     }
+}
+
+/// A producer-side streaming resampler. Its coordinates are on the target-rate timeline.
+struct ResampledStream {
+    decoder: StreamDecoder,
+    resampler: Resampler,
+    source_rate: u32,
+    target_rate: u32,
+    target_frames: Option<u64>,
+    target_position: u64,
+    input: Vec<f32>,
+    /// Absolute source frame represented by the first frame in `input` (negative for start padding).
+    input_start: i128,
+    decoder_position: u64,
+    decode_scratch: Vec<f32>,
+    last_frame: [f32; 2],
+    lookback: usize,
+    taps: usize,
+    pad_start: bool,
+    started: bool,
+    eof: bool,
+}
+
+impl ResampledStream {
+    fn new(
+        decoder: StreamDecoder,
+        target_rate: u32,
+        target_frames: Option<u64>,
+        output_block_frames: usize,
+    ) -> Result<Self, MediaError> {
+        let source_rate = decoder.info().sample_rate;
+        if source_rate == 0 || target_rate == 0 {
+            return Err(MediaError::MissingSampleRate);
+        }
+        let (taps, lookback) = Interpolation::KaiserSinc16.geometry();
+        let input_capacity = output_block_frames
+            .saturating_add(taps)
+            .saturating_add(lookback)
+            .saturating_add(16)
+            .saturating_mul(2);
+        Ok(Self {
+            decoder,
+            resampler: Resampler::new(Interpolation::KaiserSinc16),
+            source_rate,
+            target_rate,
+            target_frames,
+            target_position: 0,
+            input: Vec::with_capacity(input_capacity),
+            input_start: 0,
+            decoder_position: 0,
+            decode_scratch: vec![0.0; RESAMPLED_INPUT_CHUNK_FRAMES * 2],
+            last_frame: [0.0; 2],
+            lookback,
+            taps,
+            pad_start: true,
+            started: false,
+            eof: false,
+        })
+    }
+
+    fn source_position(&self, target_frame: u64) -> Result<(u64, f64), MediaError> {
+        let numerator = u128::from(target_frame) * u128::from(self.source_rate);
+        let denominator = u128::from(self.target_rate);
+        let whole = u64::try_from(numerator / denominator)
+            .map_err(|_| MediaError::Prefetch("source frame position exceeds u64".to_string()))?;
+        let fraction = (numerator % denominator) as f64 / f64::from(self.target_rate);
+        Ok((whole, fraction))
+    }
+
+    fn ensure_started(&mut self) -> Result<(), MediaError> {
+        if self.started {
+            return Ok(());
+        }
+        let mut first = [0.0f32; 2];
+        let read = self.decoder.read_frames(&mut first)?;
+        self.started = true;
+        if read == 0 {
+            self.eof = true;
+            if self.target_frames.is_none() {
+                self.target_frames = Some(scale_frame_count(
+                    self.decoder_position,
+                    self.source_rate,
+                    self.target_rate,
+                )?);
+            }
+            return Ok(());
+        }
+        self.last_frame = first;
+        if self.pad_start {
+            self.input_start = -(self.lookback as i128);
+            for _ in 0..self.lookback {
+                self.input.extend_from_slice(&first);
+            }
+        } else {
+            self.input_start = i128::from(self.decoder_position);
+        }
+        self.input.extend_from_slice(&first);
+        self.decoder_position = self.decoder_position.saturating_add(1);
+        Ok(())
+    }
+
+    fn ensure_input(&mut self, end_exclusive: i128) -> Result<(), MediaError> {
+        self.ensure_started()?;
+        let mut end = self.input_start + (self.input.len() / 2) as i128;
+        while end < end_exclusive && !self.eof {
+            let missing =
+                usize::try_from((end_exclusive - end).min(RESAMPLED_INPUT_CHUNK_FRAMES as i128))
+                    .unwrap_or(RESAMPLED_INPUT_CHUNK_FRAMES);
+            let read = self
+                .decoder
+                .read_frames(&mut self.decode_scratch[..missing * 2])?;
+            if read == 0 {
+                self.eof = true;
+                break;
+            }
+            let last = (read - 1) * 2;
+            self.last_frame = [self.decode_scratch[last], self.decode_scratch[last + 1]];
+            self.input
+                .extend_from_slice(&self.decode_scratch[..read * 2]);
+            self.decoder_position = self.decoder_position.saturating_add(read as u64);
+            end += read as i128;
+        }
+        if self.eof {
+            while end < end_exclusive {
+                self.input.extend_from_slice(&self.last_frame);
+                end += 1;
+            }
+            if self.target_frames.is_none() {
+                self.target_frames = Some(scale_frame_count(
+                    self.decoder_position,
+                    self.source_rate,
+                    self.target_rate,
+                )?);
+            }
+        }
+        Ok(())
+    }
+
+    fn trim_input(&mut self) -> Result<(), MediaError> {
+        let (next_center, _) = self.source_position(self.target_position)?;
+        let keep_from = i128::from(next_center) - self.lookback as i128;
+        let drop_frames = usize::try_from((keep_from - self.input_start).max(0))
+            .unwrap_or(usize::MAX)
+            .min(self.input.len() / 2);
+        if drop_frames > 0 {
+            self.input.drain(..drop_frames * 2);
+            self.input_start += drop_frames as i128;
+        }
+        Ok(())
+    }
+
+    fn read_frames(&mut self, out: &mut [f32]) -> Result<usize, MediaError> {
+        let mut frames = out.len() / 2;
+        if frames == 0 {
+            return Ok(0);
+        }
+        if let Some(total) = self.target_frames {
+            if self.target_position >= total {
+                return Ok(0);
+            }
+            frames =
+                frames.min(usize::try_from(total - self.target_position).unwrap_or(usize::MAX));
+        }
+        let frame_count = u64::try_from(frames)
+            .map_err(|_| MediaError::Prefetch("output block exceeds u64 frames".to_string()))?;
+        let last_target = self
+            .target_position
+            .checked_add(frame_count.saturating_sub(1))
+            .ok_or_else(|| MediaError::Prefetch("target frame position overflow".to_string()))?;
+        let (last_center, _) = self.source_position(last_target)?;
+        let future = self.taps.saturating_sub(self.lookback);
+        let required_end = i128::from(last_center) + future as i128;
+        self.ensure_input(required_end)?;
+        if let Some(total) = self.target_frames {
+            frames = frames
+                .min(usize::try_from(total.saturating_sub(self.target_position)).unwrap_or(0));
+            if frames == 0 {
+                return Ok(0);
+            }
+        }
+        let (center, phase) = self.source_position(self.target_position)?;
+        let base = usize::try_from(i128::from(center) - self.input_start).map_err(|_| {
+            MediaError::Prefetch("resampler base lies outside its input window".to_string())
+        })?;
+        let step = f64::from(self.source_rate) / f64::from(self.target_rate);
+        let reached =
+            self.resampler
+                .process(&self.input, &mut out[..frames * 2], base, phase, step);
+        let expected = phase + frames as f64 * step;
+        if reached + 1e-7 < expected {
+            return Err(MediaError::Prefetch(
+                "resampler input window did not cover the requested output block".to_string(),
+            ));
+        }
+        self.target_position = self
+            .target_position
+            .checked_add(u64::try_from(frames).unwrap_or(u64::MAX))
+            .ok_or_else(|| MediaError::Prefetch("target frame position overflow".to_string()))?;
+        self.trim_input()?;
+        Ok(frames)
+    }
+
+    fn seek(&mut self, target_frame: u64) -> Result<u64, MediaError> {
+        if let Some(total) = self.target_frames
+            && target_frame >= total
+        {
+            return Err(MediaError::SeekOutOfRange(target_frame));
+        }
+        let (center, _) = self.source_position(target_frame)?;
+        let start = center.saturating_sub(self.lookback as u64);
+        let landed = self.decoder.seek(start)?;
+        self.input.clear();
+        self.input_start = i128::from(landed);
+        self.decoder_position = landed;
+        self.target_position = target_frame;
+        self.last_frame = [0.0; 2];
+        self.pad_start = landed == 0;
+        self.started = false;
+        self.eof = false;
+        Ok(target_frame)
+    }
+}
+
+fn scale_frame_count(frames: u64, source_rate: u32, target_rate: u32) -> Result<u64, MediaError> {
+    let source_rate = u128::from(source_rate);
+    let numerator = u128::from(frames) * u128::from(target_rate);
+    let rounded = (numerator + source_rate / 2) / source_rate;
+    u64::try_from(rounded)
+        .map_err(|_| MediaError::Prefetch("resampled frame count exceeds u64".to_string()))
 }
 
 /// A deck-side reader over a decoded window of a media file.
@@ -218,6 +453,51 @@ impl std::fmt::Debug for Prefetcher {
 }
 
 impl Prefetcher {
+    /// Open `path`, resampling the decoded stream to `target_sample_rate`.
+    ///
+    /// `MediaInfo.sample_rate` and `MediaInfo.frames` describe the target-rate timeline. Decode and
+    /// resampling remain on the producer thread; the consumer still only copies from the fixed ring.
+    pub fn open_resampled(
+        path: &Path,
+        config: PrefetchConfig,
+        target_sample_rate: u32,
+    ) -> Result<Self, MediaError> {
+        if target_sample_rate == 0 {
+            return Err(MediaError::Prefetch(
+                "target sample rate must be non-zero".to_string(),
+            ));
+        }
+        if config.window_frames < config.block_frames * 2 {
+            return Err(MediaError::Prefetch(
+                "window must hold at least two blocks".to_string(),
+            ));
+        }
+        let decoder = StreamDecoder::open(path)?;
+        let source_rate = decoder.info().sample_rate;
+        if source_rate == 0 {
+            return Err(MediaError::MissingSampleRate);
+        }
+        let target_frames = decoder
+            .info()
+            .frames
+            .map(|frames| scale_frame_count(frames, source_rate, target_sample_rate))
+            .transpose()?;
+        let mut info = decoder.info().clone();
+        info.sample_rate = target_sample_rate;
+        info.frames = target_frames;
+        let source = if source_rate == target_sample_rate {
+            Source::Stream(decoder)
+        } else {
+            Source::Resampled(ResampledStream::new(
+                decoder,
+                target_sample_rate,
+                target_frames,
+                config.block_frames,
+            )?)
+        };
+        Self::spawn(source, info, config)
+    }
+
     /// Open `path` and start decoding into a window.
     ///
     /// The file is opened (and the codec built) synchronously so that a broken file fails here,

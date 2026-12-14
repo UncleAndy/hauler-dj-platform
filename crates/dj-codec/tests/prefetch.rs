@@ -165,3 +165,126 @@ fn an_mp3_window_reports_the_format_and_reaches_the_end() {
         "expected about a second of audio, got {total}"
     );
 }
+
+fn read_resampled_frames(
+    prefetcher: &mut Prefetcher,
+    frames: usize,
+    chunk_frames: usize,
+) -> Vec<f32> {
+    let mut samples = vec![0.0f32; frames * 2];
+    let mut filled = 0usize;
+    while filled < frames {
+        let want = (frames - filled).min(chunk_frames);
+        let range = filled * 2..(filled + want) * 2;
+        let read = prefetcher.read_frames(&mut samples[range]);
+        if read == 0 {
+            let ready = prefetcher
+                .wait_ready(1, Duration::from_secs(5))
+                .unwrap_or_else(|err| panic!("wait for resampled audio: {err}"));
+            assert!(
+                ready > 0,
+                "resampled stream ended after {filled} of {frames} frames"
+            );
+            continue;
+        }
+        filled += read;
+    }
+    samples
+}
+
+#[test]
+fn resampled_prefetch_reports_target_rate_and_frames() {
+    let path = temp_path("resampled-info.wav");
+    let source_frames = write_wav(&path, 44_100, 1.0, 0);
+    let prefetcher = Prefetcher::open_resampled(
+        &path,
+        PrefetchConfig {
+            window_frames: 2_048,
+            block_frames: 256,
+        },
+        48_000,
+    )
+    .unwrap_or_else(|err| panic!("open resampled: {err}"));
+
+    assert_eq!(source_frames, 44_100);
+    assert_eq!(prefetcher.info().sample_rate, 48_000);
+    assert_eq!(prefetcher.info().frames, Some(48_000));
+    assert_eq!(prefetcher.info().duration_seconds(), Some(1.0));
+}
+
+#[test]
+fn resampled_prefetch_seeks_on_target_timeline() {
+    let path = temp_path("resampled-seek.wav");
+    write_wav(&path, 44_100, 1.0, 0);
+    let mut prefetcher = Prefetcher::open_resampled(
+        &path,
+        PrefetchConfig {
+            window_frames: 2_048,
+            block_frames: 256,
+        },
+        48_000,
+    )
+    .unwrap_or_else(|err| panic!("open resampled: {err}"));
+    prefetcher
+        .wait_ready(512, Duration::from_secs(5))
+        .unwrap_or_else(|err| panic!("initial ready: {err}"));
+
+    let target_frame = 25_000u64;
+    let outcome = prefetcher
+        .seek(target_frame)
+        .unwrap_or_else(|err| panic!("target-rate seek: {err}"));
+    assert!(
+        matches!(outcome, SeekOutcome::Refilled { .. }),
+        "{outcome:?}"
+    );
+    let ready = prefetcher
+        .wait_ready(256, Duration::from_secs(5))
+        .unwrap_or_else(|err| panic!("ready after target-rate seek: {err}"));
+    assert!(ready >= 256, "got {ready} target-rate frames");
+
+    let mut output = vec![0.0f32; 256 * 2];
+    assert_eq!(prefetcher.read_frames(&mut output), 256);
+    let expected = 0.6 * (std::f64::consts::TAU * 440.0 * target_frame as f64 / 48_000.0).sin();
+    assert!(
+        (f64::from(output[0]) - expected).abs() < 0.02,
+        "frame {target_frame} read {}, expected {expected}",
+        output[0]
+    );
+}
+
+#[test]
+fn resampled_prefetch_refill_is_continuous() {
+    let path = temp_path("resampled-continuity.wav");
+    write_wav(&path, 44_100, 2.0, 0);
+    let config = PrefetchConfig {
+        window_frames: 2_048,
+        block_frames: 256,
+    };
+    let mut small_reads = Prefetcher::open_resampled(&path, config, 48_000)
+        .unwrap_or_else(|err| panic!("open small-read stream: {err}"));
+    let mut large_reads = Prefetcher::open_resampled(&path, config, 48_000)
+        .unwrap_or_else(|err| panic!("open large-read stream: {err}"));
+
+    let small = read_resampled_frames(&mut small_reads, 6_000, 137);
+    let large = read_resampled_frames(&mut large_reads, 6_000, 1_024);
+    assert_eq!(
+        small, large,
+        "consumer read sizes must not change refill samples"
+    );
+}
+
+#[test]
+fn resampled_prefetch_rejects_zero_target_rate() {
+    let path = temp_path("resampled-zero-rate.wav");
+    write_wav(&path, 44_100, 0.1, 0);
+
+    let result = Prefetcher::open_resampled(
+        &path,
+        PrefetchConfig {
+            window_frames: 2_048,
+            block_frames: 256,
+        },
+        0,
+    );
+    assert!(result.is_err(), "zero target sample rate must be rejected");
+}

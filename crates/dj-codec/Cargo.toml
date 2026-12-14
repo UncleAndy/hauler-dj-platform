@@ -25,5 +25,7 @@ symphonia = { version = "0.6", default-features = false, features = [
     "ape",
 ] }
 
+dj-signalsmith-sys = { path = "../dj-signalsmith-sys" }
+
 [lints]
 workspace = true
