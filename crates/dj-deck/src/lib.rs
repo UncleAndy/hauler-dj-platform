@@ -188,6 +188,12 @@ impl DeckSource for Prefetcher {
     }
 }
 
+/// All material attached to a deck, moved together when the engine parks a replaced track.
+pub struct DeckSourceBundle {
+    pub original: Box<dyn DeckSource>,
+    pub stems: [Option<Box<dyn DeckSource>>; 4],
+}
+
 /// Counters a deck keeps for reports and tests.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DeckStats {
@@ -301,6 +307,13 @@ impl LoopBuffer {
 pub struct Deck {
     id: DeckId,
     source: Option<Box<dyn DeckSource>>,
+    stems: [Option<Box<dyn DeckSource>>; 4],
+    stem_selection: [bool; 4],
+    stem_gains: [f32; 5],
+    stem_targets: [f32; 5],
+    stem_ramp_left: usize,
+    stem_ramp_total: usize,
+    stem_scratch: [Vec<f32>; 4],
     load: DeckLoad,
     playing: bool,
     /// True while the deck's file is being measured again (B02): the screen says so, and the button
@@ -379,6 +392,8 @@ pub struct Deck {
     loop_config: LoopConfig,
     /// Captured loop, when one is being played back from memory.
     loop_buffer: Option<LoopBuffer>,
+    /// Captured audio for each stem lane, kept separate so selection can change inside a loop.
+    stem_loop_buffers: [Option<LoopBuffer>; 4],
     /// True while the playhead reads the captured loop instead of the source.
     reading_loop_buffer: bool,
     /// How far the seam crossfade has run, in frames: zero when the loop is playing its middle.
@@ -497,6 +512,8 @@ pub struct Deck {
     /// A decoded source cannot be walked backwards from the audio callback, so the engine fills this
     /// off the audio thread. It holds `reverse_cursor` frames still unplayed, counted from its end.
     reverse_window: Vec<f32>,
+    /// Matching reversed windows for available stem lanes, filled alongside `reverse_window`.
+    stem_reverse_windows: [Vec<f32>; 4],
     /// Source frame the window begins at: the last frame it plays.
     reverse_start: u64,
     /// Frames of the window not played yet.
@@ -525,6 +542,13 @@ impl Deck {
         Self {
             id,
             source: None,
+            stems: std::array::from_fn(|_| None),
+            stem_selection: [false; 4],
+            stem_gains: [1.0, 0.0, 0.0, 0.0, 0.0],
+            stem_targets: [1.0, 0.0, 0.0, 0.0, 0.0],
+            stem_ramp_left: 0,
+            stem_ramp_total: 0,
+            stem_scratch: std::array::from_fn(|_| vec![0.0; HAND_WINDOW_FRAMES * 2]),
             load: DeckLoad::Empty,
             playing: false,
             analyzing: false,
@@ -563,6 +587,7 @@ impl Deck {
             blocking: true,
             loop_config: LoopConfig::default(),
             loop_buffer: None,
+            stem_loop_buffers: std::array::from_fn(|_| None),
             reading_loop_buffer: false,
             seam_faded: 0,
             seam_fade_in: 0,
@@ -606,6 +631,7 @@ impl Deck {
             reverse: false,
             reverse_scratch: vec![0.0; MAX_TEMPO_BLOCK_FRAMES * 2],
             reverse_window: Vec::new(),
+            stem_reverse_windows: std::array::from_fn(|_| Vec::new()),
             reverse_start: 0,
             reverse_cursor: 0,
             reverse_waiting: false,
@@ -637,6 +663,17 @@ impl Deck {
             .map_or(f64::from(self.output_rate), |source| {
                 f64::from(source.sample_rate())
             })
+    }
+
+    fn all_sources_seek_immediate(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.seeks_are_immediate())
+            && self
+                .stems
+                .iter()
+                .flatten()
+                .all(|source| source.seeks_are_immediate())
     }
 
     /// The correction the loader measured for this file; 1.0 when it could not measure one.
@@ -968,6 +1005,17 @@ impl Deck {
     /// Attach a prepared source (the loader has already waited for `Ready`).
     pub fn attach(&mut self, source: Box<dyn DeckSource>, track: Option<TrackMeta>) {
         self.source = Some(source);
+        self.stems = std::array::from_fn(|_| None);
+        self.reverse_window.clear();
+        for window in &mut self.stem_reverse_windows {
+            window.clear();
+        }
+        self.stem_selection = [false; 4];
+        self.stem_gains = [1.0, 0.0, 0.0, 0.0, 0.0];
+        self.stem_targets = self.stem_gains;
+        self.stem_ramp_left = 0;
+        self.stem_ramp_total = 0;
+        self.stem_loop_buffers = std::array::from_fn(|_| None);
         // The grid travels with the track: the engine measures it before the deck sees the file, and a
         // deck that dropped it here had none — the button lit, the click did not sound, and only an
         // explicit re-measure put a grid on the deck. A track that brings no grid must also clear the
@@ -1013,6 +1061,83 @@ impl Deck {
         self.eq.reset();
     }
 
+    /// Attach a prepared original and its synchronized stem lanes.
+    pub fn attach_with_stems(
+        &mut self,
+        original: Box<dyn DeckSource>,
+        stems: [Option<Box<dyn DeckSource>>; 4],
+        track: Option<TrackMeta>,
+    ) {
+        self.attach(original, track);
+        self.stems = stems;
+        let position = self.position;
+        if position > 0 {
+            if let Some(source) = self.source.as_mut() {
+                let _ = source.request_seek(position);
+            }
+            for source in self.stems.iter_mut().flatten() {
+                let _ = source.request_seek(position);
+            }
+        }
+    }
+
+    /// Set the requested stem selection. Returns false when any requested lane is unavailable.
+    pub fn set_stem_selection(&mut self, selection: [bool; 4]) -> bool {
+        if selection
+            .iter()
+            .zip(self.stems.iter())
+            .any(|(selected, source)| *selected && source.is_none())
+        {
+            return false;
+        }
+        if selection == self.stem_selection {
+            return true;
+        }
+        self.stem_selection = selection;
+        let has_stems = selection.iter().any(|selected| *selected);
+        self.stem_targets[0] = if has_stems { 0.0 } else { 1.0 };
+        for (index, selected) in selection.iter().enumerate() {
+            self.stem_targets[index + 1] = if *selected { 1.0 } else { 0.0 };
+        }
+        let source_frames_per_output = self.rate_ratio;
+        let duration = (f64::from(self.output_rate) * 0.010 * source_frames_per_output)
+            .ceil()
+            .max(1.0) as usize;
+        self.stem_ramp_total = duration;
+        self.stem_ramp_left = duration;
+        true
+    }
+
+    /// Lanes that were attached and are playable.
+    pub fn stem_available(&self) -> [bool; 4] {
+        std::array::from_fn(|index| self.stems[index].is_some())
+    }
+
+    /// Active stem selection in Vocal, Drum, Bass, Other order.
+    pub fn stem_selection(&self) -> [bool; 4] {
+        self.stem_selection
+    }
+
+    /// Take the original and all stem sources together for off-callback parking.
+    pub fn take_source_bundle(&mut self) -> Option<DeckSourceBundle> {
+        let original = self.source.take()?;
+        self.pending_seek = None;
+        self.reverse_window.clear();
+        for window in &mut self.stem_reverse_windows {
+            window.clear();
+        }
+        self.stem_selection = [false; 4];
+        self.stem_gains = [1.0, 0.0, 0.0, 0.0, 0.0];
+        self.stem_targets = self.stem_gains;
+        self.stem_ramp_left = 0;
+        self.stem_ramp_total = 0;
+        self.stem_loop_buffers = std::array::from_fn(|_| None);
+        Some(DeckSourceBundle {
+            original,
+            stems: std::mem::replace(&mut self.stems, std::array::from_fn(|_| None)),
+        })
+    }
+
     /// Take the source out, leaving the deck empty and playable-ready.
     ///
     /// The caller owns the old source, which matters on the audio path: freeing a decoder's
@@ -1034,6 +1159,7 @@ impl Deck {
         self.armed.clear();
         self.loop_mode = false;
         self.loop_buffer = None;
+        self.stem_loop_buffers = std::array::from_fn(|_| None);
         self.reading_loop_buffer = false;
         self.drain_until = None;
         self.levels = Levels::SILENT;
@@ -1110,6 +1236,13 @@ impl Deck {
         };
         match result {
             Ok(landed) => {
+                for stem in self.stems.iter_mut().flatten() {
+                    let _ = if self.blocking {
+                        stem.seek(landed)
+                    } else {
+                        stem.request_seek(landed)
+                    };
+                }
                 self.stats.seeks += 1;
                 self.position = landed;
                 // The sound comes back after the stretcher's windows refill; it must not stand against
@@ -1412,10 +1545,12 @@ impl Deck {
                 self.stretcher.seek(&pre_roll);
             }
         }
-        self.loop_buffer = match region {
-            Some(region) => self.buffer_for(region),
-            None => None,
-        };
+        self.loop_buffer = region.and_then(|region| self.buffer_for(region));
+        self.stem_loop_buffers = std::array::from_fn(|index| {
+            self.stems[index]
+                .as_ref()
+                .and_then(|_| region.and_then(|region| self.buffer_for(region)))
+        });
         true
     }
 
@@ -1502,14 +1637,29 @@ impl Deck {
         self.loop_config = config;
         let region = self.loop_region;
         self.loop_buffer = region.and_then(|region| self.buffer_for(region));
+        self.stem_loop_buffers = std::array::from_fn(|index| {
+            self.stems[index]
+                .as_ref()
+                .and_then(|_| region.and_then(|region| self.buffer_for(region)))
+        });
         self.reading_loop_buffer = false;
     }
 
     /// Whether the active loop is played from memory (no seam).
     pub fn loop_is_buffered(&self) -> bool {
+        self.loop_buffers_complete()
+    }
+
+    fn loop_buffers_complete(&self) -> bool {
         self.loop_buffer
             .as_ref()
             .is_some_and(LoopBuffer::is_complete)
+            && self.stems.iter().enumerate().all(|(index, source)| {
+                source.is_none()
+                    || self.stem_loop_buffers[index]
+                        .as_ref()
+                        .is_some_and(LoopBuffer::is_complete)
+            })
     }
 
     /// Allocate the capture buffer for `region`, if the loop is short enough to justify it.
@@ -1593,6 +1743,97 @@ impl Deck {
         let start = (offset * 2) as usize;
         buffer.data[start..start + samples.len()].copy_from_slice(samples);
         buffer.captured = buffer.captured.max(offset + frames_here);
+    }
+
+    fn capture_stem_loop(
+        buffer: &mut Option<LoopBuffer>,
+        region: Option<FrameRange>,
+        lead: u64,
+        from_frame: u64,
+        samples: &[f32],
+    ) {
+        let Some(region) = region else {
+            return;
+        };
+        let heard = from_frame.saturating_sub(lead);
+        if heard < region.start.0 {
+            return;
+        }
+        let Some(buffer) = buffer.as_mut() else {
+            return;
+        };
+        let offset = heard - region.start.0;
+        let frames_here = (samples.len() / 2) as u64;
+        if offset > buffer.captured || offset.saturating_add(frames_here) > buffer.frames() {
+            return;
+        }
+        let start = usize::try_from(offset)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(2);
+        buffer.data[start..start + samples.len()].copy_from_slice(samples);
+        buffer.captured = buffer.captured.max(offset + frames_here);
+    }
+
+    fn read_lane_sources(&mut self, out: &mut [f32]) -> Result<usize, String> {
+        let Some(original) = self.source.as_mut() else {
+            return Ok(0);
+        };
+        let read = original.read(out)?;
+        for lane in 0..4 {
+            let scratch = &mut self.stem_scratch[lane];
+            let target = &mut scratch[..read * 2];
+            target.fill(0.0);
+            let Some(source) = self.stems[lane].as_mut() else {
+                continue;
+            };
+            match source.read(target) {
+                Ok(lane_read) if lane_read >= read => {}
+                Ok(lane_read) => {
+                    if lane_read < read {
+                        let frame = self.position.saturating_add(read as u64);
+                        if source.seeks_are_immediate() {
+                            let _ = source.seek(frame);
+                        } else {
+                            let _ = source.request_seek(frame);
+                        }
+                    }
+                }
+                Err(_) => {
+                    let frame = self.position.saturating_add(read as u64);
+                    if source.seeks_are_immediate() {
+                        let _ = source.seek(frame);
+                    } else {
+                        let _ = source.request_seek(frame);
+                    }
+                }
+            }
+        }
+        Ok(read)
+    }
+
+    fn mix_stem_lanes(&mut self, out: &mut [f32], frames: usize) {
+        for frame in 0..frames {
+            let mut left = out[frame * 2] * self.stem_gains[0];
+            let mut right = out[frame * 2 + 1] * self.stem_gains[0];
+            for lane in 0..4 {
+                let samples = &self.stem_scratch[lane];
+                left += samples[frame * 2] * self.stem_gains[lane + 1];
+                right += samples[frame * 2 + 1] * self.stem_gains[lane + 1];
+            }
+            out[frame * 2] = left;
+            out[frame * 2 + 1] = right;
+            if self.stem_ramp_left > 0 {
+                let remaining = self.stem_ramp_left as f32;
+                for lane in 0..5 {
+                    self.stem_gains[lane] +=
+                        (self.stem_targets[lane] - self.stem_gains[lane]) / remaining;
+                }
+                self.stem_ramp_left -= 1;
+                if self.stem_ramp_left == 0 {
+                    self.stem_gains = self.stem_targets;
+                }
+            }
+        }
     }
 
     /// Active loop, if any.
@@ -2494,6 +2735,16 @@ impl Deck {
             }
             let first = self.reverse_window.len() / 2 - available;
             out[..take * 2].copy_from_slice(&self.reverse_window[first * 2..(first + take) * 2]);
+            for lane in 0..4 {
+                let target = &mut self.stem_scratch[lane][..take * 2];
+                let window = &self.stem_reverse_windows[lane];
+                if window.len() >= (first + take) * 2 {
+                    target.copy_from_slice(&window[first * 2..(first + take) * 2]);
+                } else {
+                    target.fill(0.0);
+                }
+            }
+            self.mix_stem_lanes(out, take);
             self.reverse_cursor -= take as u64;
             self.position = self.reverse_start + self.reverse_cursor;
             self.reverse_waiting = self.reverse_cursor == 0;
@@ -2501,10 +2752,7 @@ impl Deck {
         }
         // A decoded source is not walked directly: a seek on it may wait for a decoder, and the audio
         // callback has no room for that. Its material comes from the engine, window by window.
-        let immediate = self
-            .source
-            .as_ref()
-            .is_some_and(|source| source.seeks_are_immediate());
+        let immediate = self.all_sources_seek_immediate();
         if !immediate {
             self.reverse_waiting = true;
             return 0;
@@ -2525,10 +2773,25 @@ impl Deck {
         {
             read = source.read(&mut scratch[..count * 2]).unwrap_or(0);
         }
+        for lane in 0..4 {
+            let samples = &mut self.stem_scratch[lane][..count * 2];
+            samples.fill(0.0);
+            if let Some(stem) = self.stems[lane].as_mut()
+                && stem.request_seek(start).is_ok()
+            {
+                let _ = stem.read(samples);
+            }
+            for frame in 0..count / 2 {
+                let other = count - frame - 1;
+                samples.swap(frame * 2, other * 2);
+                samples.swap(frame * 2 + 1, other * 2 + 1);
+            }
+        }
         for index in 0..read {
             out[index * 2] = scratch[(read - 1 - index) * 2];
             out[index * 2 + 1] = scratch[(read - 1 - index) * 2 + 1];
         }
+        self.mix_stem_lanes(out, read);
         self.reverse_scratch = scratch;
         if read > 0 {
             // The next block ends where this one began, so the playhead walks down by what was heard.
@@ -2551,6 +2814,9 @@ impl Deck {
         if !enabled {
             self.reverse = false;
             self.reverse_window.clear();
+            for window in &mut self.stem_reverse_windows {
+                window.clear();
+            }
             self.reverse_cursor = 0;
             self.reverse_waiting = false;
             self.reverse_asked = None;
@@ -2559,13 +2825,13 @@ impl Deck {
         if self.reading_loop_buffer || self.source.is_none() {
             return false;
         }
-        let immediate = self
-            .source
-            .as_ref()
-            .is_some_and(|source| source.seeks_are_immediate());
+        let immediate = self.all_sources_seek_immediate();
         if !immediate {
             // A decoded source needs a window prepared off the audio thread before it can go back.
             self.reverse_window.clear();
+            for window in &mut self.stem_reverse_windows {
+                window.clear();
+            }
             self.reverse_cursor = 0;
             self.reverse_waiting = true;
             self.reverse_asked = None;
@@ -2584,11 +2850,7 @@ impl Deck {
         if !self.reverse {
             return None;
         }
-        if self
-            .source
-            .as_ref()
-            .is_some_and(|source| source.seeks_are_immediate())
-        {
+        if self.all_sources_seek_immediate() {
             return None;
         }
         let end = if self.reverse_window.is_empty() {
@@ -2616,6 +2878,16 @@ impl Deck {
     /// This runs on the command thread, never on the audio callback: the copy is the price of not
     /// touching a decoder from the callback.
     pub fn fill_reverse_window(&mut self, start: u64, material: &[f32]) {
+        self.fill_reverse_window_with_stems(start, material, std::array::from_fn(|_| None));
+    }
+
+    /// Fill a reverse window with synchronized original and stem material.
+    pub fn fill_reverse_window_with_stems(
+        &mut self,
+        start: u64,
+        material: &[f32],
+        stems: [Option<&[f32]>; 4],
+    ) {
         let frames = material.len() / 2;
         if frames == 0 {
             return;
@@ -2625,6 +2897,19 @@ impl Deck {
         for index in (0..frames).rev() {
             self.reverse_window.push(material[index * 2]);
             self.reverse_window.push(material[index * 2 + 1]);
+        }
+        for (lane, lane_material) in stems.iter().enumerate() {
+            let window = &mut self.stem_reverse_windows[lane];
+            window.clear();
+            window.reserve(frames * 2);
+            if let Some(lane_material) = lane_material.filter(|lane| lane.len() >= frames * 2) {
+                for index in (0..frames).rev() {
+                    window.push(lane_material[index * 2]);
+                    window.push(lane_material[index * 2 + 1]);
+                }
+            } else {
+                window.resize(frames * 2, 0.0);
+            }
         }
         self.reverse_start = start;
         self.reverse_cursor = frames as u64;
@@ -2687,6 +2972,7 @@ impl Deck {
                 self.reading_loop_buffer = false;
                 self.drain_until = None;
                 self.loop_buffer = None;
+                self.stem_loop_buffers = std::array::from_fn(|_| None);
             }
             if self.reading_loop_buffer
                 && let Some(filled) = self.read_loop_buffer(&mut out[written * 2..])
@@ -2724,20 +3010,24 @@ impl Deck {
             let request = until_end
                 .min(until_loop)
                 .clamp(1, (frames - written) as u64);
-            let mut take = usize::try_from(request).unwrap_or(frames - written);
+            let mut take = usize::try_from(request)
+                .unwrap_or(frames - written)
+                .min(self.stem_scratch[0].len() / 2);
 
             // Wait for the prefetch window instead of rendering a momentarily empty ring as
             // silence: otherwise the same scenario would produce different bytes depending on
             // thread timing. A short wait is not an underrun; zero frames is.
-            if self.blocking
-                && let Some(source) = self.source.as_mut()
-            {
-                match source.wait_for(take) {
-                    Ok(available) => take = take.min(available.max(1)),
-                    Err(_) => {
-                        self.stats.underruns += 1;
-                        break;
+            if self.blocking {
+                let mut failed = false;
+                if let Some(source) = self.source.as_mut() {
+                    match source.wait_for(take) {
+                        Ok(available) => take = take.min(available.max(1)),
+                        Err(_) => failed = true,
                     }
+                }
+                if failed {
+                    self.stats.underruns += 1;
+                    break;
                 }
             }
             if take == 0 {
@@ -2745,21 +3035,28 @@ impl Deck {
                 break;
             }
 
-            let result = self
-                .source
-                .as_mut()
-                .map(|source| source.read(&mut out[written * 2..(written + take) * 2]));
+            let result = self.read_lane_sources(&mut out[written * 2..(written + take) * 2]);
             match result {
-                Some(Ok(0)) => {
+                Ok(0) => {
                     self.stats.underruns += 1;
                     break;
                 }
-                Some(Ok(read)) => {
+                Ok(read) => {
                     let from = self.position;
-                    self.position += read as u64;
-                    // Captured unfaded: the copy is the material, and its own seam is crossfaded when it
-                    // plays. Only what leaves the deck is smoothed.
                     self.capture_loop(from, &out[written * 2..written * 2 + read * 2]);
+                    let region = self.loop_region;
+                    let lead = self.lead();
+                    for lane in 0..4 {
+                        Self::capture_stem_loop(
+                            &mut self.stem_loop_buffers[lane],
+                            region,
+                            lead,
+                            from,
+                            &self.stem_scratch[lane][..read * 2],
+                        );
+                    }
+                    self.mix_stem_lanes(&mut out[written * 2..written * 2 + read * 2], read);
+                    self.position += read as u64;
                     if self.seam_fade_in > 0 {
                         let faded = read.min(self.seam_fade_in);
                         for index in 0..faded {
@@ -2775,11 +3072,10 @@ impl Deck {
                     }
                     written += read;
                 }
-                Some(Err(_)) => {
+                Err(_) => {
                     self.stats.underruns += 1;
                     break;
                 }
-                None => break,
             }
 
             if clamped_by_loop
@@ -2788,11 +3084,7 @@ impl Deck {
             {
                 // Only the button's own loop is captured in memory; a saved loop wrapping from the
                 // pads asks the decoder for its start.
-                let buffered = self.loop_region == Some(region)
-                    && self
-                        .loop_buffer
-                        .as_ref()
-                        .is_some_and(LoopBuffer::is_complete);
+                let buffered = self.loop_region == Some(region) && self.loop_buffers_complete();
                 if buffered {
                     // Nothing to ask the decoder: the loop is in memory from here on. The first frame
                     // of the copy is a step from the last decoded frame, and it is evened out the same
@@ -2830,6 +3122,13 @@ impl Deck {
                             source.request_seek(target)
                         };
                     }
+                    for source in self.stems.iter_mut().flatten() {
+                        let _ = if self.blocking {
+                            source.seek(target)
+                        } else {
+                            source.request_seek(target)
+                        };
+                    }
                     self.position = target;
                 }
                 if buffered {
@@ -2843,7 +3142,7 @@ impl Deck {
     /// Fill `out` from the captured loop, wrapping at its end. `None` when there is nothing to read.
     fn read_loop_buffer(&mut self, out: &mut [f32]) -> Option<usize> {
         let buffer = self.loop_buffer.as_ref()?;
-        if !buffer.is_complete() {
+        if !self.loop_buffers_complete() {
             return None;
         }
         let want = out.len() / 2;
@@ -2883,6 +3182,14 @@ impl Deck {
         }
         let take = want.min(frames - offset);
         out[..take * 2].copy_from_slice(&buffer.data[offset * 2..(offset + take) * 2]);
+        for lane in 0..4 {
+            let target = &mut self.stem_scratch[lane][..take * 2];
+            if let Some(stem_buffer) = self.stem_loop_buffers[lane].as_ref() {
+                target.copy_from_slice(&stem_buffer.data[offset * 2..(offset + take) * 2]);
+            } else {
+                target.fill(0.0);
+            }
+        }
         // A copy that is being drained (the loop was switched off) must come out exactly as it was
         // recorded: the crossfade belongs to a seam that repeats, not to the last pass.
         if !wrapping {
@@ -2929,6 +3236,15 @@ impl Deck {
                     out[index * 2 + channel] = buffer.data[tail * 2 + channel] * out_gain
                         + buffer.data[head * 2 + channel] * in_gain;
                 }
+                for lane in 0..4 {
+                    if let Some(stem_buffer) = self.stem_loop_buffers[lane].as_ref() {
+                        for channel in 0..2 {
+                            self.stem_scratch[lane][index * 2 + channel] =
+                                stem_buffer.data[tail * 2 + channel] * out_gain
+                                    + stem_buffer.data[head * 2 + channel] * in_gain;
+                        }
+                    }
+                }
             }
         }
         self.position += take as u64;
@@ -2954,6 +3270,7 @@ impl Deck {
                 }
             }
         }
+        self.mix_stem_lanes(out, take);
         Some(take)
     }
 
