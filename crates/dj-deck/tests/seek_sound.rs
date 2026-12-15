@@ -6,6 +6,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use dj_codec::{PrefetchConfig, Prefetcher};
 use dj_deck::Deck;
@@ -110,7 +111,18 @@ fn a_deck_comes_back_with_sound_after_a_jump_that_leaves_the_window() {
     );
     let target = deck.position() + 96_000;
     deck.seek(target);
-    let after = render(&mut deck, 200);
+    // The seek leaves the window and is a request, so the deck is silent until the producer
+    // re-reads and refills the ring. Wait for that refill instead of assuming it wins a tight
+    // render loop on a busy runner (GitHub's rust gate caught this race).
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut after = 0.0f32;
+    while Instant::now() < deadline {
+        after = after.max(render(&mut deck, 1));
+        if after > 0.01 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
     println!(
         "peak after the far jump {after:.4}, underruns {}, position {}",
         deck.stats().underruns,
