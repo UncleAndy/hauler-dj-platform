@@ -7726,6 +7726,10 @@ fn midi_detect(port: Option<&str>, seconds: f64) -> Result<(), String> {
         "dj-controller: listening to MIDI input {:?} for up to {seconds:.0} s — touch an organ",
         input.name()
     );
+    // The window only prints its log when the listener found nothing; naming the opened port on stderr is what
+    // tells "listening on the wrong port" from "the hand pressed nothing" (owner's report, 15.12).
+    let opened_at = std::time::Instant::now();
+    eprintln!("dj-controller: midi detect opened {:?}", input.name());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds.max(1.0));
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
@@ -7743,6 +7747,10 @@ fn midi_detect(port: Option<&str>, seconds: f64) -> Result<(), String> {
                 return Err("the MIDI input stopped answering".to_string());
             }
         };
+        eprintln!(
+            "dj-controller: midi detect raw after {} ms {raw:02x?}",
+            opened_at.elapsed().as_millis()
+        );
         let Some((organ, kind)) = dj_midi::parse(&raw).and_then(|message| match message {
             MidiMessage::NoteOn {
                 channel,
@@ -8077,6 +8085,16 @@ fn parse_pad_set(text: &str) -> Result<(u8, [u8; 3]), String> {
     let colour = hex_rgb(colour)
         .ok_or_else(|| format!("--pad-set wants six hex digits after the colon, not {colour:?}"))?;
     Ok((pad, colour))
+}
+
+/// One offer row for a MIDI input the settings have not claimed yet.
+///
+/// Seven fields, `name|model|family|phys|status|enabled|profile`, with the empty name and the port name as both
+/// model and physical address: the window reads `parts[2]` as the family and `parts[3]` as the port to register. A
+/// doubled leading pipe (eight fields) shifted the family into the model column, and Use/Detect then spoke to a
+/// controller family named after the port.
+fn unclaimed_midi_row(port: &str) -> String {
+    format!("|{port}|midi|{port}|Present|off|")
 }
 
 /// The lamp rules a profile carries: what each lamp does while the program is in one state or another.
@@ -8658,7 +8676,7 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
         if busy_midi.contains(&port) {
             continue;
         }
-        println!("dj-controller: ||{port}|midi|{port}|Present|off|");
+        println!("dj-controller: {}", unclaimed_midi_row(port));
     }
     // Nodes nobody claimed: they appear so the DJ can switch them on under a fresh name.
     for node in nodes {
@@ -10454,5 +10472,24 @@ mod tests {
             dj_domain::DjCommand::Hand { held, .. } => assert!(!held),
             other => panic!("letting go must release, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod midi_row_tests {
+    use super::unclaimed_midi_row;
+
+    #[test]
+    fn an_unclaimed_midi_port_has_the_seven_fields_the_window_reads() {
+        let row = unclaimed_midi_row("Launchpad Mini:Launchpad Mini MIDI 1");
+        let parts: Vec<&str> = row.split('|').collect();
+        assert_eq!(parts.len(), 7, "{row}");
+        assert_eq!(parts[0], "");
+        assert_eq!(parts[1], "Launchpad Mini:Launchpad Mini MIDI 1");
+        assert_eq!(parts[2], "midi");
+        assert_eq!(parts[3], "Launchpad Mini:Launchpad Mini MIDI 1");
+        assert_eq!(parts[4], "Present");
+        assert_eq!(parts[5], "off");
+        assert_eq!(parts[6], "");
     }
 }

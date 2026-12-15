@@ -819,8 +819,9 @@ void SettingsModel::detectOrgan(const QString &family, const QString &device, co
     m_detect = new QProcess(this);
     QProcess *running = m_detect;
     connect(running, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, running](int, QProcess::ExitStatus status) {
+            [this, running](int code, QProcess::ExitStatus status) {
                 QString organ;
+                const QString err = QString::fromUtf8(running->readAllStandardError()).trimmed();
                 if (status == QProcess::NormalExit) {
                     const QString out = QString::fromUtf8(running->readAllStandardOutput());
                     for (const QString &line : out.split(QLatin1Char('\n'))) {
@@ -829,9 +830,11 @@ void SettingsModel::detectOrgan(const QString &family, const QString &device, co
                             organ = trimmed.mid(9).trimmed();
                         }
                     }
+                    if (code != 0 || (organ.isEmpty() && !err.isEmpty())) {
+                        uiLogAt(1, QStringLiteral("detect: exit %1: %2").arg(code).arg(err));
+                    }
                 } else {
-                    uiLogAt(1, QStringLiteral("detect: the listener was stopped: %1")
-                                   .arg(QString::fromUtf8(running->readAllStandardError()).trimmed()));
+                    uiLogAt(1, QStringLiteral("detect: the listener was stopped: %1").arg(err));
                 }
                 running->deleteLater();
                 if (m_detect == running) {

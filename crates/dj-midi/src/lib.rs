@@ -85,7 +85,19 @@ pub fn parse(bytes: &[u8]) -> Option<MidiMessage> {
     }
 }
 
+/// Whether a port is ALSA's virtual "Midi Through" loopback rather than a controller.
+///
+/// It is always listed first, carries nothing a hand plays, and offering it meant the first row and the default
+/// pick were a silent port: "Detect starts, but nothing reacts" (owner's report, 15.12).
+#[must_use]
+pub fn is_placeholder_port(name: &str) -> bool {
+    name.to_lowercase().contains("midi through")
+}
+
 /// The port names this system exposes for MIDI input, in the order the system lists them.
+///
+/// The virtual "Midi Through" port is left out: a controller list with a silent first entry is how the default
+/// choice landed on a port that never speaks.
 pub fn input_ports() -> Result<Vec<String>, String> {
     let input =
         MidiInput::new("hauler-dj").map_err(|error| format!("MIDI is not available: {error}"))?;
@@ -93,6 +105,7 @@ pub fn input_ports() -> Result<Vec<String>, String> {
     Ok(ports
         .iter()
         .filter_map(|port| input.port_name(port).ok())
+        .filter(|name| !is_placeholder_port(name))
         .collect())
 }
 
@@ -182,6 +195,20 @@ pub fn open_input(wanted: Option<&str>) -> Result<Input, String> {
             (),
         )
         .map_err(|error| format!("the MIDI input port {name:?} could not be opened: {error}"))?;
+    // Drop whatever the subscription delivered at once from before this hand took over: a key pressed while the
+    // previous listener/service held the port was being reported by the next Detect as if it had just been touched
+    // (owner's report, 15.12). The quiet window is short enough that a live press after the click is never lost.
+    let hard_stop = std::time::Instant::now() + std::time::Duration::from_millis(600);
+    loop {
+        let now = std::time::Instant::now();
+        if now >= hard_stop {
+            break;
+        }
+        let wait = std::time::Duration::from_millis(150).min(hard_stop - now);
+        if receiver.recv_timeout(wait).is_err() {
+            break;
+        }
+    }
     Ok(Input {
         name,
         receiver,
@@ -278,6 +305,14 @@ mod tests {
         assert_eq!(parse(&[0x90]), None);
         assert_eq!(parse(&[0xb0, 7]), None);
         assert_eq!(parse(&[]), None);
+    }
+
+    #[test]
+    fn the_virtual_midi_through_port_is_recognised_as_placeholder() {
+        assert!(is_placeholder_port("Midi Through:Midi Through Port-0 14:0"));
+        assert!(!is_placeholder_port(
+            "Launchpad Mini:Launchpad Mini MIDI 1 24:0"
+        ));
     }
 
     #[test]
