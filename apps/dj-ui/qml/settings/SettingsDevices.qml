@@ -97,6 +97,24 @@ Rectangle {
     /// The profiles of the chosen family, kept here so the picker's model can be set and indexed in one go.
     property var profileNames: ["default"]
 
+    /// The longest profile name of the list: the picker is as wide as that name needs, so a ready MIDI layout
+    /// like Reloop_Digital_Jockey_2_Interface_Edition is readable without a tooltip (owner's request, 16.12).
+    function longestProfileName() {
+        let longest = "";
+        for (const name of devicesBlock.profileNames) {
+            if (String(name).length > longest.length) {
+                longest = String(name);
+            }
+        }
+        return longest;
+    }
+
+    TextMetrics {
+        id: profilePickMetrics
+        font.pixelSize: 11
+        text: devicesBlock.longestProfileName()
+    }
+
     // Which profile the controller runs is a fact of its row, so the picker must show that answer — not its first
     // entry. It is also why a chosen profile looked lost after a restart (owner's 7d.11).
     function syncProfilePick() {
@@ -433,7 +451,8 @@ Rectangle {
         ComboBox {
             id: profilePick
             objectName: "deviceProfilePick"
-            width: 96
+            // Plus the drop-down arrow and the side padding a ComboBox adds around its text.
+            width: Math.max(96, Math.ceil(profilePickMetrics.advanceWidth) + 34)
             height: parent.height
             font.pixelSize: 11
             enabled: devicesBlock.chosen >= 0
