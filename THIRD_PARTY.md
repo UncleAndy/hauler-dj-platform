@@ -54,7 +54,7 @@ HT-Demucs — Meta AI (Demucs) / ONNX-экспорт StemSplitio; Duality — Me
 | SQLite | Public Domain | коллекция | A08 | — |
 | Tokio | MIT | фоновые задачи | по необходимости | не на RT-пути |
 | Encdr | GPL-3.0-or-later | референс фактов о протоколе HID S4 MK3 | A09 | **исключён** решением ADR-001: только публичные сведения, код не копируется (DJP-LIC-003) |
-| Mixxx | GPL-2.0-or-later | референс **фактов** о протоколе S4 MK3 (HID) | A09 | **код и маппинги не используются**: только факты со ссылкой на источник, clean-room-лог `docs/hardware/s4mk3/cleanroom-log.md` (DJP-LIC-003/006, ADR-0006) |
+| Mixxx | GPL-2.0-or-later | референс **фактов**: протокол S4 MK3 (HID) и XML-факты MIDI-пресетов (номер/статус контрола → движковый контрол) | A09, MIDI-профили | **код и JS-маппинги не используются**: только факты со ссылкой на источник, clean-room-логи `docs/hardware/s4mk3/cleanroom-log.md`, `docs/hardware/midi-cleanroom-log.md`; готовые MIDI-профили — наша таблица действий (DJP-LIC-003/006, ADR-0006) |
 | Ableton Link | GPLv2+ / коммерческая | внешняя синхронизация | M6 | **исключён**; только при отдельной коммерческой лицензии и новом ADR (DJP-LIC-004) |
 
 ## Рассмотрено, лежит в `./tmp` (не подключено)

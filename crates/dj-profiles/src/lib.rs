@@ -20,6 +20,8 @@ use dj_controller_core::lighting::Setting;
 use dj_controller_core::midi::{MidiOrgan, SHIFT_SETTING, parse_shift_setting};
 use serde::{Deserialize, Serialize};
 
+mod midi_builtin;
+
 /// One profile: a family, a name, a title for the eye, and the table of bindings.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -88,13 +90,53 @@ impl Library {
         }
     }
 
-    /// Loads a profile by family and name for the eye; `"default"` is the family's compiled-in layout, anything
-    /// else is `<family>/<name>.toml`.
+    /// A compiled-in profile of a family other than `default` (today the ready MIDI layouts generated from Mixxx
+    /// preset facts). `None` for a name that is not built in, so the caller falls back to the file on disk.
+    #[must_use]
+    pub fn builtin_profile(family: &str, name: &str) -> Option<Profile> {
+        if family != "midi" || name == "default" {
+            return None;
+        }
+        midi_builtin::MIDI_PROFILES
+            .iter()
+            .find(|built| built.name == name)
+            .map(|built| Profile {
+                name: built.name.to_string(),
+                title: built.title.to_string(),
+                bindings: built
+                    .bindings
+                    .iter()
+                    .map(|(organ, action)| ((*organ).to_string(), (*action).to_string()))
+                    .collect(),
+            })
+    }
+
+    /// Every compiled-in name of a family, `default` first; for `midi` this is the ready-controller list that
+    /// every MIDI device sees in the profile picker.
+    #[must_use]
+    pub fn builtin_names(family: &str) -> Vec<String> {
+        let mut names = vec!["default".to_string()];
+        if family == "midi" {
+            names.extend(
+                midi_builtin::MIDI_PROFILES
+                    .iter()
+                    .map(|built| built.name.to_string()),
+            );
+        }
+        names
+    }
+
+    /// Loads a profile by family and name for the eye; `"default"` is the family's compiled-in layout, another
+    /// compiled-in name (`midi` controller layouts) comes from the built-in table, anything else is
+    /// `<family>/<name>.toml`.
     pub fn load(&self, family: &str, name: &str) -> Result<Profile, ProfileError> {
         if name == "default" {
             return Self::builtin(family).ok_or_else(|| {
                 ProfileError::NotFound(format!("{family} has no default profile yet"))
             });
+        }
+        if let Some(profile) = Self::builtin_profile(family, name) {
+            return Ok(profile);
         }
         if !safe_name(name) {
             return Err(ProfileError::Invalid(format!(
@@ -129,7 +171,7 @@ impl Library {
         let entries = match std::fs::read_dir(&folder) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(vec!["default".to_string()]);
+                return Ok(Self::builtin_names(family));
             }
             Err(error) => return Err(ProfileError::Io(error)),
         };
@@ -146,19 +188,27 @@ impl Library {
         }
         names.sort();
         names.dedup();
+        let mut builtins = Self::builtin_names(family);
         if !names.iter().any(|name| name == "default") {
             names.insert(0, "default".to_string());
         }
-        Ok(names)
+        let shadowed = names
+            .iter()
+            .filter(|name| builtins.iter().any(|built| built == *name))
+            .cloned()
+            .collect::<Vec<_>>();
+        names.retain(|name| !shadowed.contains(name));
+        builtins.extend(names);
+        Ok(builtins)
     }
 
     /// Writes a profile to `<family>/<name>.toml`, creating the folder when needed.
     pub fn save(&self, family: &str, profile: &Profile) -> Result<PathBuf, ProfileError> {
-        if profile.name == "default" {
-            return Err(ProfileError::Invalid(
-                "default is the compiled-in layout; copy it to a new name instead of writing over it"
-                    .to_string(),
-            ));
+        if profile.name == "default" || Self::builtin_profile(family, &profile.name).is_some() {
+            return Err(ProfileError::Invalid(format!(
+                "{} is a compiled-in layout; copy it to a new name instead of writing over it",
+                profile.name
+            )));
         }
         if !safe_name(&profile.name) {
             return Err(ProfileError::Invalid(format!(
@@ -194,10 +244,10 @@ impl Library {
 
     /// Removes a profile file; the compiled-in `default` cannot be removed.
     pub fn remove(&self, family: &str, name: &str) -> Result<(), ProfileError> {
-        if name == "default" {
-            return Err(ProfileError::Invalid(
-                "the family's default layout is compiled in and cannot be removed".to_string(),
-            ));
+        if name == "default" || Self::builtin_profile(family, name).is_some() {
+            return Err(ProfileError::Invalid(format!(
+                "the compiled-in layout {name} cannot be removed"
+            )));
         }
         if !safe_name(name) {
             return Err(ProfileError::Invalid(format!(
@@ -599,6 +649,52 @@ mod tests {
             library.save("f1", &profile).is_err(),
             "a colour this build does not know is a typo, not a colour"
         );
+    }
+
+    #[test]
+    fn every_ready_midi_layout_loads_lists_and_copies() {
+        let library = Library::new(scratch());
+        let names = library
+            .list("midi")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(names.first().map(String::as_str), Some("default"));
+        let builtins = Library::builtin_names("midi");
+        assert!(
+            builtins.len() > 20,
+            "too few ready MIDI layouts: {}",
+            builtins.len()
+        );
+        for name in &builtins[1..] {
+            assert!(names.contains(name), "{name} is missing from the list");
+            let profile = library
+                .load("midi", name)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(!profile.bindings.is_empty(), "{name} has no bindings");
+            for (organ, action) in &profile.bindings {
+                assert!(
+                    organ.starts_with("midi.ch"),
+                    "{name}: {organ} is not a MIDI organ"
+                );
+                assert!(
+                    Action::parse(action).is_some(),
+                    "{name}: {organ} = {action} is not an action"
+                );
+            }
+        }
+        let one = &builtins[1];
+        let copy = library
+            .copy("midi", one, "my-layout")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(copy.is_file());
+        let mut profile = library
+            .load("midi", one)
+            .unwrap_or_else(|error| panic!("{error}"));
+        profile.name = one.clone();
+        assert!(
+            library.save("midi", &profile).is_err(),
+            "a ready layout was overwritten by save"
+        );
+        assert!(library.remove("midi", one).is_err());
     }
 
     #[test]
