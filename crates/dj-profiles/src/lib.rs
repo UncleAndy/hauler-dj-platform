@@ -17,6 +17,7 @@ use std::path::PathBuf;
 
 use dj_controller_core::Action;
 use dj_controller_core::lighting::Setting;
+use dj_controller_core::midi::{MidiOrgan, SHIFT_SETTING, parse_shift_setting};
 use serde::{Deserialize, Serialize};
 
 /// One profile: a family, a name, a title for the eye, and the table of bindings.
@@ -74,6 +75,13 @@ impl Library {
         match family {
             "f1" => Some(f1_default()),
             "s4mk3" => Some(s4mk3_default()),
+            // A generic MIDI controller has no organs until the DJ learns them: the compiled-in layout is an
+            // empty, readable starting point, not an invented map that would fire the wrong button.
+            "midi" => Some(Profile {
+                name: "default".to_string(),
+                title: "Generic MIDI: learn an organ and bind it to an action".to_string(),
+                bindings: BTreeMap::new(),
+            }),
             // The Z1 has no driver in this build yet, so it has no layout to compile in: an honest `None` says so,
             // and the window offers it no profiles rather than an empty one that looks editable.
             _ => None,
@@ -102,7 +110,7 @@ impl Library {
             // The name a person reads is the file's, not a claim inside it.
             profile.name = name.to_string();
         }
-        validate_bindings(&profile)?;
+        validate_bindings(family, &profile)?;
         Ok(profile)
     }
 
@@ -158,7 +166,7 @@ impl Library {
                 profile.name
             )));
         }
-        validate_bindings(profile)?;
+        validate_bindings(family, profile)?;
         let folder = self.root.join(family);
         std::fs::create_dir_all(&folder).map_err(ProfileError::Io)?;
         let text =
@@ -214,13 +222,40 @@ fn safe_name(name: &str) -> bool {
 /// A profile carries two kinds of line: bindings (a key of the panel to what the engine does) and the controller's own
 /// preferences (`f1.lights.hotcue = green`). Both are read here with the same strictness — a misspelled colour is a
 /// typo like a misspelled action, not a line to skip quietly.
-fn validate_bindings(profile: &Profile) -> Result<(), ProfileError> {
+fn validate_bindings(family: &str, profile: &Profile) -> Result<(), ProfileError> {
     for (organ, action) in &profile.bindings {
         if organ.trim().is_empty() {
             return Err(ProfileError::Invalid(format!(
                 "{}: an organ is empty",
                 profile.name
             )));
+        }
+        if family == "midi" {
+            // A MIDI profile has exactly two kinds of lines: a bound organ (`midi.ch1.cc.7 = deck_a.play`) and the
+            // Shift organ (`midi.shift = midi.ch1.note.60`). Anything else is a typo: a line that silently does
+            // nothing is the failure this strictness exists to prevent.
+            if organ == SHIFT_SETTING {
+                if parse_shift_setting(action).is_none() {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {SHIFT_SETTING} = {action:?} is not a MIDI organ",
+                        profile.name
+                    )));
+                }
+                continue;
+            }
+            if MidiOrgan::parse(organ).is_none() {
+                return Err(ProfileError::Invalid(format!(
+                    "{}: {organ:?} is not a MIDI organ this build knows",
+                    profile.name
+                )));
+            }
+            if Action::parse(action).is_none() {
+                return Err(ProfileError::Invalid(format!(
+                    "{}: {organ} = {action:?} is not an action this build knows",
+                    profile.name
+                )));
+            }
+            continue;
         }
         if let Some(setting) = Setting::parse(organ, action) {
             if let Err(why) = setting {
@@ -564,6 +599,60 @@ mod tests {
             library.save("f1", &profile).is_err(),
             "a colour this build does not know is a typo, not a colour"
         );
+    }
+
+    #[test]
+    fn the_midi_family_ships_an_empty_default_and_accepts_midi_organs() {
+        let library = Library::new(scratch());
+        let builtin = library
+            .load("midi", "default")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(builtin.bindings.is_empty());
+        let mut profile = Profile {
+            name: "pad".to_string(),
+            title: String::new(),
+            bindings: BTreeMap::new(),
+        };
+        profile
+            .bindings
+            .insert("midi.ch1.note.60".to_string(), "deck_a.play".to_string());
+        profile
+            .bindings
+            .insert("midi.any.cc.7".to_string(), "channel_fader_b".to_string());
+        profile
+            .bindings
+            .insert("midi.shift".to_string(), "midi.ch1.note.61".to_string());
+        library
+            .save("midi", &profile)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let back = library
+            .load("midi", "pad")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(back.bindings.len(), 3);
+    }
+
+    #[test]
+    fn a_midi_profile_refuses_a_typo_in_an_organ_or_in_its_shift() {
+        let library = Library::new(scratch());
+        for (organ, value) in [
+            ("midi.ch1.note.128", "deck_a.play"),
+            ("midi.ch1.cc.7", "deck_x.play"),
+            ("midi.shift", "deck_a.play"),
+            ("midi.lights.hotcue", "green"),
+        ] {
+            let mut profile = Profile {
+                name: "broken".to_string(),
+                title: String::new(),
+                bindings: BTreeMap::new(),
+            };
+            profile
+                .bindings
+                .insert(organ.to_string(), value.to_string());
+            assert!(
+                library.save("midi", &profile).is_err(),
+                "{organ} = {value} was accepted"
+            );
+        }
     }
 
     #[test]

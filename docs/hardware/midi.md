@@ -1,0 +1,58 @@
+# MIDI-контроллеры
+
+Любой MIDI-контроллер подключается к приложению как источник команд (ADR-0006 п. 7, `DJP-CTRL-002`). Код, свой
+для устройства, не нужен: профиль — файл, орган — само MIDI-сообщение.
+
+## Подключение
+
+1. Включить поддержку контроллеров (`Settings → Controller` или `[controller] enabled = true` в `config.toml`).
+2. В окне `Settings → Controller` в списке контроллеров появятся все входные MIDI-порты системы строкой
+   `||<имя порта>|midi|<имя порта>|Present|off|`. Переключатель **Use** регистрирует порт как устройство
+   `[[controller.devices]]` с `family = "midi"` и `physical = "<имя порта>"`.
+3. Создать профиль (New у выбранного контроллера или `dj-controller --profile new --family midi --name <имя>`) и
+   переключить на него устройство.
+4. Для каждого действия выбрать орган: в строке действия нажать **Detect**, подвинуть орган на контроллере — в
+   списке появится `midi.ch1.cc.7` / `midi.ch1.note.60`, затем **Add**. Или вписать орган вручную в editable ComboBox.
+5. Перезапустить приложение (профиль читается службой при старте).
+
+Из командной строки то же самое:
+
+```bash
+dj-controller --midi-ports                              # какие MIDI-входы система видит
+dj-controller --midi-listen --port "Launchpad" --seconds 10   # что приходит: midi.ch1.cc.7 = 0.500
+dj-controller --organ-detect --family midi --port "Launchpad"
+dj-controller --device add --name pad1 --family midi --physical "Launchpad Control"
+dj-controller --profile new --family midi --name pad1
+dj-controller --profile save --family midi --name pad1 \
+    --bindings 'midi.ch1.note.60=deck_a.play|midi.ch1.cc.7=channel_fader_a|midi.ch1.cc.10=browser_step'
+dj-controller --device set-profile --name pad1 --with-profile pad1
+```
+
+## Написание органов
+
+| Орган | Что это |
+| --- | --- |
+| `midi.ch1.note.60` | нота 60 на канале 1 (каналы в имени 1…16, `any` — любой канал) |
+| `midi.ch1.cc.7` | continuous controller 7 |
+| `midi.ch1.pb` | pitch bend (14 бит → уровень 0…1, центр 0.5) |
+| `midi.ch1.pc.5` | program change 5 (кнопка) |
+
+Правила чтения:
+
+- **Note On** — нажатие, **Note Off** (включая note-on с velocity 0) — отпускание; Program Change — нажатие.
+- **CC**: если действие уровневое (фейдер, trim, EQ, pitch, crossfader, громкости) — значение `0…1 = value/127`;
+  если действие — переключатель — срабатывает переход через середину (0.5), а не каждое значение выше неё; если
+  действие направленное (`browser_step`, `browser_place_step`) — CC читается как **относительный энкодер**
+  (двух-дополнительный код: 64 — покой, 1…63 — вперёд, 65…127 — назад).
+- **Pitch Bend** — уровень `0…1`, центр `0.5`.
+- **Shift**: строка профиля `midi.shift = "midi.ch1.note.60"` назначает орган, который работает модификатором Shift;
+  под ним ищутся ключи вида `midi.shift+ch1.note.60`. Для CC-модификатора переход через 0.5 включает/выключает Shift.
+
+## Ограничения
+
+- Только вход (команды в движок). Светодиоды, кольца и экраны MIDI-устройств не адресуются: для них нужен свой
+  профиль вывода, это отдельная задача.
+- Только 7-битные CC и 14-битный pitch bend; пары CC 0…31/32…63 (14-битные контроллеры) не склеиваются.
+- SysEx, system real-time (clock) и triggering наружу не входят (`DJP-SYNC-006` — отдельно).
+- Устройство без `physical` (имени порта): если зарегистрировано одно MIDI-устройство, служба берёт первый доступный
+  вход; при двух и более экземплярах имя порта обязательно (валидация конфига).

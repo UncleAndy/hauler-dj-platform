@@ -31,6 +31,8 @@ use dj_controller_s4mk3::{NAME, PRODUCT, S4Mk3, VENDOR};
 use dj_hid::write::ReportSink;
 use dj_hid::{DeviceInfo, HidTransport, Transport};
 
+mod midi;
+
 /// One controller family this build can claim: its identity on the bus, and whether it drives decks.
 ///
 /// The settings name devices by these sections (`[controller.s4mk3]`, `[controller.f1]`, …), and the service starts
@@ -45,6 +47,8 @@ enum Family {
     Z1,
     /// Native Instruments Traktor Kontrol F1 — sixteen RGB pads, four knobs, four faders, an encoder.
     F1,
+    /// Any MIDI controller: not a HID family, so it has no VID/PID; its organs come from the profile.
+    Midi,
 }
 
 impl Family {
@@ -61,6 +65,7 @@ impl Family {
             Self::S4Mk3 => "s4mk3",
             Self::Z1 => "z1",
             Self::F1 => "f1",
+            Self::Midi => "midi",
         }
     }
 
@@ -71,6 +76,7 @@ impl Family {
             Self::S4Mk3 => 0x1720,
             Self::Z1 => 0x1210,
             Self::F1 => 0x1120,
+            Self::Midi => 0,
         }
     }
 
@@ -84,6 +90,7 @@ impl Family {
             "s4mk3" => Some(Self::S4Mk3),
             "z1" => Some(Self::Z1),
             "f1" => Some(Self::F1),
+            "midi" => Some(Self::Midi),
             _ => None,
         }
     }
@@ -252,7 +259,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --pad-set <pad>:<rrggbb> … | --devices | --organs [--family <s4mk3|f1>] | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|set-enabled|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>] [--enabled true|false] [--settings <file>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --pad-set <pad>:<rrggbb> … | --devices | --midi-ports | --midi-listen [--port <name>] [--seconds N] | --organs [--family <s4mk3|f1|midi>] | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|set-enabled|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>] [--enabled true|false] [--settings <file>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -609,6 +616,16 @@ fn load_into_stopped(
 /// Sends what must go out at once; a command that cannot reach the engine is said aloud, and the link is dropped so
 /// the next send starts fresh.
 fn f1_send(link: &mut Option<EngineLink>, endpoint: &str, commands: &[dj_domain::DjCommand]) {
+    send_named(link, endpoint, "F1", commands);
+}
+
+/// Sends commands for any controller family, naming the source in the log so a refusal says who asked.
+fn send_named(
+    link: &mut Option<EngineLink>,
+    endpoint: &str,
+    whose: &str,
+    commands: &[dj_domain::DjCommand],
+) {
     if commands.is_empty() {
         return;
     }
@@ -616,7 +633,7 @@ fn f1_send(link: &mut Option<EngineLink>, endpoint: &str, commands: &[dj_domain:
         match EngineLink::connect(endpoint) {
             Ok(open) => *link = Some(open),
             Err(reason) => {
-                println!("dj-controller: the F1 cannot reach the engine yet: {reason}");
+                println!("dj-controller: the {whose} cannot reach the engine yet: {reason}");
                 return;
             }
         }
@@ -626,7 +643,7 @@ fn f1_send(link: &mut Option<EngineLink>, endpoint: &str, commands: &[dj_domain:
     };
     for command in commands {
         if let Err(reason) = open.send(command) {
-            println!("dj-controller: the F1's word did not reach the engine: {reason}");
+            println!("dj-controller: the {whose}'s word did not reach the engine: {reason}");
             *link = None;
             return;
         }
@@ -640,11 +657,102 @@ fn f1_flush(
     link: &mut Option<EngineLink>,
     endpoint: &str,
 ) {
+    flush_named(pending, link, endpoint, "F1");
+}
+
+/// Sends the newest level of every moving control, naming the family in the log.
+fn flush_named(
+    pending: &mut std::collections::HashMap<String, dj_domain::DjCommand>,
+    link: &mut Option<EngineLink>,
+    endpoint: &str,
+    whose: &str,
+) {
     if pending.is_empty() {
         return;
     }
     let commands: Vec<dj_domain::DjCommand> = pending.drain().map(|(_, command)| command).collect();
-    f1_send(link, endpoint, &commands);
+    send_named(link, endpoint, whose, &commands);
+}
+
+/// Reads one MIDI input and sends what the profile asks for, until the port goes away.
+///
+/// Presence is declared the same way the F1's is: the window folds its deck buttons away only while the engine knows
+/// a controller is here, and the engine drops that word when this connection ends.
+fn midi_worker(
+    name: String,
+    endpoint: String,
+    playing: Playing,
+    bindings: std::collections::BTreeMap<String, String>,
+    port: Option<String>,
+) {
+    let input = match dj_midi::open_input(port.as_deref()) {
+        Ok(input) => input,
+        Err(reason) => {
+            println!("dj-controller: midi: {name}: {reason}; it asks for nothing");
+            return;
+        }
+    };
+    println!(
+        "dj-controller: {name} is read from MIDI input {:?}",
+        input.name()
+    );
+    let shift = midi::shift_organ(&bindings);
+    let mut modifiers = F1Modifiers::new(false);
+    let mut pressed: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
+    let mut link: Option<EngineLink> = None;
+    let mut pending: std::collections::HashMap<String, dj_domain::DjCommand> =
+        std::collections::HashMap::new();
+    let mut last_flush = std::time::Instant::now();
+    let mut said_present_at: Option<std::time::Instant> = None;
+    loop {
+        if link.is_none()
+            && said_present_at.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
+        {
+            said_present_at = Some(std::time::Instant::now());
+            send_named(
+                &mut link,
+                &endpoint,
+                "MIDI",
+                &[dj_domain::DjCommand::PanelPresent { present: true }],
+            );
+        }
+        let raw = match input.recv_timeout(std::time::Duration::from_millis(10)) {
+            Ok(raw) => raw,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if last_flush.elapsed() >= std::time::Duration::from_millis(10) {
+                    flush_named(&mut pending, &mut link, &endpoint, "MIDI");
+                    last_flush = std::time::Instant::now();
+                }
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                println!(
+                    "dj-controller: {name}: the MIDI input stopped answering; no more presses"
+                );
+                return;
+            }
+        };
+        let Some(message) = dj_midi::parse(&raw) else {
+            continue;
+        };
+        let controls = midi::controls_for(message, &bindings, shift, &mut pressed);
+        if let Ok(state) = playing.lock() {
+            for control in controls {
+                let commands = f1_commands(&control.event, &mut modifiers, &state, &bindings);
+                if control.coalesce {
+                    for command in commands {
+                        pending.insert(control.event.control.clone(), command);
+                    }
+                } else {
+                    send_named(&mut link, &endpoint, "MIDI", &commands);
+                }
+            }
+        }
+        if last_flush.elapsed() >= std::time::Duration::from_millis(10) {
+            flush_named(&mut pending, &mut link, &endpoint, "MIDI");
+            last_flush = std::time::Instant::now();
+        }
+    }
 }
 
 /// Reads the F1 and sends what a hand asked for, until the device goes away.
@@ -2133,6 +2241,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let mut watch_seconds = 30.0_f32;
     let mut device_name: Option<String> = None;
     let mut device_family_name: Option<String> = None;
+    let mut midi_port: Option<String> = None;
     let mut settings: Option<String> = None;
     let mut index = 0;
     while index < arguments.len() {
@@ -2145,7 +2254,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 };
                 family = Some(Family::by_name(name).ok_or_else(|| {
                     format!(
-                        "--family: no controller called {name:?}; this build knows s4mk3, z1 and f1"
+                        "--family: no controller called {name:?}; this build knows s4mk3, z1, f1 and midi"
                     )
                 })?);
                 // The same word names the family of a device being added: `--device add ... --family s4mk3`
@@ -2437,6 +2546,15 @@ fn run(arguments: &[String]) -> Result<(), String> {
             }
             "--organ-detect" => mode = Mode::OrganDetect { seconds: 8.0 },
             "--serve" => mode = Mode::Serve,
+            "--midi-ports" => mode = Mode::MidiPorts,
+            "--midi-listen" => mode = Mode::MidiListen,
+            "--port" => {
+                let Some(name) = arguments.get(index + 1) else {
+                    return Err(format!("--port wants a MIDI input port name. {USAGE}"));
+                };
+                midi_port = Some(name.clone());
+                index += 1;
+            }
             "--inputs-watch" => mode = Mode::InputsWatch,
             "--node-rates" => mode = Mode::NodeRates,
             "--wheel-init" => mode = Mode::WheelInit,
@@ -2740,7 +2858,12 @@ fn run(arguments: &[String]) -> Result<(), String> {
     // controls while controller support may be off, and an editor that answers nothing would look broken.
     let files_only = matches!(
         mode,
-        Mode::Profile { .. } | Mode::Device { .. } | Mode::DeviceScan | Mode::Organs
+        Mode::Profile { .. }
+            | Mode::Device { .. }
+            | Mode::DeviceScan
+            | Mode::Organs
+            | Mode::MidiPorts
+            | Mode::MidiListen
     );
     if !config.controller.enabled && !files_only {
         // The important line: with the setting off, nothing is opened and nothing is started.
@@ -2893,7 +3016,15 @@ fn run(arguments: &[String]) -> Result<(), String> {
             seconds,
         } => pads_ramp(&devices, colour, walk, seconds),
         Mode::PadsSet { colours, seconds } => pads_set(&devices, &colours, seconds),
-        Mode::OrganDetect { seconds } => organ_detect(&devices, seconds, family),
+        Mode::OrganDetect { seconds } => organ_detect(
+            &devices,
+            seconds,
+            family,
+            chosen_device,
+            midi_port.as_deref(),
+        ),
+        Mode::MidiPorts => midi_ports(),
+        Mode::MidiListen => midi_listen(midi_port.as_deref(), watch_seconds),
         Mode::Serve => {
             // The service serves every family the build knows: the S4 MK3 has the deck panel and the lights, and the F1
             // has its pads, its play keys and its resting light. A build asked for a family it does not have says so;
@@ -2901,7 +3032,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             // (owner's report, 29.11: "this build serves only the S4 MK3, and the settings claim f1").
             if !plans
                 .iter()
-                .any(|family| matches!(family, Family::S4Mk3 | Family::F1))
+                .any(|family| matches!(family, Family::S4Mk3 | Family::F1 | Family::Midi))
             {
                 println!(
                     "dj-controller: this build serves the S4 MK3 and the F1, and the settings claim {}; nothing to do",
@@ -3054,6 +3185,8 @@ enum Mode {
         seconds: f64,
     },
     Serve,
+    MidiPorts,
+    MidiListen,
     InputsWatch,
     NodeRates,
     WheelInit,
@@ -3669,10 +3802,57 @@ fn serve(
             }
         }
     }
+    // Generic MIDI controllers: one worker per registered instance and port. The organs, actions and state questions
+    // are the same `f1_commands` path every family uses; only the transport is new.
+    let midi_instances: Vec<&dj_config::Device> = options
+        .devices
+        .iter()
+        .filter(|device| device.family.name() == "midi" && device.enabled)
+        .collect();
+    for instance in midi_instances {
+        let profile_name = instance.profile.as_deref().unwrap_or("default").to_string();
+        println!(
+            "dj-controller: midi: instance {:?}, family {}, physical {:?}, enabled {}",
+            instance.name,
+            instance.family.name(),
+            instance.physical,
+            instance.enabled
+        );
+        let bindings = match options.profiles {
+            Some(library) => match library.load("midi", &profile_name) {
+                Ok(profile) => profile.bindings,
+                Err(error) => {
+                    println!(
+                        "dj-controller: {}'s profile {profile_name:?} cannot be read: {error}; this controller stays idle",
+                        instance.name
+                    );
+                    continue;
+                }
+            },
+            None => {
+                println!(
+                    "dj-controller: no data directory for profiles; {} stays idle",
+                    instance.name
+                );
+                continue;
+            }
+        };
+        println!(
+            "dj-controller: midi: profile {profile_name:?}, {} binding(s)",
+            bindings.len()
+        );
+        let name = instance.name.clone();
+        let port = instance.physical.clone();
+        let endpoint = endpoint.to_string();
+        let state = std::sync::Arc::clone(&playing);
+        workers.push(std::thread::spawn(move || {
+            midi_worker(name, endpoint, state, bindings, port);
+        }));
+    }
     // The F1's keys ask the engine's state questions — "load into a stopped deck of my side", "which profile does the
     // browser show" — and on a rig without a deck panel nothing was collecting that state: the lights loop, the only
     // place that did, runs for the S4 alone (owner's report, 29.11: the loading keys did nothing).
-    if options.plans.contains(&Family::F1) {
+    if options.plans.contains(&Family::F1) || options.plans.contains(&Family::Midi) {
         let endpoint = endpoint.to_string();
         let state = std::sync::Arc::clone(&playing);
         workers.push(std::thread::spawn(move || facts_show(&endpoint, state)));
@@ -7288,15 +7468,16 @@ fn run_device(edit: DeviceEdit<'_>) -> Result<(), String> {
         }
         "add" => {
             let name = name.ok_or("--device add wants --name")?;
-            let family = family.ok_or("--device add wants --family <s4mk3|z1|f1|x1>")?;
+            let family = family.ok_or("--device add wants --family <s4mk3|z1|f1|x1|midi>")?;
             let device_family = match family {
                 "s4mk3" => DeviceFamily::S4Mk3,
                 "z1" => DeviceFamily::Z1,
                 "f1" => DeviceFamily::F1,
                 "x1" => DeviceFamily::X1,
+                "midi" => DeviceFamily::Midi,
                 _ => {
                     return Err(format!(
-                        "--device add: no family called {family:?}; this build knows s4mk3, z1, f1 and x1"
+                        "--device add: no family called {family:?}; this build knows s4mk3, z1, f1, x1 and midi"
                     ));
                 }
             };
@@ -7450,6 +7631,147 @@ fn run_profile(
     }
 }
 
+/// Lists the MIDI input ports this system offers.
+fn midi_ports() -> Result<(), String> {
+    for name in dj_midi::input_ports()? {
+        println!("dj-controller: {name}");
+    }
+    Ok(())
+}
+
+/// Prints every MIDI message a port receives as `midi.<organ> = <value>`, the way a profile spells it.
+fn midi_listen(port: Option<&str>, seconds: f32) -> Result<(), String> {
+    use dj_midi::MidiMessage;
+    let input = dj_midi::open_input(port)?;
+    println!(
+        "dj-controller: listening to MIDI input {:?} for up to {seconds:.0} s",
+        input.name()
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f32(seconds.max(1.0));
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        let raw = match input.recv_timeout(remaining) {
+            Ok(raw) => raw,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Ok(()),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("the MIDI input stopped answering".to_string());
+            }
+        };
+        let Some(message) = dj_midi::parse(&raw) else {
+            continue;
+        };
+        let (organ, value) = match message {
+            MidiMessage::NoteOn {
+                channel,
+                note,
+                velocity,
+            } => (
+                dj_controller_core::midi::MidiOrgan {
+                    channel: Some(channel),
+                    kind: dj_controller_core::midi::MidiKind::Note(note),
+                }
+                .name(),
+                f32::from(velocity) / 127.0,
+            ),
+            MidiMessage::NoteOff { channel, note } => (
+                dj_controller_core::midi::MidiOrgan {
+                    channel: Some(channel),
+                    kind: dj_controller_core::midi::MidiKind::Note(note),
+                }
+                .name(),
+                0.0,
+            ),
+            MidiMessage::ControlChange {
+                channel,
+                controller,
+                value,
+            } => (
+                dj_controller_core::midi::MidiOrgan {
+                    channel: Some(channel),
+                    kind: dj_controller_core::midi::MidiKind::ControlChange(controller),
+                }
+                .name(),
+                f32::from(value) / 127.0,
+            ),
+            MidiMessage::PitchBend { channel, value } => (
+                dj_controller_core::midi::MidiOrgan {
+                    channel: Some(channel),
+                    kind: dj_controller_core::midi::MidiKind::PitchBend,
+                }
+                .name(),
+                (f32::from(value) + 8192.0) / 16383.0,
+            ),
+            MidiMessage::ProgramChange { channel, program } => (
+                dj_controller_core::midi::MidiOrgan {
+                    channel: Some(channel),
+                    kind: dj_controller_core::midi::MidiKind::ProgramChange(program),
+                }
+                .name(),
+                1.0,
+            ),
+        };
+        println!("dj-controller: {organ} = {value:.3}");
+    }
+}
+
+/// Listens to one MIDI input and prints the first organ touched as `detected=midi.<organ>`.
+fn midi_detect(port: Option<&str>, seconds: f64) -> Result<(), String> {
+    use dj_controller_core::midi::{MidiKind, MidiOrgan};
+    use dj_midi::MidiMessage;
+    let input = dj_midi::open_input(port)?;
+    println!(
+        "dj-controller: listening to MIDI input {:?} for up to {seconds:.0} s — touch an organ",
+        input.name()
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds.max(1.0));
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            println!("no press within {seconds:.0} s");
+            return Ok(());
+        }
+        let raw = match input.recv_timeout(remaining) {
+            Ok(raw) => raw,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                println!("no press within {seconds:.0} s");
+                return Ok(());
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("the MIDI input stopped answering".to_string());
+            }
+        };
+        let Some((organ, kind)) = dj_midi::parse(&raw).and_then(|message| match message {
+            MidiMessage::NoteOn {
+                channel,
+                note,
+                velocity,
+            } if velocity > 0 => Some((channel, MidiKind::Note(note))),
+            MidiMessage::ControlChange {
+                channel,
+                controller,
+                value,
+            } if value > 0 => Some((channel, MidiKind::ControlChange(controller))),
+            MidiMessage::PitchBend { channel, .. } => Some((channel, MidiKind::PitchBend)),
+            MidiMessage::ProgramChange { channel, program } => {
+                Some((channel, MidiKind::ProgramChange(program)))
+            }
+            _ => None,
+        }) else {
+            continue;
+        };
+        let name = MidiOrgan {
+            channel: Some(organ),
+            kind,
+        }
+        .name();
+        println!("detected={name}");
+        return Ok(());
+    }
+}
+
 /// Listens for the first control a hand touches and prints its name.
 ///
 /// The binding editor's "Detect" needs to know which organ a press came from, and the window must not peek at HID
@@ -7474,8 +7796,17 @@ fn organ_detect(
     devices: &[DeviceInfo],
     seconds: f64,
     wanted: Option<Family>,
+    instance: Option<&dj_config::Device>,
+    port: Option<&str>,
 ) -> Result<(), String> {
     use dj_hid::Transport as _;
+    if wanted == Some(Family::Midi) {
+        let named = instance
+            .filter(|device| device.family.name() == "midi")
+            .and_then(|device| device.physical.as_deref())
+            .or(port);
+        return midi_detect(named, seconds);
+    }
     // The panel of the family the window is working on — not the F1's panel: with only an S4 on the desk, Detect said
     // «no F1 is plugged in» and the button did nothing (owner's report, 02.12). A caller that names no family gets the
     // panel that is actually plugged, so the command works from a terminal as well.
@@ -7528,7 +7859,7 @@ fn organ_detect(
                             None => Vec::new(),
                         },
                         Family::F1 => driver.feed(report),
-                        Family::Z1 => Vec::new(),
+                        Family::Z1 | Family::Midi => Vec::new(),
                     };
                     for event in events {
                         if event.control.ends_with(".shift") || event.control == "shift" {
@@ -7579,17 +7910,17 @@ mod detect_tests {
         // The family the window is on decides which panel is listened to: with only an S4 plugged, a listener looking
         // for an F1 finds nothing and the button looks broken (owner's report, 02.12).
         let empty: [DeviceInfo; 0] = [];
-        let refused = super::organ_detect(&empty, 0.1, Some(super::Family::S4Mk3))
+        let refused = super::organ_detect(&empty, 0.1, Some(super::Family::S4Mk3), None, None)
             .err()
             .unwrap_or_default();
         assert!(refused.contains("no s4mk3"), "{refused}");
-        let refused = super::organ_detect(&empty, 0.1, Some(super::Family::F1))
+        let refused = super::organ_detect(&empty, 0.1, Some(super::Family::F1), None, None)
             .err()
             .unwrap_or_default();
         assert!(refused.contains("no f1"), "{refused}");
         // No family named: the panel that is plugged is the one that answers, and with nothing plugged the message
         // says so instead of naming a family nobody asked about.
-        let refused = super::organ_detect(&empty, 0.1, None)
+        let refused = super::organ_detect(&empty, 0.1, None, None, None)
             .err()
             .unwrap_or_default();
         assert!(refused.contains("nothing to detect"), "{refused}");
@@ -8111,6 +8442,20 @@ fn status(
     family: Family,
     device: Option<&dj_config::Device>,
 ) -> Result<(), String> {
+    if family == Family::Midi {
+        let ports = dj_midi::input_ports()?;
+        println!(
+            "dj-controller: controller support is on; {} MIDI input port(s)",
+            ports.len()
+        );
+        for port in &ports {
+            println!("  {port}");
+        }
+        if ports.is_empty() {
+            println!("  no MIDI input port is available; the driver stays idle");
+        }
+        return Ok(());
+    }
     let ours: Vec<&DeviceInfo> = match device {
         Some(instance) => match pick_instance_nodes(devices, instance) {
             Ok(picked) => picked,
@@ -8231,12 +8576,18 @@ fn organs(family: Family) {
             }
         }
         Family::Z1 => println!("dj-controller: z1 has no input map in this build yet"),
+        Family::Midi => println!(
+            "dj-controller: MIDI organs are learned from the device (--organ-detect --family midi)"
+        ),
     }
 }
 
 fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
     let mut busy: Vec<&DeviceInfo> = Vec::new();
     for device in configured {
+        if device.family.name() == "midi" {
+            continue;
+        }
         let node = match device.physical.as_deref() {
             Some(wanted) => nodes
                 .iter()
@@ -8270,6 +8621,44 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
             device.name,
             device.family.name()
         );
+    }
+    // MIDI inputs: a configured midi instance names its port, and every unclaimed port is offered as a fresh row.
+    let midi_ports = dj_midi::input_ports().unwrap_or_default();
+    let mut busy_midi: Vec<&String> = Vec::new();
+    for device in configured {
+        if device.family.name() != "midi" {
+            continue;
+        }
+        let port = match device.physical.as_deref() {
+            Some(wanted) => midi_ports.iter().find(|port| port.as_str() == wanted),
+            None => midi_ports.iter().find(|port| !busy_midi.contains(port)),
+        };
+        if let Some(port) = port {
+            busy_midi.push(port);
+        }
+        let physical = device
+            .physical
+            .as_deref()
+            .or_else(|| port.map(String::as_str))
+            .unwrap_or("-");
+        let status = if port.is_some() {
+            if device.enabled { "In use" } else { "Present" }
+        } else {
+            "Absent"
+        };
+        let enabled = if device.enabled { "on" } else { "off" };
+        let profile = device.profile.as_deref().unwrap_or("default");
+        let model = port.map(String::as_str).unwrap_or("");
+        println!(
+            "dj-controller: {}|{model}|midi|{physical}|{status}|{enabled}|{profile}",
+            device.name
+        );
+    }
+    for port in &midi_ports {
+        if busy_midi.contains(&port) {
+            continue;
+        }
+        println!("dj-controller: ||{port}|midi|{port}|Present|off|");
     }
     // Nodes nobody claimed: they appear so the DJ can switch them on under a fresh name.
     for node in nodes {
@@ -8342,7 +8731,7 @@ fn capture(
     let mut driver: Box<dyn Driver> = match family {
         Family::S4Mk3 => Box::new(S4Mk3::new()),
         Family::F1 => Box::new(dj_controller_f1::F1::new()),
-        Family::Z1 => Box::new(dj_controller_core::NullDriver),
+        Family::Z1 | Family::Midi => Box::new(dj_controller_core::NullDriver),
     };
     let mut buffer = [0_u8; 128];
     let mut taken = 0_usize;

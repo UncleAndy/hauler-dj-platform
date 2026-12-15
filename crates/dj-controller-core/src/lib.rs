@@ -15,6 +15,7 @@ pub mod actions;
 pub mod layers;
 pub mod lighting;
 pub mod mapping;
+pub mod midi;
 pub mod report;
 pub mod resolve;
 pub mod wheel;

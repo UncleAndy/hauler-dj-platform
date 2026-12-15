@@ -1,0 +1,14 @@
+[package]
+name = "dj-midi"
+description = "Generic MIDI input: enumerate ports, open one, turn bytes into MIDI messages."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+midir = "0.11"
+
+[lints]
+workspace = true

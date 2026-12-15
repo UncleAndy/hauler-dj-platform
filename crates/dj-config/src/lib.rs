@@ -226,6 +226,8 @@ pub enum DeviceFamily {
     F1,
     /// Native Instruments Traktor Kontrol X1.
     X1,
+    /// Any MIDI controller (ADR-0006 п. 7, generic MIDI): the organs are the messages the profile binds.
+    Midi,
 }
 
 impl DeviceFamily {
@@ -237,6 +239,7 @@ impl DeviceFamily {
             Self::Z1 => "z1",
             Self::F1 => "f1",
             Self::X1 => "x1",
+            Self::Midi => "midi",
         }
     }
 }
@@ -1337,6 +1340,12 @@ pub fn device_add(path: &std::path::Path, device: &Device) -> Result<(), ConfigE
             "controller is not a table; the devices list cannot live there".to_string(),
         )
     })?;
+    // Using a controller is what the window's per-controller Use switch asks for: the global switch went away with
+    // the 28.11 layout, and a fresh file with a registered device must not leave the service switched off.
+    controller.insert(
+        "enabled",
+        toml_edit::Item::Value(toml_edit::Value::from(true)),
+    );
     let devices = controller
         .entry("devices")
         .or_insert(toml_edit::Item::ArrayOfTables(
@@ -2382,6 +2391,10 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"))
             .0;
         assert_eq!(config.controller.families(), vec!["f1"]);
+        assert!(
+            config.controller.enabled,
+            "registering a device through Use left controller support switched off"
+        );
 
         // A duplicate name is refused.
         assert!(device_add(&file, &f1).is_err());

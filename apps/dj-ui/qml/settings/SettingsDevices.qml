@@ -725,16 +725,25 @@ Rectangle {
     /// The lists are static on purpose. A picker whose model is rebuilt from a process drops the key the DJ just
     /// detected — the Detect button met exactly that when the list was asked for on every row.
     function pushOrgansFor() {
+        if (devicesBlock.chosenFamily() === "midi") {
+            return [];
+        }
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4PushOrgans : devicesBlock.pushOrgans;
     }
 
     function slideOrgansFor() {
+        if (devicesBlock.chosenFamily() === "midi") {
+            return [];
+        }
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4SlideOrgans : devicesBlock.slideOrgans;
     }
 
     /// The lamps the editor offers for the chosen family: the S4's own table, or the F1's keys. A control with no light
     /// behind it is not offered — a rule for it would be a line nobody ever sees.
     function lampOrgansFor() {
+        if (devicesBlock.chosenFamily() === "midi") {
+            return [];
+        }
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4LampOrgans : devicesBlock.lampOrgans;
     }
 
@@ -820,10 +829,16 @@ Rectangle {
 
     /// Which table a family shows: the S4's own settings, or the F1's profile lines.
     function lightingRows() {
+        if (devicesBlock.chosenFamily() === "midi") {
+            return [];
+        }
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4Lighting : devicesBlock.lightingSettings;
     }
 
     function modeRows() {
+        if (devicesBlock.chosenFamily() === "midi") {
+            return [];
+        }
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4Modes : devicesBlock.modeSettings;
     }
 
@@ -1043,7 +1058,7 @@ Rectangle {
         // Only a family prefix is stripped, and only a known one: the S4's organs carry their deck and no family
         // (`deck_a.record`), and cutting at the first dot there turned the key into `record` — the DJ then bound a name
         // that exists nowhere and his key did nothing (owner's report, 02.12).
-        for (const family of ["s4mk3", "f1", "z1", "x1"]) {
+        for (const family of ["s4mk3", "f1", "z1", "x1", "midi"]) {
             if (rest.startsWith(family + ".")) {
                 rest = rest.slice(family.length + 1);
                 break;
@@ -1296,7 +1311,8 @@ Rectangle {
                         // Detect FILLS the picker; the DJ then presses Add (owner's 7d.7: «Что-бы пользователь мог
                         // нажать Add далее»). The family is always named: `familyPrefix` answers "f1" only when no row
                         // is chosen at all, which is the same default the editor has always had.
-                        Settings.detectOrgan(devicesBlock.familyPrefix());
+                        Settings.detectOrgan(devicesBlock.familyPrefix(), devicesBlock.chosenName(),
+                                              devicesBlock.chosenParts().length > 3 ? devicesBlock.chosenParts()[3] : "");
                     }
                 }
                 HoverButton {

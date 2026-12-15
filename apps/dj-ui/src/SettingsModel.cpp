@@ -792,7 +792,7 @@ QString SettingsModel::chosenDeviceFamily() const
     return m_chosenDeviceFamily;
 }
 
-void SettingsModel::detectOrgan(const QString &family)
+void SettingsModel::detectOrgan(const QString &family, const QString &device, const QString &port)
 {
     // A Detect press is a person ready at the controller: eight seconds is long enough to touch an organ. The listener
     // runs as a process of its own and the window returns at once — waiting for it froze the whole shell for those
@@ -809,6 +809,12 @@ void SettingsModel::detectOrgan(const QString &family)
     QStringList arguments {QStringLiteral("--organ-detect"), QStringLiteral("--seconds"), QStringLiteral("8")};
     if (!family.isEmpty()) {
         arguments << QStringLiteral("--family") << family;
+    }
+    if (!device.isEmpty()) {
+        arguments << QStringLiteral("--device") << device;
+    }
+    if (!port.isEmpty()) {
+        arguments << QStringLiteral("--port") << port;
     }
     m_detect = new QProcess(this);
     QProcess *running = m_detect;

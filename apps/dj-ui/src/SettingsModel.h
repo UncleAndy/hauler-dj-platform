@@ -141,7 +141,8 @@ public:
     /// The Detect button of the binding editor lives on this: the window never reads HID, it asks the command line.
     /// Starts listening for a press and returns at once; `organDetected` names the organ when it arrives (an empty
     /// name when nobody touched the panel). The window must not freeze for the eight seconds the service listens.
-    Q_INVOKABLE void detectOrgan(const QString &family = QString());
+    Q_INVOKABLE void detectOrgan(const QString &family = QString(), const QString &device = QString(),
+                                 const QString &port = QString());
 
 
     /// The profiles a family has, `default` first: what a registered controller can use.

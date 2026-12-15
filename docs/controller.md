@@ -19,6 +19,8 @@ S4 MK3 — это ещё и звуковой интерфейс (4 выхода,
 устройства: `dj-controller --screen-preview screen.ppm [--panel left|right]` — работает и при выключенном
 контроллере, потому что это инструмент проектирования.
 
+Любое MIDI-устройство подключается как источник команд: см. [docs/hardware/midi.md](hardware/midi.md).
+
 ## Выключатель
 
 Живёт в `config.toml`, раздел `[controller]`, и им управляет окно «Settings» → «Controller»:
