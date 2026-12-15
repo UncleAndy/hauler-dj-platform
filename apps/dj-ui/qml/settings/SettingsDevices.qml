@@ -775,6 +775,10 @@ Rectangle {
     // the picker below offers the plain key and its Shift form.
     property var modifierNames: ["Shift"]
     property var editorBindings: ({})
+    /// A plain JS object does not notify on key changes, and the Sliders rows are built once from a static list:
+    /// without a revision they kept the empty state they saw before the profile was read, so a fader binding worked
+    /// but was invisible after reopening the controller (owner's report, 15.12).
+    property int bindingsRevision: 0
 
     /// How tall the block has to be for its own content: the bottom of the last table plus the frame's margin. The row
     /// that holds the block reads this instead of a guessed number, so no table can hang below the frame (owner's
@@ -1147,6 +1151,7 @@ Rectangle {
         const key = devicesBlock.keyFor(organLabel);
         if (key.indexOf(".") > 0 && !key.endsWith(".") && action !== "") {
             devicesBlock.editorBindings[key] = action;
+            devicesBlock.bindingsRevision += 1;
             return true;
         }
         return false;
@@ -1154,6 +1159,7 @@ Rectangle {
 
     function unbindKey(key) {
         delete devicesBlock.editorBindings[key];
+        devicesBlock.bindingsRevision += 1;
     }
 
     // The editor is re-read by hand (never reactively): the profile lives on the command line.
@@ -1178,6 +1184,7 @@ Rectangle {
         // The lamp rules come from the same file: a reloaded profile brings its own.
         devicesBlock.refreshLampEvents();
         devicesBlock.refreshButtons();
+        devicesBlock.bindingsRevision += 1;
     }
 
     Component {
@@ -1206,6 +1213,12 @@ Rectangle {
             }
             Component.onCompleted: applyData()
             onModelDataChanged: applyData()
+            readonly property int bindingsRevision: devicesBlock.bindingsRevision
+            onBindingsRevisionChanged: {
+                if (action !== "") {
+                    syncFromBindings();
+                }
+            }
 
             // Detect answers here, at the row that asked: a handler inside the button's Row cannot see the row's action,
             // and `action` there is nobody — which is why the picker stayed empty (owner's report, 02.12).
