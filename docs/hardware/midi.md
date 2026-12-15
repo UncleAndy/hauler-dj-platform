@@ -52,16 +52,20 @@ dj-controller --device set-profile --name pad1 --with-profile pad1
 ## Готовые профили контроллеров
 
 Для семейства `midi` собраны готовые раскладки по фактам XML-пресетов Mixxx (`tmp/mixxx/res/controllers/*.midi.xml`):
-112 контроллеров, 2646 привязок. Они вкомпилированы в `crates/dj-profiles/src/midi_builtin.rs`, поэтому видны в
+132 контроллера, 4413 привязок. Они вкомпилированы в `crates/dj-profiles/src/midi_builtin.rs`, поэтому видны в
 выпадающем списке профилей **у каждого** MIDI-устройства на вкладке Settings → Controller (семейство `midi` общее;
 рядом с `default` перечислены все готовые имена вида `Pioneer_DDJ_SB3`, `Akai_MPD24`, …). Выбрать профиль можно сразу;
 скопировать готовый в свой файл и править — кнопкой **Copy**.
 
-Генератор: `python3 scripts/make-midi-profiles.py` (читает только XML-факты: status/номер note/CC и имя
-Mixxx-контрола; JS-скрипты и script-bound контролы не читаются и не переводятся — ADR-0006 п. 9, DJP-LIC-003/006).
-32 пресета Mixxx целиком построены на JavaScript (Xone K2, Launchpad, Traktor X1, Hercules Inpulse 500, Numark NS6II,
-Pioneer DDJ-SX, Roland DJ-505 и др.) — у них в XML нет декларативных привязок, поэтому готового профиля нет: их органы
-назначаются через **Detect/Add** вручную. Если контроллер в списке готовых не нашёлся — это не поломка, а отсутствие
+Генератор: `python3 scripts/make-midi-profiles.py` (XML-факты: status/номер note/CC и имя Mixxx-контрола;
+script-bound контролы разбираются по поведению их JS — без копирования JS-кода — и выражаются нашими `Action`:
+вручную разобран Akai LPD8 RK (84 привязки), остальные JS-маппинги разобраны автоматически по телам функций
+(`engine.setValue(group, "<control>")`), таблицам `addButton/addKnob/...` и именам component-ключей, когда
+соответствие однозначно).
+12 пресетов Mixxx остались без готовой раскладки: у трёх (Behringer BCR2000, DDM4000, MIDI for light) в XML вообще
+нет `<control>`; у девяти (DJ TechTools MIDI Fighter Spectra, DJ-Tech Kontrol One, Novation Launchpad ×4, Stanton
+SCS.3d/3m, Vestax VCI-100 Hile) JS построен на таблицах режимов/банков, которые нельзя однозначно перевести в один
+статичный `Action` — их органы назначаются через **Detect/Add**. Если контроллер в списке готовых не нашёлся — это не поломка, а отсутствие
 декларативной карты в исходных данных.
 
 ## Ограничения

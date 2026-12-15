@@ -30,6 +30,421 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # skipped rather than mapped to a door that jumps around.
 RELATIVE_OPTIONS = {"rot64", "rot64fast", "spread64", "selectknob", "diff", "hercjogfast"}
 
+# Owner's instruction (16.12): a GPL script may be *read as a description of behaviour* to find the equivalent of a
+# control in our own Action vocabulary; no script text, expression or algorithm is copied into the profile. The table
+# below is that manual translation for Akai LPD8 RK: the program banks 1..4 drive our four decks A..D (Mixxx uses
+# Channel1/Channel2 and Sampler1/Sampler2), six pads are hotcues 1..6 of the default bank, the seventh pad and CC 0x05
+# are a beat jump back, the 4-beat loop button activates a loop, and the program-change buttons carry transport,
+# cue, sync, PFL, reverse and beat jumps. Stateful extras (hotcue banks 2..5, loop length dial, beat-jump step dial,
+# loop halve/double/move, hotcue clear modifier, mute) have no counterpart in our Action vocabulary and stay unbound.
+LPD8_DECKS = {"Channel1": "a", "Channel2": "b", "Sampler1": "c", "Sampler2": "d"}
+LPD8_HOTCUES = {
+    "Channel1": {0x2B: 1, 0x27: 2, 0x2A: 3, 0x26: 4, 0x29: 5, 0x25: 6},
+    "Channel2": {0x2C: 1, 0x27: 2, 0x2E: 3, 0x2A: 4, 0x26: 5, 0x24: 6},
+    "Sampler1": {0x48: 1, 0x41: 2, 0x47: 3, 0x40: 4, 0x45: 5, 0x3E: 6},
+    "Sampler2": {0x30: 1, 0x29: 2, 0x2F: 3, 0x28: 4, 0x2D: 5, 0x26: 6},
+}
+
+
+def script_action(file_stem: str, group: str, key: str, midino: str) -> str | None:
+    """Script-bound control analysed by hand into one of our actions (behaviour only, no JS copied)."""
+    if file_stem != "Akai-LPD8-RK":
+        return None
+    group_name = group.strip("[]")
+    deck = LPD8_DECKS.get(group_name)
+    try:
+        number = int(midino, 0)
+    except ValueError:
+        return None
+    if key == "LPD8RK.softXfade":
+        return "crossfader"
+    if deck is None:
+        return None
+    if key == "LPD8RK.softVolume":
+        return f"channel_fader_{deck}"
+    if key == "LPD8RK.softRate":
+        return f"deck_{deck}.pitch"
+    if key == "LPD8RK.hotcueButton":
+        slot = LPD8_HOTCUES[group_name].get(number)
+        return f"deck_{deck}.hotcue_{slot}" if slot else None
+    if key == "LPD8RK.beatjump":
+        return f"deck_{deck}.beatjump_back"
+    if key == "LPD8RK.loopButton" and number == 0x08:
+        return f"deck_{deck}.loop"
+    if key == "LPD8RK.progChng":
+        return {
+            0x07: f"deck_{deck}.play",
+            0x03: f"deck_{deck}.cue",
+            0x06: f"deck_{deck}.sync",
+            0x02: f"channel_cue_{deck}",
+            0x05: f"deck_{deck}.reverse",
+            0x04: f"deck_{deck}.beatjump_back",
+            0x00: f"deck_{deck}.beatjump_forward",
+        }.get(number)
+    return None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Generic analysis of Mixxx controller scripts (owner's instruction, 16.12): read the JS as a description of
+# behaviour and find the matching engine control in our Action vocabulary. Only static, unambiguous cases are
+# taken: a handler whose body writes one engine control (or whose control name matches the handler's own name when
+# a body writes several), and component-key leaves whose own name says what they do. Dynamic expressions, stateful
+# helpers (banks, shift layers, effect racks, samplers, jog/scratch) and anything with no action in our vocabulary
+# stay unbound rather than guessed.
+
+def _strip_js_comments(text: str) -> str:
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif c == "/" and i + 1 < n and text[i + 1] == "*":
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        elif c in ("'", '"', "`"):
+            q = c
+            start = i
+            i += 1
+            while i < n and text[i] != q:
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+            out.append(text[start:i])
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def _balanced_body(text: str, brace: int) -> str:
+    depth = 0
+    i, n = brace, len(text)
+    while i < n:
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[brace + 1 : i]
+        i += 1
+    return ""
+
+
+def _js_functions(xml_path: str, root) -> dict[str, str]:
+    base = os.path.dirname(xml_path)
+    files = []
+    for entry in root.findall(".//scriptfiles/file"):
+        filename = entry.get("filename")
+        if not filename:
+            continue
+        for candidate in (os.path.join(base, filename), os.path.join(base, os.path.basename(filename))):
+            if os.path.exists(candidate):
+                files.append(candidate)
+                break
+    functions: dict[str, str] = {}
+    for path in files:
+        try:
+            raw = open(path, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        if not path.lower().endswith(".js"):
+            continue
+        text = _strip_js_comments(raw)
+        for match in re.finditer(
+            r"([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*(?:=|:)\s*function\s*\([^)]*\)\s*\{",
+            text,
+        ):
+            functions[match.group(1)] = _balanced_body(text, match.end() - 1)
+        for match in re.finditer(
+            r"([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*=\s*\([^)]*\)\s*=>\s*\{",
+            text,
+        ):
+            functions.setdefault(match.group(1), _balanced_body(text, match.end() - 1))
+    return functions
+
+
+def _js_control_tables(xml_path: str, root) -> dict[tuple[str, str, int], tuple[str, str]]:
+    """Read table-driven registrations like KontrolX1.addButton(0x28, "[Channel1]", "play") into facts."""
+    base = os.path.dirname(xml_path)
+    tables: dict[tuple[str, str, int], tuple[str, str]] = {}
+    for entry in root.findall(".//scriptfiles/file"):
+        filename = entry.get("filename")
+        if not filename:
+            continue
+        path = None
+        for candidate in (os.path.join(base, filename), os.path.join(base, os.path.basename(filename))):
+            if os.path.exists(candidate):
+                path = candidate
+                break
+        if not path or not path.lower().endswith(".js"):
+            continue
+        raw = open(path, encoding="utf-8", errors="replace").read()
+        for match in re.finditer(
+            r"([A-Za-z_$][\w$]*)\s*\.\s*(add(?:LED)?(?:Button|Knob|Encoder|Fader))\s*\(\s*"
+            r"(0x[0-9a-fA-F]+|\d+)\s*,\s*[\"'](\[[^\"']+\])[\"']\s*,\s*[\"']([^\"']+)[\"']",
+            raw,
+        ):
+            prefix, helper, index_text, group, control = match.groups()
+            lower = helper.lower()
+            if "knob" in lower:
+                kind = "knobs"
+            elif "encoder" in lower:
+                kind = "encoders"
+            elif "fader" in lower:
+                kind = "faders"
+            else:
+                kind = "buttons"
+            try:
+                index = int(index_text, 0)
+            except ValueError:
+                continue
+            tables[(prefix, kind, index)] = (group, control)
+    return tables
+
+
+def _js_button_maps(xml_path: str, root) -> dict[tuple[str, int], tuple[str, str]]:
+    """Parse map_button(1, {'group': '[Channel3]', 'item': 'hotcue_1_activate'}) + control_map tables."""
+    base = os.path.dirname(xml_path)
+    result: dict[tuple[str, int], tuple[str, str]] = {}
+    for entry in root.findall(".//scriptfiles/file"):
+        filename = entry.get("filename")
+        if not filename:
+            continue
+        path = None
+        for candidate in (os.path.join(base, filename), os.path.join(base, os.path.basename(filename))):
+            if os.path.exists(candidate):
+                path = candidate
+                break
+        if not path or not path.lower().endswith(".js"):
+            continue
+        raw = open(path, encoding="utf-8", errors="replace").read()
+        # map_button(N, {'group': ..., 'item': ...}) or reversed keys
+        mapped: dict[str, tuple[str, str]] = {}
+        for match in re.finditer(
+            r"([A-Za-z_$][\w$]*)\s*\.\s*map_button\s*\(\s*([^,]+?)\s*,\s*\{([^}]*)\}",
+            raw,
+        ):
+            prefix, button, block = match.groups()
+            group = re.search(r"['\"]group['\"]\s*:\s*['\"]([^'\"]+)['\"]", block)
+            item = re.search(r"['\"]item['\"]\s*:\s*['\"]([^'\"]+)['\"]", block)
+            if group and item:
+                mapped[f"{prefix}:{button.strip()}"] = (group.group(1), item.group(1))
+        if not mapped:
+            continue
+        for match in re.finditer(
+            r"([A-Za-z_$][\w$]*)\s*\.\s*control_map\s*=\s*\{([^}]*)\}", raw
+        ):
+            prefix, block = match.groups()
+            for key, value in re.findall(
+                r"(0x[0-9a-fA-F]+|\d+)\s*:\s*(0x[0-9a-fA-F]+|\d+)", block
+            ):
+                entry = mapped.get(f"{prefix}:{value.strip()}")
+                if entry is not None:
+                    try:
+                        result[(prefix, int(key, 0))] = entry
+                    except ValueError:
+                        pass
+    return result
+
+
+def _expand_body(body: str, functions: dict[str, str], depth: int = 2) -> str:
+    if depth <= 0:
+        return body
+    extra = []
+    for name in re.findall(r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(", body):
+        helper = functions.get(name)
+        if helper and helper != body:
+            extra.append(helper)
+    if not extra:
+        return body
+    return body + "\n" + "\n".join(extra)
+
+
+def _engine_set_values(body: str, default_group: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for match in re.finditer(
+        r"engine\.setValue\s*\(\s*([^,;]{1,80}?)\s*,\s*[\"']([^\"']+)[\"']", body
+    ):
+        raw_group = match.group(1).strip()
+        control = match.group(2)
+        literal = re.search(r"[\"'](\[[^\"']+\])[\"']", raw_group)
+        if literal:
+            group = literal.group(1)
+        elif "group" in raw_group.lower() or raw_group in ("g", "grp"):
+            group = default_group
+        else:
+            continue
+        found.append((group, control))
+    return found
+
+
+_HINT_CATEGORIES = [
+    (("play", "start"), ("deck_", ".play")),
+    (("cue",), (".cue", "channel_cue")),
+    (("sync", "beat"), (".sync",)),
+    (("loop",), (".loop",)),
+    (("hotcue", "hot"), (".hotcue_",)),
+    (("reverse", "rev"), (".reverse",)),
+    (("slip",), (".slip",)),
+    (("load",), (".load",)),
+    (("jump", "fwd", "back"), (".beatjump_",)),
+    (("pitch", "rate", "tempo"), (".pitch", ".nudge_")),
+    (("volume", "fader", "vol"), ("channel_fader", "master_gain")),
+    (("gain", "trim"), ("channel_gain", "master_gain")),
+    (("eq", "filter", "low", "mid", "high"), ("channel_eq",)),
+    (("crossfade", "xfade", "xfader"), ("crossfader",)),
+    (("pfl", "headphone", "cue"), ("channel_cue",)),
+]
+
+
+def _action_matches_hint(action: str, key: str) -> bool:
+    lower = key.lower()
+    for tokens, patterns in _HINT_CATEGORIES:
+        if any(token in lower for token in tokens):
+            if any(pattern in action for pattern in patterns):
+                return True
+    return False
+
+
+def _generic_script_action(
+    key: str,
+    group: str,
+    organ: str,
+    midino: str,
+    functions: dict[str, str],
+    tables: dict[tuple[str, str, int], tuple[str, str]],
+    button_maps: dict[tuple[str, int], tuple[str, str]],
+) -> str | None:
+    """Resolve one script-bound key through the JS body to a single confident Action."""
+    candidates: list[str] = []
+    button_match = re.match(r"^([A-Za-z_$][\w$]*)\.button_(?:down|up|press|release)$", key)
+    if button_match and midino:
+        try:
+            index = int(midino, 0)
+        except ValueError:
+            index = None
+        entry = button_maps.get((button_match.group(1), index))
+        if entry is not None:
+            action = map_control(entry[0], entry[1])
+            if action:
+                candidates.append(action)
+    table_match = re.match(r"^([A-Za-z_$][\w$]*)\.(buttons|knobs|encoders|faders)$", key)
+    if table_match and midino:
+        try:
+            index = int(midino, 0)
+        except ValueError:
+            index = None
+        entry = tables.get((table_match.group(1), table_match.group(2), index))
+        if entry is not None:
+            action = map_control(entry[0], entry[1])
+            if action:
+                candidates.append(action)
+    body = functions.get(key)
+    if body is not None:
+        expanded = _expand_body(body, functions)
+        controls = _engine_set_values(expanded, group)
+        for call_group, control in controls:
+            action = map_control(call_group, control)
+            if action and action not in candidates:
+                candidates.append(action)
+    if not candidates:
+        # Component-style keys carry the meaning in their last segment: deck[0].playButton.input.
+        action = _component_action(key, group, organ)
+        if action:
+            candidates.append(action)
+    if not candidates:
+        return None
+    hinted = [action for action in candidates if _action_matches_hint(action, key)]
+    if len(hinted) == 1:
+        return hinted[0]
+    if len(candidates) == 1:
+        return candidates[0]
+    if hinted:
+        return None
+    return None
+
+
+_COMPONENT_PATTERNS = [
+    (r"^(play|playbutton|play_button|start|startbutton|playtoggle)$", "play"),
+    (r"^(cue|cuebutton|cue_button|cueToggle)$", "cue"),
+    (r"^(sync|syncbutton|sync_button|synctoggle|beatsync)$", "sync"),
+    (r"^(load|loadbutton|load_button)$", "load"),
+    (r"^(slip|slipbutton|slip_button|sliptoggle)$", "slip"),
+    (r"^(reverse|reversebutton|rev)$", "reverse"),
+    (r"^(pfl|pflbutton|pfl_button|headphone|headbutton|headphonebutton)$", "channel_cue"),
+    (r"^(crossfader|xfader|crossfaderinput)$", "crossfader"),
+    (r"^(beatjumpforward|beatjump_forward|jumpforward|forward)$", "beatjump_forward"),
+    (r"^(beatjumpback|beatjumpbackward|beatjump_back|jumpback|backward|back)$", "beatjump_back"),
+    (r"^(pitchbendplus|pitchbendup|pitch_bend_up|nudge_forward)$", "nudge_forward"),
+    (r"^(pitchbendminus|pitchbenddown|pitch_bend_down|nudge_back)$", "nudge_back"),
+    (r"^(volume|volumeknob|volume_knob|fader|channelvolume)$", "channel_fader"),
+    (r"^(gain|gainknob|pregain|trim)$", "channel_gain"),
+    (r"^(filter|filterknob|filterlow|filtermid|filterhigh)$", "eq_filter"),
+    (r"^(eq[lmh]|eqlow|eqmid|eqhigh|low|mid|high)$", "eq"),
+    (r"^(rate|pitch|pitchfader|pitch_fader|ratefader|rate_fader|tempo|tempofader)$", "pitch"),
+    (r"^(loop|loopbutton|loop_button|loopin|loopout|loop_in|loop_out|loopreloop|reloop)$", "loop"),
+]
+
+
+def _component_action(key: str, group: str, organ: str) -> str | None:
+    """Map a component-style key (…playButton.input, …hotcues[2].input) from its own name."""
+    if ".input" not in key and ".output" not in key and ".midi" not in key:
+        return None
+    while key.endswith((".input", ".output", ".midi", ".inputMSB", ".inputLSB")):
+        key = key.rsplit(".", 1)[0]
+    leaf = re.split(r"\.", key)[-1]
+    index_match = re.search(r"\[(\d+)\]$", leaf)
+    index = int(index_match.group(1)) if index_match else None
+    leaf_name = re.sub(r"\[\d+\]$", "", leaf).lower()
+
+    deck = None
+    deck_match = re.search(r"decks?\[(\d+)\]", key, re.I)
+    if deck_match:
+        deck = deck_letter(int(deck_match.group(1)) + 1)
+    if deck is None:
+        group_match = re.match(r"^\[Channel([1-4])\]$", group)
+        if group_match:
+            deck = deck_letter(int(group_match.group(1)))
+    if deck is None:
+        return None
+
+    if leaf_name in ("hotcue", "hotcues", "hotcuebutton", "hotcuebuttons", "hotcuepad", "hotcuespad", "pad"):
+        if index is None:
+            index_match2 = re.search(r"hotcue[s]?[_-]?(\d+)", key, re.I)
+            index = int(index_match2.group(1)) if index_match2 else None
+        if leaf_name == "pad":
+            return None
+        if index is not None and 1 <= index <= 8:
+            return f"deck_{deck}.hotcue_{index}"
+    if leaf_name.startswith("hotcue") and index is not None and 1 <= index <= 8:
+        return f"deck_{deck}.hotcue_{index}"
+
+    for pattern, category in _COMPONENT_PATTERNS:
+        if re.match(pattern, leaf_name):
+            if category == "channel_fader":
+                return f"channel_fader_{deck}"
+            if category == "channel_gain":
+                return f"channel_gain_{deck}"
+            if category == "channel_cue":
+                return f"channel_cue_{deck}"
+            if category == "crossfader":
+                return "crossfader"
+            if category == "eq":
+                return None
+            if category == "eq_filter":
+                return None
+            if category == "beatjump_forward":
+                return f"deck_{deck}.beatjump_forward"
+            if category == "beatjump_back":
+                return f"deck_{deck}.beatjump_back"
+            if category == "nudge_forward":
+                return f"deck_{deck}.nudge_forward"
+            if category == "nudge_back":
+                return f"deck_{deck}.nudge_back"
+            return f"deck_{deck}.{category}"
+    return None
+
 
 def deck_letter(number: int) -> str | None:
     return {1: "a", 2: "b", 3: "c", 4: "d"}.get(number)
@@ -85,9 +500,9 @@ def map_control(group: str, key: str) -> str | None:
         beatjump = re.match(r"^beatjump_\d+_(forward|backward)$", key)
         if beatjump:
             return f"deck_{deck}.beatjump_{'forward' if beatjump.group(1) == 'forward' else 'back'}"
-        if re.match(r"^beatloop_(?:\d+(?:\.\d+)?_)?(?:toggle|activate)$", key) or re.match(
-            r"^beatloop_(?:\d+(?:\.\d+)?)$", key
-        ):
+        if re.match(r"^beatlooproll_(?:\d+(?:\.\d+)?_)?(?:toggle|activate)$", key) or re.match(
+            r"^beatloop_(?:\d+(?:\.\d+)?_)?(?:toggle|activate)$", key
+        ) or re.match(r"^beatloop_(?:\d+(?:\.\d+)?)$", key):
             return f"deck_{deck}.loop"
         return None
     if group == "[Master]":
@@ -151,6 +566,9 @@ def build(mixxx_dir: str):
         if not title:
             title = os.path.basename(path).removesuffix(".midi.xml")
         bindings: dict[str, str] = {}
+        js_functions = _js_functions(path, root)
+        js_tables = _js_control_tables(path, root)
+        js_button_maps = _js_button_maps(path, root)
         for control in root.findall(".//controls/control"):
             group = (control.findtext("group") or "").strip()
             key = (control.findtext("key") or "").strip()
@@ -160,30 +578,49 @@ def build(mixxx_dir: str):
                 continue
             options = control.find("options")
             tags = [child.tag.lower() for child in options] if options is not None else []
-            # Script-bound: the key is a function name in JS; we do not translate GPL script logic.
-            if "script-binding" in tags:
-                continue
-            if any(tag in RELATIVE_OPTIONS for tag in tags):
-                continue
-            # A 14-bit pair has its own lsb control; the msb control still sends a usable 7-bit course value.
-            if "fourteen-bit-lsb" in tags:
-                continue
-            action = map_control(group, key)
-            if not action:
-                continue
-            organ = parse_organ(status, midino)
-            if not organ:
-                continue
-            # A level needs a continuous control: a note/PC mapped to a fader would jump to full on the press and to
-            # zero on the release. A switch on a CC would toggle on every crossing of the half-way point.
-            level_action = (
-                action.startswith(("channel_fader_", "channel_gain_", "channel_eq_"))
-                or action.endswith(".pitch")
-                or action in {"crossfader", "master_gain", "cue_gain", "cue_mix"}
-            )
-            continuous = ".cc." in organ or organ.endswith(".pb")
-            if level_action != continuous:
-                continue
+            script_bound = "script-binding" in tags
+            if script_bound:
+                action = script_action(
+                    os.path.basename(path).removesuffix(".midi.xml"), group, key, midino
+                )
+                organ = parse_organ(status, midino)
+                if not action and organ:
+                    action = _generic_script_action(
+                        key, group, organ, midino, js_functions, js_tables, js_button_maps
+                    )
+                if not action or not organ:
+                    continue
+                # A level needs a continuous control (a note mapped to a fader jumps to full on a press).
+                level_action = (
+                    action.startswith(("channel_fader_", "channel_gain_", "channel_eq_"))
+                    or action.endswith(".pitch")
+                    or action in {"crossfader", "master_gain", "cue_gain", "cue_mix"}
+                )
+                continuous = ".cc." in organ or organ.endswith(".pb")
+                if level_action and not continuous:
+                    continue
+            else:
+                if any(tag in RELATIVE_OPTIONS for tag in tags):
+                    continue
+                # A 14-bit pair has its own lsb control; the msb control still sends a usable 7-bit course value.
+                if "fourteen-bit-lsb" in tags:
+                    continue
+                action = map_control(group, key)
+                if not action:
+                    continue
+                organ = parse_organ(status, midino)
+                if not organ:
+                    continue
+                # A level needs a continuous control: a note/PC mapped to a fader would jump to full on the press and
+                # to zero on the release. Switches may sit on a CC (old Hercules/Roland presets do this).
+                level_action = (
+                    action.startswith(("channel_fader_", "channel_gain_", "channel_eq_"))
+                    or action.endswith(".pitch")
+                    or action in {"crossfader", "master_gain", "cue_gain", "cue_mix"}
+                )
+                continuous = ".cc." in organ or organ.endswith(".pb")
+                if level_action and not continuous:
+                    continue
             if organ in bindings:
                 if bindings[organ] != action:
                     conflicts += 1
@@ -208,10 +645,11 @@ def render(profiles, skipped, conflicts) -> str:
     lines = [
         "//! Generated by `scripts/make-midi-profiles.py` — do not edit by hand.",
         "//!",
-        "//! Source: `tmp/mixxx/res/controllers/*.midi.xml` (Mixxx, GPL-2.0-or-later) read for XML facts only:",
-        "//! control status bytes, note/CC numbers and the Mixxx engine-control name. No JavaScript and no script-bound",
-        "//! controls are read or translated (ADR-0006 п. 9, DJP-LIC-003/006); the action vocabulary and organ spelling",
-        "//! belong to Hauler DJ. Regenerate with `python3 scripts/make-midi-profiles.py`.",
+        "//! Source: `tmp/mixxx/res/controllers/*.midi.xml` (Mixxx, GPL-2.0-or-later) read for facts: control status",
+        "//! bytes, note/CC numbers and the Mixxx engine-control name; script-bound controls are analysed as behaviour",
+        "//! by hand (owner's instruction, 16.12) and expressed in our Action vocabulary, no JS is copied (ADR-0006",
+        "//! п. 9, DJP-LIC-003/006). The action vocabulary and organ spelling belong to Hauler DJ. Regenerate with",
+        "//! `python3 scripts/make-midi-profiles.py`.",
         "",
         f"// {len(profiles)} controllers, {sum(len(item[2]) for item in profiles)} bindings; "
         f"{len(skipped)} presets carry only script-bound controls; {conflicts} conflicting rows skipped.",
