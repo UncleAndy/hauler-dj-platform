@@ -388,6 +388,12 @@ constexpr int kAnswerWatchdogTries = 3;
 /// thousands of round trips.
 constexpr int kFillChunk = 2000;
 
+/// Collections larger than this are read on demand instead of filling themselves at startup: a
+/// shelf of tens of thousands of tracks otherwise keeps the shell busy parsing and publishing pages
+/// while the DJ is waiting for the window (owner's report, 16.12). Small collections still arrive
+/// whole, so a list short enough to read at a glance does not need a scroll.
+constexpr int kAutoFillMax = 1000;
+
 /// How many times an empty answer to a page question is asked again before it is taken as the truth.
 ///
 /// Four asks over roughly six seconds: shorter than a DJ's patience with a list that is filling, longer than the
@@ -397,6 +403,10 @@ constexpr int EMPTY_ANSWER_RETRIES = 4;
 void FileBrowser::startFill()
 {
     if (!m_paged || m_bridge == nullptr || m_mode != QLatin1String("collection")) {
+        return;
+    }
+    if (m_pageTotal > kAutoFillMax) {
+        stopFill();
         return;
     }
     if (m_pageOffset <= 0 || m_pageOffset >= m_pageTotal) {
@@ -952,7 +962,13 @@ void FileBrowser::loadMore()
     if (m_pageQuery != m_pageAnsweredFor) {
         return;
     }
-    startFill();
+    // Read one chunk for the row that reached the bottom; a large collection stays lazy until the
+    // DJ actually scrolls to its end instead of loading every page in the background at startup.
+    const int remaining = m_pageTotal - m_pageOffset;
+    if (remaining <= 0) {
+        return;
+    }
+    askPage(m_pageOffset, qMin(kFillChunk, remaining));
 }
 
 namespace {
@@ -1182,8 +1198,10 @@ void FileBrowser::takePage()
         m_censusAsked = false;
         askCensus();
     }
-    // The list fills itself in the background, one chunk per turn of the event loop: the DJ sees the
-    // rows as they arrive, and the window stays responsive while the collection is being read.
+    // A small collection fills itself in the background, one chunk per turn of the event loop: the
+    // DJ sees the rows as they arrive. A large one stays on the first page until the list is scrolled
+    // to its end (startFill refuses it), so startup does not parse and publish tens of thousands of
+    // rows nobody has asked for yet.
     if (m_pageOffset > 0 && m_pageOffset < m_pageTotal && m_paged) {
         startFill();
     } else if (m_pageOffset >= m_pageTotal) {
