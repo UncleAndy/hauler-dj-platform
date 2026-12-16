@@ -702,8 +702,9 @@ fn midi_worker(
     let mut shift = midi::shift_organs(&view);
     let mut rules = lamp_rules(&view);
     let mut palette = midi::palette_from_bindings(&view);
+    let mut value_rules = midi::value_rules(&view);
     let refresh_ms = midi::refresh_ms_from_bindings(&view);
-    let mut output = if rules.is_empty() {
+    let mut output = if rules.is_empty() && value_rules.is_empty() {
         None
     } else {
         match dj_midi::open_output_for_input(input.name()) {
@@ -733,7 +734,7 @@ fn midi_worker(
     let mut last_refresh = std::time::Instant::now();
     let mut said_present_at: Option<std::time::Instant> = None;
     loop {
-        if !rules.is_empty() && output.is_some() {
+        if (!rules.is_empty() || !value_rules.is_empty()) && output.is_some() {
             if refresh_ms > 0
                 && last_refresh.elapsed() >= std::time::Duration::from_millis(refresh_ms)
             {
@@ -742,7 +743,10 @@ fn midi_worker(
             }
             let frame = playing.lock().ok().map(|state| {
                 let blink_on = (lights_began.elapsed().as_millis() / 250).is_multiple_of(2);
-                midi::lamp_frame(&rules, &palette, &state, state.connected, blink_on)
+                let mut frame =
+                    midi::lamp_frame(&rules, &palette, &state, state.connected, blink_on);
+                frame.extend(midi::value_frame(&value_rules, &state));
+                frame
             });
             if let Some(frame) = frame {
                 let mut failed = None;
@@ -801,6 +805,7 @@ fn midi_worker(
             shift = midi::shift_organs(&view);
             rules = lamp_rules(&view);
             palette = midi::palette_from_bindings(&view);
+            value_rules = midi::value_rules(&view);
             last_frame.clear();
             continue;
         }
@@ -5661,6 +5666,9 @@ struct DeckFactsShared {
     loop_mode: [bool; 4],
     metronome: [bool; 4],
     analyzing: [bool; 4],
+    /// Continuous value lamps: track position ratio and VU level per deck.
+    position: [f32; 4],
+    vu: [f32; 4],
     /// Whether the channel feeds the headphones: the PFL button toggles against this, not against a guess.
     monitoring: [bool; 4],
     /// Each deck's effect, whole: the patch travels complete, so a knob or a key reads the current kind, amount and
@@ -5722,6 +5730,8 @@ impl Default for DeckFactsShared {
             loop_mode: [false; 4],
             metronome: [false; 4],
             analyzing: [false; 4],
+            position: [0.0; 4],
+            vu: [0.0; 4],
             monitoring: [false; 4],
             fx: [dj_domain::FxPatch::default(); 4],
             fader_asked: [None; 4],
@@ -6925,6 +6935,12 @@ fn apply_engine_snapshot(state: &mut DeckFactsShared, snapshot: &dj_domain::Snap
         state.loop_mode[index] = deck.loop_mode;
         state.metronome[index] = deck.metronome;
         state.analyzing[index] = deck.analyzing;
+        state.position[index] = deck.position_ratio.unwrap_or(0.0).clamp(0.0, 1.0);
+        state.vu[index] = deck
+            .levels
+            .peak_left
+            .max(deck.levels.peak_right)
+            .clamp(0.0, 1.0);
         state.active_loop[index] = deck.loop_region.is_some();
         for slot in 0..8 {
             state.cues[index][slot] = deck.hotcues.get(slot).is_some_and(Option::is_some);

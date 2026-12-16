@@ -384,6 +384,15 @@ fn validate_bindings(family: &str, profile: &Profile) -> Result<(), ProfileError
                         }
                         continue;
                     }
+                    Some(Ok(Setting::Value(rule))) => {
+                        if parse_lamp_organ(&rule.organ).is_none() {
+                            return Err(ProfileError::Invalid(format!(
+                                "{}: {organ} is not a MIDI value lamp organ",
+                                profile.name
+                            )));
+                        }
+                        continue;
+                    }
                     _ => {
                         return Err(ProfileError::Invalid(format!(
                             "{}: {organ} = {action:?} is not a layered MIDI lamp rule",
@@ -413,6 +422,15 @@ fn validate_bindings(family: &str, profile: &Profile) -> Result<(), ProfileError
                         continue;
                     }
                     Some(Ok(Setting::Light(LightSetting::RefreshMs(_)))) => continue,
+                    Some(Ok(Setting::Value(rule))) => {
+                        if parse_lamp_organ(&rule.organ).is_none() {
+                            return Err(ProfileError::Invalid(format!(
+                                "{}: {:?} is not a MIDI lamp organ (ch1..16.note/cc.N expected)",
+                                profile.name, rule.organ
+                            )));
+                        }
+                        continue;
+                    }
                     _ => {
                         return Err(ProfileError::Invalid(format!(
                             "{}: {organ} = {action:?} is not a MIDI lamp rule (lights.<ch1..16.note|cc.N>.<event>) or midi.lights.refresh_ms",

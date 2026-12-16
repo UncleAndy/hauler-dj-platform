@@ -325,6 +325,82 @@ impl Event {
     }
 }
 
+/// A continuous value a lamp can follow (`midi.lights.<organ>.position_a = level`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueEvent {
+    /// Position in the deck's track as a ratio 0…1.
+    Position(u8),
+    /// Deck VU level as 0…1.
+    Vu(u8),
+}
+
+impl ValueEvent {
+    /// The profile's spelling: `position_a`, `vu_b`, ...
+    #[must_use]
+    pub fn name(self) -> String {
+        match self {
+            Self::Position(deck) => format!("position_{}", deck_letter(deck)),
+            Self::Vu(deck) => format!("vu_{}", deck_letter(deck)),
+        }
+    }
+
+    /// Reads the value event name.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let lowered = text.trim().to_ascii_lowercase();
+        let (what, letter) = lowered.rsplit_once('_')?;
+        let deck = match letter {
+            "a" => 0,
+            "b" => 1,
+            "c" => 2,
+            "d" => 3,
+            _ => return None,
+        };
+        match what {
+            "position" => Some(Self::Position(deck)),
+            "vu" => Some(Self::Vu(deck)),
+            _ => None,
+        }
+    }
+}
+
+/// A lamp driven by a continuous value rather than an on/off event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueRule {
+    /// The lamp's organ (without the family prefix).
+    pub organ: String,
+    /// The value it follows.
+    pub event: ValueEvent,
+}
+
+impl ValueRule {
+    /// Reads `<organ>.<value_event>` with the value `level`; `None` when this is not a value rule,
+    /// `Some(Err)` for a malformed one.
+    #[must_use]
+    pub fn parse(rest: &str, value: &str) -> Option<Result<Self, String>> {
+        if value.trim() != "level" {
+            return None;
+        }
+        let Some((organ, event)) = rest.rsplit_once('.') else {
+            return Some(Err(format!(
+                "a value lamp needs an organ and an event, not {rest:?}"
+            )));
+        };
+        if organ.is_empty() || event.is_empty() {
+            return Some(Err(format!(
+                "a value lamp needs an organ and an event, not {rest:?}"
+            )));
+        }
+        let Some(event) = ValueEvent::parse(event) else {
+            return Some(Err(format!("no such value event: {event}")));
+        };
+        Some(Ok(Self {
+            organ: organ.to_string(),
+            event,
+        }))
+    }
+}
+
 /// Which deck letter an index stands for.
 fn deck_letter(deck: u8) -> char {
     match deck {
@@ -408,6 +484,8 @@ pub enum Setting {
     Lamp(Rule),
     /// A behavioural one.
     Mode(ModeSetting),
+    /// A lamp driven by a continuous value (`lights.<organ>.position_a = level`).
+    Value(ValueRule),
 }
 
 /// The keys a profile uses for these preferences, without its family prefix: `lights.hotcue`, `modes.shift_lock`.
@@ -430,7 +508,11 @@ impl Setting {
             .map_or(key, |at| &key[at..]);
         let value = value.trim();
         if let Some(name) = body.strip_prefix(LIGHTS) {
-            // `lights.<organ>.<event>` is a lamp's rule; `lights.hotcue` (one word) is a palette preference.
+            // `lights.<organ>.<event>` is a lamp's rule; `... = level` is a value lamp;
+            // `lights.hotcue` (one word) is a palette preference.
+            if let Some(rule) = ValueRule::parse(name, value) {
+                return Some(rule.map(Self::Value));
+            }
             if let Some(rule) = Rule::parse(name, value) {
                 return Some(rule.map(Self::Lamp));
             }
@@ -563,6 +645,32 @@ mod tests {
         ));
         assert!(matches!(
             Setting::parse("f1.lights.brightness", "-1"),
+            Some(Err(_))
+        ));
+    }
+
+    #[test]
+    fn a_value_lamp_parses_position_and_vu() {
+        assert_eq!(
+            Setting::parse("midi.lights.ch1.cc.2.position_a", "level"),
+            Some(Ok(Setting::Value(ValueRule {
+                organ: "ch1.cc.2".to_string(),
+                event: ValueEvent::Position(0),
+            })))
+        );
+        assert_eq!(
+            Setting::parse("f1.lights.grid1.vu_c", "level"),
+            Some(Ok(Setting::Value(ValueRule {
+                organ: "grid1".to_string(),
+                event: ValueEvent::Vu(2),
+            })))
+        );
+        assert!(matches!(
+            Setting::parse("midi.lights.ch1.cc.2.position_a", "green"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            Setting::parse("midi.lights.ch1.cc.2.nope_a", "level"),
             Some(Err(_))
         ));
     }

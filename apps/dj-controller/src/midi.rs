@@ -15,7 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dj_controller_core::lighting::{Blink, Colour, LightSetting, Rule, Setting};
+use dj_controller_core::lighting::{
+    Blink, Colour, LightSetting, Rule, Setting, ValueEvent, ValueRule,
+};
 use dj_controller_core::midi::{
     MidiColour, MidiKind, MidiOrgan, SHIFT_SETTING, parse_lamp_organ, parse_palette_setting,
     parse_shift_organs,
@@ -394,6 +396,56 @@ pub fn lamp_frame(
         if let Some(message) = lamp_message(&parsed, colour, palette) {
             frame.insert(organ.to_string(), message);
         }
+    }
+    frame
+}
+
+/// The value lamps a profile carries (`midi.lights.<organ>.<position|vu>_<deck> = level`).
+#[must_use]
+pub fn value_rules(bindings: &BTreeMap<String, String>) -> Vec<ValueRule> {
+    let mut rules = Vec::new();
+    for (key, value) in bindings {
+        if let Some(Ok(Setting::Value(rule))) = Setting::parse(key, value) {
+            rules.push(rule);
+        }
+    }
+    rules
+}
+
+/// The frame of value lamps: 0…1 becomes the 7-bit wire value 0…127; an organ missing its
+/// channel or kind is skipped rather than sent on the wrong channel.
+#[must_use]
+pub fn value_frame(
+    rules: &[ValueRule],
+    state: &crate::DeckFactsShared,
+) -> BTreeMap<String, OutMessage> {
+    let mut frame = BTreeMap::new();
+    for rule in rules {
+        let Some(organ) = parse_lamp_organ(&rule.organ) else {
+            continue;
+        };
+        let Some(channel) = organ.channel else {
+            continue;
+        };
+        let value = match rule.event {
+            ValueEvent::Position(deck) => state.position[usize::from(deck).min(3)],
+            ValueEvent::Vu(deck) => state.vu[usize::from(deck).min(3)],
+        };
+        let value = (value.clamp(0.0, 1.0) * 127.0).round() as u8;
+        let message = match organ.kind {
+            MidiKind::Note(note) => OutMessage::NoteOn {
+                channel,
+                note,
+                value,
+            },
+            MidiKind::ControlChange(controller) => OutMessage::ControlChange {
+                channel,
+                controller,
+                value,
+            },
+            MidiKind::PitchBend | MidiKind::ProgramChange(_) => continue,
+        };
+        frame.insert(rule.organ.clone(), message);
     }
     frame
 }
@@ -1025,6 +1077,22 @@ mod tests {
             one.get("midi.lights.ch1.note.43.hotcue_7_a")
                 .map(String::as_str),
             Some("green")
+        );
+    }
+
+    #[test]
+    fn value_lamps_map_position_and_vu_to_seven_bits() {
+        let rules = value_rules(&bindings(&[("midi.lights.ch1.cc.2.position_a", "level")]));
+        let mut state = crate::DeckFactsShared::default();
+        state.position[0] = 0.5;
+        let frame = value_frame(&rules, &state);
+        assert_eq!(
+            frame.get("ch1.cc.2"),
+            Some(&OutMessage::ControlChange {
+                channel: 0,
+                controller: 2,
+                value: 64,
+            })
         );
     }
 }
