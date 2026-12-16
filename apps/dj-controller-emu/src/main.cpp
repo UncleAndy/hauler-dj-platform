@@ -133,6 +133,10 @@ QByteArray fixtureXml()
         "<midino>0x07</midino><description>Volume</description></control>\n"
         "      <control><group>[Channel1]</group><key>CHECK.wheel</key><status>0xE0</status>"
         "<midino>0x00</midino><description>Wheel</description></control>\n"
+        "      <control><group>[Channel1]</group><key>CHECK.fader</key><status>0xB0</status>"
+        "<midino>0x33</midino><description>Fader</description><options><fourteen-bit-lsb/></options></control>\n"
+        "      <control><group>[Channel1]</group><key>CHECK.fader</key><status>0xB0</status>"
+        "<midino>0x13</midino><description>Fader</description><options><fourteen-bit-msb/></options></control>\n"
         "    </controls>\n"
         "    <outputs>\n"
         "      <output><group>[Channel1]</group><key>play_indicator</key><status>0x90</status>"
@@ -201,7 +205,7 @@ bool runCheck()
     }
     if (!check(mapping.name == QLatin1String("Check Controller") && mapping.controllerId == QLatin1String("CHECK-1")
                    && mapping.manual == QLatin1String("pioneer_ddj_sb3")
-                   && mapping.inputs.size() == 4 && mapping.outputs.size() == 1
+                   && mapping.inputs.size() == 6 && mapping.outputs.size() == 1
                    && mapping.scriptFiles.contains(QStringLiteral("check-scripts.js")),
                "identify controller and collect controls")) {
         return 1;
@@ -211,7 +215,7 @@ bool runCheck()
     if (!check(model.load(mapping, xmlPath, {xmlPath, jsPath}, QString(), layoutPath, &error), "load model")) {
         return 1;
     }
-    if (!check(model.elementCount() == 3 && model.controllerName() == QLatin1String("Check Controller"),
+    if (!check(model.elementCount() == 5 && model.controllerName() == QLatin1String("Check Controller"),
                "one element per MIDI address")) {
         return 1;
     }
@@ -263,6 +267,14 @@ bool runCheck()
     }
     model.rotate(QStringLiteral("cc:0:7"), 5);
     if (!check(outgoing.back() == QByteArray::fromHex("b00745"), "rotary encoder sends relative CC")) {
+        return 1;
+    }
+    const size_t beforePair = outgoing.size();
+    model.setValue(QStringLiteral("cc:0:51"), 127);
+    if (!check(outgoing.size() == beforePair + 2
+                   && outgoing[beforePair] == QByteArray::fromHex("b0137f")
+                   && outgoing[beforePair + 1] == QByteArray::fromHex("b0337f"),
+               "14-bit pair sends MSB and LSB")) {
         return 1;
     }
     model.setValue(QStringLiteral("pb:0:0"), -8192);

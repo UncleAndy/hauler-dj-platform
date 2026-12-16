@@ -87,8 +87,13 @@ void parseControls(QXmlStreamReader &reader, ControllerMapping *mapping, int *sk
                 }
             } else if (name == QLatin1String("options")) {
                 while (reader.readNextStartElement()) {
-                    if (reader.name() == QLatin1String("script-binding")) {
+                    const QStringView option = reader.name();
+                    if (option.compare(QLatin1String("script-binding"), Qt::CaseInsensitive) == 0) {
                         binding.scriptBinding = true;
+                    } else if (option.compare(QLatin1String("fourteen-bit-msb"), Qt::CaseInsensitive) == 0) {
+                        binding.fourteenBitMsb = true;
+                    } else if (option.compare(QLatin1String("fourteen-bit-lsb"), Qt::CaseInsensitive) == 0) {
+                        binding.fourteenBitLsb = true;
                     }
                     reader.skipCurrentElement();
                 }

@@ -107,6 +107,9 @@ QVariant EmulatorModel::data(const QModelIndex &index, int role) const
     case PosHRole:
         return row.posH;
     case ZRole:
+        if (row.fourteenBitLsb && !row.pairAddress.isEmpty()) {
+            return -100000 - index.row();
+        }
         return -index.row();
     case HorizontalRole:
         return row.horizontal;
@@ -440,6 +443,23 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
     QHash<QString, int> elementIndex;
     QHash<QString, int> outputOnlyIndex;
 
+    // Pair 14-bit MSB/LSB controls that share the same profile group+key.
+    QHash<QString, QString> msbByKey;
+    QHash<QString, QString> lsbByKey;
+    for (const emu::InputBinding &binding : mapping.inputs) {
+        const emu::MidiAddress addr = emu::addressOf(binding.status, binding.midino);
+        if (!addr.valid) {
+            continue;
+        }
+        const QString pairKey = binding.group.trimmed() + QLatin1Char('\n') + binding.key.trimmed();
+        if (binding.fourteenBitMsb) {
+            msbByKey.insert(pairKey, addr.key());
+        }
+        if (binding.fourteenBitLsb) {
+            lsbByKey.insert(pairKey, addr.key());
+        }
+    }
+
     for (const emu::InputBinding &binding : mapping.inputs) {
         const emu::MidiAddress address = emu::addressOf(binding.status, binding.midino);
         if (!address.valid) {
@@ -457,6 +477,8 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
             if (!entry.isEmpty() && !row.inputProfile.contains(entry)) {
                 row.inputProfile.append(entry);
             }
+            row.fourteenBitMsb = row.fourteenBitMsb || binding.fourteenBitMsb;
+            row.fourteenBitLsb = row.fourteenBitLsb || binding.fourteenBitLsb;
             continue;
         }
         Row row;
@@ -469,6 +491,17 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         row.hasInput = true;
         row.kind = widgetKindFor(address.kind, binding);
         row.horizontal = horizontalControl(binding);
+        row.fourteenBitMsb = binding.fourteenBitMsb;
+        row.fourteenBitLsb = binding.fourteenBitLsb;
+        const QString pairKey = binding.group.trimmed() + QLatin1Char('\n') + binding.key.trimmed();
+        if (binding.fourteenBitLsb) {
+            row.pairAddress = msbByKey.value(pairKey);
+        } else if (binding.fourteenBitMsb) {
+            row.pairAddress = lsbByKey.value(pairKey);
+        }
+        if (row.pairAddress == row.id) {
+            row.pairAddress.clear();
+        }
         row.label = labelFor(binding.description, binding.key, row.address);
         row.detail = binding.key.isEmpty()
                          ? row.address
@@ -737,6 +770,16 @@ void EmulatorModel::logMidi(const char *direction, const QByteArray &message) co
                 } else if (!row.local) {
                     profile = QStringLiteral("[%1] %2").arg(row.group, row.label);
                 }
+                if (!row.pairAddress.isEmpty()) {
+                    const auto partnerIt = m_indexById.constFind(row.pairAddress);
+                    if (partnerIt != m_indexById.constEnd()) {
+                        const Row &partner = m_rows.at(partnerIt.value());
+                        profile += QStringLiteral("  [14-bit pair: ch%1.cc.%2 <-> ch%1.cc.%3]")
+                                       .arg(row.channel + 1)
+                                       .arg(row.number)
+                                       .arg(partner.number);
+                    }
+                }
             }
             if (profile.isEmpty()) {
                 profile = incoming ? QStringLiteral("no matching <output> in profile")
@@ -848,13 +891,37 @@ void EmulatorModel::setValue(const QString &id, double value)
     const quint8 channel = static_cast<quint8>(row.channel & 0x0f);
     if (row.midiKind == emu::MidiKind::ControlChange) {
         const int clamped = std::clamp(static_cast<int>(std::lround(value)), 0, 127);
-        row.value = static_cast<double>(clamped);
-        QByteArray message;
-        message.append(static_cast<char>(0xb0 | channel));
-        message.append(static_cast<char>(row.number & 0x7f));
-        message.append(static_cast<char>(clamped));
-        sendBytes(message);
-        updateRow(index, {ValueRole});
+        const auto partnerIt = row.pairAddress.isEmpty() ? m_indexById.constEnd()
+                                                         : m_indexById.constFind(row.pairAddress);
+        const int partnerIndex = partnerIt == m_indexById.constEnd() ? -1 : partnerIt.value();
+        if (!row.pairAddress.isEmpty() && partnerIndex >= 0) {
+            Row &partner = m_rows[partnerIndex];
+            const int scaled = std::clamp(static_cast<int>(std::lround((clamped / 127.0) * 16383.0)), 0, 16383);
+            const int msb = (scaled >> 7) & 0x7f;
+            const int lsb = scaled & 0x7f;
+            const int msbNumber = row.fourteenBitMsb ? row.number : partner.number;
+            const int lsbNumber = row.fourteenBitLsb ? row.number : partner.number;
+            row.value = static_cast<double>(clamped);
+            partner.value = static_cast<double>(clamped);
+            for (const int number : {msbNumber, lsbNumber}) {
+                const int data = number == msbNumber ? msb : lsb;
+                QByteArray message;
+                message.append(static_cast<char>(0xb0 | channel));
+                message.append(static_cast<char>(number & 0x7f));
+                message.append(static_cast<char>(data));
+                sendBytes(message);
+            }
+            updateRow(index, {ValueRole});
+            updateRow(partnerIndex, {ValueRole});
+        } else {
+            row.value = static_cast<double>(clamped);
+            QByteArray message;
+            message.append(static_cast<char>(0xb0 | channel));
+            message.append(static_cast<char>(row.number & 0x7f));
+            message.append(static_cast<char>(clamped));
+            sendBytes(message);
+            updateRow(index, {ValueRole});
+        }
     } else if (row.midiKind == emu::MidiKind::PitchBend) {
         const int clamped = std::clamp(static_cast<int>(std::lround(value)), -8192, 8191);
         row.value = static_cast<double>(clamped);

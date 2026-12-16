@@ -154,6 +154,9 @@ private:
         double posH = 0.0;
         bool horizontal = false;
         bool local = false; // UI-only hardware control with no MIDI address in the preset
+        bool fourteenBitMsb = false;
+        bool fourteenBitLsb = false;
+        QString pairAddress; // the other half of a 14-bit CC pair
     };
 
     static QString cleanGroup(const QString &group);

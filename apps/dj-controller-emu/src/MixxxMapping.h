@@ -35,6 +35,8 @@ struct InputBinding {
     quint8 status = 0;
     quint8 midino = 0;
     bool scriptBinding = false;
+    bool fourteenBitMsb = false;
+    bool fourteenBitLsb = false;
 };
 
 struct OutputBinding {
