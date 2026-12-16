@@ -30,10 +30,7 @@ qt_add_qml_module(dj-controller-emu
     VERSION 1.0
     QML_FILES
         qml/Main.qml
-        qml/ControlPad.qml
-        qml/ControlKnob.qml
-        qml/ControlFader.qml
-        qml/ControlIndicator.qml
+        qml/ControlHotspot.qml
 )
 
 target_include_directories(dj-controller-emu PRIVATE

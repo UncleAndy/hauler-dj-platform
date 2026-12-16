@@ -97,6 +97,14 @@ QVariant EmulatorModel::data(const QModelIndex &index, int role) const
         return row.outputOff;
     case LastOutputRole:
         return row.lastOutput;
+    case PosXRole:
+        return row.posX;
+    case PosYRole:
+        return row.posY;
+    case PosWRole:
+        return row.posW;
+    case PosHRole:
+        return row.posH;
     default:
         return {};
     }
@@ -123,6 +131,10 @@ QHash<int, QByteArray> EmulatorModel::roleNames() const
         {OutputOnRole, "outputOn"},
         {OutputOffRole, "outputOff"},
         {LastOutputRole, "lastOutput"},
+        {PosXRole, "px"},
+        {PosYRole, "py"},
+        {PosWRole, "pw"},
+        {PosHRole, "ph"},
     };
 }
 
@@ -276,7 +288,7 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
     m_rows.clear();
     m_indexById.clear();
     m_rowsByAddress.clear();
-    m_liveOutputHeaderAdded = false;
+    m_dynamicOutputCount = 0;
 
     QList<Row> elements;
     QHash<QString, int> elementIndex;
@@ -379,26 +391,13 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
 
     QList<Row> ordered;
     for (const QString &group : groupOrder) {
-        int count = 0;
-        for (const Row &row : elements) {
-            if (row.group == group) {
-                ++count;
-            }
-        }
-        Row header;
-        header.header = true;
-        header.id = QStringLiteral("header:") + group;
-        header.group = group;
-        header.label = group;
-        header.detail = QStringLiteral("%1 control%2").arg(count).arg(count == 1 ? QString() : QStringLiteral("s"));
-        header.kind = QStringLiteral("header");
-        ordered.append(header);
         for (const Row &row : elements) {
             if (row.group == group) {
                 ordered.append(row);
             }
         }
     }
+    assignLayout(ordered);
 
     m_rows = ordered;
     for (int index = 0; index < m_rows.size(); ++index) {
@@ -409,6 +408,66 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         }
     }
     endResetModel();
+}
+
+void EmulatorModel::assignLayout(QList<Row> &rows)
+{
+    if (rows.isEmpty()) {
+        return;
+    }
+    QStringList groups;
+    for (const Row &row : rows) {
+        if (!groups.contains(row.group)) {
+            groups.append(row.group);
+        }
+    }
+    const int groupCount = groups.size();
+    int columns = 1;
+    int groupRows = 1;
+    if (groupCount == 2) {
+        columns = 2;
+    } else if (groupCount == 3) {
+        columns = 3;
+    } else if (groupCount == 4) {
+        columns = 2;
+        groupRows = 2;
+    } else if (groupCount > 4) {
+        columns = 3;
+        groupRows = (groupCount + 2) / 3;
+    }
+
+    QHash<QString, QList<int>> indicesByGroup;
+    for (int index = 0; index < rows.size(); ++index) {
+        indicesByGroup[rows.at(index).group].append(index);
+    }
+
+    for (int groupIndex = 0; groupIndex < groupCount; ++groupIndex) {
+        const QString group = groups.at(groupIndex);
+        const QList<int> indices = indicesByGroup.value(group);
+        const int count = static_cast<int>(indices.size());
+        if (count == 0) {
+            continue;
+        }
+        const double cellX = static_cast<double>(groupIndex % columns) / columns;
+        const double cellY = static_cast<double>(groupIndex / columns) / groupRows;
+        const double cellW = 1.0 / columns;
+        const double cellH = 1.0 / groupRows;
+        const int elementColumns = count <= 1
+            ? 1
+            : std::max(1, static_cast<int>(std::ceil(std::sqrt(count * 1.35))));
+        const int elementRows = (count + elementColumns - 1) / elementColumns;
+        for (int element = 0; element < count; ++element) {
+            const int column = element % elementColumns;
+            const int rowIndex = element / elementColumns;
+            const double w = cellW / elementColumns;
+            const double h = cellH / elementRows;
+            Row &row = rows[indices.at(element)];
+            row.posX = cellX + column * w + w * 0.06;
+            row.posY = cellY + rowIndex * h + h * 0.08;
+            row.posW = w * 0.88;
+            row.posH = h * 0.84;
+        }
+    }
 }
 
 void EmulatorModel::setPortStatus(const QString &status)
@@ -571,21 +630,6 @@ int EmulatorModel::ensureIndicator(const emu::MidiAddress &address, const QStrin
         return existing.value();
     }
 
-    if (!m_liveOutputHeaderAdded) {
-        Row header;
-        header.header = true;
-        header.id = QStringLiteral("header:Live MIDI output");
-        header.group = QStringLiteral("Live MIDI output");
-        header.label = header.group;
-        header.detail = QStringLiteral("outputs not named by the mapping");
-        header.kind = QStringLiteral("header");
-        const int headerIndex = static_cast<int>(m_rows.size());
-        beginInsertRows(QModelIndex(), headerIndex, headerIndex);
-        m_rows.append(header);
-        endInsertRows();
-        m_liveOutputHeaderAdded = true;
-    }
-
     Row row;
     row.id = key;
     row.group = QStringLiteral("Live MIDI output");
@@ -597,6 +641,11 @@ int EmulatorModel::ensureIndicator(const emu::MidiAddress &address, const QStrin
     row.kind = QStringLiteral("indicator");
     row.label = label.isEmpty() ? row.address : label;
     row.detail = QStringLiteral("dynamic · %1").arg(row.address);
+    const int slot = m_dynamicOutputCount++;
+    row.posX = 0.02 + (slot % 12) * 0.079;
+    row.posY = 0.90;
+    row.posW = 0.07;
+    row.posH = 0.08;
     const int index = static_cast<int>(m_rows.size());
     beginInsertRows(QModelIndex(), index, index);
     m_rows.append(row);

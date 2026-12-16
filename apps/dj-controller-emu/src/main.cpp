@@ -196,6 +196,20 @@ bool runCheck()
                "one element per MIDI address")) {
         return 1;
     }
+    bool layoutOk = model.rowCount() > 0;
+    for (int row = 0; row < model.rowCount(); ++row) {
+        const QModelIndex index = model.index(row, 0);
+        const double x = model.data(index, EmulatorModel::PosXRole).toDouble();
+        const double y = model.data(index, EmulatorModel::PosYRole).toDouble();
+        const double w = model.data(index, EmulatorModel::PosWRole).toDouble();
+        const double h = model.data(index, EmulatorModel::PosHRole).toDouble();
+        if (!(x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.001 && y + h <= 1.001)) {
+            layoutOk = false;
+        }
+    }
+    if (!check(layoutOk, "controls are laid out over the picture")) {
+        return 1;
+    }
 
     std::vector<QByteArray> outgoing;
     QObject::connect(&model, &EmulatorModel::outgoing, [&outgoing](const QByteArray &message) {

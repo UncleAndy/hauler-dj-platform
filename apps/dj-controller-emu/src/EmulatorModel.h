@@ -61,6 +61,10 @@ public:
         OutputOnRole,
         OutputOffRole,
         LastOutputRole,
+        PosXRole,
+        PosYRole,
+        PosWRole,
+        PosHRole,
     };
 
     explicit EmulatorModel(QObject *parent = nullptr);
@@ -135,6 +139,10 @@ private:
         double lit = 0.0;
         QString colour = QStringLiteral("#262626");
         int lastOutput = -1;
+        double posX = 0.0;
+        double posY = 0.0;
+        double posW = 0.0;
+        double posH = 0.0;
     };
 
     static QString cleanGroup(const QString &group);
@@ -144,6 +152,7 @@ private:
     static QString addressLabel(const emu::MidiAddress &address);
 
     void buildRows(const emu::ControllerMapping &mapping);
+    void assignLayout(QList<Row> &rows);
     void sendBytes(const QByteArray &message);
     void noteOutgoing(const QByteArray &message);
     void updateRow(int index, const QList<int> &roles);
@@ -174,7 +183,7 @@ private:
     int m_receivedCount = 0;
     int m_inputCount = 0;
     int m_outputCount = 0;
-    bool m_liveOutputHeaderAdded = false;
+    int m_dynamicOutputCount = 0;
 
     AlsaMidi *m_midi = nullptr;
 };

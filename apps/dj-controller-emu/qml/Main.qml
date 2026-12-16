@@ -5,12 +5,12 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: root
     width: 1360
-    height: 860
-    minimumWidth: 980
-    minimumHeight: 680
+    height: 840
+    minimumWidth: 900
+    minimumHeight: 620
     visible: true
     title: qsTr("Controller Emulator — %1").arg(Emu.controllerName)
-    color: "#131313"
+    color: "#0b0b0b"
 
     palette.window: "#181818"
     palette.windowText: "#c8c8c8"
@@ -25,302 +25,150 @@ ApplicationWindow {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 10
-        spacing: 8
+        spacing: 0
 
-        RowLayout {
+        Rectangle {
             Layout.fillWidth: true
-            spacing: 12
+            Layout.preferredHeight: 44
+            color: "#151515"
+            border.color: "#2a2a2a"
+            border.width: 1
 
-            ColumnLayout {
-                spacing: 1
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 12
+
                 Label {
                     text: Emu.controllerName
                     color: "#f0f3f6"
-                    font.pixelSize: 20
+                    font.pixelSize: 16
                     font.bold: true
                 }
                 Label {
                     text: [Emu.controllerId, Emu.manual].filter(function (part) { return part !== "" }).join(" · ")
-                          || "no controller id in the mapping file"
-                    color: "#8a8a8a"
+                    color: "#7f8a92"
                     font.pixelSize: 11
+                }
+                Item { Layout.fillWidth: true }
+                Label {
+                    text: Emu.lastMessage
+                    color: "#9aa4aa"
+                    font.pixelSize: 10
+                    font.family: "monospace"
+                }
+                Label {
+                    text: Emu.sentCount + " sent · " + Emu.receivedCount + " recv · " + Emu.elementCount + " controls"
+                    color: "#7f8a92"
+                    font.pixelSize: 10
+                }
+                Label {
+                    text: Emu.portStatus
+                    color: Emu.portStatus.indexOf("ready") === 0 ? "#66d98a" : "#e0a040"
+                    font.pixelSize: 10
+                    font.bold: true
                 }
             }
-            Item { Layout.fillWidth: true }
+        }
+
+        Item {
+            id: stage
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+
+            Image {
+                id: picture
+                anchors.fill: parent
+                source: Emu.imageSource
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                cache: true
+                visible: Emu.imageSource !== ""
+            }
+
             ColumnLayout {
-                spacing: 1
+                visible: Emu.imageSource === ""
+                anchors.centerIn: parent
+                width: parent.width * 0.55
+                spacing: 6
                 Label {
-                    text: "MIDI: " + Emu.portStatus
-                    color: Emu.portStatus.indexOf("ready") === 0 ? "#66d98a" : "#e0a040"
-                    font.pixelSize: 11
+                    Layout.fillWidth: true
+                    text: Emu.controllerName
+                    color: "#3d454c"
+                    font.pixelSize: Math.max(20, stage.width * 0.045)
                     font.bold: true
-                    horizontalAlignment: Text.AlignRight
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
                 }
                 Label {
-                    text: Emu.sentCount + " sent  ·  " + Emu.receivedCount + " received  ·  "
-                          + Emu.elementCount + " controls"
-                    color: "#8a8a8a"
-                    font.pixelSize: 11
-                    horizontalAlignment: Text.AlignRight
+                    Layout.fillWidth: true
+                    text: Emu.imageHint
+                    color: "#4b545c"
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
+
+            Item {
+                id: content
+                x: picture.paintedWidth > 0 ? (picture.width - picture.paintedWidth) / 2 : 36
+                y: picture.paintedHeight > 0 ? (picture.height - picture.paintedHeight) / 2 : 36
+                width: picture.paintedWidth > 0 ? picture.paintedWidth : stage.width - 72
+                height: picture.paintedHeight > 0 ? picture.paintedHeight : stage.height - 72
+
+                Repeater {
+                    model: Emu
+
+                    delegate: ControlHotspot {
+                        x: model.px * content.width
+                        y: model.py * content.height
+                        width: Math.max(16, model.pw * content.width)
+                        height: Math.max(13, model.ph * content.height)
+
+                        controlId: model.id
+                        kind: model.kind
+                        label: model.label
+                        detail: model.detail
+                        address: model.address
+                        group: model.group
+                        value: model.value
+                        pressed: model.pressed
+                        lit: model.lit
+                        colour: model.colour
+                        hasInput: model.hasInput
+                        hasOutput: model.hasOutput
+                    }
                 }
             }
         }
 
         Rectangle {
             Layout.fillWidth: true
-            height: 1
-            color: "#2a2a2a"
-        }
+            Layout.preferredHeight: 24
+            color: "#151515"
+            border.color: "#2a2a2a"
+            border.width: 1
 
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: 10
-
-            Rectangle {
-                Layout.preferredWidth: 420
-                Layout.fillHeight: true
-                color: "#1b1b1b"
-                border.color: "#2e2e2e"
-                border.width: 1
-                radius: 6
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 10
-                    spacing: 6
-
-                    Label {
-                        text: "CONTROLLER PICTURE"
-                        color: "#7a7a7a"
-                        font.pixelSize: 10
-                        font.letterSpacing: 1.4
-                    }
-
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-
-                        Image {
-                            anchors.fill: parent
-                            source: Emu.imageSource
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: true
-                            cache: true
-                            visible: Emu.imageSource !== ""
-                        }
-
-                        ColumnLayout {
-                            visible: Emu.imageSource === ""
-                            anchors.centerIn: parent
-                            width: parent.width * 0.8
-                            spacing: 8
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: "No picture"
-                                color: "#f0f3f6"
-                                font.pixelSize: 18
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: Emu.imageHint
-                                color: "#8a8a8a"
-                                wrapMode: Text.WordWrap
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-                        }
-                    }
-
-                    Label {
-                        Layout.fillWidth: true
-                        text: Emu.imageHint
-                        color: "#7a7a7a"
-                        font.pixelSize: 10
-                        wrapMode: Text.WordWrap
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: Emu.sourceFiles
-                        color: "#666666"
-                        font.pixelSize: 9
-                        wrapMode: Text.WrapAnywhere
-                        maximumLineCount: 2
-                        elide: Text.ElideMiddle
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        visible: Emu.controllerDescription !== ""
-                        text: Emu.controllerDescription
-                        color: "#777777"
-                        font.pixelSize: 10
-                        wrapMode: Text.WordWrap
-                        maximumLineCount: 4
-                        elide: Text.ElideRight
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        visible: Emu.warnings.length > 0
-                        text: Emu.warnings.join("; ")
-                        color: "#d09040"
-                        font.pixelSize: 10
-                        wrapMode: Text.WordWrap
-                    }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 12
+                Label {
+                    text: "Controls and lights are overlaid on the controller picture · hover for a label, click/drag to send MIDI"
+                    color: "#6e7981"
+                    font.pixelSize: 10
                 }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: "#161616"
-                border.color: "#2e2e2e"
-                border.width: 1
-                radius: 6
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 8
-                    spacing: 6
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            text: "CONTROL SURFACE"
-                            color: "#7a7a7a"
-                            font.pixelSize: 10
-                            font.letterSpacing: 1.4
-                        }
-                        Item { Layout.fillWidth: true }
-                        Label {
-                            text: Emu.lastMessage
-                            color: "#9aa4aa"
-                            font.pixelSize: 10
-                            font.family: "monospace"
-                        }
-                    }
-
-                    ScrollView {
-                        id: surfaceScroll
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        contentWidth: availableWidth
-
-                        Flow {
-                            id: surfaceFlow
-                            width: surfaceScroll.availableWidth
-                            spacing: 8
-
-                            Repeater {
-                                model: Emu
-
-                                delegate: Item {
-                                    width: model.kind === "header" ? surfaceFlow.width : 148
-                                    height: model.kind === "header" ? 28 : 118
-
-                                    Rectangle {
-                                        visible: model.kind === "header"
-                                        anchors.fill: parent
-                                        color: "#202020"
-                                        radius: 3
-
-                                        Label {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: 8
-                                            text: model.label
-                                            color: "#e0b050"
-                                            font.bold: true
-                                            font.pixelSize: 12
-                                            font.letterSpacing: 0.5
-                                            elide: Text.ElideRight
-                                            width: parent.width - 130
-                                        }
-                                        Label {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            anchors.right: parent.right
-                                            anchors.rightMargin: 8
-                                            text: model.detail
-                                            color: "#7a7a7a"
-                                            font.pixelSize: 10
-                                        }
-                                    }
-
-                                    ControlPad {
-                                        visible: model.kind === "button"
-                                        anchors.fill: parent
-                                        controlId: model.id
-                                        label: model.label
-                                        detail: model.detail
-                                        address: model.address
-                                        value: model.value
-                                        pressed: model.pressed
-                                        lit: model.lit
-                                        colour: model.colour
-                                        hasInput: model.hasInput
-                                        hasOutput: model.hasOutput
-                                    }
-
-                                    ControlKnob {
-                                        visible: model.kind === "knob"
-                                        anchors.fill: parent
-                                        controlId: model.id
-                                        label: model.label
-                                        detail: model.detail
-                                        address: model.address
-                                        value: model.value
-                                        lit: model.lit
-                                        colour: model.colour
-                                        hasInput: model.hasInput
-                                        hasOutput: model.hasOutput
-                                    }
-
-                                    ControlFader {
-                                        visible: model.kind === "fader"
-                                        anchors.fill: parent
-                                        controlId: model.id
-                                        label: model.label
-                                        detail: model.detail
-                                        address: model.address
-                                        value: model.value
-                                        lit: model.lit
-                                        colour: model.colour
-                                        hasInput: model.hasInput
-                                        hasOutput: model.hasOutput
-                                    }
-
-                                    ControlFader {
-                                        visible: model.kind === "wheel"
-                                        anchors.fill: parent
-                                        controlId: model.id
-                                        label: model.label
-                                        detail: model.detail
-                                        address: model.address
-                                        value: model.value
-                                        lit: model.lit
-                                        colour: model.colour
-                                        hasInput: model.hasInput
-                                        hasOutput: model.hasOutput
-                                        bipolar: true
-                                    }
-
-                                    ControlIndicator {
-                                        visible: model.kind === "indicator"
-                                        anchors.fill: parent
-                                        controlId: model.id
-                                        label: model.label
-                                        detail: model.detail
-                                        address: model.address
-                                        value: model.value
-                                        lit: model.lit
-                                        colour: model.colour
-                                        hasOutput: model.hasOutput
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Item { Layout.fillWidth: true }
+                Label {
+                    text: Emu.imageHint
+                    color: "#566068"
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: 420
                 }
             }
         }
