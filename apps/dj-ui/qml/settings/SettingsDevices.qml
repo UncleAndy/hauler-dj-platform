@@ -347,6 +347,20 @@ Rectangle {
             }
         }
 
+        // The table owns the wheel while the pointer is over it: when its list is at an end, or
+        // when the rows fit without scrolling, the event is consumed here instead of scrolling the
+        // settings page or reaching the deck window behind (owner's report).
+        WheelHandler {
+            objectName: "deviceRowsWheel"
+            onWheel: function (event) {
+                const maxY = Math.max(0, deviceList.contentHeight - deviceList.height);
+                const step = event.pixelDelta.y !== 0 ? event.pixelDelta.y
+                                                      : event.angleDelta.y / 120.0 * 60.0;
+                deviceList.contentY = Math.max(0, Math.min(maxY, deviceList.contentY - step));
+                event.accepted = true;
+            }
+        }
+
         delegate: Rectangle {
             property string modelName: ""
             property string statusText: ""
