@@ -255,14 +255,20 @@ bool runCheck()
     if (!check(outgoing.back() == QByteArray::fromHex("800b00"), "note-off on release")) {
         return 1;
     }
-    model.setValue(QStringLiteral("cc:0:7"), 64);
-    if (!check(outgoing.back() == QByteArray::fromHex("b00740"), "CC value on move")) {
-        return 1;
-    }
     const int ccRow = findRow(model, QStringLiteral("cc:0:7"));
     if (!check(ccRow >= 0
-                   && model.data(model.index(ccRow, 0), EmulatorModel::ValueRole).toDouble() == 64.0,
-               "CC controls default to the centre")) {
+                   && model.data(model.index(ccRow, 0), EmulatorModel::ValueRole).toDouble() == 0.0,
+               "channel level faders default to the bottom")) {
+        return 1;
+    }
+    const int neutralRow = findRow(model, QStringLiteral("cc:0:51"));
+    if (!check(neutralRow >= 0
+                   && model.data(model.index(neutralRow, 0), EmulatorModel::ValueRole).toDouble() == 64.0,
+               "non-channel CC controls default to the centre")) {
+        return 1;
+    }
+    model.setValue(QStringLiteral("cc:0:7"), 64);
+    if (!check(outgoing.back() == QByteArray::fromHex("b00740"), "CC value on move")) {
         return 1;
     }
     model.rotate(QStringLiteral("cc:0:7"), 5);

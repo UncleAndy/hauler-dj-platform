@@ -163,6 +163,7 @@ private:
     static QString profileEntry(const QString &group, const QString &key, const QString &description);
     static QString widgetKindFor(emu::MidiKind kind, const emu::InputBinding &binding);
     static bool horizontalControl(const emu::InputBinding &binding);
+    static bool channelLevelFader(const emu::InputBinding &binding, const QString &kind);
     static QString labelFor(const QString &description, const QString &key, const QString &fallback);
     static QString hexBytes(const QByteArray &bytes);
     static QString addressLabel(const emu::MidiAddress &address);

@@ -256,6 +256,32 @@ bool EmulatorModel::horizontalControl(const emu::InputBinding &binding)
            || haystack.contains(QStringLiteral("x-fader"));
 }
 
+bool EmulatorModel::channelLevelFader(const emu::InputBinding &binding, const QString &kind)
+{
+    if (kind != QLatin1String("fader")) {
+        return false;
+    }
+    const QString group = binding.group.trimmed();
+    if (!group.startsWith(QLatin1String("[Channel"), Qt::CaseInsensitive)
+        || !group.endsWith(QLatin1Char(']'))) {
+        return false;
+    }
+    const QString key = binding.key.trimmed().toLower();
+    const QString label = binding.description.trimmed().toLower();
+    const QString haystack = key + QLatin1Char(' ') + label;
+    if (haystack.contains(QStringLiteral("pitch")) || haystack.contains(QStringLiteral("tempo"))
+        || haystack.contains(QStringLiteral("rate")) || haystack.contains(QStringLiteral("pregain"))
+        || haystack.contains(QStringLiteral("gain")) || haystack.contains(QStringLiteral("trim"))
+        || haystack.contains(QStringLiteral("filter")) || haystack.contains(QStringLiteral("sampler"))) {
+        return false;
+    }
+    return key.contains(QStringLiteral("volume")) || key.contains(QStringLiteral("deckfader"))
+           || key.contains(QStringLiteral("channelfader")) || key.contains(QStringLiteral("channellevel"))
+           || label.contains(QStringLiteral("channel fader")) || label.contains(QStringLiteral("channelfader"))
+           || label.contains(QStringLiteral("channel level")) || label.contains(QStringLiteral("volume fader"))
+           || label.contains(QStringLiteral("level fader"));
+}
+
 QString EmulatorModel::hexBytes(const QByteArray &bytes)
 {
     QStringList parts;
@@ -510,8 +536,8 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
             row.inputProfile.append(entry);
         }
         if (address.kind == emu::MidiKind::ControlChange) {
-            // Neutral position for pots/faders (tempo, crossfader...) is the centre.
-            row.value = 64.0;
+            // Channel level faders start closed at the bottom; neutral pots/pitch/crossfader start centred.
+            row.value = channelLevelFader(binding, row.kind) ? 0.0 : 64.0;
         } else if (address.kind == emu::MidiKind::PitchBend) {
             row.value = 0.0;
         }

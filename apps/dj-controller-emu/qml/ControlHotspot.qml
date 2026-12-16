@@ -27,23 +27,6 @@ Item {
     readonly property bool showLabel: width >= 54 && height >= 26
 
     Rectangle {
-        anchors.fill: parent
-        radius: root.round ? Math.min(width, height) / 2 : 4
-        color: "#080808"
-        opacity: 0.38
-    }
-
-    Rectangle {
-        anchors.fill: parent
-        radius: root.round ? Math.min(width, height) / 2 : 4
-        color: "transparent"
-        border.width: root.lit > 0 || root.pressed ? 2 : 1
-        border.color: root.pressed ? "#5090f0"
-                      : root.lit > 0 ? root.colour
-                      : "#b9c2c8"
-    }
-
-    Rectangle {
         visible: root.lit > 0
         anchors.fill: parent
         anchors.margins: 2
@@ -77,18 +60,19 @@ Item {
             border.color: root.lit > 0 ? root.colour
                           : root.kind === "rotary" ? "#7fd3ff" : "#e6edf2"
         }
-        Rectangle {
-            width: 2
-            height: parent.height * 0.34
-            radius: 1
-            color: root.kind === "rotary" ? "#bfe6ff" : "#f0f3f6"
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: parent.height * 0.07
-            transformOrigin: Item.Bottom
+        Item {
+            anchors.fill: parent
             rotation: root.kind === "rotary"
                       ? root.spinAngle
                       : -135 + Math.max(0, Math.min(1, root.value / 127)) * 270
+            Rectangle {
+                width: 2
+                height: parent.height * 0.34
+                radius: 1
+                color: root.kind === "rotary" ? "#bfe6ff" : "#f0f3f6"
+                x: (parent.width - width) / 2
+                y: parent.height * 0.07
+            }
         }
     }
 
