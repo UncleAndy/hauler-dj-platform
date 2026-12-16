@@ -151,6 +151,9 @@ pub enum LightSetting {
     Brightness(u8),
     /// Whether inactive keys glow faintly at all.
     Night(bool),
+    /// A MIDI panel that only shows LEDs for its current program/page is refreshed every N ms
+    /// (`midi.lights.refresh_ms`); `0` means only changes are sent.
+    RefreshMs(u16),
 }
 
 /// A behavioural preference of one controller.
@@ -193,6 +196,14 @@ pub enum Event {
     LoopActive(u8),
     /// The deck has a track loaded (even while it plays).
     Loaded(u8),
+    /// The deck's effect is switched on.
+    FxEnabled(u8),
+    /// Loop mode repeats the deck's loops.
+    LoopMode(u8),
+    /// The metronome clicks this deck's grid.
+    Metronome(u8),
+    /// A measurement is running over this deck's file.
+    Analyzing(u8),
     /// The deck holds a stored hotcue in this slot (0-based, 0…7).
     Hotcue(u8, u8),
     /// The master is being written to a file — a fact of the whole program, not of one deck: the record bus takes the
@@ -219,6 +230,10 @@ impl Event {
             Self::Slipped(deck) => format!("slipped_{}", deck_letter(deck)),
             Self::LoopActive(deck) => format!("loop_{}", deck_letter(deck)),
             Self::Loaded(deck) => format!("loaded_{}", deck_letter(deck)),
+            Self::FxEnabled(deck) => format!("fx_{}", deck_letter(deck)),
+            Self::LoopMode(deck) => format!("loop_mode_{}", deck_letter(deck)),
+            Self::Metronome(deck) => format!("metronome_{}", deck_letter(deck)),
+            Self::Analyzing(deck) => format!("analyzing_{}", deck_letter(deck)),
             Self::Hotcue(deck, slot) => format!("hotcue_{}_{}", slot + 1, deck_letter(deck)),
             Self::Recording => "recording".to_string(),
             Self::BrowserOpen => "browser_open".to_string(),
@@ -270,6 +285,10 @@ impl Event {
             "slipped" => Some(Self::Slipped(deck)),
             "loop" => Some(Self::LoopActive(deck)),
             "loaded" => Some(Self::Loaded(deck)),
+            "fx" => Some(Self::FxEnabled(deck)),
+            "loop_mode" => Some(Self::LoopMode(deck)),
+            "metronome" => Some(Self::Metronome(deck)),
+            "analyzing" => Some(Self::Analyzing(deck)),
             _ => None,
         }
     }
@@ -294,6 +313,10 @@ impl Event {
             Self::Master(_) => 40,
             Self::Synced(_) => 30,
             Self::LoopActive(_) => 20,
+            Self::Analyzing(_) => 19,
+            Self::FxEnabled(_) => 18,
+            Self::LoopMode(_) => 17,
+            Self::Metronome(_) => 16,
             Self::Hotcue(_, _) => 15,
             Self::Loaded(_) => 12,
             Self::BrowserOpen => 10,
@@ -446,6 +469,15 @@ fn parse_light(name: &str, value: &str) -> Result<LightSetting, String> {
             "off" | "false" | "no" => Ok(LightSetting::Night(false)),
             _ => Err(format!("lights.night wants on or off, not {value:?}")),
         },
+        "refresh_ms" => {
+            let period: u16 = value
+                .parse()
+                .map_err(|_| format!("lights.refresh_ms wants a number 0…10000, not {value:?}"))?;
+            if period > 10_000 {
+                return Err(format!("lights.refresh_ms stops at 10000 ms, not {period}"));
+            }
+            Ok(LightSetting::RefreshMs(period))
+        }
         other => Err(format!("no such lighting setting: lights.{other}")),
     }
 }
@@ -531,6 +563,26 @@ mod tests {
         ));
         assert!(matches!(
             Setting::parse("f1.lights.brightness", "-1"),
+            Some(Err(_))
+        ));
+    }
+
+    #[test]
+    fn a_midi_refresh_period_is_a_lighting_setting() {
+        assert_eq!(
+            Setting::parse("midi.lights.refresh_ms", "300"),
+            Some(Ok(Setting::Light(LightSetting::RefreshMs(300))))
+        );
+        assert_eq!(
+            Setting::parse("midi.lights.refresh_ms", "0"),
+            Some(Ok(Setting::Light(LightSetting::RefreshMs(0))))
+        );
+        assert!(matches!(
+            Setting::parse("midi.lights.refresh_ms", "-1"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            Setting::parse("midi.lights.refresh_ms", "10001"),
             Some(Err(_))
         ));
     }

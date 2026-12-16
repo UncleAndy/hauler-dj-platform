@@ -16,9 +16,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use dj_controller_core::Action;
-use dj_controller_core::lighting::Setting;
+use dj_controller_core::lighting::{LightSetting, Setting};
 use dj_controller_core::midi::{
-    MidiOrgan, SHIFT_SETTING, parse_lamp_organ, parse_palette_setting, parse_shift_setting,
+    MidiOrgan, SHIFT_SETTING, parse_lamp_organ, parse_palette_setting, parse_shift_organs,
 };
 use serde::{Deserialize, Serialize};
 
@@ -275,6 +275,21 @@ fn safe_name(name: &str) -> bool {
 /// preferences (`f1.lights.hotcue = green`). Both are read here with the same strictness — a misspelled colour is a
 /// typo like a misspelled action, not a line to skip quietly.
 fn validate_bindings(family: &str, profile: &Profile) -> Result<(), ProfileError> {
+    let layer_count = profile
+        .bindings
+        .get("midi.layers")
+        .and_then(|value| value.trim().parse::<u8>().ok())
+        .filter(|count| (1..=8).contains(count))
+        .unwrap_or(0);
+    let layer_count = if profile.bindings.contains_key("midi.layers") {
+        layer_count
+    } else {
+        1
+    };
+    let layer_select = profile
+        .bindings
+        .get("midi.layer_select")
+        .map(|value| MidiOrgan::parse(value.trim()));
     for (organ, action) in &profile.bindings {
         if organ.trim().is_empty() {
             return Err(ProfileError::Invalid(format!(
@@ -293,8 +308,92 @@ fn validate_bindings(family: &str, profile: &Profile) -> Result<(), ProfileError
                 }
                 continue;
             }
+            if organ == "midi.layer_select" {
+                if !matches!(layer_select, Some(Some(_))) || layer_count < 2 {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: midi.layer_select = {action:?} needs a MIDI organ and midi.layers >= 2",
+                        profile.name
+                    )));
+                }
+                continue;
+            }
+            if organ == "midi.layers" {
+                if !(1..=8).contains(&layer_count) || layer_select.is_none() && layer_count > 1 {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: midi.layers = {action:?} wants 1..8 and a layer_select when > 1",
+                        profile.name
+                    )));
+                }
+                continue;
+            }
+            if let Some(rest) = organ.strip_prefix("midi.layer") {
+                let Some((number, rest)) = rest.split_once('.') else {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {organ} = {action:?} is not midi.layerN.<organ>",
+                        profile.name
+                    )));
+                };
+                let number: u8 = number.parse().map_err(|_| {
+                    ProfileError::Invalid(format!(
+                        "{}: {organ} = {action:?} has no layer number",
+                        profile.name
+                    ))
+                })?;
+                if number >= layer_count || layer_count < 2 {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {} names layer {number}, but midi.layers is {layer_count}",
+                        profile.name, organ
+                    )));
+                }
+                let stripped = format!("midi.{rest}");
+                if MidiOrgan::parse(&stripped).is_none() || Action::parse(action).is_none() {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {organ} = {action:?} is not a MIDI organ bound to an action",
+                        profile.name
+                    )));
+                }
+                continue;
+            }
+            if let Some(rest) = organ.strip_prefix("midi.lights.layer") {
+                let Some((number, rest)) = rest.split_once('.') else {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {organ} = {action:?} is not midi.lights.layerN.<organ>.<event>",
+                        profile.name
+                    )));
+                };
+                let number: u8 = number.parse().map_err(|_| {
+                    ProfileError::Invalid(format!(
+                        "{}: {organ} = {action:?} has no layer number",
+                        profile.name
+                    ))
+                })?;
+                if number >= layer_count || layer_count < 2 {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {} names layer {number}, but midi.layers is {layer_count}",
+                        profile.name, organ
+                    )));
+                }
+                let stripped = format!("midi.lights.{rest}");
+                match Setting::parse(&stripped, action) {
+                    Some(Ok(Setting::Lamp(rule))) => {
+                        if parse_lamp_organ(&rule.organ).is_none() {
+                            return Err(ProfileError::Invalid(format!(
+                                "{}: {organ} is not a MIDI lamp organ",
+                                profile.name
+                            )));
+                        }
+                        continue;
+                    }
+                    _ => {
+                        return Err(ProfileError::Invalid(format!(
+                            "{}: {organ} = {action:?} is not a layered MIDI lamp rule",
+                            profile.name
+                        )));
+                    }
+                }
+            }
             if organ == SHIFT_SETTING {
-                if parse_shift_setting(action).is_none() {
+                if parse_shift_organs(action).is_none() {
                     return Err(ProfileError::Invalid(format!(
                         "{}: {SHIFT_SETTING} = {action:?} is not a MIDI organ",
                         profile.name
@@ -303,19 +402,24 @@ fn validate_bindings(family: &str, profile: &Profile) -> Result<(), ProfileError
                 continue;
             }
             if organ.starts_with("midi.lights.") {
-                let Some(Ok(Setting::Lamp(rule))) = Setting::parse(organ, action) else {
-                    return Err(ProfileError::Invalid(format!(
-                        "{}: {organ} = {action:?} is not a MIDI lamp rule (lights.<ch1..16.note|cc.N>.<event>)",
-                        profile.name
-                    )));
-                };
-                if parse_lamp_organ(&rule.organ).is_none() {
-                    return Err(ProfileError::Invalid(format!(
-                        "{}: {:?} is not a MIDI lamp organ (ch1..16.note/cc.N expected)",
-                        profile.name, rule.organ
-                    )));
+                match Setting::parse(organ, action) {
+                    Some(Ok(Setting::Lamp(rule))) => {
+                        if parse_lamp_organ(&rule.organ).is_none() {
+                            return Err(ProfileError::Invalid(format!(
+                                "{}: {:?} is not a MIDI lamp organ (ch1..16.note/cc.N expected)",
+                                profile.name, rule.organ
+                            )));
+                        }
+                        continue;
+                    }
+                    Some(Ok(Setting::Light(LightSetting::RefreshMs(_)))) => continue,
+                    _ => {
+                        return Err(ProfileError::Invalid(format!(
+                            "{}: {organ} = {action:?} is not a MIDI lamp rule (lights.<ch1..16.note|cc.N>.<event>) or midi.lights.refresh_ms",
+                            profile.name
+                        )));
+                    }
                 }
-                continue;
             }
             if MidiOrgan::parse(organ).is_none() {
                 return Err(ProfileError::Invalid(format!(

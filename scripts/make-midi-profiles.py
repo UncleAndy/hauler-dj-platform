@@ -46,6 +46,32 @@ LPD8_HOTCUES = {
 }
 
 
+# Lamp facts of the same preset (owner's instruction 16.12): its XML `<outputs/>` is empty, and the script drives
+# the LEDs by a 300 ms timer over `hotcues`/`loops` tables through `lightLED` (state 1/0), so the static extractor
+# below cannot see them. The default hotcue bank 1 and the four `loop_enabled` LEDs are the part that maps to our
+# event vocabulary; banks 2..5 and the beatloop-length LEDs have no event here and stay out rather than guessed.
+# Monochrome pads: every colour name turns the LED on (value 1), and `off` turns it off (value 0).
+LPD8_CHANNELS = {"Channel1": 1, "Channel2": 2, "Sampler1": 3, "Sampler2": 4}
+LPD8_COLOURS = [
+    "off", "red", "carrot", "orange", "honey", "yellow", "lime", "green",
+    "aqua", "celeste", "sky", "blue", "purple", "fuscia", "magenta",
+    "azalea", "salmon", "white",
+]
+
+
+def lp8_lamp_facts(file_stem: str) -> list[tuple[str, str, int, int]]:
+    """Static lamp facts translated by hand from the LPD8 script behaviour (no JS copied)."""
+    if file_stem != "Akai-LPD8-RK":
+        return []
+    rules = []
+    for group, deck in LPD8_DECKS.items():
+        channel = LPD8_CHANNELS[group]
+        for control, slot in LPD8_HOTCUES[group].items():
+            rules.append((f"ch{channel}.note.{control}", f"hotcue_{slot}_{deck}", 1, 0))
+        rules.append((f"ch{channel}.cc.1", f"loop_{deck}", 1, 0))
+    return rules
+
+
 def script_action(file_stem: str, group: str, key: str, midino: str) -> str | None:
     """Script-bound control analysed by hand into one of our actions (behaviour only, no JS copied)."""
     if file_stem != "Akai-LPD8-RK":
@@ -774,7 +800,8 @@ def build(mixxx_dir: str):
         # values are not guessed and the uniform 127/0 rows of that preset are kept alone.
         raw_xml = _xml_output_rules(path, root)
         raw_js = [(organ, event, 0x7F, 0x00) for organ, event in _js_output_rules(path, root, js_functions)]
-        candidates = raw_xml + raw_js
+        manual_lamps = lp8_lamp_facts(os.path.basename(path).removesuffix(".midi.xml"))
+        candidates = raw_xml + raw_js + manual_lamps
         pairs = {(on, off) for _, _, on, off in candidates}
         if len(pairs) > 1:
             skipped_mixed = sum(1 for _, _, on, off in candidates if (on, off) != (0x7F, 0x00))
@@ -783,11 +810,19 @@ def build(mixxx_dir: str):
             pairs = {(0x7F, 0x00)}
         pair = next(iter(pairs)) if pairs else (0x7F, 0x00)
         if pairs and pair != (0x7F, 0x00):
-            bindings["midi.lights.colours.yellow"] = f"value:{pair[0]}"
-            bindings["midi.lights.colours.red"] = f"value:{pair[0]}"
-            bindings["midi.lights.colours.off"] = f"value:{pair[1]}"
+            if manual_lamps:
+                # A monochrome panel: every colour name is the same on value, so a rule in any
+                # colour still lights it and only `off` is dark.
+                for colour in LPD8_COLOURS:
+                    bindings[f"midi.lights.colours.{colour}"] = (
+                        f"value:{pair[1]}" if colour == "off" else f"value:{pair[0]}"
+                    )
+            else:
+                bindings["midi.lights.colours.yellow"] = f"value:{pair[0]}"
+                bindings["midi.lights.colours.red"] = f"value:{pair[0]}"
+                bindings["midi.lights.colours.off"] = f"value:{pair[1]}"
             output_stats["palettes"] += 1
-        for source_rules, source in ((raw_xml, "xml"), (raw_js, "js")):
+        for source_rules, source in ((raw_xml, "xml"), (raw_js, "js"), (manual_lamps, "manual")):
             for organ, event, on, off in source_rules:
                 if (on, off) != pair:
                     continue
@@ -864,7 +899,7 @@ def main() -> int:
     lamps = sum(1 for item in profiles for organ, _ in item[2] if organ.startswith("midi.lights."))
     print(f"profiles: {len(profiles)} controllers, {total} rows ({total - lamps} bindings + {lamps} lamp rules)")
     print(
-        f"lamp facts: xml {output_stats['xml']}, js {output_stats['js']}, "
+        f"lamp facts: xml {output_stats['xml']}, js {output_stats['js']}, manual {output_stats['manual']}, "
         f"palettes {output_stats['palettes']}, mixed_onoff skipped {output_stats['mixed_onoff']}, "
         f"duplicates {output_stats['duplicate']}"
     )

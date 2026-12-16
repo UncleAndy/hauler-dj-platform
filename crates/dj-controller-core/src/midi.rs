@@ -90,7 +90,7 @@ impl MidiOrgan {
 /// turns Note On into Note Off), shift the control/note number (`control+36` is how Xone K2 selects amber instead of
 /// red) and choose the value (`value:4` is the black of Launchpad Mini). No field means the default: 127 for a colour,
 /// 0 for off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MidiColour {
     /// Added to the status byte of the base organ.
     pub status_delta: i16,
@@ -98,11 +98,75 @@ pub struct MidiColour {
     pub control_delta: i16,
     /// Explicit value, or `None` for the default 127/0.
     pub value: Option<u8>,
+    /// A full SysEx template (`F0 ... F7`) instead of a short channel message.
+    pub sysex: Option<SysexTemplate>,
+}
+
+/// One piece of a SysEx palette template: a literal byte or a placeholder filled from the
+/// lamp organ and the chosen colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SysexPart {
+    /// Literal byte (`00..7f`, or the `f0`/`f7` delimiters).
+    Byte(u8),
+    /// The number of the lamp's Note or Control Change.
+    Control,
+    /// The channel of the lamp (`0..15`, the wire byte).
+    Channel,
+    /// Red channel of the colour, scaled to seven bits (`rgb >> 1`).
+    Red,
+    /// Green channel of the colour, scaled to seven bits.
+    Green,
+    /// Blue channel of the colour, scaled to seven bits.
+    Blue,
+}
+
+/// A SysEx palette template: `F0 ... F7` with optional `{control}`, `{channel}`, `{r}`, `{g}`, `{b}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SysexTemplate {
+    /// Template parts in wire order.
+    pub parts: Vec<SysexPart>,
+}
+
+impl SysexTemplate {
+    /// Renders the template for one lamp organ and colour.
+    #[must_use]
+    pub fn render(
+        &self,
+        channel: u8,
+        number: u8,
+        colour: crate::lighting::Colour,
+    ) -> Option<Vec<u8>> {
+        if self.parts.len() > 64 {
+            return None;
+        }
+        let rgb = colour.rgb();
+        let mut bytes = Vec::with_capacity(self.parts.len());
+        for part in &self.parts {
+            let byte = match part {
+                SysexPart::Byte(value) => *value,
+                SysexPart::Control => number & 0x7f,
+                SysexPart::Channel => channel & 0x0f,
+                SysexPart::Red => rgb[0] >> 1,
+                SysexPart::Green => rgb[1] >> 1,
+                SysexPart::Blue => rgb[2] >> 1,
+            };
+            bytes.push(byte);
+        }
+        Some(bytes)
+    }
 }
 
 impl MidiColour {
-    /// Parses `[status+Δ] [control+Δ] [value:N]`; strict about tokens, ranges and duplicates.
+    /// Parses `[status+Δ] [control+Δ] [value:N]` or a `sysex:<template>`; strict about tokens,
+    /// ranges and duplicates.
     pub fn parse(text: &str) -> Result<Self, String> {
+        let text = text.trim();
+        if let Some(template) = text.strip_prefix("sysex:") {
+            return parse_sysex_template(template).map(|sysex| Self {
+                sysex: Some(sysex),
+                ..Self::default()
+            });
+        }
         let mut colour = Self::default();
         let mut seen_status = false;
         let mut seen_control = false;
@@ -144,6 +208,56 @@ impl MidiColour {
         }
         Ok(colour)
     }
+}
+
+/// Parses the bytes after `sysex:`: hex data bytes and placeholders `{control}`, `{channel}`,
+/// `{r}`, `{g}`, `{b}`. The message must start with `f0`, end with `f7`, and stay within 64 bytes.
+fn parse_sysex_template(text: &str) -> Result<SysexTemplate, String> {
+    let mut parts = Vec::new();
+    for token in text.split_whitespace() {
+        let part = match token {
+            "{control}" | "{note}" => SysexPart::Control,
+            "{channel}" => SysexPart::Channel,
+            "{r}" | "{red}" => SysexPart::Red,
+            "{g}" | "{green}" => SysexPart::Green,
+            "{b}" | "{blue}" => SysexPart::Blue,
+            other if other.starts_with('{') => {
+                return Err(format!("unknown SysEx placeholder: {other:?}"));
+            }
+            other => {
+                if other.len() != 2 || !other.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(format!("a SysEx byte is two hex digits, not {other:?}"));
+                }
+                let byte = u8::from_str_radix(other, 16)
+                    .map_err(|_| format!("a SysEx byte is two hex digits, not {other:?}"))?;
+                if byte > 0x7f && byte != 0xf0 && byte != 0xf7 {
+                    return Err(format!(
+                        "a SysEx data byte is 00..7f (f0/f7 only as delimiters), not {other:?}"
+                    ));
+                }
+                SysexPart::Byte(byte)
+            }
+        };
+        parts.push(part);
+    }
+    if parts.len() < 2 || parts.len() > 64 {
+        return Err(format!(
+            "a SysEx template has 2..64 bytes, not {}",
+            parts.len()
+        ));
+    }
+    if parts.first() != Some(&SysexPart::Byte(0xf0)) || parts.last() != Some(&SysexPart::Byte(0xf7))
+    {
+        return Err("a SysEx template starts with f0 and ends with f7".to_string());
+    }
+    for (index, part) in parts.iter().enumerate() {
+        if let SysexPart::Byte(byte) = part
+            && ((*byte == 0xf0 && index != 0) || (*byte == 0xf7 && index + 1 != parts.len()))
+        {
+            return Err("f0 and f7 are allowed only at the ends of a SysEx template".to_string());
+        }
+    }
+    Ok(SysexTemplate { parts })
 }
 
 fn parse_delta(text: &str) -> Option<i16> {
@@ -205,9 +319,23 @@ pub fn parse_lamp_organ(organ: &str) -> Option<MidiOrgan> {
 /// `midi.shift` presses, which the shared command builder already treats as the Shift modifier.
 pub const SHIFT_SETTING: &str = "midi.shift";
 
-/// Parses the value of [`SHIFT_SETTING`].
+/// Parses the value of [`SHIFT_SETTING`] as one organ or a comma-separated list.
+pub fn parse_shift_organs(value: &str) -> Option<Vec<MidiOrgan>> {
+    let mut organs = Vec::new();
+    for piece in value.split(',') {
+        let piece = piece.trim();
+        if piece.is_empty() {
+            return None;
+        }
+        organs.push(MidiOrgan::parse(piece)?);
+    }
+    (!organs.is_empty()).then_some(organs)
+}
+
+/// Parses one Shift organ (the first of `parse_shift_organs`); kept for callers that only
+/// need the old single-organ spelling.
 pub fn parse_shift_setting(value: &str) -> Option<MidiOrgan> {
-    MidiOrgan::parse(value.trim())
+    parse_shift_organs(value).and_then(|mut organs| (!organs.is_empty()).then(|| organs.remove(0)))
 }
 
 fn seven_bit(text: &str) -> Option<u8> {
@@ -301,7 +429,8 @@ mod tests {
             Ok(MidiColour {
                 status_delta: 0,
                 control_delta: 0,
-                value: Some(5)
+                value: Some(5),
+                sysex: None
             })
         );
         assert_eq!(
@@ -309,7 +438,8 @@ mod tests {
             Ok(MidiColour {
                 status_delta: -16,
                 control_delta: 36,
-                value: Some(127)
+                value: Some(127),
+                sysex: None
             })
         );
         for bad in [
@@ -326,6 +456,36 @@ mod tests {
     }
 
     #[test]
+    fn a_sysex_palette_template_parses_and_renders() {
+        let descriptor = MidiColour::parse("sysex:f0 00 20 29 02 18 0b {control} {r} {g} {b} f7")
+            .unwrap_or_else(|why| panic!("{why}"));
+        let Some(template) = descriptor.sysex.as_ref() else {
+            panic!("a SysEx template");
+        };
+        assert_eq!(
+            template.render(0, 0x2b, crate::lighting::Colour::Red),
+            Some(vec![
+                0xf0, 0x00, 0x20, 0x29, 0x02, 0x18, 0x0b, 0x2b, 0x7f, 0, 0, 0xf7
+            ])
+        );
+        assert_eq!(
+            template.render(0, 0x2b, crate::lighting::Colour::Green),
+            Some(vec![
+                0xf0, 0x00, 0x20, 0x29, 0x02, 0x18, 0x0b, 0x2b, 0, 0x7f, 0, 0xf7
+            ])
+        );
+        for bad in [
+            "sysex:",
+            "sysex:00 20 f7",
+            "sysex:f0 {wat} f7",
+            "sysex:f0 80 f7",
+            "sysex:f0 00 f7 f0 00 f7",
+        ] {
+            assert!(MidiColour::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+    }
+
+    #[test]
     fn a_palette_line_names_a_colour_and_leaves_other_lines_alone() {
         let parsed = parse_palette_setting("midi.lights.colours.red", "value:5");
         assert_eq!(
@@ -335,7 +495,8 @@ mod tests {
                 MidiColour {
                     status_delta: 0,
                     control_delta: 0,
-                    value: Some(5)
+                    value: Some(5),
+                    sysex: None
                 }
             )))
         );

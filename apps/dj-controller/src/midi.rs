@@ -15,10 +15,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dj_controller_core::lighting::{Blink, Colour, Rule};
+use dj_controller_core::lighting::{Blink, Colour, LightSetting, Rule, Setting};
 use dj_controller_core::midi::{
     MidiColour, MidiKind, MidiOrgan, SHIFT_SETTING, parse_lamp_organ, parse_palette_setting,
-    parse_shift_setting,
+    parse_shift_organs,
 };
 use dj_controller_core::{Action, ControlEvent};
 use dj_midi::{MidiMessage, OutMessage};
@@ -32,12 +32,96 @@ pub struct MidiControl {
     pub coalesce: bool,
 }
 
-/// The Shift organ a profile names, if it names one (`midi.shift = "midi.ch1.note.60"`).
+/// Profile settings that describe controller-local layers (`midi.layers`, `midi.layer_select`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LayerSettings {
+    /// Number of layers (1 means no layer switching).
+    pub count: u8,
+    /// The organ that cycles layers, if any.
+    pub select: Option<MidiOrgan>,
+}
+
+/// Reads the layer settings from a profile.
 #[must_use]
-pub fn shift_organ(bindings: &BTreeMap<String, String>) -> Option<MidiOrgan> {
+pub fn layers_from_bindings(bindings: &BTreeMap<String, String>) -> LayerSettings {
+    let count = bindings
+        .get("midi.layers")
+        .and_then(|value| value.trim().parse::<u8>().ok())
+        .filter(|count| (1..=8).contains(count))
+        .unwrap_or(1);
+    let select = bindings
+        .get("midi.layer_select")
+        .and_then(|value| MidiOrgan::parse(value.trim()));
+    LayerSettings { count, select }
+}
+
+/// The bindings of one layer: layer-qualified keys lose their `layerN.` segment when they belong
+/// to the active layer, and keys of other layers disappear. Global keys (palette, refresh, shift
+/// and unqualified bindings) stay in every layer.
+#[must_use]
+pub fn bindings_for_layer(
+    bindings: &BTreeMap<String, String>,
+    layer: u8,
+) -> BTreeMap<String, String> {
+    let mut view = BTreeMap::new();
+    for (key, value) in bindings {
+        if key == "midi.layers" || key == "midi.layer_select" {
+            continue;
+        }
+        if let Some(rest) = key.strip_prefix("midi.lights.layer") {
+            if let Some((number, rest)) = rest.split_once('.')
+                && number.parse::<u8>().ok() == Some(layer)
+            {
+                view.insert(format!("midi.lights.{rest}"), value.clone());
+            }
+            continue;
+        }
+        if let Some(rest) = key.strip_prefix("midi.layer") {
+            if let Some((number, rest)) = rest.split_once('.')
+                && number.parse::<u8>().ok() == Some(layer)
+            {
+                view.insert(format!("midi.{rest}"), value.clone());
+            }
+            continue;
+        }
+        view.insert(key.clone(), value.clone());
+    }
+    view
+}
+
+/// Whether an input message is a press of the layer selector (NoteOn or ProgramChange).
+#[must_use]
+pub fn layer_selector_pressed(message: MidiMessage, organ: &MidiOrgan) -> bool {
+    let Some(channel) = organ.channel else {
+        return false;
+    };
+    match (message, organ.kind) {
+        (
+            MidiMessage::NoteOn {
+                channel: got,
+                note,
+                velocity,
+            },
+            MidiKind::Note(want),
+        ) => got == channel && note == want && velocity > 0,
+        (
+            MidiMessage::ProgramChange {
+                channel: got,
+                program,
+            },
+            MidiKind::ProgramChange(want),
+        ) => got == channel && program == want,
+        _ => false,
+    }
+}
+
+/// The Shift organs a profile names (`midi.shift = "midi.ch1.note.60, midi.ch1.cc.1"`).
+#[must_use]
+pub fn shift_organs(bindings: &BTreeMap<String, String>) -> Vec<MidiOrgan> {
     bindings
         .get(SHIFT_SETTING)
-        .and_then(|value| parse_shift_setting(value))
+        .and_then(|value| parse_shift_organs(value))
+        .unwrap_or_default()
 }
 
 /// Turns one MIDI message into the control event the profile asks for, or nothing when no line binds it.
@@ -47,7 +131,7 @@ pub fn shift_organ(bindings: &BTreeMap<String, String>) -> Option<MidiOrgan> {
 pub fn controls_for(
     message: MidiMessage,
     bindings: &BTreeMap<String, String>,
-    shift: Option<MidiOrgan>,
+    shift: &[MidiOrgan],
     pressed: &mut BTreeMap<String, bool>,
 ) -> Vec<MidiControl> {
     let (channel, kind, level, raw_cc, button_level) = match message {
@@ -84,10 +168,8 @@ pub fn controls_for(
         ),
     };
 
-    // The Shift organ is a setting, not a binding: its events become the modifier the shared builder already knows.
-    if let Some(organ) = shift
-        && organ.matches(channel, kind)
-    {
+    // The Shift organ(s) are a setting, not a binding: their events become the modifier the shared builder knows.
+    if shift.iter().any(|organ| organ.matches(channel, kind)) {
         let is_cc = matches!(kind, MidiKind::ControlChange(_));
         let event = if is_cc {
             let Some(event) =
@@ -197,6 +279,19 @@ fn find_binding(
     None
 }
 
+/// The profile's `midi.lights.refresh_ms` setting, or zero when the panel only needs changes.
+#[must_use]
+pub fn refresh_ms_from_bindings(bindings: &BTreeMap<String, String>) -> u64 {
+    for (key, value) in bindings {
+        if let Some(Ok(Setting::Light(LightSetting::RefreshMs(period)))) =
+            Setting::parse(key, value)
+        {
+            return u64::from(period);
+        }
+    }
+    0
+}
+
 /// The colour palette a MIDI profile carries: how each colour reaches the wire.
 pub fn palette_from_bindings(bindings: &BTreeMap<String, String>) -> BTreeMap<Colour, MidiColour> {
     let mut palette = BTreeMap::new();
@@ -218,11 +313,21 @@ fn lamp_message(
     colour: Colour,
     palette: &BTreeMap<Colour, MidiColour>,
 ) -> Option<OutMessage> {
-    let patch = palette.get(&colour).copied().unwrap_or_default();
+    let patch = palette.get(&colour).cloned().unwrap_or_default();
     let value = patch
         .value
         .unwrap_or(if colour == Colour::Off { 0 } else { 127 });
     let base_channel = organ.channel?;
+    if let Some(template) = &patch.sysex {
+        let number = match organ.kind {
+            MidiKind::Note(note) => note,
+            MidiKind::ControlChange(controller) => controller,
+            MidiKind::PitchBend | MidiKind::ProgramChange(_) => return None,
+        };
+        return template
+            .render(base_channel, number, colour)
+            .map(OutMessage::SysEx);
+    }
     match organ.kind {
         MidiKind::Note(note) => {
             let note = u8::try_from(i16::from(note) + patch.control_delta)
@@ -311,8 +416,8 @@ where
         if last.get(organ) == Some(message) {
             continue;
         }
-        send(*message)?;
-        last.insert(organ.clone(), *message);
+        send(message.clone())?;
+        last.insert(organ.clone(), message.clone());
         sent += 1;
     }
     last.retain(|organ, _| now.contains_key(organ));
@@ -342,7 +447,7 @@ mod tests {
                 value: 64,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         assert_eq!(out.len(), 1);
@@ -363,7 +468,7 @@ mod tests {
                     value,
                 },
                 &map,
-                None,
+                &[],
                 pressed,
             )
         };
@@ -398,7 +503,7 @@ mod tests {
                     value,
                 },
                 &map,
-                None,
+                &[],
                 pressed,
             )
         };
@@ -423,7 +528,7 @@ mod tests {
                 velocity: 100,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         assert_eq!(down[0].event.control, "midi.ch2.note.60");
@@ -434,7 +539,7 @@ mod tests {
                 note: 60,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         assert!(up[0].event.value <= 0.5);
@@ -451,7 +556,7 @@ mod tests {
                 velocity: 1,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         assert_eq!(out.len(), 1);
@@ -470,7 +575,7 @@ mod tests {
                     value: 100
                 },
                 &map,
-                None,
+                &[],
                 &mut pressed
             )
             .is_empty()
@@ -480,8 +585,8 @@ mod tests {
     #[test]
     fn the_shift_setting_turns_its_organ_into_the_modifier() {
         let map = bindings(&[("midi.shift", "midi.ch1.note.60")]);
-        let shift = shift_organ(&map);
-        assert!(shift.is_some());
+        let shift = shift_organs(&map);
+        assert!(!shift.is_empty());
         let mut pressed = BTreeMap::new();
         let down = controls_for(
             MidiMessage::NoteOn {
@@ -490,7 +595,7 @@ mod tests {
                 velocity: 127,
             },
             &map,
-            shift,
+            &shift,
             &mut pressed,
         );
         assert_eq!(down.len(), 1);
@@ -502,7 +607,7 @@ mod tests {
                 note: 60,
             },
             &map,
-            shift,
+            &shift,
             &mut pressed,
         );
         assert_eq!(up[0].event.control, "midi.shift");
@@ -519,7 +624,7 @@ mod tests {
                 value: 0,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         assert!((centre[0].event.value - 0.5).abs() < 1e-3);
@@ -529,7 +634,7 @@ mod tests {
                 value: 8191,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         assert!((top[0].event.value - 1.0).abs() < 1e-4);
@@ -554,7 +659,7 @@ mod tests {
                 velocity: 127,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         assert_eq!(
@@ -572,7 +677,7 @@ mod tests {
                 value: 64,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         let commands = f1_commands(&fader[0].event, &mut F1Modifiers::new(false), &state, &map);
@@ -589,7 +694,7 @@ mod tests {
                 value: 1,
             },
             &map,
-            None,
+            &[],
             &mut pressed,
         );
         assert_eq!(
@@ -648,6 +753,7 @@ mod tests {
                 status_delta: 0,
                 control_delta: 0,
                 value: Some(5),
+                sysex: None,
             },
         );
         palette.insert(
@@ -656,6 +762,7 @@ mod tests {
                 status_delta: 0,
                 control_delta: 36,
                 value: Some(127),
+                sysex: None,
             },
         );
         palette.insert(
@@ -664,6 +771,7 @@ mod tests {
                 status_delta: -16,
                 control_delta: 0,
                 value: None,
+                sysex: None,
             },
         );
         let rules = vec![
@@ -788,6 +896,16 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_period_is_read_from_the_profile() {
+        let map = bindings(&[
+            ("midi.lights.refresh_ms", "300"),
+            ("midi.ch1.note.60", "deck_a.play"),
+        ]);
+        assert_eq!(refresh_ms_from_bindings(&map), 300);
+        assert_eq!(refresh_ms_from_bindings(&bindings(&[])), 0);
+    }
+
+    #[test]
     fn a_profile_palette_parses_from_its_bindings() {
         let map = bindings(&[
             ("midi.lights.colours.red", "value:5"),
@@ -849,6 +967,64 @@ mod tests {
             send_lamp_changes(&mut last, &lit, |_| Ok(())),
             Ok(1),
             "the retry sends the changed value"
+        );
+    }
+
+    #[test]
+    fn a_sysex_palette_reaches_the_wire_through_lamp_message() {
+        let palette = palette_from_bindings(&bindings(&[(
+            "midi.lights.colours.red",
+            "sysex:f0 00 20 29 02 18 0b {control} {r} {g} {b} f7",
+        )]));
+        let organ = match parse_lamp_organ("ch1.note.43") {
+            Some(organ) => organ,
+            None => panic!("ch1.note.43 is a lamp organ"),
+        };
+        assert_eq!(
+            lamp_message(&organ, Colour::Red, &palette),
+            Some(OutMessage::SysEx(vec![
+                0xf0, 0x00, 0x20, 0x29, 0x02, 0x18, 0x0b, 43, 0x7f, 0, 0, 0xf7
+            ]))
+        );
+    }
+
+    #[test]
+    fn layers_strip_only_the_active_layer_and_keep_global_keys() {
+        let map = bindings(&[
+            ("midi.layers", "2"),
+            ("midi.layer_select", "midi.ch1.note.0"),
+            ("midi.layer0.ch1.note.43", "deck_a.hotcue_1"),
+            ("midi.layer1.ch1.note.43", "deck_a.hotcue_7"),
+            ("midi.lights.layer0.ch1.note.43.hotcue_1_a", "red"),
+            ("midi.lights.layer1.ch1.note.43.hotcue_7_a", "green"),
+            ("midi.lights.colours.red", "value:1"),
+        ]);
+        let settings = layers_from_bindings(&map);
+        assert_eq!(settings.count, 2);
+        let zero = bindings_for_layer(&map, 0);
+        assert_eq!(
+            zero.get("midi.ch1.note.43").map(String::as_str),
+            Some("deck_a.hotcue_1")
+        );
+        assert_eq!(
+            zero.get("midi.lights.ch1.note.43.hotcue_1_a")
+                .map(String::as_str),
+            Some("red")
+        );
+        assert_eq!(
+            zero.get("midi.lights.colours.red").map(String::as_str),
+            Some("value:1")
+        );
+        assert!(!zero.contains_key("midi.layer_select"));
+        let one = bindings_for_layer(&map, 1);
+        assert_eq!(
+            one.get("midi.ch1.note.43").map(String::as_str),
+            Some("deck_a.hotcue_7")
+        );
+        assert_eq!(
+            one.get("midi.lights.ch1.note.43.hotcue_7_a")
+                .map(String::as_str),
+            Some("green")
         );
     }
 }

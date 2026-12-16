@@ -40,7 +40,7 @@ pub enum MidiMessage {
 /// One MIDI message sent back to a controller, usually lighting an LED or moving a motor.
 ///
 /// The channel is 0-based here (`0..=15`), as it is in the wire byte; a profile spells it `ch1`…`ch16`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutMessage {
     /// A note went down; `value` is velocity (`1..=127`; 0 is the common dark value).
     NoteOn { channel: u8, note: u8, value: u8 },
@@ -54,32 +54,36 @@ pub enum OutMessage {
     },
     /// The pitch wheel moved: signed 14-bit value, `-8192..=8191`, centre 0.
     PitchBend { channel: u8, value: i16 },
+    /// A complete SysEx message (F0 ... F7), for RGB pads and other long LED messages.
+    SysEx(Vec<u8>),
 }
 
 impl OutMessage {
-    /// The bytes this message puts on the wire: always three, as short channel messages are.
+    /// The bytes this message puts on the wire: three for short channel messages, the whole
+    /// sequence for SysEx.
     #[must_use]
-    pub fn encode(self) -> [u8; 3] {
+    pub fn encode(&self) -> Vec<u8> {
         match self {
             Self::NoteOn {
                 channel,
                 note,
                 value,
-            } => [0x90 | (channel & 0x0f), note & 0x7f, value & 0x7f],
-            Self::NoteOff { channel, note } => [0x80 | (channel & 0x0f), note & 0x7f, 0],
+            } => vec![0x90 | (channel & 0x0f), note & 0x7f, value & 0x7f],
+            Self::NoteOff { channel, note } => vec![0x80 | (channel & 0x0f), note & 0x7f, 0],
             Self::ControlChange {
                 channel,
                 controller,
                 value,
-            } => [0xb0 | (channel & 0x0f), controller & 0x7f, value & 0x7f],
+            } => vec![0xb0 | (channel & 0x0f), controller & 0x7f, value & 0x7f],
             Self::PitchBend { channel, value } => {
-                let raw = i32::from(value.clamp(-8192, 8191)) + 8192;
-                [
+                let raw = i32::from((*value).clamp(-8192, 8191)) + 8192;
+                vec![
                     0xe0 | (channel & 0x0f),
                     (raw & 0x7f) as u8,
                     ((raw >> 7) & 0x7f) as u8,
                 ]
             }
+            Self::SysEx(bytes) => bytes.clone(),
         }
     }
 }
@@ -525,7 +529,7 @@ mod tests {
                 value: 127
             }
             .encode(),
-            [0x92, 60, 127]
+            vec![0x92, 60, 127]
         );
         assert_eq!(
             OutMessage::NoteOff {
@@ -533,7 +537,7 @@ mod tests {
                 note: 60
             }
             .encode(),
-            [0x8f, 60, 0]
+            vec![0x8f, 60, 0]
         );
         assert_eq!(
             OutMessage::ControlChange {
@@ -542,7 +546,7 @@ mod tests {
                 value: 64
             }
             .encode(),
-            [0xb1, 7, 64]
+            vec![0xb1, 7, 64]
         );
         assert_eq!(
             OutMessage::PitchBend {
@@ -550,7 +554,7 @@ mod tests {
                 value: 0
             }
             .encode(),
-            [0xe0, 0, 64]
+            vec![0xe0, 0, 64]
         );
         assert_eq!(
             OutMessage::PitchBend {
@@ -558,7 +562,7 @@ mod tests {
                 value: 8191
             }
             .encode(),
-            [0xe0, 0x7f, 0x7f]
+            vec![0xe0, 0x7f, 0x7f]
         );
         assert_eq!(
             OutMessage::PitchBend {
@@ -566,7 +570,11 @@ mod tests {
                 value: -8192
             }
             .encode(),
-            [0xe0, 0, 0]
+            vec![0xe0, 0, 0]
+        );
+        assert_eq!(
+            OutMessage::SysEx(vec![0xf0, 0x00, 0x20, 0x29, 0xf7]).encode(),
+            vec![0xf0, 0x00, 0x20, 0x29, 0xf7]
         );
     }
 

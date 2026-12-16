@@ -696,9 +696,13 @@ fn midi_worker(
         "dj-controller: {name} is read from MIDI input {:?}",
         input.name()
     );
-    let shift = midi::shift_organ(&bindings);
-    let rules = lamp_rules(&bindings);
-    let palette = midi::palette_from_bindings(&bindings);
+    let layer_settings = midi::layers_from_bindings(&bindings);
+    let mut active_layer = 0u8;
+    let mut view = midi::bindings_for_layer(&bindings, active_layer);
+    let mut shift = midi::shift_organs(&view);
+    let mut rules = lamp_rules(&view);
+    let mut palette = midi::palette_from_bindings(&view);
+    let refresh_ms = midi::refresh_ms_from_bindings(&view);
     let mut output = if rules.is_empty() {
         None
     } else {
@@ -726,9 +730,16 @@ fn midi_worker(
     let mut pending: std::collections::HashMap<String, dj_domain::DjCommand> =
         std::collections::HashMap::new();
     let mut last_flush = std::time::Instant::now();
+    let mut last_refresh = std::time::Instant::now();
     let mut said_present_at: Option<std::time::Instant> = None;
     loop {
         if !rules.is_empty() && output.is_some() {
+            if refresh_ms > 0
+                && last_refresh.elapsed() >= std::time::Duration::from_millis(refresh_ms)
+            {
+                last_frame.clear();
+                last_refresh = std::time::Instant::now();
+            }
             let frame = playing.lock().ok().map(|state| {
                 let blink_on = (lights_began.elapsed().as_millis() / 250).is_multiple_of(2);
                 midi::lamp_frame(&rules, &palette, &state, state.connected, blink_on)
@@ -781,7 +792,19 @@ fn midi_worker(
         let Some(message) = dj_midi::parse(&raw) else {
             continue;
         };
-        let controls = midi::controls_for(message, &bindings, shift, &mut pressed);
+        if layer_settings.count > 1
+            && let Some(selector) = layer_settings.select
+            && midi::layer_selector_pressed(message, &selector)
+        {
+            active_layer = (active_layer + 1) % layer_settings.count;
+            view = midi::bindings_for_layer(&bindings, active_layer);
+            shift = midi::shift_organs(&view);
+            rules = lamp_rules(&view);
+            palette = midi::palette_from_bindings(&view);
+            last_frame.clear();
+            continue;
+        }
+        let controls = midi::controls_for(message, &view, &shift, &mut pressed);
         if let Ok(state) = playing.lock() {
             for control in controls {
                 let commands = f1_commands(&control.event, &mut modifiers, &state, &bindings);
@@ -866,6 +889,7 @@ impl F1Lights {
                     LightSetting::Resting(colour) => lights.resting = colour,
                     LightSetting::Brightness(level) => lights.brightness = level,
                     LightSetting::Night(on) => lights.night = on,
+                    LightSetting::RefreshMs(_) => {}
                 },
                 Some(Ok(Setting::Mode(ModeSetting::ShiftLock(on)))) => lights.shift_lock = on,
                 _ => {}
@@ -5632,6 +5656,11 @@ struct DeckFactsShared {
     active_loop: [bool; 4],
     /// Whether the track is inside its last seconds: the panel's warning lamps answer it.
     end_warning: [bool; 4],
+    /// Deck effect, loop mode, metronome and analysis state for lamp events.
+    fx_enabled: [bool; 4],
+    loop_mode: [bool; 4],
+    metronome: [bool; 4],
+    analyzing: [bool; 4],
     /// Whether the channel feeds the headphones: the PFL button toggles against this, not against a guess.
     monitoring: [bool; 4],
     /// Each deck's effect, whole: the patch travels complete, so a knob or a key reads the current kind, amount and
@@ -5689,6 +5718,10 @@ impl Default for DeckFactsShared {
             loops: [[false; 8]; 4],
             active_loop: [false; 4],
             end_warning: [false; 4],
+            fx_enabled: [false; 4],
+            loop_mode: [false; 4],
+            metronome: [false; 4],
+            analyzing: [false; 4],
             monitoring: [false; 4],
             fx: [dj_domain::FxPatch::default(); 4],
             fader_asked: [None; 4],
@@ -6888,6 +6921,10 @@ fn apply_engine_snapshot(state: &mut DeckFactsShared, snapshot: &dj_domain::Snap
         state.slipped[index] = deck.slip;
         state.monitoring[index] = deck.cue;
         state.end_warning[index] = deck.end_warning;
+        state.fx_enabled[index] = deck.fx.enabled;
+        state.loop_mode[index] = deck.loop_mode;
+        state.metronome[index] = deck.metronome;
+        state.analyzing[index] = deck.analyzing;
         state.active_loop[index] = deck.loop_region.is_some();
         for slot in 0..8 {
             state.cues[index][slot] = deck.hotcues.get(slot).is_some_and(Option::is_some);
@@ -7782,10 +7819,10 @@ fn midi_send(port: Option<&str>, organ: &str, value: u8) -> Result<(), String> {
         })?,
         None => dj_midi::open_output(None)?,
     };
+    let bytes = message.encode();
     output.send(message)?;
     println!(
-        "dj-controller: sent {:02x?} to MIDI output {:?}",
-        message.encode(),
+        "dj-controller: sent {bytes:02x?} to MIDI output {:?}",
         output.name()
     );
     Ok(())
@@ -8288,6 +8325,10 @@ fn rule_holds(
         Event::Slipped(deck) => state.slipped[index(deck)],
         Event::LoopActive(deck) => state.active_loop[index(deck)],
         Event::Loaded(deck) => state.loaded[index(deck)],
+        Event::FxEnabled(deck) => state.fx_enabled[index(deck)],
+        Event::LoopMode(deck) => state.loop_mode[index(deck)],
+        Event::Metronome(deck) => state.metronome[index(deck)],
+        Event::Analyzing(deck) => state.analyzing[index(deck)],
         Event::Hotcue(deck, slot) => state.cues[index(deck)][usize::from(slot).min(7)],
         Event::Recording => state.recording,
         Event::BrowserOpen => state.browser_open,
