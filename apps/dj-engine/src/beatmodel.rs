@@ -460,11 +460,6 @@ pub fn measurements() -> usize {
 
 /// Сетка трека: уровень от модели, если она есть, иначе свой замер.
 pub fn analyse(path: &Path) -> Option<Tempo> {
-    MEASURED.fetch_add(1, Ordering::Relaxed);
-    // Which path measured this file: the external model or the built-in detector. Without this line a wrong grid on
-    // a machine we cannot see is indistinguishable from a wrong grid anywhere, and the two have different causes
-    // (owner's report, Windows, 2026-11-20).
-    crate::log::info(format!("{}: grid by {}", path.display(), source()));
     let (mono, rate) = match dj_analysis::tempo::decode_mono(path) {
         Ok(decoded) => decoded,
         Err(error) => {
@@ -472,14 +467,23 @@ pub fn analyse(path: &Path) -> Option<Tempo> {
             return None;
         }
     };
+    analyse_decoded(path, &mono, rate)
+}
+
+/// The same measurement on audio that was already decoded once for a batch pass.
+pub fn analyse_decoded(path: &Path, mono: &[f32], rate: f64) -> Option<Tempo> {
+    MEASURED.fetch_add(1, Ordering::Relaxed);
+    // Which path measured this file: the external model or the built-in detector. Without this line a wrong grid on
+    // a machine we cannot see is indistinguishable from a wrong grid anywhere, and the two have different causes
+    // (owner's report, Windows, 2026-11-20).
+    crate::log::info(format!("{}: grid by {}", path.display(), source()));
     // Один проход по модели: из одних активаций и уровень, и доли. Два прохода стоили вдвое.
     //
     // Модель может не посчитать и после удачной загрузки: на 5060 Ti сессия с CUDA отказала в памяти посреди
     // MatMul (замер владельца, 11.12), и тогда весь трек уходил к классическому детектору. Теперь отказ пробует
     // тот же `.onnx` на CPU один раз и остаётся там до конца процесса: видеокарта, которая отказала, — не повод
     // мерить хуже, и не повод спрашивать её на каждом треке.
-    let run_once =
-        || with_model(|model| prior_and_beats(model, &mono, rate, &DbnConfig::default()));
+    let run_once = || with_model(|model| prior_and_beats(model, mono, rate, &DbnConfig::default()));
     let (guess, model_beats) = match run_once() {
         Some(Ok(decoded)) => decoded,
         Some(Err(error)) => {
@@ -506,5 +510,5 @@ pub fn analyse(path: &Path) -> Option<Tempo> {
     });
     // Доли модели — предложение, а не ответ: сетку по ним принимает арбитраж по онсетам (провал
     // темпа проходит, дрожание декодера на ровном треке — нет). Без модели это прежний путь.
-    dj_analysis::tempo::detect_with_prior_and_beats(&mono, rate, prior.as_ref(), Some(&model_beats))
+    dj_analysis::tempo::detect_with_prior_and_beats(mono, rate, prior.as_ref(), Some(&model_beats))
 }

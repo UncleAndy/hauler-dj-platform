@@ -417,11 +417,40 @@ pub fn analyze_file(store: &Store, volume: &str, root: &Path, path: &Path, force
     grid || key
 }
 
+/// Measure missing Base fields from audio already decoded by the caller.
+///
+/// The batch Detailed pass needs the same mono signal for Base and for deep analysis, so decoding once here
+/// removes the duplicate full-file decode of an unanalysed track.
+pub fn analyze_decoded_file(
+    store: &Store,
+    volume: &str,
+    root: &Path,
+    path: &Path,
+    mono: &[f32],
+    rate: f64,
+    force: bool,
+) -> bool {
+    let grid = measure_grid_with(store, volume, root, path, force, Some((mono, rate)));
+    let key = measure_key_with(store, volume, root, path, force, Some((mono, rate)));
+    grid || key
+}
+
 /// Сетка и запись о ней: единственная половина измерения, которая берёт сессию модели.
 ///
 /// Сессия одна на процесс и не может считаться из двух нитей сразу (`Session::run(&mut self)`), поэтому этот
 /// проход — узкое место батареи; ключ сюда не ходит (см. `measure_key`).
 pub fn measure_grid(store: &Store, volume: &str, root: &Path, path: &Path, force: bool) -> bool {
+    measure_grid_with(store, volume, root, path, force, None)
+}
+
+fn measure_grid_with(
+    store: &Store,
+    volume: &str,
+    root: &Path,
+    path: &Path,
+    force: bool,
+    decoded: Option<(&[f32], f64)>,
+) -> bool {
     let known = store
         .load(volume, root, path)
         .ok()
@@ -432,7 +461,10 @@ pub fn measure_grid(store: &Store, volume: &str, root: &Path, path: &Path, force
         // replacing the grid: the DJ's grid is a decision, the confidence is a measurement.
         if let Some(meta) = known
             && meta.tempo_confidence.is_none()
-            && let Some(found) = crate::beatmodel::analyse(path)
+            && let Some(found) = match decoded {
+                Some((mono, rate)) => crate::beatmodel::analyse_decoded(path, mono, rate),
+                None => crate::beatmodel::analyse(path),
+            }
         {
             let mut meta = meta;
             meta.tempo_confidence = Some(found.confidence);
@@ -448,7 +480,10 @@ pub fn measure_grid(store: &Store, volume: &str, root: &Path, path: &Path, force
         }
         return false;
     }
-    let Some(found) = crate::beatmodel::analyse(path) else {
+    let Some(found) = (match decoded {
+        Some((mono, rate)) => crate::beatmodel::analyse_decoded(path, mono, rate),
+        None => crate::beatmodel::analyse(path),
+    }) else {
         return false;
     };
     let segments: Vec<BeatSegment> = found
@@ -484,6 +519,17 @@ pub fn measure_grid(store: &Store, volume: &str, root: &Path, path: &Path, force
 ///
 /// Поэтому ключ живёт в своей очереди: он не ждёт, пока освободится сессия модели, и не заставляет её ждать.
 pub fn measure_key(store: &Store, volume: &str, root: &Path, path: &Path, force: bool) -> bool {
+    measure_key_with(store, volume, root, path, force, None)
+}
+
+fn measure_key_with(
+    store: &Store,
+    volume: &str,
+    root: &Path,
+    path: &Path,
+    force: bool,
+    decoded: Option<(&[f32], f64)>,
+) -> bool {
     let known = store
         .load(volume, root, path)
         .ok()
@@ -491,7 +537,11 @@ pub fn measure_key(store: &Store, volume: &str, root: &Path, path: &Path, force:
     if !force && known.as_ref().is_some_and(|meta| meta.key.is_some()) {
         return false;
     }
-    if let Some((key, confidence)) = crate::keymodel::analyse(path) {
+    let model_key = match decoded {
+        Some((mono, rate)) => crate::keymodel::analyse_decoded(path, mono, rate),
+        None => crate::keymodel::analyse(path),
+    };
+    if let Some((key, confidence)) = model_key {
         let reading = KeyReading {
             key: key.traktor(),
             confidence: Some(confidence),
@@ -499,7 +549,11 @@ pub fn measure_key(store: &Store, volume: &str, root: &Path, path: &Path, force:
         };
         return write_key(store, volume, root, path, &reading, force).is_ok();
     }
-    match dj_analysis::key::analyse(path) {
+    let builtin = match decoded {
+        Some((mono, rate)) => Ok(dj_analysis::key::detect(mono, rate)),
+        None => dj_analysis::key::analyse(path),
+    };
+    match builtin {
         Ok(Some(key)) => {
             let reading = KeyReading {
                 key: key.traktor(),

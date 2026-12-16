@@ -527,10 +527,80 @@ fn rebuild_index(roots: &[PathBuf]) -> Result<(), String> {
 /// Work is handed to `jobs` workers. Each worker handles one track at a time (the per-track analysis already uses
 /// one shared model session per model), so `--jobs` overlaps decoding, base analysis and the different model stages
 /// across tracks instead of walking the collection strictly one file after another.
+/// One track decoded and reduced to the cheap Detailed record before the model stages.
+struct DetailedPrepared {
+    id: usize,
+    path: String,
+    mono: Arc<Vec<f32>>,
+    rate: f64,
+    grid: Option<dj_analysis::detailed::BeatGrid>,
+    base: dj_library::DetailedFeatures,
+    decode_ms: u128,
+    base_ms: u128,
+    features_ms: u128,
+}
+
+#[derive(Clone, Copy)]
+enum DetailedStage {
+    Stem,
+    Duality,
+    Clap2,
+}
+
+enum DetailedStageOutput {
+    Stem(Option<dj_stemmodel::Summary>),
+    Duality(Option<dj_duality::Summary>),
+    Clap2(Option<dj_clap2::MoodScores>),
+}
+
+struct DetailedStageResult {
+    prepared: Arc<DetailedPrepared>,
+    output: DetailedStageOutput,
+    elapsed_ms: u128,
+}
+
+type DetailedWorkReceiver = Arc<Mutex<Receiver<Arc<DetailedPrepared>>>>;
+
+enum DetailedEvent {
+    Skipped,
+    Failed { path: String, reason: String },
+    Stage(DetailedStageResult),
+}
+
+struct PendingDetailed {
+    prepared: Arc<DetailedPrepared>,
+    remaining: usize,
+    stem: Option<Option<dj_stemmodel::Summary>>,
+    duality: Option<Option<dj_duality::Summary>>,
+    clap2: Option<Option<dj_clap2::MoodScores>>,
+}
+
+/// Timing totals for the staged batch, printed once at the end.
+#[derive(Default)]
+struct DetailedTimings {
+    tracks: u64,
+    decode_ms: u128,
+    base_ms: u128,
+    features_ms: u128,
+    stem_ms: u128,
+    duality_ms: u128,
+    clap2_ms: u128,
+    write_ms: u128,
+}
+
+/// Run Detailed on every indexed track that has not completed that tier.
+///
+/// The batch is a small pipeline: prep workers decode once and prepare Base + deep-1, three independent
+/// model stages (`stem`, `duality`, `clap2`) consume bounded queues with their own model sessions, and
+/// this thread collects all three answers per track and writes the record once. A bounded queue keeps
+/// decoded audio and model work from piling up in memory while the GPU stages no longer wait for the
+/// CPU prep or for each other.
 fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), String> {
     use dj_library::index::{Index, PageQuery};
+    use std::collections::HashMap;
 
     const PAGE_SIZE: usize = 512;
+    const STAGE_QUEUE: usize = 2;
     let index = Index::open_default().map_err(|error| format!("index: {error}"))?;
     let store = dj_library::Store::with_default_mirror();
     let mut offset = 0usize;
@@ -582,20 +652,39 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
         return Ok(());
     }
 
-    let cells = Arc::new(StateCells::new());
-    let completed = std::sync::atomic::AtomicUsize::new(0);
-    let skipped = std::sync::atomic::AtomicUsize::new(0);
-    let failed = Mutex::new(Vec::<String>::new());
-    let next = std::sync::atomic::AtomicUsize::new(0);
     let pending_total = pending.len();
-    let workers = jobs.min(pending_total).max(1);
+    let prep_workers = jobs.min(pending_total).max(1);
+    let stage_workers = model_jobs.min(pending_total).max(1);
     println!(
-        "dj-engine: using {workers} parallel worker(s) for Detailed analysis (requested --jobs {jobs}, model sessions {model_jobs})"
+        "dj-engine: using {prep_workers} prep worker(s) and {stage_workers} worker(s) per model stage (requested --jobs {jobs}, model sessions {model_jobs})"
     );
 
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let (stem_tx, stem_rx) = std::sync::mpsc::sync_channel::<Arc<DetailedPrepared>>(STAGE_QUEUE);
+    let (duality_tx, duality_rx) =
+        std::sync::mpsc::sync_channel::<Arc<DetailedPrepared>>(STAGE_QUEUE);
+    let (clap2_tx, clap2_rx) = std::sync::mpsc::sync_channel::<Arc<DetailedPrepared>>(STAGE_QUEUE);
+    let (events_tx, events_rx) = std::sync::mpsc::channel::<DetailedEvent>();
+    let stem_rx = Arc::new(Mutex::new(stem_rx));
+    let duality_rx = Arc::new(Mutex::new(duality_rx));
+    let clap2_rx = Arc::new(Mutex::new(clap2_rx));
+
+    let mut failed = Vec::<String>::new();
+    let mut skipped = 0usize;
+    let mut completed = 0usize;
+    let mut timings = DetailedTimings::default();
+
     std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
+        // Prep workers: decode once, measure missing Base, cheap Detailed features, then feed all stages.
+        for _ in 0..prep_workers {
+            let stem_tx = stem_tx.clone();
+            let duality_tx = duality_tx.clone();
+            let clap2_tx = clap2_tx.clone();
+            let events_tx = events_tx.clone();
+            let store = &store;
+            let pending = &pending;
+            let next = &next;
+            scope.spawn(move || {
                 loop {
                     let position = next.fetch_add(1, Ordering::Relaxed);
                     if position >= pending_total {
@@ -603,15 +692,13 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
                     }
                     let path = &pending[position];
                     let music = std::path::Path::new(path);
-                    // The index can lag a metadata write made by another process. Recheck the authoritative record
-                    // before spending a decode, and honour a lock that was set after the page was read.
-                    if dj_engine::meta::analysis_locked(&store, volume(), root(), music) {
-                        skipped.fetch_add(1, Ordering::Relaxed);
+                    if dj_engine::meta::analysis_locked(store, volume(), root(), music) {
                         println!(
                             "dj-engine: [{}/{}] skipped locked: {path}",
                             position + 1,
                             pending_total
                         );
+                        let _ = events_tx.send(DetailedEvent::Skipped);
                         continue;
                     }
                     if store
@@ -619,57 +706,287 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
                         .ok()
                         .is_some_and(|loaded| loaded.meta.detailed.is_some())
                     {
-                        skipped.fetch_add(1, Ordering::Relaxed);
                         println!(
                             "dj-engine: [{}/{}] already detailed: {path}",
                             position + 1,
                             pending_total
                         );
+                        let _ = events_tx.send(DetailedEvent::Skipped);
                         continue;
                     }
-
                     println!(
                         "dj-engine: [{}/{}] analyzing: {path}",
                         position + 1,
                         pending_total
                     );
-                    dj_engine::run_detailed(
-                        vec![path.clone()],
-                        Arc::clone(&cells),
-                        dj_engine::AnalysisTarget {
-                            store: store.clone(),
-                            volume: volume().to_string(),
-                            root: root().to_path_buf(),
-                        },
-                        Arc::new(AtomicBool::new(false)),
-                        Arc::new(AtomicBool::new(false)),
+                    let decode_started = Instant::now();
+                    let (mono, rate) = match dj_analysis::tempo::decode_mono(music) {
+                        Ok(decoded) => decoded,
+                        Err(error) => {
+                            eprintln!(
+                                "dj-engine: Detailed analysis decode failed for {path}: {error}"
+                            );
+                            let _ = events_tx.send(DetailedEvent::Failed {
+                                path: path.clone(),
+                                reason: error.to_string(),
+                            });
+                            continue;
+                        }
+                    };
+                    let decode_ms = decode_started.elapsed().as_millis();
+                    let base_started = Instant::now();
+                    let _ = dj_engine::meta::analyze_decoded_file(
+                        store,
+                        volume(),
+                        root(),
+                        music,
+                        &mono,
+                        rate,
+                        false,
                     );
-                    let finished = store
+                    let base_ms = base_started.elapsed().as_millis();
+                    let meta = store
                         .load(volume(), root(), music)
                         .ok()
-                        .is_some_and(|loaded| loaded.meta.detailed.is_some());
-                    if finished {
-                        completed.fetch_add(1, Ordering::Relaxed);
-                    } else {
-                        eprintln!("dj-engine: Detailed analysis did not produce a record: {path}");
-                        failed
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner())
-                            .push(path.clone());
+                        .map(|loaded| loaded.meta);
+                    let (key, confidence, grid) = meta
+                        .as_ref()
+                        .map(dj_engine::detailed_context)
+                        .unwrap_or((None, 0.0, None));
+                    let features_started = Instant::now();
+                    let Some(features) = dj_analysis::detailed::analyse_with_grid(
+                        &mono, rate, key, confidence, grid,
+                    ) else {
+                        eprintln!("dj-engine: Detailed features returned nothing for {path}");
+                        let _ = events_tx.send(DetailedEvent::Failed {
+                            path: path.clone(),
+                            reason: "detailed features returned nothing".to_string(),
+                        });
+                        continue;
+                    };
+                    let features_ms = features_started.elapsed().as_millis();
+                    let prepared = Arc::new(DetailedPrepared {
+                        id: position,
+                        path: path.clone(),
+                        mono: Arc::new(mono),
+                        rate,
+                        grid,
+                        base: dj_engine::meta::detailed_of(&features),
+                        decode_ms,
+                        base_ms,
+                        features_ms,
+                    });
+                    if stem_tx.send(Arc::clone(&prepared)).is_err()
+                        || duality_tx.send(Arc::clone(&prepared)).is_err()
+                        || clap2_tx.send(Arc::clone(&prepared)).is_err()
+                    {
+                        eprintln!(
+                            "dj-engine: Detailed stage channel closed before enqueueing {path}"
+                        );
+                        let _ = events_tx.send(DetailedEvent::Failed {
+                            path: path.clone(),
+                            reason: "stage channel closed".to_string(),
+                        });
+                        break;
                     }
                 }
             });
         }
+
+        // Model stages: each own bounded queue and its own model-session pool.
+        let stages: [(DetailedStage, DetailedWorkReceiver); 3] = [
+            (DetailedStage::Stem, stem_rx.clone()),
+            (DetailedStage::Duality, duality_rx.clone()),
+            (DetailedStage::Clap2, clap2_rx.clone()),
+        ];
+        for (stage, rx) in stages {
+            for _ in 0..stage_workers {
+                let events_tx = events_tx.clone();
+                let rx = Arc::clone(&rx);
+                scope.spawn(move || loop {
+                    let work = {
+                        let guard = rx.lock().unwrap_or_else(|error| error.into_inner());
+                        guard.recv()
+                    };
+                    let Ok(work) = work else {
+                        break;
+                    };
+                    let started = Instant::now();
+                    let panic_guard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        match stage {
+                            DetailedStage::Stem => DetailedStageOutput::Stem(
+                                dj_engine::stemmodel::analyse_with_grid(
+                                    work.mono.as_slice(),
+                                    work.rate,
+                                    work.grid.map(|grid| dj_stemmodel::BeatGrid {
+                                        first_beat_seconds: grid.first_beat_seconds,
+                                        bpm: grid.bpm,
+                                        beats_per_bar: grid.beats_per_bar,
+                                    }),
+                                ),
+                            ),
+                            DetailedStage::Duality => DetailedStageOutput::Duality(
+                                dj_engine::duality::analyse(
+                                    work.mono.as_slice(),
+                                    work.rate,
+                                    work.grid.map(|grid| dj_duality::BarGrid {
+                                        first_beat_seconds: grid.first_beat_seconds,
+                                        bpm: grid.bpm,
+                                        beats_per_bar: grid.beats_per_bar,
+                                    }),
+                                ),
+                            ),
+                            DetailedStage::Clap2 => DetailedStageOutput::Clap2(
+                                dj_engine::clap2model::analyse(
+                                    work.mono.as_slice(),
+                                    work.rate,
+                                ),
+                            ),
+                        }
+                    }));
+                    let output = match panic_guard {
+                        Ok(output) => output,
+                        Err(_) => {
+                            eprintln!(
+                                "dj-engine: a model stage panicked for {}; continuing without it",
+                                work.path
+                            );
+                            match stage {
+                                DetailedStage::Stem => DetailedStageOutput::Stem(None),
+                                DetailedStage::Duality => DetailedStageOutput::Duality(None),
+                                DetailedStage::Clap2 => DetailedStageOutput::Clap2(None),
+                            }
+                        }
+                    };
+                    let _ = events_tx.send(DetailedEvent::Stage(DetailedStageResult {
+                        prepared: work,
+                        output,
+                        elapsed_ms: started.elapsed().as_millis(),
+                    }));
+                });
+            }
+        }
+
+        drop(stem_tx);
+        drop(duality_tx);
+        drop(clap2_tx);
+        drop(events_tx);
+
+        let mut pending_jobs: HashMap<usize, PendingDetailed> = HashMap::new();
+        for event in events_rx {
+            match event {
+                DetailedEvent::Skipped => skipped += 1,
+                DetailedEvent::Failed { path, reason } => {
+                    eprintln!(
+                        "dj-engine: Detailed analysis did not produce a record: {path} ({reason})"
+                    );
+                    failed.push(path);
+                }
+                DetailedEvent::Stage(result) => {
+                    let id = result.prepared.id;
+                    let state = pending_jobs.entry(id).or_insert_with(|| PendingDetailed {
+                        prepared: Arc::clone(&result.prepared),
+                        remaining: 3,
+                        stem: None,
+                        duality: None,
+                        clap2: None,
+                    });
+                    match result.output {
+                        DetailedStageOutput::Stem(value) => {
+                            state.stem = Some(value);
+                            timings.stem_ms += result.elapsed_ms;
+                        }
+                        DetailedStageOutput::Duality(value) => {
+                            state.duality = Some(value);
+                            timings.duality_ms += result.elapsed_ms;
+                        }
+                        DetailedStageOutput::Clap2(value) => {
+                            state.clap2 = Some(value);
+                            timings.clap2_ms += result.elapsed_ms;
+                        }
+                    }
+                    state.remaining -= 1;
+                    if state.remaining > 0 {
+                        continue;
+                    }
+                    let Some(state) = pending_jobs.remove(&id) else {
+                        continue;
+                    };
+                    let prepared = state.prepared;
+                    timings.tracks += 1;
+                    timings.decode_ms += prepared.decode_ms;
+                    timings.base_ms += prepared.base_ms;
+                    timings.features_ms += prepared.features_ms;
+                    let mut record = prepared.base.clone();
+                    if let Some(Some(stems)) = state.stem {
+                        record.vocal_score = Some(stems.vocal_score);
+                        record.vocal_activity = Some(stems.vocal_activity);
+                        record.stem_balance = Some(stems.stem_balance);
+                        record.drum_onset_density = Some(stems.drum_onset_density);
+                        record.harmonic_ratio = Some(stems.harmonic_ratio);
+                        record.clean_intro = Some(stems.clean_intro);
+                        record.clean_outro = Some(stems.clean_outro);
+                        record.model = Some("deep-1+htdemucs_6s".to_string());
+                    }
+                    if let Some(Some(split)) = state.duality {
+                        record.lead_score = Some(split.lead_score);
+                        record.backing_score = Some(split.backing_score);
+                        record.lead_activity = Some(split.lead_activity);
+                        record.backing_activity = Some(split.backing_activity);
+                        record.model = Some("deep-1+htdemucs_6s+duality".to_string());
+                    }
+                    if let Some(Some(mood)) = state.clap2 {
+                        record.mood_clap2_label = Some(mood.label.to_string());
+                        record.mood_clap2_scores = Some(mood.scores);
+                        record.mood_clap2_margin = Some(mood.margin);
+                        let (valence, arousal) = dj_engine::clap2model::axes(mood.scores);
+                        record.valence = Some(valence);
+                        record.arousal = arousal;
+                        record.mood_agreement =
+                            Some(record.mood_proxy_label.as_deref() == Some(mood.label));
+                        record.mood_model = Some("clap2-large-audioxl-s1B".to_string());
+                    }
+                    let write_started = Instant::now();
+                    let _ = dj_engine::meta::write_detailed(
+                        &store,
+                        volume(),
+                        root(),
+                        std::path::Path::new(&prepared.path),
+                        &record,
+                    );
+                    timings.write_ms += write_started.elapsed().as_millis();
+                    let finished = store
+                        .load(volume(), root(), std::path::Path::new(&prepared.path))
+                        .ok()
+                        .is_some_and(|loaded| loaded.meta.detailed.is_some());
+                    if finished {
+                        completed += 1;
+                    } else {
+                        eprintln!(
+                            "dj-engine: Detailed analysis did not produce a record: {}",
+                            prepared.path
+                        );
+                        failed.push(prepared.path.clone());
+                    }
+                }
+            }
+        }
     });
 
-    let completed = completed.load(Ordering::Relaxed);
-    let skipped = skipped.load(Ordering::Relaxed);
-    let failed = failed
-        .into_inner()
-        .unwrap_or_else(|error| error.into_inner());
     println!(
         "dj-engine: Detailed collection run finished: {completed} completed, {skipped} skipped, {} failed; rerunning will retry unfinished tracks",
         failed.len()
+    );
+    println!(
+        "dj-engine: Detailed stage totals ({} tracks): decode {:.1}s, base {:.1}s, features {:.1}s, stem {:.1}s, duality {:.1}s, clap2 {:.1}s, write {:.1}s",
+        timings.tracks,
+        timings.decode_ms as f64 / 1000.0,
+        timings.base_ms as f64 / 1000.0,
+        timings.features_ms as f64 / 1000.0,
+        timings.stem_ms as f64 / 1000.0,
+        timings.duality_ms as f64 / 1000.0,
+        timings.clap2_ms as f64 / 1000.0,
+        timings.write_ms as f64 / 1000.0
     );
     if failed.is_empty() {
         Ok(())

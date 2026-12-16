@@ -5301,41 +5301,34 @@ pub fn run_detailed(
             guard.phase = "base".to_string();
         }
         publish();
-        // Detailed includes Base: a file without a grid or a key gets them first, and a stored
-        // measurement is not repeated.
-        let _ =
-            crate::meta::analyze_file(&target.store, &target.volume, &target.root, &file, false);
+        // Decode once: Base (when missing) and deep-1 read the same mono signal.
+        let decoded = dj_analysis::tempo::decode_mono(&file);
+        if let Ok((mono, rate)) = &decoded {
+            let _ = crate::meta::analyze_decoded_file(
+                &target.store,
+                &target.volume,
+                &target.root,
+                &file,
+                mono,
+                *rate,
+                false,
+            );
+        }
         let meta = target
             .store
             .load(&target.volume, &target.root, &file)
             .ok()
             .map(|loaded| loaded.meta);
-        let key = meta
+        let (key, confidence, grid) = meta
             .as_ref()
-            .and_then(|meta| meta.key.as_deref())
-            .and_then(open_key);
-        let confidence = meta
-            .as_ref()
-            .and_then(|meta| meta.tempo_confidence)
-            .unwrap_or(0.0);
-        let grid = meta.as_ref().and_then(|meta| {
-            let grid = meta.beatgrid.as_ref()?;
-            let rate = meta.fingerprint.sample_rate?;
-            (grid.bpm.is_finite() && grid.bpm > 0.0 && rate > 0).then_some(
-                dj_analysis::detailed::BeatGrid {
-                    first_beat_seconds: grid.first_beat_frame as f64 / f64::from(rate),
-                    bpm: grid.bpm,
-                    beats_per_bar: grid.beats_per_bar,
-                },
-            )
-        });
+            .map(detailed_context)
+            .unwrap_or((None, 0.0, None));
         {
             let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
             guard.phase = "deep-1".to_string();
         }
         publish();
         let started = std::time::Instant::now();
-        let decoded = dj_analysis::tempo::decode_mono(&file);
         let measured = guarded(|| match decoded {
             Ok((mono, rate)) => {
                 match dj_analysis::detailed::analyse_with_grid(&mono, rate, key, confidence, grid) {
@@ -5538,6 +5531,29 @@ pub fn run_stem_creation(
     drop(guard);
     cells.set_analysis(Some(finished));
     running.store(false, Ordering::Relaxed);
+}
+
+/// Key, tempo confidence and grid derived from the stored Base record for the Detailed pass.
+pub fn detailed_context(
+    meta: &dj_library::TrackMeta,
+) -> (
+    Option<dj_analysis::Key>,
+    f32,
+    Option<dj_analysis::detailed::BeatGrid>,
+) {
+    let key = meta.key.as_deref().and_then(open_key);
+    let confidence = meta.tempo_confidence.unwrap_or(0.0);
+    let grid = meta.beatgrid.as_ref().and_then(|grid| {
+        let rate = meta.fingerprint.sample_rate?;
+        (grid.bpm.is_finite() && grid.bpm > 0.0 && rate > 0).then_some(
+            dj_analysis::detailed::BeatGrid {
+                first_beat_seconds: grid.first_beat_frame as f64 / f64::from(rate),
+                bpm: grid.bpm,
+                beats_per_bar: grid.beats_per_bar,
+            },
+        )
+    });
+    (key, confidence, grid)
 }
 
 /// The mode of the key Base stored (`9m`/`1d`). The tonic is irrelevant to the valence proxy.

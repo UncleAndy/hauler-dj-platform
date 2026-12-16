@@ -122,12 +122,20 @@ pub fn analyse(path: &Path) -> Option<(Key, f32)> {
             return None;
         }
     };
-    let mono = if (rate - dj_analysis::cqt::SAMPLE_RATE).abs() > 0.5 {
-        dj_beatmodel::resample(&mono, rate, dj_analysis::cqt::SAMPLE_RATE)
+    analyse_decoded(path, &mono, rate)
+}
+
+/// The same model key on audio that was already decoded once for a batch pass.
+pub fn analyse_decoded(path: &Path, mono: &[f32], rate: f64) -> Option<(Key, f32)> {
+    if model_path().is_none() || library().is_none() {
+        return None;
+    }
+    let resampled = if (rate - dj_analysis::cqt::SAMPLE_RATE).abs() > 0.5 {
+        dj_beatmodel::resample(mono, rate, dj_analysis::cqt::SAMPLE_RATE)
     } else {
-        mono
+        mono.to_vec()
     };
-    let cqt = dj_analysis::cqt::analyse(&mono, dj_analysis::cqt::SAMPLE_RATE)?;
+    let cqt = dj_analysis::cqt::analyse(&resampled, dj_analysis::cqt::SAMPLE_RATE)?;
     let prediction = with_model(|model| model.predict(&cqt).ok()).flatten()?;
     crate::log::info(format!(
         "{}: key by openkeyscan3 (confidence {:.3})",
