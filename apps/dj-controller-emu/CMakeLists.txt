@@ -51,6 +51,17 @@ if (EMU_IMAGE_FILES)
     )
 endif ()
 
+# Locally authored vector illustrations (redrawn from high-quality reference
+# photos/manuals) override the build-time fetched pictures for those controllers.
+file(GLOB EMU_LOCAL_IMAGE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.svg")
+if (EMU_LOCAL_IMAGE_FILES)
+    qt_add_resources(dj-controller-emu "controllerlocalimages"
+        PREFIX "/controller-images"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        FILES ${EMU_LOCAL_IMAGE_FILES}
+    )
+endif ()
+
 file(GLOB EMU_LAYOUT_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/layouts/*.json")
 if (EMU_LAYOUT_FILES)
     qt_add_resources(dj-controller-emu "controllerlayouts"

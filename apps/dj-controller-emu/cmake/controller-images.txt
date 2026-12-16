@@ -33,7 +33,6 @@ numark_ns4fx.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_s
 numark_party_mix.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_party_mix.svg
 numark_scratch.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_scratch.svg
 pioneer_ddj_200.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/pioneer_ddj_200.svg
-pioneer_ddj_400.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/pioneer_ddj_400.svg
 pioneer_ddj_flx4.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/pioneer_ddj_flx4.svg
 pioneer_ddj_sb3.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/pioneer_ddj_sb3.svg
 roland_dj_505.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/roland_dj_505.svg

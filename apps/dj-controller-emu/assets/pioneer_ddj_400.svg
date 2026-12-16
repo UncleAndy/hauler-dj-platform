@@ -1,0 +1,503 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="566.16" viewBox="0 0 1000 566.16">
+<defs>
+      <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#34363a"/>
+        <stop offset="0.45" stop-color="#222428"/>
+        <stop offset="1" stop-color="#161719"/>
+      </linearGradient>
+      <linearGradient id="topBevel" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#5b5e64" stop-opacity="0.45"/>
+        <stop offset="1" stop-color="#111214" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="btnGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#43464c"/>
+        <stop offset="0.5" stop-color="#2b2d31"/>
+        <stop offset="1" stop-color="#1b1c1f"/>
+      </linearGradient>
+      <linearGradient id="btnLit" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#5a5e65"/>
+        <stop offset="0.55" stop-color="#34373c"/>
+        <stop offset="1" stop-color="#202226"/>
+      </linearGradient>
+      <linearGradient id="padGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#3a3d42"/>
+        <stop offset="0.55" stop-color="#25272b"/>
+        <stop offset="1" stop-color="#17181b"/>
+      </linearGradient>
+      <radialGradient id="knobGrad" cx="38%" cy="32%" r="75%">
+        <stop offset="0" stop-color="#5a5d63"/>
+        <stop offset="0.55" stop-color="#2b2d31"/>
+        <stop offset="1" stop-color="#141518"/>
+      </radialGradient>
+      <linearGradient id="capGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#a8acb3"/>
+        <stop offset="0.35" stop-color="#5c6068"/>
+        <stop offset="0.7" stop-color="#2b2e33"/>
+        <stop offset="1" stop-color="#111214"/>
+      </linearGradient>
+      <radialGradient id="jogRim" cx="40%" cy="30%" r="80%">
+        <stop offset="0" stop-color="#c8ccd2"/>
+        <stop offset="0.35" stop-color="#6c7078"/>
+        <stop offset="0.75" stop-color="#2b2e33"/>
+        <stop offset="1" stop-color="#101113"/>
+      </radialGradient>
+      <radialGradient id="jogPlatter" cx="45%" cy="40%" r="70%">
+        <stop offset="0" stop-color="#2d3035"/>
+        <stop offset="0.65" stop-color="#16181b"/>
+        <stop offset="1" stop-color="#08090a"/>
+      </radialGradient>
+      <radialGradient id="jogCenter" cx="42%" cy="35%" r="75%">
+        <stop offset="0" stop-color="#33363b"/>
+        <stop offset="1" stop-color="#0e0f11"/>
+      </radialGradient>
+      <linearGradient id="meterGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#e04a2a"/>
+        <stop offset="0.35" stop-color="#d8b63a"/>
+        <stop offset="1" stop-color="#3bbd5a"/>
+      </linearGradient>
+    </defs>
+<rect x="4" y="5" width="992" height="556.16" rx="16" ry="16" fill="#08090a"/>
+<rect x="5" y="6" width="990" height="554.16" rx="15" ry="15" fill="url(#bodyGrad)" stroke="#0b0c0d" stroke-width="1.5"/>
+<rect x="8" y="9" width="984" height="181.17" rx="12" ry="12" fill="url(#topBevel)"/>
+<rect x="7" y="7" width="986" height="552.16" rx="14" ry="14" fill="none" stroke="#555960" stroke-width="0.8" opacity="0.35"/>
+<text x="499.0" y="485.8" fill="#e2e3e6" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" letter-spacing="1.2">Pioneer DJ</text>
+<text x="385.0" y="77.6" fill="#b9bbbf" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.2" font-weight="bold" text-anchor="middle">PERFORMANCE DJ CONTROLLER</text>
+<text x="385.0" y="94.0" fill="#e0e1e4" font-family="DejaVu Sans, Arial, sans-serif" font-size="9" font-weight="bold" text-anchor="middle">DDJ-400</text>
+<text x="385.0" y="128.0" fill="#c9cbd0" font-family="DejaVu Sans, Arial, sans-serif" font-size="7.5" font-weight="bold" text-anchor="middle">rekordbox</text>
+<rect x="30.5" y="51.0" width="35.0" height="35.1" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="48.0" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="6.0" font-weight="bold" text-anchor="middle">LOOP IN/4BEAT</text>
+<rect x="82.5" y="51.0" width="35.0" height="35.1" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="100.0" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="6.0" font-weight="bold" text-anchor="middle">LOOP OUT</text>
+<rect x="140.0" y="55.8" width="26.0" height="25.5" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="153.0" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.6" font-weight="bold" text-anchor="middle">RELOOP/EXIT</text>
+<rect x="196.0" y="58.3" width="20.0" height="20.4" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="220.0" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.4" font-weight="normal" text-anchor="middle">CUE/LOOP</text>
+<text x="206.0" y="68.5" fill="#e8e8ea" font-family="DejaVu Sans, Arial, sans-serif" font-size="8" font-weight="bold" text-anchor="middle">◀</text>
+<rect x="240.0" y="58.3" width="20.0" height="20.4" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="250.0" y="68.5" fill="#e8e8ea" font-family="DejaVu Sans, Arial, sans-serif" font-size="8" font-weight="bold" text-anchor="middle">▶</text>
+<text x="236.0" y="49.8" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.4" font-weight="normal" text-anchor="middle">CALL</text>
+<rect x="283.5" y="53.2" width="31.0" height="30.6" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="299.0" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.6" font-weight="bold" text-anchor="middle">MASTER</text>
+<text x="299.0" y="51.5" fill="#aeb0b5" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.2" font-weight="normal" text-anchor="middle">BEAT SYNC</text>
+<circle cx="173.0" cy="244.0" r="136.0" fill="#08090a" stroke="#2b2d31" stroke-width="2"/>
+<circle cx="173.0" cy="244.0" r="130.0" fill="url(#jogRim)" stroke="#6a6e75" stroke-width="2"/>
+<circle cx="173.0" cy="244.0" r="120.0" fill="#0a0b0c" stroke="#1c1e21" stroke-width="2"/>
+<circle cx="173.0" cy="244.0" r="108.0" fill="url(#jogPlatter)" stroke="#3a3d42" stroke-width="1.5"/>
+<circle cx="173.0" cy="244.0" r="92.0" fill="none" stroke="#2f3236" stroke-width="0.8" opacity="0.8"/>
+<circle cx="173.0" cy="244.0" r="75.0" fill="none" stroke="#2f3236" stroke-width="0.8" opacity="0.8"/>
+<circle cx="173.0" cy="244.0" r="60.0" fill="none" stroke="#2f3236" stroke-width="0.8" opacity="0.8"/>
+<rect x="170.0" y="128.0" width="6" height="16" rx="2" fill="#cfd2d6" opacity="0.55"/>
+<circle cx="173.0" cy="244.0" r="44" fill="url(#jogCenter)" stroke="#4d5157" stroke-width="1.4"/>
+<text x="173.0" y="239.5" fill="#bfc2c7" font-family="DejaVu Sans, Arial, sans-serif" font-size="8" font-weight="bold" text-anchor="middle">JOG</text>
+<text x="173.0" y="263.8" fill="#8f9298" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.6" font-weight="normal" text-anchor="middle">DDJ-400</text>
+<line x1="173.0" y1="119.0" x2="173.0" y2="129.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="194.7" y1="120.9" x2="193.8" y2="125.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="215.8" y1="126.5" x2="214.0" y2="131.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="235.5" y1="135.8" x2="230.5" y2="144.4" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="253.3" y1="148.3" x2="250.1" y2="152.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="268.8" y1="163.7" x2="264.9" y2="166.9" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="281.3" y1="181.5" x2="272.6" y2="186.5" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="290.5" y1="201.3" x2="285.8" y2="203.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="296.1" y1="222.3" x2="291.2" y2="223.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="298.0" y1="244.0" x2="288.0" y2="244.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="296.1" y1="265.7" x2="291.2" y2="264.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="290.5" y1="286.8" x2="285.8" y2="285.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="281.3" y1="306.5" x2="272.6" y2="301.5" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="268.8" y1="324.4" x2="264.9" y2="321.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="253.3" y1="339.8" x2="250.1" y2="335.9" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="235.5" y1="352.3" x2="230.5" y2="343.6" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="215.8" y1="361.5" x2="214.0" y2="356.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="194.7" y1="367.1" x2="193.8" y2="362.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="173.0" y1="369.0" x2="173.0" y2="359.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="151.3" y1="367.1" x2="152.2" y2="362.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="130.2" y1="361.5" x2="132.0" y2="356.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="110.5" y1="352.3" x2="115.5" y2="343.6" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="92.7" y1="339.8" x2="95.9" y2="335.9" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="77.2" y1="324.4" x2="81.1" y2="321.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="64.7" y1="306.5" x2="73.4" y2="301.5" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="55.5" y1="286.8" x2="60.2" y2="285.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="49.9" y1="265.7" x2="54.8" y2="264.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="48.0" y1="244.0" x2="58.0" y2="244.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="49.9" y1="222.3" x2="54.8" y2="223.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="55.5" y1="201.3" x2="60.2" y2="203.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="64.7" y1="181.5" x2="73.4" y2="186.5" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="77.2" y1="163.7" x2="81.1" y2="166.9" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="92.7" y1="148.3" x2="95.9" y2="152.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="110.5" y1="135.8" x2="115.5" y2="144.4" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="130.2" y1="126.5" x2="132.0" y2="131.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="151.3" y1="120.9" x2="152.2" y2="125.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<text x="94.0" y="390.6" fill="#b7b9be" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="normal" text-anchor="middle">REV</text>
+<text x="239.0" y="390.6" fill="#b7b9be" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="normal" text-anchor="middle">FWD</text>
+<rect x="34.5" y="377.1" width="27.0" height="21.5" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="48.0" y="389.6" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle" letter-spacing="0.3">SHIFT</text>
+<rect x="20.5" y="416.4" width="55.0" height="54.9" rx="4.0" ry="4.0" fill="url(#btnLit)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="48.0" y="446.5" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="7.5" font-weight="bold" text-anchor="middle" letter-spacing="0.3">CUE</text>
+<rect x="20.5" y="473.6" width="55.0" height="54.9" rx="4.0" ry="4.0" fill="url(#btnLit)" stroke="#4a4b4f" stroke-width="1.2" />
+<polygon points="42.0,493.1 57.0,501.1 42.0,509.1" fill="#dedee2" opacity="0.9"/>
+<text x="48.0" y="531.6" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.8" font-weight="bold" text-anchor="middle">PLAY/PAUSE</text>
+<text x="299.0" y="531.6" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.6" font-weight="bold" text-anchor="middle">TEMPO</text>
+<rect x="293.3" y="362.3" width="11.4" height="152.9" rx="3" fill="#08090a" stroke="#25272b" stroke-width="1"/>
+<line x1="278.8" y1="370.3" x2="288.4" y2="370.3" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="370.3" x2="319.2" y2="370.3" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="278.8" y1="387.4" x2="288.4" y2="387.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="387.4" x2="319.2" y2="387.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="278.8" y1="404.6" x2="288.4" y2="404.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="404.6" x2="319.2" y2="404.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="278.8" y1="421.7" x2="288.4" y2="421.7" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="421.7" x2="319.2" y2="421.7" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="278.8" y1="438.8" x2="288.4" y2="438.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="438.8" x2="319.2" y2="438.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="278.8" y1="455.9" x2="288.4" y2="455.9" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="455.9" x2="319.2" y2="455.9" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="278.8" y1="473.0" x2="288.4" y2="473.0" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="473.0" x2="319.2" y2="473.0" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="278.8" y1="490.1" x2="288.4" y2="490.1" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="490.1" x2="319.2" y2="490.1" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="278.8" y1="507.2" x2="288.4" y2="507.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="309.6" y1="507.2" x2="319.2" y2="507.2" stroke="#6d7076" stroke-width="0.7"/>
+<rect x="285.4" y="430.2" width="27.3" height="11.0" rx="2.5" fill="url(#capGrad)" stroke="#151619" stroke-width="1.1"/>
+<line x1="288.4" y1="435.7" x2="309.6" y2="435.7" stroke="#2a2c30" stroke-width="1"/>
+<rect x="88.5" y="411.6" width="32.0" height="14.7" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="104.5" y="420.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="bold" text-anchor="middle" letter-spacing="0.3">HOT CUE</text>
+<rect x="134.5" y="411.6" width="32.0" height="14.7" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="150.5" y="420.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="bold" text-anchor="middle" letter-spacing="0.3">BEAT LOOP</text>
+<rect x="180.5" y="411.6" width="32.0" height="14.7" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="196.5" y="420.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="bold" text-anchor="middle" letter-spacing="0.3">BEAT JUMP</text>
+<rect x="226.5" y="411.6" width="32.0" height="14.7" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="242.5" y="420.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="bold" text-anchor="middle" letter-spacing="0.3">SAMPLER</text>
+<rect x="85.0" y="447.2" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="88.0" y="450.2" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="91.0" y="453.2" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="104.5" y="472.2" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">1</text>
+<rect x="131.0" y="447.2" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="134.0" y="450.2" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="137.0" y="453.2" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="150.5" y="472.2" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">2</text>
+<rect x="177.0" y="447.2" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="180.0" y="450.2" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="183.0" y="453.2" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="196.5" y="472.2" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">3</text>
+<rect x="223.0" y="447.2" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="226.0" y="450.2" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="229.0" y="453.2" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="242.5" y="472.2" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">4</text>
+<rect x="85.0" y="493.1" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="88.0" y="496.1" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="91.0" y="499.1" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="104.5" y="518.0" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">5</text>
+<rect x="131.0" y="493.1" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="134.0" y="496.1" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="137.0" y="499.1" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="150.5" y="518.0" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">6</text>
+<rect x="177.0" y="493.1" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="180.0" y="496.1" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="183.0" y="499.1" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="196.5" y="518.0" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">7</text>
+<rect x="223.0" y="493.1" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="226.0" y="496.1" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="229.0" y="499.1" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="242.5" y="518.0" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">8</text>
+<rect x="682.0" y="51.0" width="35.0" height="35.1" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="699.5" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="6.0" font-weight="bold" text-anchor="middle">LOOP IN/4BEAT</text>
+<rect x="734.0" y="51.0" width="35.0" height="35.1" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="751.5" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="6.0" font-weight="bold" text-anchor="middle">LOOP OUT</text>
+<rect x="791.5" y="55.8" width="26.0" height="25.5" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="804.5" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.6" font-weight="bold" text-anchor="middle">RELOOP/EXIT</text>
+<rect x="847.5" y="58.3" width="20.0" height="20.4" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="871.5" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.4" font-weight="normal" text-anchor="middle">CUE/LOOP</text>
+<text x="857.5" y="68.5" fill="#e8e8ea" font-family="DejaVu Sans, Arial, sans-serif" font-size="8" font-weight="bold" text-anchor="middle">◀</text>
+<rect x="891.5" y="58.3" width="20.0" height="20.4" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="901.5" y="68.5" fill="#e8e8ea" font-family="DejaVu Sans, Arial, sans-serif" font-size="8" font-weight="bold" text-anchor="middle">▶</text>
+<text x="887.5" y="49.8" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.4" font-weight="normal" text-anchor="middle">CALL</text>
+<rect x="935.0" y="53.2" width="31.0" height="30.6" rx="4.0" ry="4.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="950.5" y="41.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.6" font-weight="bold" text-anchor="middle">MASTER</text>
+<text x="950.5" y="51.5" fill="#aeb0b5" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.2" font-weight="normal" text-anchor="middle">BEAT SYNC</text>
+<circle cx="824.5" cy="244.0" r="136.0" fill="#08090a" stroke="#2b2d31" stroke-width="2"/>
+<circle cx="824.5" cy="244.0" r="130.0" fill="url(#jogRim)" stroke="#6a6e75" stroke-width="2"/>
+<circle cx="824.5" cy="244.0" r="120.0" fill="#0a0b0c" stroke="#1c1e21" stroke-width="2"/>
+<circle cx="824.5" cy="244.0" r="108.0" fill="url(#jogPlatter)" stroke="#3a3d42" stroke-width="1.5"/>
+<circle cx="824.5" cy="244.0" r="92.0" fill="none" stroke="#2f3236" stroke-width="0.8" opacity="0.8"/>
+<circle cx="824.5" cy="244.0" r="75.0" fill="none" stroke="#2f3236" stroke-width="0.8" opacity="0.8"/>
+<circle cx="824.5" cy="244.0" r="60.0" fill="none" stroke="#2f3236" stroke-width="0.8" opacity="0.8"/>
+<rect x="821.5" y="128.0" width="6" height="16" rx="2" fill="#cfd2d6" opacity="0.55"/>
+<circle cx="824.5" cy="244.0" r="44" fill="url(#jogCenter)" stroke="#4d5157" stroke-width="1.4"/>
+<text x="824.5" y="239.5" fill="#bfc2c7" font-family="DejaVu Sans, Arial, sans-serif" font-size="8" font-weight="bold" text-anchor="middle">JOG</text>
+<text x="824.5" y="263.8" fill="#8f9298" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.6" font-weight="normal" text-anchor="middle">DDJ-400</text>
+<line x1="824.5" y1="119.0" x2="824.5" y2="129.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="846.2" y1="120.9" x2="845.3" y2="125.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="867.3" y1="126.5" x2="865.5" y2="131.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="887.0" y1="135.8" x2="882.0" y2="144.4" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="904.8" y1="148.3" x2="901.6" y2="152.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="920.3" y1="163.7" x2="916.4" y2="166.9" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="932.8" y1="181.5" x2="924.1" y2="186.5" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="942.0" y1="201.3" x2="937.3" y2="203.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="947.6" y1="222.3" x2="942.7" y2="223.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="949.5" y1="244.0" x2="939.5" y2="244.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="947.6" y1="265.7" x2="942.7" y2="264.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="942.0" y1="286.8" x2="937.3" y2="285.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="932.8" y1="306.5" x2="924.1" y2="301.5" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="920.3" y1="324.4" x2="916.4" y2="321.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="904.8" y1="339.8" x2="901.6" y2="335.9" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="887.0" y1="352.3" x2="882.0" y2="343.6" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="867.3" y1="361.5" x2="865.5" y2="356.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="846.2" y1="367.1" x2="845.3" y2="362.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="824.5" y1="369.0" x2="824.5" y2="359.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="802.8" y1="367.1" x2="803.7" y2="362.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="781.7" y1="361.5" x2="783.5" y2="356.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="762.0" y1="352.3" x2="767.0" y2="343.6" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="744.2" y1="339.8" x2="747.4" y2="335.9" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="728.7" y1="324.4" x2="732.6" y2="321.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="716.2" y1="306.5" x2="724.9" y2="301.5" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="707.0" y1="286.8" x2="711.7" y2="285.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="701.4" y1="265.7" x2="706.3" y2="264.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="699.5" y1="244.0" x2="709.5" y2="244.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="701.4" y1="222.3" x2="706.3" y2="223.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="707.0" y1="201.3" x2="711.7" y2="203.0" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="716.2" y1="181.5" x2="724.9" y2="186.5" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="728.7" y1="163.7" x2="732.6" y2="166.9" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="744.2" y1="148.3" x2="747.4" y2="152.1" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="762.0" y1="135.8" x2="767.0" y2="144.4" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="781.7" y1="126.5" x2="783.5" y2="131.2" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<line x1="802.8" y1="120.9" x2="803.7" y2="125.8" stroke="#93979d" stroke-width="0.9" opacity="0.7"/>
+<text x="745.5" y="390.6" fill="#b7b9be" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="normal" text-anchor="middle">REV</text>
+<text x="890.5" y="390.6" fill="#b7b9be" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="normal" text-anchor="middle">FWD</text>
+<rect x="686.0" y="377.1" width="27.0" height="21.5" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="699.5" y="389.6" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle" letter-spacing="0.3">SHIFT</text>
+<rect x="672.0" y="416.4" width="55.0" height="54.9" rx="4.0" ry="4.0" fill="url(#btnLit)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="699.5" y="446.5" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="7.5" font-weight="bold" text-anchor="middle" letter-spacing="0.3">CUE</text>
+<rect x="672.0" y="473.6" width="55.0" height="54.9" rx="4.0" ry="4.0" fill="url(#btnLit)" stroke="#4a4b4f" stroke-width="1.2" />
+<polygon points="693.5,493.1 708.5,501.1 693.5,509.1" fill="#dedee2" opacity="0.9"/>
+<text x="699.5" y="531.6" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.8" font-weight="bold" text-anchor="middle">PLAY/PAUSE</text>
+<text x="950.5" y="531.6" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.6" font-weight="bold" text-anchor="middle">TEMPO</text>
+<rect x="944.8" y="362.3" width="11.4" height="152.9" rx="3" fill="#08090a" stroke="#25272b" stroke-width="1"/>
+<line x1="930.3" y1="370.3" x2="939.9" y2="370.3" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="370.3" x2="970.7" y2="370.3" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="930.3" y1="387.4" x2="939.9" y2="387.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="387.4" x2="970.7" y2="387.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="930.3" y1="404.6" x2="939.9" y2="404.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="404.6" x2="970.7" y2="404.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="930.3" y1="421.7" x2="939.9" y2="421.7" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="421.7" x2="970.7" y2="421.7" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="930.3" y1="438.8" x2="939.9" y2="438.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="438.8" x2="970.7" y2="438.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="930.3" y1="455.9" x2="939.9" y2="455.9" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="455.9" x2="970.7" y2="455.9" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="930.3" y1="473.0" x2="939.9" y2="473.0" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="473.0" x2="970.7" y2="473.0" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="930.3" y1="490.1" x2="939.9" y2="490.1" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="490.1" x2="970.7" y2="490.1" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="930.3" y1="507.2" x2="939.9" y2="507.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="961.1" y1="507.2" x2="970.7" y2="507.2" stroke="#6d7076" stroke-width="0.7"/>
+<rect x="936.9" y="430.2" width="27.3" height="11.0" rx="2.5" fill="url(#capGrad)" stroke="#151619" stroke-width="1.1"/>
+<line x1="939.9" y1="435.7" x2="961.1" y2="435.7" stroke="#2a2c30" stroke-width="1"/>
+<rect x="740.0" y="411.6" width="32.0" height="14.7" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="756.0" y="420.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="bold" text-anchor="middle" letter-spacing="0.3">HOT CUE</text>
+<rect x="786.0" y="411.6" width="32.0" height="14.7" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="802.0" y="420.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="bold" text-anchor="middle" letter-spacing="0.3">BEAT LOOP</text>
+<rect x="832.0" y="411.6" width="32.0" height="14.7" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="848.0" y="420.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="bold" text-anchor="middle" letter-spacing="0.3">BEAT JUMP</text>
+<rect x="878.0" y="411.6" width="32.0" height="14.7" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="894.0" y="420.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="bold" text-anchor="middle" letter-spacing="0.3">SAMPLER</text>
+<rect x="736.5" y="447.2" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="739.5" y="450.2" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="742.5" y="453.2" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="756.0" y="472.2" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">1</text>
+<rect x="782.5" y="447.2" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="785.5" y="450.2" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="788.5" y="453.2" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="802.0" y="472.2" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">2</text>
+<rect x="828.5" y="447.2" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="831.5" y="450.2" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="834.5" y="453.2" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="848.0" y="472.2" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">3</text>
+<rect x="874.5" y="447.2" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="877.5" y="450.2" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="880.5" y="453.2" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="894.0" y="472.2" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">4</text>
+<rect x="736.5" y="493.1" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="739.5" y="496.1" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="742.5" y="499.1" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="756.0" y="518.0" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">5</text>
+<rect x="782.5" y="493.1" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="785.5" y="496.1" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="788.5" y="499.1" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="802.0" y="518.0" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">6</text>
+<rect x="828.5" y="493.1" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="831.5" y="496.1" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="834.5" y="499.1" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="848.0" y="518.0" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">7</text>
+<rect x="874.5" y="493.1" width="39" height="38.6" rx="5" ry="5" fill="#111214" stroke="#3b3d42" stroke-width="1.4"/><rect x="877.5" y="496.1" width="33" height="32.6" rx="3.5" ry="3.5" fill="url(#padGrad)" stroke="#23252a" stroke-width="1"/><rect x="880.5" y="499.1" width="27" height="26.6" rx="2" ry="2" fill="none" stroke="#4a4d53" stroke-width="0.7" opacity="0.6"/>
+<text x="894.0" y="518.0" fill="#8c8f95" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.5" font-weight="normal" text-anchor="middle">8</text>
+<rect x="403.0" y="31.1" width="58.0" height="37.4" rx="3.0" ry="3.0" fill="url(#btnLit)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="432.0" y="52.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="7.0" font-weight="bold" text-anchor="middle" letter-spacing="0.3">LOAD</text>
+<text x="432.0" y="26.0" fill="#a8aaae" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.7" font-weight="normal" text-anchor="middle">INST. DOUBLES</text>
+<rect x="537.0" y="31.1" width="58.0" height="37.4" rx="3.0" ry="3.0" fill="url(#btnLit)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="566.0" y="52.3" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="7.0" font-weight="bold" text-anchor="middle" letter-spacing="0.3">LOAD</text>
+<text x="566.0" y="26.0" fill="#a8aaae" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.7" font-weight="normal" text-anchor="middle">INST. DOUBLES</text>
+<circle cx="499.0" cy="40.2" r="24.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="499.0" cy="40.2" r="22.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="499.0" cy="40.2" r="15.0" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="499.0" y1="40.2" x2="499.0" y2="25.2" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="499.0" y="69.1" fill="#b9bbbf" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.4" font-weight="normal" text-anchor="middle">BROWSE</text>
+<path d="M 468.0 60.2 A 37 37 0 0 1 530.0 60.2" fill="none" stroke="#6b6e74" stroke-width="1" opacity="0.7"/>
+<text x="458.0" y="66.2" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.2" font-weight="bold" text-anchor="middle">TRIM</text>
+<circle cx="458.0" cy="91.2" r="17.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="458.0" cy="91.2" r="15.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="458.0" cy="91.2" r="10.5" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="458.0" y1="91.2" x2="458.0" y2="80.6" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="458.0" y="112.7" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">HI</text>
+<circle cx="458.0" cy="139.3" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="458.0" cy="139.3" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="458.0" cy="139.3" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="458.0" y1="139.3" x2="458.0" y2="128.1" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="458.0" y="163.6" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">MID</text>
+<circle cx="458.0" cy="190.2" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="458.0" cy="190.2" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="458.0" cy="190.2" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="458.0" y1="190.2" x2="458.0" y2="179.1" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="458.0" y="214.6" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">LOW</text>
+<circle cx="458.0" cy="240.6" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="458.0" cy="240.6" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="458.0" cy="240.6" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="458.0" y1="240.6" x2="458.0" y2="229.5" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="458.0" y="266.7" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">FILTER</text>
+<circle cx="458.0" cy="293.3" r="17.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="458.0" cy="293.3" r="15.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="458.0" cy="293.3" r="10.5" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="458.0" y1="293.3" x2="458.0" y2="282.7" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="458.0" y="315.4" fill="#a0a2a7" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">LPF  HPF</text>
+<text x="441.0" y="118.3" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">−∞</text>
+<text x="475.0" y="118.3" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">+6</text>
+<text x="441.0" y="169.3" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">−∞</text>
+<text x="475.0" y="169.3" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">+6</text>
+<text x="441.0" y="220.8" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">−∞</text>
+<text x="475.0" y="220.8" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">+6</text>
+<rect x="440.0" y="335.7" width="36.0" height="19.2" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="458.0" y="347.0" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.6" font-weight="bold" text-anchor="middle" letter-spacing="0.3">CUE</text>
+<rect x="452.3" y="377.6" width="11.4" height="100.8" rx="3" fill="#08090a" stroke="#25272b" stroke-width="1"/>
+<line x1="437.8" y1="385.6" x2="447.4" y2="385.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="385.6" x2="478.2" y2="385.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="437.8" y1="396.2" x2="447.4" y2="396.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="396.2" x2="478.2" y2="396.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="437.8" y1="406.8" x2="447.4" y2="406.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="406.8" x2="478.2" y2="406.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="437.8" y1="417.4" x2="447.4" y2="417.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="417.4" x2="478.2" y2="417.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="437.8" y1="428.0" x2="447.4" y2="428.0" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="428.0" x2="478.2" y2="428.0" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="437.8" y1="438.6" x2="447.4" y2="438.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="438.6" x2="478.2" y2="438.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="437.8" y1="449.2" x2="447.4" y2="449.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="449.2" x2="478.2" y2="449.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="437.8" y1="459.8" x2="447.4" y2="459.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="459.8" x2="478.2" y2="459.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="437.8" y1="470.4" x2="447.4" y2="470.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="468.6" y1="470.4" x2="478.2" y2="470.4" stroke="#6d7076" stroke-width="0.7"/>
+<rect x="444.4" y="422.5" width="27.3" height="11.0" rx="2.5" fill="url(#capGrad)" stroke="#151619" stroke-width="1.1"/>
+<line x1="447.4" y1="428.0" x2="468.6" y2="428.0" stroke="#2a2c30" stroke-width="1"/>
+<text x="541.0" y="66.2" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.2" font-weight="bold" text-anchor="middle">TRIM</text>
+<circle cx="541.0" cy="91.2" r="17.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="541.0" cy="91.2" r="15.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="541.0" cy="91.2" r="10.5" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="541.0" y1="91.2" x2="541.0" y2="80.6" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="541.0" y="112.7" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">HI</text>
+<circle cx="541.0" cy="139.3" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="541.0" cy="139.3" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="541.0" cy="139.3" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="541.0" y1="139.3" x2="541.0" y2="128.1" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="541.0" y="163.6" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">MID</text>
+<circle cx="541.0" cy="190.2" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="541.0" cy="190.2" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="541.0" cy="190.2" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="541.0" y1="190.2" x2="541.0" y2="179.1" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="541.0" y="214.6" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">LOW</text>
+<circle cx="541.0" cy="240.6" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="541.0" cy="240.6" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="541.0" cy="240.6" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="541.0" y1="240.6" x2="541.0" y2="229.5" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="541.0" y="266.7" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">FILTER</text>
+<circle cx="541.0" cy="293.3" r="17.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="541.0" cy="293.3" r="15.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="541.0" cy="293.3" r="10.5" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="541.0" y1="293.3" x2="541.0" y2="282.7" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="541.0" y="315.4" fill="#a0a2a7" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">LPF  HPF</text>
+<text x="524.0" y="118.3" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">−∞</text>
+<text x="558.0" y="118.3" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">+6</text>
+<text x="524.0" y="169.3" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">−∞</text>
+<text x="558.0" y="169.3" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">+6</text>
+<text x="524.0" y="220.8" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">−∞</text>
+<text x="558.0" y="220.8" fill="#8d9095" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">+6</text>
+<rect x="523.0" y="335.7" width="36.0" height="19.2" rx="2.0" ry="2.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="541.0" y="347.0" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.6" font-weight="bold" text-anchor="middle" letter-spacing="0.3">CUE</text>
+<rect x="535.3" y="377.6" width="11.4" height="100.8" rx="3" fill="#08090a" stroke="#25272b" stroke-width="1"/>
+<line x1="520.8" y1="385.6" x2="530.4" y2="385.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="385.6" x2="561.2" y2="385.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="520.8" y1="396.2" x2="530.4" y2="396.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="396.2" x2="561.2" y2="396.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="520.8" y1="406.8" x2="530.4" y2="406.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="406.8" x2="561.2" y2="406.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="520.8" y1="417.4" x2="530.4" y2="417.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="417.4" x2="561.2" y2="417.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="520.8" y1="428.0" x2="530.4" y2="428.0" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="428.0" x2="561.2" y2="428.0" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="520.8" y1="438.6" x2="530.4" y2="438.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="438.6" x2="561.2" y2="438.6" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="520.8" y1="449.2" x2="530.4" y2="449.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="449.2" x2="561.2" y2="449.2" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="520.8" y1="459.8" x2="530.4" y2="459.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="459.8" x2="561.2" y2="459.8" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="520.8" y1="470.4" x2="530.4" y2="470.4" stroke="#6d7076" stroke-width="0.7"/>
+<line x1="551.6" y1="470.4" x2="561.2" y2="470.4" stroke="#6d7076" stroke-width="0.7"/>
+<rect x="527.4" y="422.5" width="27.3" height="11.0" rx="2.5" fill="url(#capGrad)" stroke="#151619" stroke-width="1.1"/>
+<line x1="530.4" y1="428.0" x2="551.6" y2="428.0" stroke="#2a2c30" stroke-width="1"/>
+<rect x="483.0" y="138.4" width="32.0" height="107.0" rx="3" fill="#090a0b" stroke="#303237" stroke-width="1"/>
+<rect x="486.0" y="145.4" width="10" height="5.2" rx="1" fill="#3bbd5a" opacity="0.85"/>
+<rect x="486.0" y="153.2" width="10" height="5.2" rx="1" fill="#3bbd5a" opacity="0.85"/>
+<rect x="486.0" y="161.0" width="10" height="5.2" rx="1" fill="#3bbd5a" opacity="0.85"/>
+<rect x="486.0" y="168.8" width="10" height="5.2" rx="1" fill="#3bbd5a" opacity="0.85"/>
+<rect x="486.0" y="176.6" width="10" height="5.2" rx="1" fill="#d8b63a" opacity="0.85"/>
+<rect x="486.0" y="184.4" width="10" height="5.2" rx="1" fill="#d8b63a" opacity="0.16"/>
+<rect x="486.0" y="192.2" width="10" height="5.2" rx="1" fill="#d8b63a" opacity="0.16"/>
+<rect x="486.0" y="200.0" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="486.0" y="207.8" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="486.0" y="215.6" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="486.0" y="223.4" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="486.0" y="231.2" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="501.0" y="145.4" width="10" height="5.2" rx="1" fill="#3bbd5a" opacity="0.85"/>
+<rect x="501.0" y="153.2" width="10" height="5.2" rx="1" fill="#3bbd5a" opacity="0.85"/>
+<rect x="501.0" y="161.0" width="10" height="5.2" rx="1" fill="#3bbd5a" opacity="0.85"/>
+<rect x="501.0" y="168.8" width="10" height="5.2" rx="1" fill="#3bbd5a" opacity="0.85"/>
+<rect x="501.0" y="176.6" width="10" height="5.2" rx="1" fill="#d8b63a" opacity="0.85"/>
+<rect x="501.0" y="184.4" width="10" height="5.2" rx="1" fill="#d8b63a" opacity="0.16"/>
+<rect x="501.0" y="192.2" width="10" height="5.2" rx="1" fill="#d8b63a" opacity="0.16"/>
+<rect x="501.0" y="200.0" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="501.0" y="207.8" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="501.0" y="215.6" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="501.0" y="223.4" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<rect x="501.0" y="231.2" width="10" height="5.2" rx="1" fill="#e04a2a" opacity="0.16"/>
+<text x="499.0" y="116.1" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">CHANNEL</text>
+<text x="499.0" y="128.0" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">LEVEL</text>
+<circle cx="386.0" cy="266.1" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="386.0" cy="266.1" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="386.0" cy="266.1" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="386.0" y1="266.1" x2="386.0" y2="254.9" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="386.0" y="236.7" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.2" font-weight="bold" text-anchor="middle">HEADPHONES</text>
+<text x="386.0" y="246.3" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.2" font-weight="bold" text-anchor="middle">MIXING</text>
+<text x="373.0" y="285.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.8" font-weight="bold" text-anchor="middle">CUE</text>
+<text x="408.0" y="285.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.8" font-weight="bold" text-anchor="middle">MASTER</text>
+<circle cx="386.0" cy="345.9" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="386.0" cy="345.9" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="386.0" cy="345.9" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="386.0" y1="345.9" x2="386.0" y2="334.8" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="386.0" y="310.8" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.2" font-weight="bold" text-anchor="middle">HEADPHONES</text>
+<text x="386.0" y="320.4" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.2" font-weight="bold" text-anchor="middle">LEVEL</text>
+<circle cx="613.0" cy="91.7" r="18.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="613.0" cy="91.7" r="16.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="613.0" cy="91.7" r="11.2" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="613.0" y1="91.7" x2="613.0" y2="80.6" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="613.0" y="47.0" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">MASTER</text>
+<text x="613.0" y="57.2" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">LEVEL</text>
+<text x="613.0" y="174.9" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.2" font-weight="bold" text-anchor="middle">BEAT</text>
+<rect x="587.5" y="183.4" width="21.0" height="17.0" rx="3.0" ry="3.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="598.0" y="194.4" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="7.0" font-weight="bold" text-anchor="middle" letter-spacing="0.3">◀</text>
+<rect x="617.5" y="183.4" width="21.0" height="17.0" rx="3.0" ry="3.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="628.0" y="194.4" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="7.0" font-weight="bold" text-anchor="middle" letter-spacing="0.3">▶</text>
+<rect x="595.0" y="233.3" width="36.0" height="19.2" rx="3.0" ry="3.0" fill="url(#btnGrad)" stroke="#4a4b4f" stroke-width="1.2" />
+<text x="613.0" y="242.1" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.7" font-weight="bold" text-anchor="middle" letter-spacing="0.3">FX</text>
+<text x="613.0" y="247.0" fill="#dedee0" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.7" font-weight="bold" text-anchor="middle" letter-spacing="0.3">SELECT</text>
+<text x="613.0" y="223.1" fill="#b6b8bd" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.6" font-weight="normal" text-anchor="middle">BEAT</text>
+<rect x="591.0" y="280.3" width="44" height="26" rx="4" fill="#0d0e10" stroke="#3a3d42" stroke-width="1.1"/>
+<rect x="600.0" y="285.3" width="26" height="16" rx="3" fill="url(#capGrad)" stroke="#141518" stroke-width="1"/>
+<text x="594.0" y="296.1" fill="#a9abb0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.1" font-weight="normal" text-anchor="middle">CH1</text>
+<text x="613.0" y="296.1" fill="#a9abb0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.1" font-weight="normal" text-anchor="middle">CH2</text>
+<text x="630.0" y="296.1" fill="#a9abb0" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.1" font-weight="normal" text-anchor="middle">MASTER</text>
+<text x="613.0" y="273.5" fill="#b6b8bd" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.7" font-weight="normal" text-anchor="middle">BEAT FX CH SELECT</text>
+<text x="613.0" y="313.1" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.7" font-weight="bold" text-anchor="middle">LEVEL/DEPTH</text>
+<circle cx="613.0" cy="343.1" r="19.0" fill="#0c0d0f" stroke="#3a3c40" stroke-width="1.2"/>
+<circle cx="613.0" cy="343.1" r="17.0" fill="url(#knobGrad)" stroke="#55585d" stroke-width="0.8"/>
+<circle cx="613.0" cy="343.1" r="11.8" fill="url(#capGrad)" stroke="#1a1b1e" stroke-width="0.8"/>
+<line x1="613.0" y1="343.1" x2="613.0" y2="331.3" stroke="#e8e8e8" stroke-width="1.3" stroke-linecap="round"/>
+<text x="590.0" y="364.0" fill="#a0a2a7" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">MIN</text>
+<text x="636.0" y="364.0" fill="#a0a2a7" font-family="DejaVu Sans, Arial, sans-serif" font-size="3.8" font-weight="normal" text-anchor="middle">MAX</text>
+<text x="613.0" y="400.3" fill="#d8d8da" font-family="DejaVu Sans, Arial, sans-serif" font-size="5.0" font-weight="bold" text-anchor="middle">ON/OFF</text>
+<rect x="595.0" y="410.2" width="36.0" height="35.7" rx="4.0" ry="4.0" fill="url(#btnLit)" stroke="#4a4b4f" stroke-width="1.2" />
+<circle cx="613.0" cy="428.0" r="7.5" fill="none" stroke="#d6d8dc" stroke-width="1.6"/>
+<line x1="613.0" y1="418.0" x2="613.0" y2="427.0" stroke="#d6d8dc" stroke-width="1.8"/>
+<rect x="460.0" y="524.0" width="78.0" height="5.0" rx="2.5" fill="#070809" stroke="#25272b" stroke-width="1"/>
+<rect x="478.0" y="512.5" width="42" height="28" rx="3" fill="url(#capGrad)" stroke="#111214" stroke-width="1.3"/>
+<line x1="483.0" y1="526.5" x2="515.0" y2="526.5" stroke="#303337" stroke-width="1"/>
+<line x1="483.0" y1="521.5" x2="483.0" y2="531.5" stroke="#303337" stroke-width="1"/>
+<line x1="515.0" y1="521.5" x2="515.0" y2="531.5" stroke="#303337" stroke-width="1"/>
+<text x="499.0" y="557.7" fill="#a8aaae" font-family="DejaVu Sans, Arial, sans-serif" font-size="4.0" font-weight="normal" text-anchor="middle">CROSSFADER</text>
+</svg>

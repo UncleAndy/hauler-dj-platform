@@ -31,3 +31,12 @@ Limits: XML does not name physical coordinates, images without labels (some scri
 fall back to detected shapes by kind/side, and several MIDI variants of one physical control share
 one hotspot. Use `--layout <file>` to override a controller, or regenerate with the image analysis
 pipeline when a better picture becomes available.
+
+
+## Verified controller: Pioneer DDJ-400
+
+`pioneer_ddj_400.json` is the pilot for the high-quality reference cycle: its coordinates were
+measured from the official Quick Start Guide part diagram and a clean 900px top-view photo,
+cross-checked against the manual front-panel drawing, and paired with the locally authored vector
+illustration `../assets/pioneer_ddj_400.svg`. All 215 MIDI addresses of the Mixxx DDJ-400 mapping
+are bound (see `../assets/README.md` for sources and binding details).
