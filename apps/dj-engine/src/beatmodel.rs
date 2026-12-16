@@ -236,7 +236,15 @@ fn with_model<T>(work: impl FnOnce(&mut BeatModel) -> T) -> Option<T> {
         if !session.tried {
             session.tried = true;
             if let (Some(installed), Some(library)) = (installed(), library()) {
-                match BeatModel::load(&library, &installed.path, wanted()) {
+                let requested = wanted();
+                let loaded = BeatModel::load(&library, &installed.path, requested).or_else(|error| {
+                    if matches!(requested, dj_beatmodel::Device::Cpu) {
+                        return Err(error);
+                    }
+                    eprintln!("dj-engine: beat model GPU initialization failed ({error}); retrying on CPU");
+                    BeatModel::load(&library, &installed.path, dj_beatmodel::Device::Cpu)
+                });
+                match loaded {
                     Ok(model) => {
                         // Which provider actually took the session, and why not CUDA if it did not: a card that is
                         // present but unusable and a card that is absent look the same from outside otherwise.

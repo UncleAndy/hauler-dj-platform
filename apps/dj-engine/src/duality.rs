@@ -114,7 +114,17 @@ pub fn analyse(mono: &[f32], rate: f64, grid: Option<BarGrid>) -> Option<Summary
         if !session.tried {
             session.tried = true;
             if let (Some(path), Some(library)) = (model_path(), library()) {
-                match DualityModel::load(&library, &path, device()) {
+                let requested = device();
+                let loaded = DualityModel::load(&library, &path, requested).or_else(|error| {
+                    if requested == dj_ort::Device::Cpu {
+                        return Err(error);
+                    }
+                    eprintln!(
+                        "dj-engine: duality GPU initialization failed ({error}); retrying on CPU"
+                    );
+                    DualityModel::load(&library, &path, dj_ort::Device::Cpu)
+                });
+                match loaded {
                     Ok(model) => {
                         eprintln!(
                             "dj-engine: duality lead/backing ready (Apache-2.0), device {} {}",

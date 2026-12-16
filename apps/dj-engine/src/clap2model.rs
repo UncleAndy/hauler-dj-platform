@@ -151,7 +151,17 @@ pub fn analyse(mono: &[f32], rate: f64) -> Option<MoodScores> {
         if !session.tried {
             session.tried = true;
             if let (Some(path), Some(library)) = (model_path(), library()) {
-                match Clap2Model::load(&library, &path, device()) {
+                let requested = device();
+                let loaded = Clap2Model::load(&library, &path, requested).or_else(|error| {
+                    if requested == dj_ort::Device::Cpu {
+                        return Err(error);
+                    }
+                    eprintln!(
+                        "dj-engine: CLAP2 GPU initialization failed ({error}); retrying on CPU"
+                    );
+                    Clap2Model::load(&library, &path, dj_ort::Device::Cpu)
+                });
+                match loaded {
                     Ok(model) => {
                         eprintln!(
                             "dj-engine: CLAP2 mood opinion ready: clap2-large-audioxl-s1B (Apache-2.0), device {} {}",

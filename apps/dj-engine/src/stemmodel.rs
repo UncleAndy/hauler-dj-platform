@@ -135,7 +135,17 @@ pub fn analyse_with_grid(
         if !session.tried {
             session.tried = true;
             if let (Some(path), Some(library)) = (model_path(), library()) {
-                match StemModel::load(&library, &path, device()) {
+                let requested = device();
+                let loaded = StemModel::load(&library, &path, requested).or_else(|error| {
+                    if requested == dj_ort::Device::Cpu {
+                        return Err(error);
+                    }
+                    eprintln!(
+                        "dj-engine: stem model GPU initialization failed ({error}); retrying on CPU"
+                    );
+                    StemModel::load(&library, &path, dj_ort::Device::Cpu)
+                });
+                match loaded {
                     Ok(model) => {
                         eprintln!(
                             "dj-engine: stem model ready: htdemucs_6s (MIT), device {} {}",
@@ -171,7 +181,17 @@ pub fn analyse_with_grid_and_stems(
         if !session.tried {
             session.tried = true;
             if let (Some(path), Some(library)) = (model_path(), library()) {
-                match StemModel::load(&library, &path, device()) {
+                let requested = device();
+                let loaded = StemModel::load(&library, &path, requested).or_else(|error| {
+                    if requested == dj_ort::Device::Cpu {
+                        return Err(error);
+                    }
+                    eprintln!(
+                        "dj-engine: stem model GPU initialization failed ({error}); retrying on CPU"
+                    );
+                    StemModel::load(&library, &path, dj_ort::Device::Cpu)
+                });
+                match loaded {
                     Ok(model) => session.model = Some(model),
                     Err(error) => eprintln!("dj-engine: {error}; stem creation produced no files"),
                 }

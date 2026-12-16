@@ -102,7 +102,7 @@ blocked by the audio backend, so a stop must also be possible without one.
 levels and locked tracks are skipped; rerunning resumes the remaining tracks.
 --jobs N sets the number of parallel workers for that command (default 1).
 --model-jobs N sets the number of independent ONNX sessions per model for that command
-(default min(--jobs, 2); 1 disables model-session pooling).
+(default 1; extra sessions multiply model VRAM use, so raise it only with GPU headroom).
 
 Exit codes: 0 stopped by a signal, 2 bad usage or a device that will not open.
 ";
@@ -993,11 +993,7 @@ fn run(argv: &[String]) -> Result<(), String> {
 
     // The terminal batch has no device, socket or audio engine to open. It uses the same Detailed worker and
     // settings as the interactive command, but builds its work list from the complete index and reports progress.
-    let model_jobs = match model_jobs {
-        Some(jobs) => jobs,
-        None if analyze_detailed_requested => jobs.clamp(1, 2),
-        None => 1,
-    };
+    let model_jobs = model_jobs.unwrap_or(1);
     dj_engine::beatmodel::set_jobs(model_jobs);
     dj_engine::keymodel::set_jobs(model_jobs);
     dj_engine::stemmodel::set_jobs(model_jobs);
