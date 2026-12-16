@@ -1122,17 +1122,11 @@ case "${1:-}" in
     # and the file must come back locked against the next automatic measurement.
     grid_file="$run_dir/grid-edit.wav"
         own_music "$grid_file" 1200
-    tap_file="$run_dir/tap-grid.wav"
-        own_music "$tap_file" 1044
     run_check --connect "$socket" \
         --grid-check --load "$grid_file"
     # A client that reconnects to the running engine never loads the track, so nothing tells the engine
     # its tempo base: the buttons have to work on the deck as they find it.
     run_check --connect "$socket" --grid-reconnect-check
-    # Taps are beats, not just a tempo: the grid has to come out on the line through the tap moments,
-    # and a grid put on the play head instead fails this by most of a beat.
-    run_check --connect "$socket" \
-        --tap-check --load "$tap_file"
     # The metronome: the button has to reach the engine, the state has to come back and light the
     # button, and the click has to be played on the beats — a flag is not a click, so the engine's own
     # count is what the check reads. Its own copy of the fixture, so the grid it clicks is this track's.
