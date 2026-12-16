@@ -383,11 +383,81 @@ constexpr int kAnswerWatchdogMs = 1500;
 /// How many times a question is asked again before its silence is accepted and written to the log.
 constexpr int kAnswerWatchdogTries = 3;
 
+/// How many rows one background answer carries while the collection fills itself. A chunk is small
+/// enough to parse and hand to QML in a few milliseconds, and large enough not to make tens of
+/// thousands of round trips.
+constexpr int kFillChunk = 2000;
+
 /// How many times an empty answer to a page question is asked again before it is taken as the truth.
 ///
 /// Four asks over roughly six seconds: shorter than a DJ's patience with a list that is filling, longer than the
 /// scan of a folder that was just imported. After that the empty answer is the collection's own answer.
 constexpr int EMPTY_ANSWER_RETRIES = 4;
+
+void FileBrowser::startFill()
+{
+    if (!m_paged || m_bridge == nullptr || m_mode != QLatin1String("collection")) {
+        return;
+    }
+    if (m_pageOffset <= 0 || m_pageOffset >= m_pageTotal) {
+        stopFill();
+        return;
+    }
+    const QString signature = pageSignature();
+    if (!m_fillActive || m_fillSignature != signature) {
+        stopFill();
+        m_fillActive = true;
+        m_fillSignature = signature;
+    }
+    if (!m_jumpToEnd) {
+        scheduleFill();
+    }
+}
+
+void FileBrowser::stopFill()
+{
+    ++m_fillGeneration;
+    m_fillActive = false;
+    m_fillQueued = false;
+    m_fillSignature.clear();
+}
+
+void FileBrowser::scheduleFill()
+{
+    if (!m_fillActive || m_fillQueued || m_jumpToEnd) {
+        return;
+    }
+    m_fillQueued = true;
+    const int generation = m_fillGeneration;
+    QTimer::singleShot(0, this, [this, generation]() {
+        if (generation != m_fillGeneration || !m_fillQueued) {
+            return;
+        }
+        m_fillQueued = false;
+        continueFill();
+    });
+}
+
+void FileBrowser::continueFill()
+{
+    if (!m_fillActive || !m_paged || m_bridge == nullptr || m_mode != QLatin1String("collection")) {
+        return;
+    }
+    if (m_fillSignature != pageSignature()) {
+        stopFill();
+        return;
+    }
+    if (m_pageOffset >= m_pageTotal) {
+        stopFill();
+        return;
+    }
+    // An answer is still on its way; takePage schedules the next chunk once it lands.
+    if (m_pageQuery != m_pageAnsweredFor) {
+        return;
+    }
+    const int remaining = m_pageTotal - m_pageOffset;
+    askPage(m_pageOffset, qMin(kFillChunk, remaining));
+}
 
 void FileBrowser::askAgainAfterEmpty()
 {
@@ -488,6 +558,7 @@ void FileBrowser::openCollection(const QStringList &roots)
     m_roots = listed;
     m_folder = listed.join(QStringLiteral(" | "));
     switchMode(QStringLiteral("collection"));
+    stopFill();
     m_pageOffset = 0;
     m_pageTotal = 0;
     // An answer that was already on its way belongs to the list that is being replaced. Holding it to the
@@ -627,12 +698,10 @@ void FileBrowser::askPage(int offset, int limit)
     if (m_bridge == nullptr) {
         return;
     }
-    // The list is read whole. Paging was a courtesy to a library that might never be scrolled, but it cost
-    // the DJ the end of the list: End stopped on the last row that happened to be loaded, and a run taken
-    // with Shift covered only what was in hand. The total is known after the first answer, so the first
-    // question asks for one page and every question after it asks for everything.
+    // A question asks for one page; the rest of the list follows in background chunks (see startFill),
+    // so no answer ever carries tens of thousands of rows in one frame.
     if (limit <= 0) {
-        limit = offset == 0 ? qMax(m_pageTotal, 200) : 200;
+        limit = 200;
     }
     // The same question, still unanswered: say nothing. A panel that re-asks on every progress tick
     // floods the engine and makes the status flicker between "waiting for the engine" and ready.
@@ -641,9 +710,8 @@ void FileBrowser::askPage(int offset, int limit)
         return;
     }
     if (signature != m_askedSignature) {
-        // A new question: the previous one may have asked for the whole list under other filters, and that
-        // says nothing about this one.
-        m_wholeAsked = false;
+        // A new question: the rows still to read belong to the previous one.
+        stopFill();
     }
     m_askedSignature = signature;
     const int id = ++m_pageQuery;
@@ -837,21 +905,24 @@ void FileBrowser::browserJumpStep()
     if (!m_jumpToEnd) {
         return;
     }
-    if (!m_paged || m_pageOffset >= m_pageTotal || m_jumpTries >= 60) {
+    if (!m_paged || m_pageOffset >= m_pageTotal || m_jumpTries >= 1000) {
+        stopFill();
         finishJumpToEnd();
         return;
     }
+    if (m_pageQuery != m_pageAnsweredFor) {
+        QTimer::singleShot(50, this, [this]() { browserJumpStep(); });
+        return;
+    }
     ++m_jumpTries;
-    // The rest of the list in one question: a page at a time took a page's worth of round trips for a
-    // collection of tens of thousands, and the DJ waited half a minute for End to arrive (owner's report,
-    // 02.12).
     const int remaining = qMax(1, m_pageTotal - m_pageOffset);
-    uiLog(QStringLiteral("jump step %1: asking offset %2 of %3, %4 rows at once")
+    const int chunk = qMin(kFillChunk, remaining);
+    uiLog(QStringLiteral("jump step %1: asking offset %2 of %3, %4 rows")
               .arg(m_jumpTries)
               .arg(m_pageOffset)
               .arg(m_pageTotal)
-              .arg(remaining));
-    askPage(m_pageOffset, remaining);
+              .arg(chunk));
+    askPage(m_pageOffset, chunk);
     // The answer asks for the next step at once; this timer is only the net under a question the shell
     // swallowed because another one was in flight.
     QTimer::singleShot(700, this, [this]() { browserJumpStep(); });
@@ -860,6 +931,7 @@ void FileBrowser::browserJumpStep()
 void FileBrowser::finishJumpToEnd()
 {
     m_jumpToEnd = false;
+    stopFill();
     if (m_all.isEmpty()) {
         return;
     }
@@ -880,7 +952,7 @@ void FileBrowser::loadMore()
     if (m_pageQuery != m_pageAnsweredFor) {
         return;
     }
-    askPage(m_pageOffset);
+    startFill();
 }
 
 namespace {
@@ -1074,6 +1146,7 @@ void FileBrowser::takePage()
     } else {
         if (tracks.isEmpty()) {
             m_pageTotal = m_pageOffset;
+            stopFill();
             return;
         }
         m_all += tracks;
@@ -1109,13 +1182,12 @@ void FileBrowser::takePage()
         m_censusAsked = false;
         askCensus();
     }
-    // The first question of a list asked for one page, because the total was not known when it went out. Now
-    // it is: ask again for all of it, once. A DJ who opens a collection sees every row of it, and End has an
-    // end to stand on.
-    if (offset == 0 && m_pageOffset > 0 && m_pageOffset < m_pageTotal && !m_wholeAsked
-        && m_askedLimit < m_pageTotal) {
-        m_wholeAsked = true;
-        askPage(0, m_pageTotal);
+    // The list fills itself in the background, one chunk per turn of the event loop: the DJ sees the
+    // rows as they arrive, and the window stays responsive while the collection is being read.
+    if (m_pageOffset > 0 && m_pageOffset < m_pageTotal && m_paged) {
+        startFill();
+    } else if (m_pageOffset >= m_pageTotal) {
+        stopFill();
     }
     if (offset == 0 && tracks.isEmpty() && m_emptyRetries < EMPTY_ANSWER_RETRIES && !m_roots.isEmpty()) {
         // The index can be empty on the first question because it is being built from the folders at that very
@@ -1129,9 +1201,10 @@ void FileBrowser::takePage()
     // it had just read out of the list the DJ sees (measured, 02.12).
     if (m_jumpToEnd) {
         if (!m_paged || m_pageOffset >= m_pageTotal) {
+            stopFill();
             finishJumpToEnd();
         } else {
-            // More to read: the next question goes out now, not on the timer.
+            // More to read: the next chunk goes out now, not on the timer.
             browserJumpStep();
         }
     }
@@ -1760,6 +1833,11 @@ void FileBrowser::setFilter(const QString &text)
             setCursor(at);
         }
         publishGenres();
+        if (m_pageOffset < m_pageTotal) {
+            startFill();
+        } else {
+            stopFill();
+        }
         return;
     }
     applyFilter();

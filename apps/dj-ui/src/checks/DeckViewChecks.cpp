@@ -7594,10 +7594,13 @@ int runStemCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, const QStr
         return 1;
     }
     bridge->load(QStringLiteral("A"), plain);
-    if (!waitFor([&]() { return deck().value(QStringLiteral("path")).toString() == plain
-                             && deck().value(QStringLiteral("load")).toString() == QStringLiteral("Ready"); }, 10000)
-        || disclosure->property("enabled").toBool()
-        || !selected(false, false)) {
+    if (!waitFor(
+            [&]() {
+                return deck().value(QStringLiteral("path")).toString() == plain
+                       && deck().value(QStringLiteral("load")).toString() == QStringLiteral("Ready")
+                       && !disclosure->property("enabled").toBool() && selected(false, false);
+            },
+            10000)) {
         std::fprintf(stderr, "dj-ui: plain track kept a playable stem or old selection\n");
         return 1;
     }

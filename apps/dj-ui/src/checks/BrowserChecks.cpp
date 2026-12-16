@@ -2537,6 +2537,31 @@ int runWholeListCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bridg
                      static_cast<int>(browser.entries().size()), wanted);
         return 1;
     }
+    // The background fill may still be finishing a page, and a library refresh can replace the rows
+    // with the first page again: wait until the list has stood still at its full size before pressing
+    // End, so the check measures the finished list and not an intermediate chunk.
+    {
+        QElapsedTimer quiet;
+        QElapsedTimer total;
+        quiet.start();
+        total.start();
+        int seenRows = -1;
+        while (total.elapsed() < 10000
+               && (quiet.elapsed() < 700 || browser.entries().size() < wanted)) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            const int now = browser.entries().size();
+            if (now != seenRows) {
+                seenRows = now;
+                quiet.restart();
+            }
+            QThread::msleep(10);
+        }
+    }
+    if (browser.entries().size() < wanted) {
+        std::fprintf(stderr, "dj-ui: the list settled at %d rows of %d\n",
+                     static_cast<int>(browser.entries().size()), wanted);
+        return 1;
+    }
     std::fprintf(stdout, "dj-ui: the list arrived whole — %d rows of %d, no scroll asked for\n",
                  static_cast<int>(browser.entries().size()), browser.total());
 
@@ -3208,22 +3233,21 @@ int runAppendCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeCl
         return 1;
     }
 
-    // Where a DJ scrolling a long list stands: well below the top, above the end.
+    // Where a DJ scrolling a long list stands: well below the top, above the end. The rest of the
+    // collection arrives in background chunks; each one must leave the DJ's place alone.
     const double rowHeight = list->property("rowHeight").toDouble() > 0.0
                                  ? list->property("rowHeight").toDouble()
                                  : 22.0;
     const double before = 20.0 * rowHeight;
     list->setProperty("contentY", before);
-    pump(200);
+    QCoreApplication::processEvents();
     const double stood = list->property("contentY").toDouble();
     const int rowsBefore = browser.entries().size();
 
-    // The next page: exactly what the list asks for when the DJ reaches the end of what he has.
-    QMetaObject::invokeMethod(&browser, "loadMore");
     QElapsedTimer wait;
     wait.start();
     while (wait.elapsed() < 20000 && browser.entries().size() <= rowsBefore) {
-        pump(50);
+        pump(25);
     }
     pump(300);
     const int rowsAfter = browser.entries().size();
@@ -3237,8 +3261,8 @@ int runAppendCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeCl
                      stayed, rowsAfter - rowsBefore);
         return 1;
     }
-    std::fprintf(stderr, "dj-ui: %d rows arrived and the list stayed at %.0f\n", rowsAfter - rowsBefore,
-                 stayed);
+    std::fprintf(stderr, "dj-ui: %d rows arrived in the background and the list stayed at %.0f\n",
+                 rowsAfter - rowsBefore, stayed);
     return 0;
 }
 

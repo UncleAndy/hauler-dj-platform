@@ -391,9 +391,16 @@ private:
     /// How many rows the question that is out asked for. The first question of a list cannot say, because
     /// the total is not known until an answer arrives; every later question asks for the whole list.
     int m_askedLimit = 0;
-    /// The whole list was already asked for under the current question, and asking again would loop on an
-    /// index that keeps growing while the answer is being read.
-    bool m_wholeAsked = false;
+    /// The long list is read in the background, a chunk at a time: one answer for the whole collection
+    /// is tens of megabytes and blocks the window while it is parsed and handed to QML.
+    bool m_fillActive = false;
+    bool m_fillQueued = false;
+    int m_fillGeneration = 0;
+    QString m_fillSignature;
+    void startFill();
+    void stopFill();
+    void scheduleFill();
+    void continueFill();
     /// The question in flight, as one string: the same question asked again while the answer is on its
     /// way is not a second question — it is a flush of commands the engine has to answer one by one.
     QString m_askedSignature;
