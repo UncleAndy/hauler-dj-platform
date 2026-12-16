@@ -77,7 +77,7 @@ Usage:
             [--seconds S] [--autoplay] [--state-hz N] [--crossfader-curve LAW]
   dj-engine [--socket PATH] --stop      ask a running engine to shut down
   dj-engine --rebuild-index ROOT...     make the index out of the .djmeta records and exit
-  dj-engine --analyze-detailed-collection
+  dj-engine --analyze-detailed-collection [--jobs N]
                                           analyze tracks not yet at Detailed level and exit
 
 Defaults: socket $XDG_RUNTIME_DIR/hauler-dj-engine.sock on Linux, named pipe hauler-dj-engine-<user> on
@@ -100,6 +100,7 @@ one gigabyte, which holds four ten-minute tracks at 48 kHz); zero turns it off.
 blocked by the audio backend, so a stop must also be possible without one.
 --analyze-detailed-collection runs Detailed analysis over indexed tracks. Existing detailed/deep
 levels and locked tracks are skipped; rerunning resumes the remaining tracks.
+--jobs N sets the number of parallel workers for that command (default 1).
 
 Exit codes: 0 stopped by a signal, 2 bad usage or a device that will not open.
 ";
@@ -520,7 +521,11 @@ fn rebuild_index(roots: &[PathBuf]) -> Result<(), String> {
 
 /// Run Detailed on every indexed track that has not completed that tier. A successful record is written beside the
 /// track and to the mirror before the next file starts, so an interrupted process can be run again safely.
-fn analyze_detailed_collection() -> Result<(), String> {
+///
+/// Work is handed to `jobs` workers. Each worker handles one track at a time (the per-track analysis already uses
+/// one shared model session per model), so `--jobs` overlaps decoding, base analysis and the different model stages
+/// across tracks instead of walking the collection strictly one file after another.
+fn analyze_detailed_collection(jobs: usize) -> Result<(), String> {
     use dj_library::index::{Index, PageQuery};
 
     const PAGE_SIZE: usize = 512;
@@ -576,65 +581,90 @@ fn analyze_detailed_collection() -> Result<(), String> {
     }
 
     let cells = Arc::new(StateCells::new());
-    let mut completed = 0usize;
-    let mut failed = Vec::new();
-    let mut skipped = 0usize;
+    let completed = std::sync::atomic::AtomicUsize::new(0);
+    let skipped = std::sync::atomic::AtomicUsize::new(0);
+    let failed = Mutex::new(Vec::<String>::new());
+    let next = std::sync::atomic::AtomicUsize::new(0);
     let pending_total = pending.len();
-    for (position, path) in pending.into_iter().enumerate() {
-        let music = std::path::Path::new(&path);
-        // The index can lag a metadata write made by another process. Recheck the authoritative record before
-        // spending a decode, and honour a lock that was set after the page was read.
-        if dj_engine::meta::analysis_locked(&store, volume(), root(), music) {
-            skipped += 1;
-            println!(
-                "dj-engine: [{}/{}] skipped locked: {path}",
-                position + 1,
-                pending_total
-            );
-            continue;
-        }
-        if store
-            .load(volume(), root(), music)
-            .ok()
-            .is_some_and(|loaded| loaded.meta.detailed.is_some())
-        {
-            skipped += 1;
-            println!(
-                "dj-engine: [{}/{}] already detailed: {path}",
-                position + 1,
-                pending_total
-            );
-            continue;
-        }
+    let workers = jobs.min(pending_total).max(1);
+    println!(
+        "dj-engine: using {workers} parallel worker(s) for Detailed analysis (requested --jobs {jobs})"
+    );
 
-        println!(
-            "dj-engine: [{}/{}] analyzing: {path}",
-            position + 1,
-            pending_total
-        );
-        dj_engine::run_detailed(
-            vec![path.clone()],
-            Arc::clone(&cells),
-            dj_engine::AnalysisTarget {
-                store: store.clone(),
-                volume: volume().to_string(),
-                root: root().to_path_buf(),
-            },
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        let finished = store
-            .load(volume(), root(), music)
-            .ok()
-            .is_some_and(|loaded| loaded.meta.detailed.is_some());
-        if finished {
-            completed += 1;
-        } else {
-            eprintln!("dj-engine: Detailed analysis did not produce a record: {path}");
-            failed.push(path);
-        }
-    }
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let position = next.fetch_add(1, Ordering::Relaxed);
+                    if position >= pending_total {
+                        break;
+                    }
+                    let path = &pending[position];
+                    let music = std::path::Path::new(path);
+                    // The index can lag a metadata write made by another process. Recheck the authoritative record
+                    // before spending a decode, and honour a lock that was set after the page was read.
+                    if dj_engine::meta::analysis_locked(&store, volume(), root(), music) {
+                        skipped.fetch_add(1, Ordering::Relaxed);
+                        println!(
+                            "dj-engine: [{}/{}] skipped locked: {path}",
+                            position + 1,
+                            pending_total
+                        );
+                        continue;
+                    }
+                    if store
+                        .load(volume(), root(), music)
+                        .ok()
+                        .is_some_and(|loaded| loaded.meta.detailed.is_some())
+                    {
+                        skipped.fetch_add(1, Ordering::Relaxed);
+                        println!(
+                            "dj-engine: [{}/{}] already detailed: {path}",
+                            position + 1,
+                            pending_total
+                        );
+                        continue;
+                    }
 
+                    println!(
+                        "dj-engine: [{}/{}] analyzing: {path}",
+                        position + 1,
+                        pending_total
+                    );
+                    dj_engine::run_detailed(
+                        vec![path.clone()],
+                        Arc::clone(&cells),
+                        dj_engine::AnalysisTarget {
+                            store: store.clone(),
+                            volume: volume().to_string(),
+                            root: root().to_path_buf(),
+                        },
+                        Arc::new(AtomicBool::new(false)),
+                        Arc::new(AtomicBool::new(false)),
+                    );
+                    let finished = store
+                        .load(volume(), root(), music)
+                        .ok()
+                        .is_some_and(|loaded| loaded.meta.detailed.is_some());
+                    if finished {
+                        completed.fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        eprintln!("dj-engine: Detailed analysis did not produce a record: {path}");
+                        failed
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .push(path.clone());
+                    }
+                }
+            });
+        }
+    });
+
+    let completed = completed.load(Ordering::Relaxed);
+    let skipped = skipped.load(Ordering::Relaxed);
+    let failed = failed
+        .into_inner()
+        .unwrap_or_else(|error| error.into_inner());
     println!(
         "dj-engine: Detailed collection run finished: {completed} completed, {skipped} skipped, {} failed; rerunning will retry unfinished tracks",
         failed.len()
@@ -672,6 +702,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     let mut autoplay = false;
     let mut request_stop = false;
     let mut analyze_detailed_requested = false;
+    let mut jobs = 1usize;
     // Settings first, so the flags default to them rather than to numbers scattered in the code. The file
     // is found in a pre-pass, because every default below depends on it: a flag still wins over the file,
     // and a file that cannot be read is named rather than quietly ignored (docs/operations/settings.md).
@@ -755,6 +786,16 @@ fn run(argv: &[String]) -> Result<(), String> {
             "--analyze-detailed-collection" => {
                 analyze_detailed_requested = true;
                 index += 1;
+            }
+            "--jobs" => {
+                let parsed: usize = value(1)?
+                    .parse()
+                    .map_err(|_| "--jobs expects a positive whole number".to_string())?;
+                if parsed == 0 {
+                    return Err("--jobs must be at least 1".to_string());
+                }
+                jobs = parsed;
+                index += 2;
             }
             "--null-sink" => {
                 null_sink = true;
@@ -940,7 +981,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     // The terminal batch has no device, socket or audio engine to open. It uses the same Detailed worker and
     // settings as the interactive command, but builds its work list from the complete index and reports progress.
     if analyze_detailed_requested {
-        return analyze_detailed_collection();
+        return analyze_detailed_collection(jobs);
     }
 
     // Look at the device before claiming the socket: a wrong name should not leave a socket behind
