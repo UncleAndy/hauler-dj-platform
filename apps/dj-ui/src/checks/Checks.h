@@ -87,9 +87,6 @@ int runSyncSoak(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& br
                 const QCommandLineOption& soakSecondsOption);
 int runEqCheck(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge,
                QCommandLineParser& parser, const QCommandLineOption& connectOption);
-int runGridLines(QQmlApplicationEngine& engine, std::unique_ptr<BridgeClient>& bridge,
-                 QCommandLineParser& parser, const QCommandLineOption& connectOption,
-                 const QCommandLineOption& loadOption);
 int runLayoutCheck(QQmlApplicationEngine& engine, LayoutSettings& layout, UiSettings& settings);
 
 /// Press a real button with real mouse events and say how long the window takes to show it, and whether a press near

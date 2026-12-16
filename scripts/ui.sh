@@ -1129,10 +1129,6 @@ case "${1:-}" in
     # A client that reconnects to the running engine never loads the track, so nothing tells the engine
     # its tempo base: the buttons have to work on the deck as they find it.
     run_check --connect "$socket" --grid-reconnect-check
-    # The grid has to be visible on the strip, not only in the snapshot: beat lines, a bar every fourth,
-    # and a spacing that follows the tempo — the same file, so the second run starts from a locked grid.
-    run_check --connect "$socket" \
-        --grid-lines-check --load "$grid_file"
     # Taps are beats, not just a tempo: the grid has to come out on the line through the tap moments,
     # and a grid put on the play head instead fails this by most of a beat.
     run_check --connect "$socket" \

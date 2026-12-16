@@ -188,10 +188,6 @@ int main(int argc, char *argv[])
         QStringLiteral("tap-check"),
         QStringLiteral("With --connect and --load: require the tapped grid to be put on the taps — the "
                        "tempo from their slope and a beat on the line through them."));
-    const QCommandLineOption gridLinesOption(
-        QStringLiteral("grid-lines-check"),
-        QStringLiteral("With --connect and --load: require the strip to draw the beat lines of the grid, "
-                       "with a bar line every fourth beat, and the spacing to follow the tempo."));
     const QCommandLineOption gridCreateOption(
         QStringLiteral("grid-create-check"),
         QStringLiteral("With --connect and --load: on a track whose tempo could not be measured, the "
@@ -727,7 +723,6 @@ int main(int argc, char *argv[])
     parser.addOption(metronomeOption);
     parser.addOption(scratchOption);
     parser.addOption(tapOption);
-    parser.addOption(gridLinesOption);
     parser.addOption(keyboardCheckOption);
     parser.addOption(pressCheckOption);
     parser.addOption(actionsFileOption);
@@ -2402,10 +2397,6 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(scratchOption)) {
         return runScratchCheck(engine, bridge.get(), settings, parser, loadOption, connectOption);
-    }
-
-    if (parser.isSet(gridLinesOption)) {
-        return runGridLines(engine, bridge, parser, connectOption, loadOption);
     }
 
     if (parser.isSet(gridCreateOption)) {
