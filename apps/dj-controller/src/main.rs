@@ -553,8 +553,9 @@ fn f1_commands(
             });
         }
         // A pitch fader is a level: the fader's own travel, mapped onto the deck's tempo range of ±8 %.
+        // Moving the fader down is faster and up is slower (the usual pitch-fader sense).
         dj_controller_core::Action::DeckPitch { deck } => {
-            let ratio = 1.0 + (f64::from(event.value.clamp(0.0, 1.0)) - 0.5) * 0.16;
+            let ratio = 1.0 + (0.5 - f64::from(event.value.clamp(0.0, 1.0))) * 0.16;
             commands.push(dj_domain::DjCommand::SetTempoRatio {
                 deck: deck_id(deck),
                 ratio,
@@ -1544,14 +1545,14 @@ mod f1_worker_tests {
                 quantize: true
             }
         );
-        // The pitch fader is a level: the ends of its travel are the deck's ±8 %.
+        // The pitch fader is a level: the ends of its travel are the deck's ±8 %, with the bottom fastest.
         let bottom = dj_controller_core::ControlEvent::level("f1.fader1", 0.0);
         let mut map = std::collections::BTreeMap::new();
         map.insert("f1.fader1".to_string(), "deck_a.pitch".to_string());
         match f1_commands(&bottom, &mut F1Modifiers::new(false), &state, &map).as_slice() {
             [dj_domain::DjCommand::SetTempoRatio { ratio, .. }] => {
                 assert!(
-                    (ratio - 0.92).abs() < 1e-9,
+                    (ratio - 1.08).abs() < 1e-9,
                     "the bottom of the fader is {ratio}"
                 )
             }
@@ -9627,22 +9628,22 @@ mod tests {
         // The first reading of a panel is where the hand already is, not a movement: plugging the panel in must not send
         // the pitch anywhere (owner's request, 25.11).
         assert_eq!(super::pitch_after_travel(1.0, None, false), None);
-        // A quarter of the fader is 8 % — the same scale the absolute fader had, from wherever the app is.
-        let quarter = match super::pitch_after_travel(1.0, Some(0.25), false) {
+        // A quarter of the fader down is +8 % — the same scale the absolute fader had, from wherever the app is.
+        let quarter = match super::pitch_after_travel(1.0, Some(-0.25), false) {
             Some(ratio) => ratio,
             None => panic!("a quarter of the fader is a movement"),
         };
         assert!((quarter - 1.08).abs() < 1e-6, "{quarter}");
-        let from_pitch = match super::pitch_after_travel(1.02, Some(-0.125), false) {
+        let from_pitch = match super::pitch_after_travel(1.02, Some(0.125), false) {
             Some(ratio) => ratio,
-            None => panic!("a movement down is a movement"),
+            None => panic!("a movement up is a movement"),
         };
         assert!((from_pitch - 0.98).abs() < 1e-6, "{from_pitch}");
         // Shift: the hand moves the fader and the app stays where it is, whatever the travel says.
-        assert_eq!(super::pitch_after_travel(1.0, Some(0.5), true), None);
+        assert_eq!(super::pitch_after_travel(1.0, Some(-0.5), true), None);
         // A hand that did not move asks for nothing, and neither does one already against the end of the range.
         assert_eq!(super::pitch_after_travel(1.0, Some(0.0), false), None);
-        assert_eq!(super::pitch_after_travel(1.16, Some(0.4), false), None);
+        assert_eq!(super::pitch_after_travel(1.16, Some(-0.4), false), None);
     }
 
     #[test]
@@ -10135,9 +10136,9 @@ mod tests {
         }
         let pitch = lead.asked.unwrap_or(engine);
         assert!(
-            (pitch - 0.84).abs() < 1e-6,
+            (pitch - 1.16).abs() < 1e-6,
             "a full sweep must be the whole 16 %, not {}",
-            (1.0 - pitch) * 100.0
+            (pitch - 1.0) * 100.0
         );
     }
 

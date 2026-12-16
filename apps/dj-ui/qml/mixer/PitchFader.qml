@@ -22,14 +22,14 @@ Item {
     readonly property real minimum: 1.0 - fader.range
     readonly property real maximum: 1.0 + fader.range
     readonly property real shown: fader.dragging ? fader.dragged : fader.ratio
-    /// Where the handle stands from the top: the top of the throw is the fastest rate.
+    /// Where the handle stands from the top: the bottom of the throw is the fastest rate.
     ///
     /// The throw is where the *hand* can go, not where the deck is: a sync matches a tempo the fader
     /// cannot reach (DJP-SYNC-002, `PitchLimits::beyond_the_fader`), and the deck then plays at 1.28
     /// while the fader tops out at 1.16. Such a rate pins the handle to the end of its travel — a
     /// handle drawn past the strip is a handle outside its own control — and the label under it keeps
     /// saying the real rate, so nothing is hidden.
-    readonly property real fraction: Math.max(0.0, Math.min(1.0, (fader.maximum - fader.shown)
+    readonly property real fraction: Math.max(0.0, Math.min(1.0, (fader.shown - fader.minimum)
                                                             / (fader.maximum - fader.minimum)))
     readonly property real unityFraction: (fader.maximum - 1.0) / (fader.maximum - fader.minimum)
     readonly property int inset: 6
@@ -112,8 +112,8 @@ Item {
             if (!fader.dragging) {
                 return;
             }
-            // The hand moves the handle: up is faster, down is slower, and the rate follows the hand.
-            fader.dragged = fader.clamp(fader.pressRatio + (fader.pressY - mouse.y)
+            // The hand moves the handle: down is faster, up is slower, and the rate follows the hand.
+            fader.dragged = fader.clamp(fader.pressRatio + (mouse.y - fader.pressY)
                                                         * fader.ratioPerPixel);
             fader.ask(fader.dragged);
         }
@@ -124,7 +124,7 @@ Item {
         onWheel: function (wheel) {
             const notches = Math.max(-3, Math.min(3, Math.round(wheel.angleDelta.y / 120)));
             if (notches !== 0) {
-                fader.ask(fader.shown + notches * 0.001);
+                fader.ask(fader.shown - notches * 0.001);
             }
         }
     }

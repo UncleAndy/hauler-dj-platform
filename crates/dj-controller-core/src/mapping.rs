@@ -159,13 +159,15 @@ impl PitchFader {
 
 /// The pitch the app should have after the fader travelled `travel` of its length from where the app is now.
 ///
-/// The whole length is still worth ±`PITCH_RANGE`, the same scale the absolute fader used, so the feel of the control does
-/// not change — only its origin moves with the app. The result stops at the ends of the range: a hand that keeps pushing
-/// past the top asks for the top, and does not walk the pitch away by repeated shoves.
+/// The travel is the hand's movement along the fader: moving it up (positive travel) slows the deck and moving it down
+/// (negative travel) speeds it up — the usual pitch-fader sense. The whole length is still worth ±`PITCH_RANGE`, the
+/// same scale the absolute fader used, so the feel of the control does not change — only its origin moves with the app.
+/// The result stops at the ends of the range: a hand that keeps pushing past the end asks for the end, and does not walk
+/// the pitch away by repeated shoves.
 #[must_use]
 pub fn pitch_after(current: f64, travel: f64) -> f64 {
     let range = f64::from(PITCH_RANGE);
-    (current + travel * 2.0 * range).clamp(1.0 - range, 1.0 + range)
+    (current - travel * 2.0 * range).clamp(1.0 - range, 1.0 + range)
 }
 
 /// The value a channel fader's handle position is worth, on the window's own law.
@@ -577,8 +579,8 @@ mod tests {
         match mapping.resolve_control(&top, DeckStanding::default(), PadState::default()) {
             Some((Some(DeckId::A), DjCommand::SetTempoRatio { ratio, .. })) => {
                 assert!(
-                    (ratio - f64::from(1.0 + PITCH_RANGE)).abs() < 1e-6,
-                    "{ratio}"
+                    (ratio - f64::from(1.0 - PITCH_RANGE)).abs() < 1e-6,
+                    "the top of the fader is slowest: {ratio}"
                 );
             }
             other => panic!("{other:?}"),
@@ -587,8 +589,8 @@ mod tests {
         match mapping.resolve_control(&bottom, DeckStanding::default(), PadState::default()) {
             Some((Some(DeckId::A), DjCommand::SetTempoRatio { ratio, .. })) => {
                 assert!(
-                    (ratio - f64::from(1.0 - PITCH_RANGE)).abs() < 1e-6,
-                    "{ratio}"
+                    (ratio - f64::from(1.0 + PITCH_RANGE)).abs() < 1e-6,
+                    "the bottom of the fader is fastest: {ratio}"
                 );
             }
             other => panic!("{other:?}"),
@@ -1062,21 +1064,21 @@ mod tests {
 
     #[test]
     fn a_travel_of_the_whole_length_moves_the_pitch_by_the_whole_range() {
-        // The whole length is still worth ±16 %: a quarter of it is +8 %, half of it takes the pitch to the top of the
-        // range — the same feel as the absolute fader had, only the origin moved (owner's request, 25.11).
-        assert!((super::pitch_after(1.0, 0.25) - 1.08).abs() < 1e-6);
-        assert!((super::pitch_after(1.0, -0.25) - 0.92).abs() < 1e-6);
+        // The whole length is still worth ±16 %: a quarter of it moves 8 %, half takes the pitch to the end of the
+        // range — moving the fader down speeds up, moving it up slows down. The origin moves with the app.
+        assert!((super::pitch_after(1.0, 0.25) - 0.92).abs() < 1e-6);
+        assert!((super::pitch_after(1.0, -0.25) - 1.08).abs() < 1e-6);
         assert!(
-            (super::pitch_after(1.02, 0.125) - 1.06).abs() < 1e-6,
+            (super::pitch_after(1.02, 0.125) - 0.98).abs() < 1e-6,
             "from where the app is"
         );
         assert!(
-            (super::pitch_after(1.15, 0.5) - 1.16).abs() < 1e-6,
-            "the top is a wall"
+            (super::pitch_after(1.15, -0.5) - 1.16).abs() < 1e-6,
+            "the fast end is a wall"
         );
         assert!(
-            (super::pitch_after(0.85, -0.5) - 0.84).abs() < 1e-6,
-            "and so is the bottom"
+            (super::pitch_after(0.85, 0.5) - 0.84).abs() < 1e-6,
+            "and so is the slow end"
         );
     }
 }

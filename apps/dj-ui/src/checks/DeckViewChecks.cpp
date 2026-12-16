@@ -2724,10 +2724,11 @@ int runPitchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandL
                      pitch->property("ratio").toDouble(), tempoOf("A"));
     }
 
-    // Ten pixels up from unity, on the same fader: the middle of the throw still moves by the hand.
+    // Ten pixels down from unity, on the same fader: the middle of the throw still moves by the hand,
+    // and moving the pitch fader down speeds the deck up.
     const QPointF centre = grabPoint();
     send(QEvent::MouseButtonPress, centre);
-    send(QEvent::MouseMove, centre - QPointF(0, 10));
+    send(QEvent::MouseMove, centre + QPointF(0, 10));
     pump(30);
     const double asked = pitch->property("lastRatio").toDouble();
     const double expected = 1.0 + 10.0 * perPixel;
@@ -2743,7 +2744,7 @@ int runPitchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandL
     }
     const double other = tempoOf("B");
     std::fprintf(stdout,
-                 "dj-ui: ten pixels up the pitch fader asks for %.4f and the engine plays at "
+                 "dj-ui: ten pixels down the pitch fader asks for %.4f and the engine plays at "
                  "%.4f (deck B at %.3f)\n",
                  asked, playing, other);
     if (std::abs(asked - expected) > 0.001 || std::abs(playing - expected) > 0.001) {
@@ -2867,14 +2868,14 @@ int runPitchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, QCommandL
         }
     }
 
-    // The same gesture back down, and a double click to the file's own speed.
+    // The same gesture back up, and a double click to the file's own speed.
     send(QEvent::MouseMove, grab);
     pump(20);
     if (std::abs(tempoOf("A") - 1.0) > 0.002) {
         std::fprintf(stderr, "dj-ui: the fader did not come back to the file's speed\n");
         return 1;
     }
-    send(QEvent::MouseMove, grab - QPointF(0, 10));
+    send(QEvent::MouseMove, grab + QPointF(0, 10));
     pump(20);
     send(QEvent::MouseButtonDblClick, grab);
     send(QEvent::MouseButtonRelease, grab);
