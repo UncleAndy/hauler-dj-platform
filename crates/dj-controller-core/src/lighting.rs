@@ -9,7 +9,7 @@
 ///
 /// The same list as the S4's palette, so a person picks a colour by the name the hardware names it, not by a hex code
 /// they have to invent. `off` is a colour like the others: a pad told `off` is dark on purpose, not by accident.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Colour {
     /// No light.
     Off,

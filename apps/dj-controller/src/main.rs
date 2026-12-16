@@ -697,6 +697,29 @@ fn midi_worker(
         input.name()
     );
     let shift = midi::shift_organ(&bindings);
+    let rules = lamp_rules(&bindings);
+    let palette = midi::palette_from_bindings(&bindings);
+    let mut output = if rules.is_empty() {
+        None
+    } else {
+        match dj_midi::open_output_for_input(input.name()) {
+            Ok(device) => {
+                println!(
+                    "dj-controller: {name} lights through MIDI output {:?}, {} rule(s)",
+                    device.name(),
+                    rules.len()
+                );
+                Some(device)
+            }
+            Err(reason) => {
+                println!("dj-controller: midi: {name}: {reason}; input works without lights");
+                None
+            }
+        }
+    };
+    let mut last_frame: std::collections::BTreeMap<String, dj_midi::OutMessage> =
+        std::collections::BTreeMap::new();
+    let lights_began = std::time::Instant::now();
     let mut modifiers = F1Modifiers::new(false);
     let mut pressed: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
     let mut link: Option<EngineLink> = None;
@@ -705,6 +728,29 @@ fn midi_worker(
     let mut last_flush = std::time::Instant::now();
     let mut said_present_at: Option<std::time::Instant> = None;
     loop {
+        if !rules.is_empty() && output.is_some() {
+            let frame = playing.lock().ok().map(|state| {
+                let blink_on = (lights_began.elapsed().as_millis() / 250).is_multiple_of(2);
+                midi::lamp_frame(&rules, &palette, &state, state.connected, blink_on)
+            });
+            if let Some(frame) = frame {
+                let mut failed = None;
+                if let Some(device) = output.as_mut()
+                    && let Err(reason) =
+                        midi::send_lamp_changes(&mut last_frame, &frame, |message| {
+                            device.send(message)
+                        })
+                {
+                    failed = Some(reason);
+                }
+                if let Some(reason) = failed {
+                    println!(
+                        "dj-controller: midi: {name}: {reason}; lights stopped, input still works"
+                    );
+                    output = None;
+                }
+            }
+        }
         if link.is_none()
             && said_present_at.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
         {
@@ -5605,6 +5651,8 @@ struct DeckFactsShared {
     pitch_zero_point: [Option<std::time::Instant>; 2],
     /// Whether the browser is on the screen: the VIEW button asks for the opposite of this.
     browser_open: bool,
+    /// Whether the facts loop is connected to the engine: a lamp rule on `connected` answers this.
+    connected: bool,
     /// Whether the master is being written to a file: a lamp may answer it (owner's report, 01.12 — «в наборе Lamps
     /// нет действия Recording»).
     recording: bool,
@@ -5645,6 +5693,7 @@ impl Default for DeckFactsShared {
             pitch_lead: [PitchLead::default(); 4],
             pitch_zero_point: [None; 2],
             browser_open: true,
+            connected: false,
             recording: false,
             browser_cursor: None,
             shift: [false; 2],
@@ -6835,6 +6884,7 @@ fn apply_engine_snapshot(state: &mut DeckFactsShared, snapshot: &dj_domain::Snap
         state.slipped[index] = deck.slip;
         state.monitoring[index] = deck.cue;
         state.end_warning[index] = deck.end_warning;
+        state.active_loop[index] = deck.loop_region.is_some();
         for slot in 0..8 {
             state.cues[index][slot] = deck.hotcues.get(slot).is_some_and(Option::is_some);
             state.loops[index][slot] = deck.pad_loops.get(slot).is_some_and(Option::is_some);
@@ -6858,9 +6908,17 @@ fn facts_show(endpoint: &str, playing: Playing) {
             std::path::Path::new(endpoint),
             Some(std::time::Duration::from_secs(2)),
         ) {
-            Ok(pair) => pair,
+            Ok(pair) => {
+                if let Ok(mut state) = playing.lock() {
+                    state.connected = true;
+                }
+                pair
+            }
             // The engine may not be listening yet: the service starts beside it.
             Err(_) => {
+                if let Ok(mut state) = playing.lock() {
+                    state.connected = false;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 continue;
             }
@@ -6884,6 +6942,9 @@ fn facts_show(endpoint: &str, playing: Playing) {
                     );
                 }
             }
+        }
+        if let Ok(mut state) = playing.lock() {
+            state.connected = false;
         }
     }
 }
@@ -7015,7 +7076,6 @@ fn lights_show(
                         state.loops[index][slot] =
                             deck.pad_loops.get(slot).is_some_and(Option::is_some);
                     }
-                    state.active_loop[index] = deck.loop_region.is_some();
                     state.end_warning[index] = deck.end_warning;
                     state.tempo_ratio[index] = deck.tempo_ratio;
                     // Sync, a new track or a refused command: the engine's pitch is not the one the panel asked for, and

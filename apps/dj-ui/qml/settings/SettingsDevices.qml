@@ -772,7 +772,34 @@ Rectangle {
     /// behind it is not offered — a rule for it would be a line nobody ever sees.
     function lampOrgansFor() {
         if (devicesBlock.chosenFamily() === "midi") {
-            return [];
+            // A MIDI profile has no fixed panel: the candidates are the organs it already binds or lights, written
+            // short (without the leading `midi.`), plus the editable field lets the DJ name a separate output organ.
+            const organs = [];
+            const seen = {};
+            const add = (organ) => {
+                const name = String(organ).trim();
+                if (name !== "" && seen[name] !== true) {
+                    seen[name] = true;
+                    organs.push(name);
+                }
+            };
+            for (const key of Object.keys(devicesBlock.editorBindings)) {
+                if (key.startsWith("midi.lights.") && !key.startsWith("midi.lights.colours.")) {
+                    const rest = key.slice("midi.lights.".length);
+                    const dot = rest.lastIndexOf(".");
+                    if (dot > 0) {
+                        add(rest.slice(0, dot));
+                    }
+                }
+            }
+            for (const key of Object.keys(devicesBlock.editorBindings)) {
+                if (!key.startsWith("midi.") || key === "midi.shift" || key.indexOf("+") >= 0
+                        || key.startsWith("midi.lights.")) {
+                    continue;
+                }
+                add(key.slice("midi.".length));
+            }
+            return organs;
         }
         return devicesBlock.chosenFamily() === "s4mk3" ? devicesBlock.s4LampOrgans : devicesBlock.lampOrgans;
     }
@@ -1677,10 +1704,17 @@ Rectangle {
                         width: content.width * 0.4
                         height: 24
                         font.pixelSize: 9
-                        model: devicesBlock.lampOrgansFor()
+                        // A MIDI lamp may be an output organ that is not bound as an input: the field is editable for
+                        // that family, and the candidates come from the profile's own lines.
+                        editable: devicesBlock.chosenFamily() === "midi"
+                        model: { devicesBlock.bindingsRevision; return devicesBlock.lampOrgansFor(); }
                         Component.onCompleted: {
                             const free = devicesBlock.freeOrganFor(eventName);
-                            currentIndex = Math.max(0, devicesBlock.lampOrgansFor().indexOf(free));
+                            const organs = devicesBlock.lampOrgansFor();
+                            currentIndex = Math.max(0, organs.indexOf(free));
+                            if (editable) {
+                                editText = free;
+                            }
                         }
                     }
                     ComboBox {
@@ -1704,8 +1738,11 @@ Rectangle {
                         height: 24
                         text: "+"
                         font.pixelSize: 11
-                        onClicked: devicesBlock.addLampFor(eventName, organPick.currentText,
-                                                           colourPick.currentText, modePick.currentText)
+                        onClicked: {
+                            const organ = organPick.editable ? organPick.editText : organPick.currentText;
+                            devicesBlock.addLampFor(eventName, String(organ).trim(),
+                                                    colourPick.currentText, modePick.currentText);
+                        }
                     }
                     HoverButton {
                         objectName: "lampClear_" + eventName
