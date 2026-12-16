@@ -592,6 +592,18 @@ OUTPUT_CONTROL_EVENTS = {
     "end_of_track": "end_warning",
     "cue_indicator": "paused",
     "track_loaded": "loaded",
+    "loop_mode": "loop_mode",
+    "metronome": "metronome",
+    "analyzing": "analyzing",
+    "fx_enabled": "fx",
+    "effect_enabled": "fx",
+}
+
+# Continuous outputs: the state is a ratio 0..1 and the profile line value is `level`.
+OUTPUT_VALUE_EVENTS = {
+    "vu_meter": "vu",
+    "peak_indicator": "vu",
+    "playposition": "position",
 }
 
 
@@ -605,6 +617,17 @@ def output_event(group: str, key: str) -> str | None:
         if slot.isdigit() and 1 <= int(slot) <= 8:
             return f"hotcue_{slot}_{deck_letter(int(match.group(1)))}"
     what = OUTPUT_CONTROL_EVENTS.get(key)
+    if not what:
+        return None
+    return f"{what}_{deck_letter(int(match.group(1)))}"
+
+
+def output_value_event(group: str, key: str) -> str | None:
+    """Mixxx continuous output control -> our value event name, or None outside the deck groups."""
+    match = re.match(r"^\[Channel([1-4])\]$", group)
+    if not match:
+        return None
+    what = OUTPUT_VALUE_EVENTS.get(key)
     if not what:
         return None
     return f"{what}_{deck_letter(int(match.group(1)))}"
@@ -661,6 +684,24 @@ def _xml_output_rules(path: str, root) -> list[tuple[str, str, int, int]]:
         if not organ or values is None:
             continue
         rules.append((organ, event, values[0], values[1]))
+    return rules
+
+
+def _xml_value_rules(path: str, root) -> list[tuple[str, str]]:
+    """Declarative continuous outputs (VU, position) as (short organ, value_event) facts."""
+    rules = []
+    for output in root.findall(".//outputs/output"):
+        group = (output.findtext("group") or "").strip()
+        key = (output.findtext("key") or "").strip()
+        event = output_value_event(group, key)
+        if not event:
+            continue
+        organ = parse_output_organ_short(
+            (output.findtext("status") or "").strip(),
+            (output.findtext("midino") or "").strip(),
+        )
+        if organ:
+            rules.append((organ, event))
     return rules
 
 
@@ -734,6 +775,8 @@ def build(mixxx_dir: str):
         js_functions = _js_functions(path, root)
         js_tables = _js_control_tables(path, root)
         js_button_maps = _js_button_maps(path, root)
+        pair14_msb: dict[tuple[str, str], str] = {}
+        pair14_lsb: dict[tuple[str, str], str] = {}
         for control in root.findall(".//controls/control"):
             group = (control.findtext("group") or "").strip()
             key = (control.findtext("key") or "").strip()
@@ -744,6 +787,13 @@ def build(mixxx_dir: str):
             options = control.find("options")
             tags = [child.tag.lower() for child in options] if options is not None else []
             script_bound = "script-binding" in tags
+            organ_for_pair = parse_organ(status, midino)
+            if organ_for_pair:
+                short = organ_for_pair.removeprefix("midi.")
+                if "fourteen-bit-msb" in tags:
+                    pair14_msb[(group, key)] = organ_for_pair
+                if "fourteen-bit-lsb" in tags:
+                    pair14_lsb[(group, key)] = short
             if script_bound:
                 action = script_action(
                     os.path.basename(path).removesuffix(".midi.xml"), group, key, midino
@@ -791,6 +841,11 @@ def build(mixxx_dir: str):
                     conflicts += 1
                 continue
             bindings[organ] = action
+        for pair_key, msb_organ in pair14_msb.items():
+            lsb_short = pair14_lsb.get(pair_key)
+            if lsb_short and msb_organ in bindings:
+                bindings[f"midi.pair14.{lsb_short}"] = msb_organ
+                output_stats["pair14"] += 1
         if not bindings:
             skipped_without_bindings.append((os.path.basename(path), title))
             continue
@@ -801,6 +856,16 @@ def build(mixxx_dir: str):
         raw_xml = _xml_output_rules(path, root)
         raw_js = [(organ, event, 0x7F, 0x00) for organ, event in _js_output_rules(path, root, js_functions)]
         manual_lamps = lp8_lamp_facts(os.path.basename(path).removesuffix(".midi.xml"))
+        if os.path.basename(path).removesuffix(".midi.xml") == "Akai-LPD8-RK":
+            bindings["midi.lights.refresh_ms"] = "300"
+            output_stats["refresh"] += 1
+        for organ, event in _xml_value_rules(path, root):
+            key = f"midi.lights.{organ}.{event}"
+            if key in bindings:
+                output_stats["duplicate"] += 1
+                continue
+            bindings[key] = "level"
+            output_stats["value"] += 1
         candidates = raw_xml + raw_js + manual_lamps
         pairs = {(on, off) for _, _, on, off in candidates}
         if len(pairs) > 1:
@@ -895,6 +960,7 @@ def main() -> int:
     print(f"profiles: {len(profiles)} controllers, {total} rows ({total - lamps} bindings + {lamps} lamp rules)")
     print(
         f"lamp facts: xml {output_stats['xml']}, js {output_stats['js']}, manual {output_stats['manual']}, "
+        f"value {output_stats['value']}, pair14 {output_stats['pair14']}, refresh {output_stats['refresh']}, "
         f"palettes {output_stats['palettes']}, mixed_onoff skipped {output_stats['mixed_onoff']}, "
         f"duplicates {output_stats['duplicate']}"
     )

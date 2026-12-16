@@ -845,16 +845,32 @@ mod tests {
                         matches!(parse_palette_setting(organ, action), Some(Ok(_))),
                         "{name}: {organ} = {action} is not a palette line"
                     );
+                } else if organ == "midi.lights.refresh_ms" {
+                    assert!(
+                        matches!(
+                            Setting::parse(organ, action),
+                            Some(Ok(Setting::Light(LightSetting::RefreshMs(_))))
+                        ),
+                        "{name}: {organ} = {action} is not a refresh setting"
+                    );
                 } else if organ.starts_with("midi.lights.") {
-                    let rule = match Setting::parse(organ, action) {
-                        Some(Ok(Setting::Lamp(rule))) => rule,
+                    let lamp_organ = match Setting::parse(organ, action) {
+                        Some(Ok(Setting::Lamp(rule))) => rule.organ,
+                        Some(Ok(Setting::Value(rule))) => rule.organ,
                         other => {
                             panic!("{name}: {organ} = {action} is not a lamp rule ({other:?})")
                         }
                     };
                     assert!(
-                        parse_lamp_organ(&rule.organ).is_some(),
+                        parse_lamp_organ(&lamp_organ).is_some(),
                         "{name}: {organ} names no MIDI lamp organ"
+                    );
+                } else if let Some(rest) = organ.strip_prefix("midi.pair14.") {
+                    let lsb = MidiOrgan::parse(&format!("midi.{rest}"));
+                    let msb = MidiOrgan::parse(action.trim());
+                    assert!(
+                        lsb.is_some() && msb.is_some(),
+                        "{name}: {organ} = {action} is not a pair of MIDI organs"
                     );
                 } else {
                     assert!(
