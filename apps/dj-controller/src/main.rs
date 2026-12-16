@@ -343,6 +343,11 @@ impl F1Modifiers {
     }
 }
 
+/// Source frames per second one relative jog tick asks for. The emulator accumulates one tick per
+/// four pixels of drag, so a normal flick asks for roughly the deck's own speed while a slow turn
+/// creeps — the same relation the S4's `scratch_scale` gives its wheel.
+const JOG_FRAMES_PER_TICK: f64 = 9_600.0;
+
 fn f1_commands(
     event: &dj_controller_core::ControlEvent,
     modifiers: &mut F1Modifiers,
@@ -504,6 +509,25 @@ fn f1_commands(
                 deck: deck_id(deck),
                 amount: if forward { 0.5 } else { -0.5 },
             });
+        }
+        // The jog wheel is a hand on the record: relative ticks set its speed, and centre (zero)
+        // is the release. The engine releases a silent hand by itself after a quarter of a second,
+        // so a missed release cannot leave a deck held for ever.
+        dj_controller_core::Action::DeckJog { deck } => {
+            let step = f64::from(event.value);
+            if step == 0.0 {
+                commands.push(dj_domain::DjCommand::Hand {
+                    deck: deck_id(deck),
+                    speed: 0.0,
+                    held: false,
+                });
+            } else {
+                commands.push(dj_domain::DjCommand::Hand {
+                    deck: deck_id(deck),
+                    speed: step * JOG_FRAMES_PER_TICK,
+                    held: true,
+                });
+            }
         }
         dj_controller_core::Action::ChannelCue { channel } if event.value > 0.5 => {
             let index = usize::from(channel);
@@ -10485,6 +10509,41 @@ mod tests {
         assert_eq!(report[2], 2, "a spot");
         assert_eq!(&report[3..5], &[0x23, 0x01], "the position little-endian");
         assert_eq!(report[5], 40, "the colour");
+    }
+
+    #[test]
+    fn a_jog_tick_scratches_and_centre_lets_go() {
+        let state = super::DeckFactsShared::default();
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert("midi.ch1.cc.34".to_string(), "deck_a.jog".to_string());
+        let forward = dj_controller_core::ControlEvent::level("midi.ch1.cc.34", 2.0);
+        assert_eq!(
+            super::f1_commands(
+                &forward,
+                &mut super::F1Modifiers::new(false),
+                &state,
+                &bindings
+            ),
+            vec![dj_domain::DjCommand::Hand {
+                deck: dj_domain::DeckId::A,
+                speed: 2.0 * super::JOG_FRAMES_PER_TICK,
+                held: true,
+            }]
+        );
+        let release = dj_controller_core::ControlEvent::level("midi.ch1.cc.34", 0.0);
+        assert_eq!(
+            super::f1_commands(
+                &release,
+                &mut super::F1Modifiers::new(false),
+                &state,
+                &bindings
+            ),
+            vec![dj_domain::DjCommand::Hand {
+                deck: dj_domain::DeckId::A,
+                speed: 0.0,
+                held: false,
+            }]
+        );
     }
 
     #[test]

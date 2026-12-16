@@ -644,6 +644,7 @@ Rectangle {
     property var slideActions: mixerActionNames().concat([
         "crossfader",
         "deck_a.pitch", "deck_b.pitch", "deck_c.pitch", "deck_d.pitch",
+        "deck_a.jog", "deck_b.jog", "deck_c.jog", "deck_d.jog",
         "cue_gain", "cue_mix", "master_gain", "browser_step"])
 
     // The organs of the F1 — every button the panel carries (pads, the four play keys, the encoder's push and the
@@ -1174,7 +1175,8 @@ Rectangle {
         if (deck !== null) {
             const rest = deck[2].replace("hotcue_", "Hotcue ").replace("pad_loop_", "Pad loop ")
                 .replace("beatjump_forward", "Beat jump +").replace("beatjump_back", "Beat jump −")
-                .replace("nudge_forward", "Nudge +").replace("nudge_back", "Nudge −");
+                .replace("nudge_forward", "Nudge +").replace("nudge_back", "Nudge −")
+                .replace("jog", "Jog wheel");
             return deck[1].toUpperCase() + " · " + rest.charAt(0).toUpperCase() + rest.slice(1);
         }
         const channel = /^channel_(fader|cue|gain)_([a-d])$/.exec(action);

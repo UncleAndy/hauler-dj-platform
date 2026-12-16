@@ -8,8 +8,9 @@
 //!
 //! - a **level action** (fader, trim, EQ, pitch, crossfader, gain/mix) bound to a CC or the wheel is a level `0…1` and
 //!   may be coalesced: a fast hand wants the position it stopped at, not every step on the way;
-//! - a **directional action** (`browser_step`, `browser_place_step`) bound to a CC is a relative encoder: the low and
-//!   high halves of the 7-bit value are negative and positive steps (centre 64 is still), and every step is sent;
+//! - a **directional action** (`browser_step`, `browser_place_step`, `deck_*.jog`) bound to a CC is a relative encoder:
+//!   the low and high halves of the 7-bit value are negative and positive steps (centre 64 is still), and every step is
+//!   sent; a jog also treats centre as the hand letting go;
 //! - a **switch** bound to a CC triggers on the crossing of the half-way point, not on every value above it: a knob
 //!   turned from 0 to 127 asks once, not sixty times.
 
@@ -278,7 +279,7 @@ pub fn controls_for(
     let is_relative = raw_cc.is_some()
         && matches!(
             action,
-            Some(Action::BrowserStep | Action::BrowserPlaceStepByTurn)
+            Some(Action::BrowserStep | Action::BrowserPlaceStepByTurn | Action::DeckJog { .. })
         );
     if is_relative {
         let Some(value) = raw_cc else {
@@ -286,6 +287,13 @@ pub fn controls_for(
         };
         let step = relative_delta(value);
         if step == 0 {
+            // A relative jog is held while it turns: centre on release tells the deck to let go.
+            if matches!(action, Some(Action::DeckJog { .. })) {
+                return vec![MidiControl {
+                    event: ControlEvent::level(organ, 0.0),
+                    coalesce: false,
+                }];
+            }
             return Vec::new();
         }
         return vec![MidiControl {
@@ -648,6 +656,67 @@ mod tests {
         assert!(
             !step(2, &mut pressed)[0].coalesce,
             "a step is never coalesced away"
+        );
+    }
+
+    #[test]
+    fn a_cc_bound_to_a_jog_is_a_relative_encoder_and_centre_releases_the_hand() {
+        let map = bindings(&[("midi.ch1.cc.34", "deck_a.jog")]);
+        let state = DeckFactsShared::default();
+        let mut pressed = BTreeMap::new();
+        let cc = |value: u8, pressed: &mut BTreeMap<String, bool>| {
+            controls_for(
+                MidiMessage::ControlChange {
+                    channel: 0,
+                    controller: 34,
+                    value,
+                },
+                &map,
+                &[],
+                pressed,
+            )
+        };
+        let forward = cc(2, &mut pressed);
+        assert_eq!(
+            crate::f1_commands(
+                &forward[0].event,
+                &mut crate::F1Modifiers::new(false),
+                &state,
+                &map,
+            ),
+            vec![dj_domain::DjCommand::Hand {
+                deck: dj_domain::DeckId::A,
+                speed: 2.0 * crate::JOG_FRAMES_PER_TICK,
+                held: true,
+            }]
+        );
+        let backward = cc(127, &mut pressed);
+        assert_eq!(
+            crate::f1_commands(
+                &backward[0].event,
+                &mut crate::F1Modifiers::new(false),
+                &state,
+                &map,
+            ),
+            vec![dj_domain::DjCommand::Hand {
+                deck: dj_domain::DeckId::A,
+                speed: -crate::JOG_FRAMES_PER_TICK,
+                held: true,
+            }]
+        );
+        let release = cc(64, &mut pressed);
+        assert_eq!(
+            crate::f1_commands(
+                &release[0].event,
+                &mut crate::F1Modifiers::new(false),
+                &state,
+                &map,
+            ),
+            vec![dj_domain::DjCommand::Hand {
+                deck: dj_domain::DeckId::A,
+                speed: 0.0,
+                held: false,
+            }]
         );
     }
 

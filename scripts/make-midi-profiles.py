@@ -533,6 +533,7 @@ def map_control(group: str, key: str) -> str | None:
             "filterMid": f"channel_eq_mid_{deck}",
             "filterHigh": f"channel_eq_high_{deck}",
             "pfl": f"channel_cue_{deck}",
+            "jog": f"deck_{deck}.jog",
             "LoadSelectedTrack": f"deck_{deck}.load",
         }
         if key in simple:

@@ -87,6 +87,8 @@ pub enum Action {
     DeckPadLoop { deck: u8, slot: u8 },
     /// Bend the playing deck a little, the way the wheel does.
     DeckNudge { deck: u8, forward: bool },
+    /// Turn the deck's jog wheel: relative ticks, negative is backward.
+    DeckJog { deck: u8 },
     /// The pitch fader as a level: the fader's travel, not a tempo in beats.
     DeckPitch { deck: u8 },
     /// The channel's monitor (PFL) as a switch.
@@ -143,6 +145,7 @@ impl Action {
                     deck,
                     forward: false,
                 }),
+                Some(".jog") => Some(Action::DeckJog { deck }),
                 Some(".pitch") => Some(Action::DeckPitch { deck }),
                 Some(rest) => {
                     if let Some(slot) = rest.strip_prefix(".hotcue_") {
@@ -224,6 +227,7 @@ impl Action {
                 | Action::CueMix
                 | Action::MasterGain
                 | Action::DeckPitch { .. }
+                | Action::DeckJog { .. }
                 // A turn of an encoder, not a press: the browser's place moves with the hand that spins it, and a key
                 // has no direction to give. Same reason as a fader — no position, no binding.
                 | Action::BrowserPlaceStepByTurn
@@ -346,6 +350,7 @@ impl Action {
                 deck_letter(deck),
                 if forward { "forward" } else { "back" }
             ),
+            Action::DeckJog { deck } => format!("deck_{}.jog", deck_letter(deck)),
             Action::DeckPitch { deck } => format!("deck_{}.pitch", deck_letter(deck)),
             Action::ChannelCue { channel } => {
                 format!("channel_cue_{}", deck_letter(channel))
@@ -464,6 +469,7 @@ mod tests {
                 deck,
                 forward: false,
             });
+            actions.push(Action::DeckJog { deck });
             for slot in 1..=8u8 {
                 actions.push(Action::Hotcue { deck, slot });
                 actions.push(Action::DeckPadLoop { deck, slot });

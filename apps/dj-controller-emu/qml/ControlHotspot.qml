@@ -226,12 +226,17 @@ Item {
         onReleased: function (mouse) {
             if (root.kind === "button" && root.hasInput) {
                 Emu.press(root.controlId, false)
+            } else if (root.kind === "rotary" && root.hasInput) {
+                // Centre tells a relative jog the hand let go (browser encoders ignore it).
+                Emu.rotate(root.controlId, 0)
             }
             dragging = false
         }
         onCanceled: {
             if (root.kind === "button" && root.hasInput) {
                 Emu.press(root.controlId, false)
+            } else if (root.kind === "rotary" && root.hasInput) {
+                Emu.rotate(root.controlId, 0)
             }
             dragging = false
         }
