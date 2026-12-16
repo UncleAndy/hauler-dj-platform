@@ -23,6 +23,14 @@ Popup {
     height: Overlay.overlay ? Overlay.overlay.height : 0
     padding: 0
 
+    /// The window's content is built on the first open, not when the shell loads: every settings row
+    /// asks the model for its value and the controller block starts a device scan, and none of that
+    /// belongs in the startup of the deck window (owner's report, 16.12: startup lag and a transient
+    /// MIDI device). It stays built after the first open so reopening keeps the page and its state.
+    property bool contentLoaded: false
+    onAboutToShow: window.contentLoaded = true
+    onVisibleChanged: if (visible) window.contentLoaded = true
+
     // The theme sets belong to UiSettings, which owns the palette; the model only routes writes.
     readonly property var themeNames: UiSettings.themeSets()
     /// The colours a point can wear: the same names the controller lights use, so a colour is something a DJ can
@@ -41,6 +49,17 @@ Popup {
     }
 
     contentItem: Item {
+        Loader {
+            id: panelLoader
+            anchors.fill: parent
+            active: window.contentLoaded
+            sourceComponent: panelComponent
+        }
+    }
+
+    Component {
+        id: panelComponent
+
         Rectangle {
             id: panel
             objectName: "settingsPanel"
