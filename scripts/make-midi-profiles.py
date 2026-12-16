@@ -5,11 +5,11 @@ Reads every ``*.midi.xml`` preset in ``tmp/mixxx/res/controllers`` (the owner's 
 ``crates/dj-profiles/src/midi_builtin.rs``: one ready profile per controller whose XML carries declarative
 (engine-control) bindings.
 
-Clean-room boundary (ADR-0006 п. 9): only the XML facts are read — which control number/status belongs to which
-Mixxx engine control. No JavaScript is read, parsed or translated, and no script-bound control is guessed: those
-controls carry a script function name as their key, and turning that into behaviour would be translating GPL code.
-The action vocabulary and the MIDI organ spelling are ours (``dj-controller-core``), so the output is a table of
-facts in our format, not a copy of a Mixxx mapping file.
+Clean-room boundary (ADR-0006 п. 9): XML facts (which control number/status belongs to which Mixxx engine control)
+and static LED facts of controller scripts (which literal MIDI message a connected callback sends for a state) are
+read as behaviour descriptions; no script text, expression or table is copied. The action vocabulary, lamp-rule
+syntax and MIDI organ spelling are ours (``dj-controller-core``), so the output is a table of facts in our format,
+not a copy of a Mixxx mapping file. Stateful/banked LED logic and SysEx RGB are not guessed.
 
 Usage: python3 scripts/make-midi-profiles.py [--mixxx DIR] [--out FILE]
 """
@@ -544,6 +544,134 @@ def parse_organ(status: str, midino: str) -> str | None:
     return None
 
 
+
+# ---------------------------------------------------------------------------------------------------------------
+# LED facts: declarative <outputs> and static callbacks of Mixxx scripts. Only states our Event vocabulary has are
+# taken; a message whose status/control is an expression, a colour table or a banked timer is skipped rather than
+# guessed. No JS code or table is copied into the profiles.
+
+OUTPUT_CONTROL_EVENTS = {
+    "play_indicator": "playing",
+    "play": "playing",
+    "pfl": "monitoring",
+    "sync_enabled": "synced",
+    "sync_leader": "master",
+    "reverse": "reversed",
+    "slip_enabled": "slipped",
+    "loop_enabled": "loop",
+    "beatloop_1_enabled": "loop",
+    "beatloop_2_enabled": "loop",
+    "beatloop_4_enabled": "loop",
+    "beatloop_8_enabled": "loop",
+    "end_of_track": "end_warning",
+}
+
+
+def output_event(group: str, key: str) -> str | None:
+    """Mixxx output control → our Event name, or None when the state is not in our vocabulary."""
+    match = re.match(r"^\[Channel([1-4])\]$", group)
+    if not match:
+        return None
+    what = OUTPUT_CONTROL_EVENTS.get(key)
+    if not what:
+        return None
+    return f"{what}_{deck_letter(int(match.group(1)))}"
+
+
+def parse_output_organ_short(status: str, midino: str) -> str | None:
+    """Output status/control → short lamp organ (`ch1.note.60` / `ch1.cc.7`), only 0x90 and 0xB0."""
+    try:
+        raw_status = int(status, 0)
+        number = int(midino, 0)
+    except (TypeError, ValueError):
+        return None
+    if not 0 <= number <= 127:
+        return None
+    channel = (raw_status & 0x0F) + 1
+    kind = raw_status & 0xF0
+    if kind == 0x90:
+        return f"ch{channel}.note.{number}"
+    if kind == 0xB0:
+        return f"ch{channel}.cc.{number}"
+    return None
+
+
+def _output_on_off_ok(output) -> bool:
+    """Our binary lamp sends 127/0; an output that asks for other on/off values is skipped rather than lit wrong."""
+    for tag, allowed in (("on", {0x7F}), ("off", {0x00})):
+        text = output.findtext(tag)
+        if text is None:
+            continue
+        try:
+            value = int(text, 0)
+        except ValueError:
+            return False
+        if value not in allowed:
+            return False
+    return True
+
+
+def _xml_output_rules(path: str, root) -> list[tuple[str, str]]:
+    rules = []
+    for output in root.findall(".//outputs/output"):
+        group = (output.findtext("group") or "").strip()
+        key = (output.findtext("key") or "").strip()
+        event = output_event(group, key)
+        if not event:
+            continue
+        organ = parse_output_organ_short(
+            (output.findtext("status") or "").strip(), (output.findtext("midino") or "").strip()
+        )
+        if not organ or not _output_on_off_ok(output):
+            continue
+        rules.append((organ, event))
+    return rules
+
+
+def _script_texts(xml_path: str, root) -> list[str]:
+    base = os.path.dirname(xml_path)
+    texts = []
+    for entry in root.findall(".//scriptfiles/file"):
+        filename = entry.get("filename")
+        if not filename or not filename.lower().endswith(".js"):
+            continue
+        for candidate in (os.path.join(base, filename), os.path.join(base, os.path.basename(filename))):
+            if os.path.exists(candidate):
+                try:
+                    raw = open(candidate, encoding="utf-8", errors="replace").read()
+                except OSError:
+                    break
+                texts.append(_strip_js_comments(raw))
+                break
+    return texts
+
+
+def _js_output_rules(xml_path: str, root, functions: dict[str, str]) -> list[tuple[str, str]]:
+    """Static LED facts: a connected control callback that sends one literal short MIDI message."""
+    rules = []
+    for text in _script_texts(xml_path, root):
+        for match in re.finditer(
+            r'''engine\.(?:connectControl|makeConnection)\s*\(\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']\s*,'''
+            r'''\s*(?:["']([^"']+)["']|([A-Za-z_$][\w$.]*))''',
+            text,
+        ):
+            event = output_event(match.group(1), match.group(2))
+            if not event:
+                continue
+            callback = match.group(3) or match.group(4)
+            body = functions.get(callback)
+            if not body:
+                continue
+            expanded = _expand_body(body, functions, depth=2)
+            for send in re.finditer(
+                r"midi\.sendShortMsg\s*\(\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*(0x[0-9a-fA-F]+|\d+)\s*,",
+                expanded,
+            ):
+                organ = parse_output_organ_short(send.group(1), send.group(2))
+                if organ:
+                    rules.append((organ, event))
+    return rules
+
 def slug(text: str) -> str:
     text = text.replace("&", " and ")
     cleaned = re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")
@@ -560,6 +688,7 @@ def build(mixxx_dir: str):
     used_names: set[str] = set()
     skipped_without_bindings = []
     conflicts = 0
+    output_stats = Counter()
     for path in files:
         root = ET.parse(path).getroot()
         title = (root.findtext(".//info/name") or "").strip()
@@ -629,6 +758,20 @@ def build(mixxx_dir: str):
         if not bindings:
             skipped_without_bindings.append((os.path.basename(path), title))
             continue
+        # LED facts come from the preset's declarative outputs and from static callbacks in its scripts; they are
+        # rows in the same profile (`midi.lights.<short-organ>.<event> = <colour>`), never actions.
+        for source, rules in (
+            ("xml", _xml_output_rules(path, root)),
+            ("js", _js_output_rules(path, root, js_functions)),
+        ):
+            for organ, event in rules:
+                key = f"midi.lights.{organ}.{event}"
+                if key in bindings:
+                    output_stats["duplicate"] += 1
+                    continue
+                bindings[key] = "red/blink" if event.startswith("end_warning") else "yellow"
+                output_stats[source] += 1
+        output_stats["presets"] += 1
         base = slug(title)
         name = base
         suffix = 2
@@ -638,7 +781,7 @@ def build(mixxx_dir: str):
         used_names.add(name)
         profiles.append((name, title, sorted(bindings.items())))
     profiles.sort(key=lambda item: item[0])
-    return profiles, skipped_without_bindings, conflicts
+    return profiles, skipped_without_bindings, conflicts, output_stats
 
 
 def render(profiles, skipped, conflicts) -> str:
@@ -651,7 +794,9 @@ def render(profiles, skipped, conflicts) -> str:
         "//! п. 9, DJP-LIC-003/006). The action vocabulary and organ spelling belong to Hauler DJ. Regenerate with",
         "//! `python3 scripts/make-midi-profiles.py`.",
         "",
-        f"// {len(profiles)} controllers, {sum(len(item[2]) for item in profiles)} bindings; "
+        f"// {len(profiles)} controllers, {sum(len(item[2]) for item in profiles)} rows "
+        f"({sum(1 for item in profiles for organ, _ in item[2] if not organ.startswith('midi.lights.'))} bindings + "
+        f"{sum(1 for item in profiles for organ, _ in item[2] if organ.startswith('midi.lights.'))} lamp rules); "
         f"{len(skipped)} presets carry only script-bound controls; {conflicts} conflicting rows skipped.",
         "",
         "/// One compiled-in MIDI layout.",
@@ -686,11 +831,16 @@ def main() -> int:
     parser.add_argument("--mixxx", default=os.path.join(ROOT, "tmp/mixxx/res/controllers"))
     parser.add_argument("--out", default=os.path.join(ROOT, "crates/dj-profiles/src/midi_builtin.rs"))
     args = parser.parse_args()
-    profiles, skipped, conflicts = build(args.mixxx)
+    profiles, skipped, conflicts, output_stats = build(args.mixxx)
     with open(args.out, "w", encoding="utf-8") as handle:
         handle.write(render(profiles, skipped, conflicts))
     total = sum(len(item[2]) for item in profiles)
-    print(f"profiles: {len(profiles)} controllers, {total} bindings")
+    lamps = sum(1 for item in profiles for organ, _ in item[2] if organ.startswith("midi.lights."))
+    print(f"profiles: {len(profiles)} controllers, {total} rows ({total - lamps} bindings + {lamps} lamp rules)")
+    print(
+        f"lamp facts: xml {output_stats['xml']}, js {output_stats['js']}, "
+        f"duplicates {output_stats['duplicate']}"
+    )
     print(f"skipped script-only presets: {len(skipped)}")
     print(f"conflicting rows skipped: {conflicts}")
     if skipped:

@@ -17,6 +17,11 @@ XML-факты пресета: `<status>` (тип сообщения и кана
 генератор берёт только однозначные статические вызовы `engine.setValue(group, "control")`, таблицы
 `addButton/addKnob/...` и очевидные component-ключи (`playButton`, `hotcues[N]`); тела с ветвлением, банками,
 динамическими ключами и т.п. пропускаются.
+XML `<outputs>` читаются как факты (group/key/status/midino, только Note/CC и значения 127/0); из JS для ламп
+берутся только статические callback-и `engine.connectControl`/`makeConnection` с буквальными
+`midi.sendShortMsg(status, control, …)` для состояний из нашего `Event`. Цветные таблицы, банковая/таймерная
+логика и SysEx-RGB не копируются и не угадываются — для них в профиле есть своя палитра, но готовые раскладки
+строятся только по однозначным фактам.
 
 ## Что сделано
 
@@ -24,11 +29,12 @@ XML-факты пресета: `<status>` (тип сообщения и кана
   написание органов `midi.ch{1..16}.note/cc/pc/pb` (заморожено в журнале MIDI-поддержки). Слои Shift, LEDs,
   soft-takeover, relative-режимы и логика JS не переносились; относительные энкодеры и 14-битные пары пропускались
   (уровневые действия получают только непрерывные CC/pitch bend, переключатели — только note/PC).
-- Результат — `crates/dj-profiles/src/midi_builtin.rs`: 132 профиля контроллеров, 4413 привязок. Остальные 12
+- Результат — `crates/dj-profiles/src/midi_builtin.rs`: 132 профиля контроллеров, 4413 привязок и 438 правил
+  ламп (392 из XML `<outputs>`, 46 из статических callback JS). Остальные 12
   пресетов без раскладки: три без `<control>` в XML и девять с JS-таблицами режимов/банков без статичного
   соответствия (перечислены в выводе генератора и в `docs/hardware/midi.md`).
-- Все привязки проходят `Library::load` и `Action::parse`; свидетель — тест
-  `every_ready_midi_layout_loads_lists_and_copies`.
+- Все привязки проходят `Library::load` и `Action::parse`, правила ламп — `parse_lamp_organ`/`Event`, палитра —
+  `parse_palette_setting`; свидетель — тест `every_ready_midi_layout_loads_lists_and_copies`.
 
 ## Граница
 

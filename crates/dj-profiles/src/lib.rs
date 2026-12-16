@@ -695,14 +695,32 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert!(!profile.bindings.is_empty(), "{name} has no bindings");
             for (organ, action) in &profile.bindings {
-                assert!(
-                    organ.starts_with("midi.ch"),
-                    "{name}: {organ} is not a MIDI organ"
-                );
-                assert!(
-                    Action::parse(action).is_some(),
-                    "{name}: {organ} = {action} is not an action"
-                );
+                if organ.starts_with("midi.lights.colours.") {
+                    assert!(
+                        matches!(parse_palette_setting(organ, action), Some(Ok(_))),
+                        "{name}: {organ} = {action} is not a palette line"
+                    );
+                } else if organ.starts_with("midi.lights.") {
+                    let rule = match Setting::parse(organ, action) {
+                        Some(Ok(Setting::Lamp(rule))) => rule,
+                        other => {
+                            panic!("{name}: {organ} = {action} is not a lamp rule ({other:?})")
+                        }
+                    };
+                    assert!(
+                        parse_lamp_organ(&rule.organ).is_some(),
+                        "{name}: {organ} names no MIDI lamp organ"
+                    );
+                } else {
+                    assert!(
+                        organ.starts_with("midi.ch"),
+                        "{name}: {organ} is not a MIDI organ"
+                    );
+                    assert!(
+                        Action::parse(action).is_some(),
+                        "{name}: {organ} = {action} is not an action"
+                    );
+                }
             }
         }
         let one = &builtins[1];
