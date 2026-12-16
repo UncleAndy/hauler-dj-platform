@@ -30,7 +30,68 @@ Rectangle {
 
     property var rows: []
     property int chosen: -1
-    onChosenChanged: deviceList.currentIndex = devicesBlock.chosen
+    // When on, the table shows only controllers that are here right now: status "Present" or "In use". The full
+    // rows stay in `rows` so the chosen row, its profile and its bindings below the table do not depend on the filter.
+    property bool presentOnly: false
+
+    readonly property var shownRows: {
+        const list = [];
+        for (let index = 0; index < rows.length; index += 1) {
+            const row = rows[index];
+            if (!devicesBlock.presentOnly || devicesBlock.isPresentOrInUse(row)) {
+                list.push({ row: row, source: index });
+            }
+        }
+        return list;
+    }
+
+    function isPresentOrInUse(row) {
+        const parts = devicesBlock.splitRow(row);
+        if (parts.length <= 4) {
+            return false;
+        }
+        const status = parts[4];
+        return status === "Present" || status === "In use";
+    }
+
+    function visibleIndexFor(sourceIndex) {
+        for (let index = 0; index < devicesBlock.shownRows.length; index += 1) {
+            if (devicesBlock.shownRows[index].source === sourceIndex) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    onChosenChanged: {
+        const at = devicesBlock.visibleIndexFor(devicesBlock.chosen);
+        if (deviceList.currentIndex !== at) {
+            deviceList.currentIndex = at;
+        }
+    }
+
+    onPresentOnlyChanged: {
+        devicesBlock.ensureVisibleChoice();
+        if (devicesBlock.chosen < 0) {
+            devicesBlock.reloadEditor();
+        }
+    }
+
+    function ensureVisibleChoice() {
+        const at = devicesBlock.visibleIndexFor(devicesBlock.chosen);
+        if (at >= 0) {
+            if (deviceList.currentIndex !== at) {
+                deviceList.currentIndex = at;
+            }
+            return;
+        }
+        if (devicesBlock.shownRows.length > 0) {
+            devicesBlock.selectIndex(devicesBlock.shownRows[0].source);
+        } else {
+            devicesBlock.chosen = -1;
+            deviceList.currentIndex = -1;
+        }
+    }
     // The profile the chosen controller runs, as the window shows it (a blank column is the default). The check reads
     // this property: a QML function is not reachable through invokeMethod.
     readonly property string profileInUse: devicesBlock.chosenProfile()
@@ -52,6 +113,7 @@ Rectangle {
         const keep = devicesBlock.chosenName();
         rows = Settings.controllerStatus();
         devicesBlock.selectByName(keep);
+        devicesBlock.ensureVisibleChoice();
         if (devicesBlock.chosen < 0) {
             // No row to stand on — no controller registered, or the service did not answer. The tables of states and
             // actions are still filled: what can happen does not depend on a file (the lamp table showed 0 rows and
@@ -69,7 +131,7 @@ Rectangle {
             return;
         }
         devicesBlock.chosen = index;
-        deviceList.currentIndex = index;
+        deviceList.currentIndex = devicesBlock.visibleIndexFor(index);
         const parts = devicesBlock.splitRow(rows[index]);
         if (parts.length > 2) {
             Settings.chooseDevice(parts[2]);
@@ -286,14 +348,53 @@ Rectangle {
             font.pixelSize: 10
             font.bold: true
         }
-        Label {
+        Item {
             width: parent.width * 0.30
             height: parent.height
-            verticalAlignment: Text.AlignVCenter
-            text: qsTr("Status")
-            color: UiSettings.themeTextDim
-            font.pixelSize: 10
-            font.bold: true
+            Label {
+                id: statusHeader
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Status")
+                color: UiSettings.themeTextDim
+                font.pixelSize: 10
+                font.bold: true
+            }
+            CheckBox {
+                id: presentOnlyBox
+                objectName: "devicePresentOnly"
+                anchors.left: statusHeader.right
+                anchors.leftMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: 20
+                height: 16
+                padding: 0
+                spacing: 0
+                checked: devicesBlock.presentOnly
+                onCheckedChanged: devicesBlock.presentOnly = checked
+                indicator: Rectangle {
+                    anchors.centerIn: parent
+                    width: 12
+                    height: 12
+                    radius: 2
+                    border.width: 1
+                    border.color: UiSettings.themeTextDim
+                    color: presentOnlyBox.checked ? UiSettings.themeAccentDim : "transparent"
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 6
+                        height: 6
+                        radius: 1
+                        color: UiSettings.themeAccent
+                        visible: presentOnlyBox.checked
+                    }
+                }
+                contentItem: Item {}
+                HoverHandler { id: presentOnlyHover }
+                ToolTip.visible: presentOnlyHover.hovered
+                ToolTip.text: qsTr("Show only controllers that are Present or In use")
+                ToolTip.delay: 400
+            }
         }
         Label {
             width: parent.width * 0.22
@@ -337,22 +438,25 @@ Rectangle {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
-        model: rows
+        model: devicesBlock.shownRows
         // Two ways, one truth: the property is what everything else reads, and the list follows it. A binding would
         // be broken by the view's own writes the first time the model is replaced — and then a click would move the
         // choice but not the highlight (owner's report, 01.12).
         onCurrentIndexChanged: {
-            if (devicesBlock.chosen !== currentIndex) {
-                devicesBlock.chosen = currentIndex;
+            const source = deviceList.currentIndex >= 0 && deviceList.currentIndex < devicesBlock.shownRows.length
+                           ? devicesBlock.shownRows[deviceList.currentIndex].source : -1;
+            if (devicesBlock.chosen !== source) {
+                devicesBlock.chosen = source;
             }
         }
 
         delegate: Rectangle {
-            property string modelName: ""
-            property string statusText: ""
-            property string enabledText: ""
-            property string rowFamily: ""
-            property string outputText: ""
+            readonly property var rowParts: devicesBlock.splitRow(modelData.row)
+            readonly property string modelName: rowParts.length > 1 ? rowParts[1] : ""
+            readonly property string statusText: rowParts.length > 4 ? rowParts[4] : ""
+            readonly property string enabledText: rowParts.length > 5 ? rowParts[5] : ""
+            readonly property string rowFamily: rowParts.length > 2 ? rowParts[2] : ""
+            readonly property string outputText: rowParts.length > 7 ? rowParts[7] : ""
             required property var modelData
             required property int index
             height: 22
@@ -362,16 +466,6 @@ Rectangle {
                                                                          : UiSettings.themeRaised)
             border.color: UiSettings.themeTextDim
             border.width: 1
-
-            Component.onCompleted: {
-                const parts = devicesBlock.splitRow(modelData);
-                // name | model | family | phys | status | enabled | profile | out
-                modelName = parts.length > 1 ? parts[1] : "";
-                statusText = parts.length > 4 ? parts[4] : "";
-                enabledText = parts.length > 5 ? parts[5] : "";
-                rowFamily = parts.length > 2 ? parts[2] : "";
-                outputText = parts.length > 7 ? parts[7] : "";
-            }
 
             readonly property bool absent: statusText === "Absent"
 
@@ -386,7 +480,7 @@ Rectangle {
                     // hardware (owner's 7d.7 report). A MIDI controller's input and paired output share one row; the
                     // output is named only when it differs from the input, since ALSA often gives the one port both
                     // directions.
-                    const name = devicesBlock.splitRow(modelData)[0];
+                    const name = rowParts.length > 0 ? rowParts[0] : "";
                     let shown = "";
                     if (modelName !== "") {
                         shown = name !== "" ? name + " · " + modelName : modelName;
@@ -424,7 +518,7 @@ Rectangle {
                 // setting, and the DJ must be able to say «not this one» without hunting for the cable
                 // (owner's report, 02.12 — the switch was dead while the device read Absent).
                 enabled: true
-                onToggled: devicesBlock.useToggled(checked, devicesBlock.splitRow(modelData))
+                onToggled: devicesBlock.useToggled(checked, rowParts)
             }
 
             MouseArea {
@@ -432,7 +526,7 @@ Rectangle {
                 anchors.rightMargin: parent.width * 0.22
                 // One path for a click: the choice, the editor and the profile picker — coming back to a controller
                 // must show the profile it runs, not the one the previous row had (owner's report, 01.12).
-                onClicked: devicesBlock.selectIndex(index)
+                onClicked: devicesBlock.selectIndex(modelData.source)
             }
         }
     }
