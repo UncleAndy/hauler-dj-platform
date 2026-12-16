@@ -5614,6 +5614,8 @@ struct DeckFactsShared {
     /// know the state it switches away from.
     synced: [bool; 4],
     master: [bool; 4],
+    /// Whether a track is loaded on each deck: a lamp may answer `loaded_x` even while it plays.
+    loaded: [bool; 4],
     /// Whether each deck plays backwards and whether it slips: the REV and FLX buttons are switches of the same kind.
     reversed: [bool; 4],
     slipped: [bool; 4],
@@ -5678,6 +5680,7 @@ impl Default for DeckFactsShared {
             playing: [false; 4],
             synced: [false; 4],
             master: [false; 4],
+            loaded: [false; 4],
             reversed: [false; 4],
             slipped: [false; 4],
             cues: [[false; 8]; 4],
@@ -6880,6 +6883,7 @@ fn apply_engine_snapshot(state: &mut DeckFactsShared, snapshot: &dj_domain::Snap
         state.playing[index] = deck.playing;
         state.synced[index] = !deck.sync.is_off();
         state.master[index] = deck.master;
+        state.loaded[index] = deck.track.is_some();
         state.reversed[index] = deck.reverse;
         state.slipped[index] = deck.slip;
         state.monitoring[index] = deck.cue;
@@ -8272,7 +8276,8 @@ fn rule_holds(
         // A deck is paused when a track stands on it and it is not running.
         Event::Paused(deck) => {
             let deck = index(deck);
-            !state.playing[deck] && state.cue_text[deck].iter().any(Option::is_some)
+            !state.playing[deck]
+                && (state.loaded[deck] || state.cue_text[deck].iter().any(Option::is_some))
         }
         Event::EndWarning(deck) => state.end_warning[index(deck)],
         // Monitoring is the app's own state: the channel is in the headphones, whether or not the panel is present.
@@ -8282,6 +8287,8 @@ fn rule_holds(
         Event::Reversed(deck) => state.reversed[index(deck)],
         Event::Slipped(deck) => state.slipped[index(deck)],
         Event::LoopActive(deck) => state.active_loop[index(deck)],
+        Event::Loaded(deck) => state.loaded[index(deck)],
+        Event::Hotcue(deck, slot) => state.cues[index(deck)][usize::from(slot).min(7)],
         Event::Recording => state.recording,
         Event::BrowserOpen => state.browser_open,
         Event::Connected => connected,

@@ -63,8 +63,8 @@ midi.lights.ch1.cc.7.monitoring_a = off
 - Орган выхода пишется **без** ведущего `midi.`: `ch1.note.60`, `ch2.cc.7` (конкретный канал 1…16, только Note
   или CC; `any`, `pb`, `pc` и полное `midi.lights.midi.ch1...` отвергаются как ошибка профиля).
 - Событие — из словаря `Event` (`playing_a`, `paused_b`, `end_warning_a`, `monitoring_a`, `master_a`, `synced_a`,
-  `reversed_a`, `slipped_a`, `loop_a`, `recording`, `browser_open`, `connected`), цвет — из 18 имён, режим `steady`
-  или `blink`.
+  `reversed_a`, `slipped_a`, `loop_a`, `loaded_a`, `hotcue_1_a`…`hotcue_8_d`, `recording`, `browser_open`,
+  `connected`), цвет — из 18 имён, режим `steady` или `blink`.
 - Без палитры: цвет `off` → value 0, любой другой → value 127 (бинарная лампа).
 - Цветная лампа настраивается палитрой профиля
   `midi.lights.colours.<цвет> = [status+Δ] [control+Δ] [value:N]`:
@@ -77,8 +77,9 @@ midi.lights.ch1.cc.7.monitoring_a = off
 ## Готовые профили контроллеров
 
 Для семейства `midi` собраны готовые раскладки по фактам XML-пресетов Mixxx (`tmp/mixxx/res/controllers/*.midi.xml`):
-132 контроллера — 4413 привязок и 438 правил ламп (392 из `<outputs>` XML и 46 из статических callback в JS;
-82 дубля пропущено). Они вкомпилированы в `crates/dj-profiles/src/midi_builtin.rs`, поэтому видны в
+132 контроллера — 4414 привязок и 980 строк ламп/палитр (849 правил из `<outputs>` XML, 110 из статических
+callback в JS, 21 строка палитры в 7 профилях; 284 дубля и 280 mixed on/off пропущено; подробный разбор —
+`docs/hardware/midi-preset-coverage.md`). Они вкомпилированы в `crates/dj-profiles/src/midi_builtin.rs`, поэтому видны в
 выпадающем списке профилей **у каждого** MIDI-устройства на вкладке Settings → Controller (семейство `midi` общее;
 рядом с `default` перечислены все готовые имена вида `Pioneer_DDJ_SB3`, `Akai_MPD24`, …). Выбрать профиль можно сразу;
 скопировать готовый в свой файл и править — кнопкой **Copy**.

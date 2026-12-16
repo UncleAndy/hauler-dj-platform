@@ -191,6 +191,10 @@ pub enum Event {
     Slipped(u8),
     /// The deck runs a loop.
     LoopActive(u8),
+    /// The deck has a track loaded (even while it plays).
+    Loaded(u8),
+    /// The deck holds a stored hotcue in this slot (0-based, 0…7).
+    Hotcue(u8, u8),
     /// The master is being written to a file — a fact of the whole program, not of one deck: the record bus takes the
     /// master after processing, whatever the decks are doing.
     Recording,
@@ -214,6 +218,8 @@ impl Event {
             Self::Reversed(deck) => format!("reversed_{}", deck_letter(deck)),
             Self::Slipped(deck) => format!("slipped_{}", deck_letter(deck)),
             Self::LoopActive(deck) => format!("loop_{}", deck_letter(deck)),
+            Self::Loaded(deck) => format!("loaded_{}", deck_letter(deck)),
+            Self::Hotcue(deck, slot) => format!("hotcue_{}_{}", slot + 1, deck_letter(deck)),
             Self::Recording => "recording".to_string(),
             Self::BrowserOpen => "browser_open".to_string(),
             Self::Connected => "connected".to_string(),
@@ -229,6 +235,21 @@ impl Event {
             "browser_open" => return Some(Self::BrowserOpen),
             "connected" => return Some(Self::Connected),
             _ => {}
+        }
+        if let Some(rest) = text.strip_prefix("hotcue_") {
+            let (slot, letter) = rest.split_once('_')?;
+            let slot: u8 = slot.parse().ok()?;
+            if !(1..=8).contains(&slot) {
+                return None;
+            }
+            let deck = match letter {
+                "a" => 0,
+                "b" => 1,
+                "c" => 2,
+                "d" => 3,
+                _ => return None,
+            };
+            return Some(Self::Hotcue(deck, slot - 1));
         }
         let (what, letter) = text.rsplit_once('_')?;
         let deck = match letter {
@@ -248,6 +269,7 @@ impl Event {
             "reversed" => Some(Self::Reversed(deck)),
             "slipped" => Some(Self::Slipped(deck)),
             "loop" => Some(Self::LoopActive(deck)),
+            "loaded" => Some(Self::Loaded(deck)),
             _ => None,
         }
     }
@@ -272,6 +294,8 @@ impl Event {
             Self::Master(_) => 40,
             Self::Synced(_) => 30,
             Self::LoopActive(_) => 20,
+            Self::Hotcue(_, _) => 15,
+            Self::Loaded(_) => 12,
             Self::BrowserOpen => 10,
             Self::Connected => 5,
         }
@@ -591,7 +615,11 @@ mod tests {
                 Event::Reversed(deck),
                 Event::Slipped(deck),
                 Event::LoopActive(deck),
+                Event::Loaded(deck),
             ]);
+            for slot in 0..8u8 {
+                events.push(Event::Hotcue(deck, slot));
+            }
         }
         for event in events {
             let name = event.name();
@@ -603,6 +631,9 @@ mod tests {
         }
         assert_eq!(Event::parse("playing_e"), None);
         assert_eq!(Event::parse("nearly_over_a"), None);
+        assert_eq!(Event::parse("hotcue_0_a"), None);
+        assert_eq!(Event::parse("hotcue_9_a"), None);
+        assert_eq!(Event::parse("hotcue_1_e"), None);
     }
 
     #[test]

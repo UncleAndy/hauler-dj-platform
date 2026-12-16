@@ -963,9 +963,14 @@ Rectangle {
         const list = ["recording", "browser_open", "connected"];
         // «In the headphones» is the app's own state and a lamp may answer it (owner's request, 29.11).
         for (const what of ["playing", "paused", "end_warning", "monitoring", "master", "synced",
-                            "reversed", "slipped", "loop"]) {
+                            "reversed", "slipped", "loop", "loaded"]) {
             for (const deck of ["a", "b", "c", "d"]) {
                 list.push(what + "_" + deck);
+            }
+        }
+        for (let slot = 1; slot <= 8; slot += 1) {
+            for (const deck of ["a", "b", "c", "d"]) {
+                list.push("hotcue_" + slot + "_" + deck);
             }
         }
         return list;

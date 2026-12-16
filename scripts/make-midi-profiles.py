@@ -564,6 +564,8 @@ OUTPUT_CONTROL_EVENTS = {
     "beatloop_4_enabled": "loop",
     "beatloop_8_enabled": "loop",
     "end_of_track": "end_warning",
+    "cue_indicator": "paused",
+    "track_loaded": "loaded",
 }
 
 
@@ -572,6 +574,10 @@ def output_event(group: str, key: str) -> str | None:
     match = re.match(r"^\[Channel([1-4])\]$", group)
     if not match:
         return None
+    if key.startswith("hotcue_") and key.endswith(("_enabled", "_status")):
+        slot = key.split("_")[1]
+        if slot.isdigit() and 1 <= int(slot) <= 8:
+            return f"hotcue_{slot}_{deck_letter(int(match.group(1)))}"
     what = OUTPUT_CONTROL_EVENTS.get(key)
     if not what:
         return None
@@ -596,22 +602,25 @@ def parse_output_organ_short(status: str, midino: str) -> str | None:
     return None
 
 
-def _output_on_off_ok(output) -> bool:
-    """Our binary lamp sends 127/0; an output that asks for other on/off values is skipped rather than lit wrong."""
-    for tag, allowed in (("on", {0x7F}), ("off", {0x00})):
+def _output_on_off(output) -> tuple[int, int] | None:
+    """The on/off values an output asks for; missing fields mean our default 127/0."""
+    values = []
+    for tag, default in (("on", 0x7F), ("off", 0x00)):
         text = output.findtext(tag)
         if text is None:
+            values.append(default)
             continue
         try:
             value = int(text, 0)
         except ValueError:
-            return False
-        if value not in allowed:
-            return False
-    return True
+            return None
+        if not 0 <= value <= 127:
+            return None
+        values.append(value)
+    return values[0], values[1]
 
 
-def _xml_output_rules(path: str, root) -> list[tuple[str, str]]:
+def _xml_output_rules(path: str, root) -> list[tuple[str, str, int, int]]:
     rules = []
     for output in root.findall(".//outputs/output"):
         group = (output.findtext("group") or "").strip()
@@ -622,9 +631,10 @@ def _xml_output_rules(path: str, root) -> list[tuple[str, str]]:
         organ = parse_output_organ_short(
             (output.findtext("status") or "").strip(), (output.findtext("midino") or "").strip()
         )
-        if not organ or not _output_on_off_ok(output):
+        values = _output_on_off(output)
+        if not organ or values is None:
             continue
-        rules.append((organ, event))
+        rules.append((organ, event, values[0], values[1]))
     return rules
 
 
@@ -759,12 +769,28 @@ def build(mixxx_dir: str):
             skipped_without_bindings.append((os.path.basename(path), title))
             continue
         # LED facts come from the preset's declarative outputs and from static callbacks in its scripts; they are
-        # rows in the same profile (`midi.lights.<short-organ>.<event> = <colour>`), never actions.
-        for source, rules in (
-            ("xml", _xml_output_rules(path, root)),
-            ("js", _js_output_rules(path, root, js_functions)),
-        ):
-            for organ, event in rules:
+        # rows in the same profile (`midi.lights.<short-organ>.<event> = <colour>`), never actions. A lamp value the
+        # preset names differently from 127/0 gets a profile palette only when every mapped output agrees; mixed
+        # values are not guessed and the uniform 127/0 rows of that preset are kept alone.
+        raw_xml = _xml_output_rules(path, root)
+        raw_js = [(organ, event, 0x7F, 0x00) for organ, event in _js_output_rules(path, root, js_functions)]
+        candidates = raw_xml + raw_js
+        pairs = {(on, off) for _, _, on, off in candidates}
+        if len(pairs) > 1:
+            skipped_mixed = sum(1 for _, _, on, off in candidates if (on, off) != (0x7F, 0x00))
+            output_stats["mixed_onoff"] += skipped_mixed
+            candidates = [row for row in candidates if (row[2], row[3]) == (0x7F, 0x00)]
+            pairs = {(0x7F, 0x00)}
+        pair = next(iter(pairs)) if pairs else (0x7F, 0x00)
+        if pairs and pair != (0x7F, 0x00):
+            bindings["midi.lights.colours.yellow"] = f"value:{pair[0]}"
+            bindings["midi.lights.colours.red"] = f"value:{pair[0]}"
+            bindings["midi.lights.colours.off"] = f"value:{pair[1]}"
+            output_stats["palettes"] += 1
+        for source_rules, source in ((raw_xml, "xml"), (raw_js, "js")):
+            for organ, event, on, off in source_rules:
+                if (on, off) != pair:
+                    continue
                 key = f"midi.lights.{organ}.{event}"
                 if key in bindings:
                     output_stats["duplicate"] += 1
@@ -839,6 +865,7 @@ def main() -> int:
     print(f"profiles: {len(profiles)} controllers, {total} rows ({total - lamps} bindings + {lamps} lamp rules)")
     print(
         f"lamp facts: xml {output_stats['xml']}, js {output_stats['js']}, "
+        f"palettes {output_stats['palettes']}, mixed_onoff skipped {output_stats['mixed_onoff']}, "
         f"duplicates {output_stats['duplicate']}"
     )
     print(f"skipped script-only presets: {len(skipped)}")
