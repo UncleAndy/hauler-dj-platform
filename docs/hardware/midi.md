@@ -87,6 +87,8 @@ midi.lights.ch1.cc.7.monitoring_a = off
 - **Несколько Shift-органов:** `midi.shift = "midi.ch1.note.60, midi.ch1.cc.1"`.
 - **Числовые лампы:** `midi.lights.ch1.cc.2.position_a = level` (позиция трека) и
   `...vu_a = level` (уровень деки); 0…1 переводится в MIDI 0…127.
+- **14-битные CC-пары:** `midi.pair14.ch1.cc.33 = "midi.ch1.cc.1"` (LSB-орган = MSB-орган,
+  MSB-орган должен иметь привязку действия); `pair14_controls` склеивает оба байта в уровень.
 - **Слои/банки:** `midi.layers = 2`, `midi.layer_select = "midi.ch1.note.0"`, строки
   `midi.layer0.<орган> = <действие>` и `midi.lights.layer0.<орган>.<событие> = <цвет>`;
   селектор переключает слой по кругу, воркер пересобирает привязки и сбрасывает кадр ламп.

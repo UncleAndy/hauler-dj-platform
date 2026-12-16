@@ -117,6 +117,88 @@ pub fn layer_selector_pressed(message: MidiMessage, organ: &MidiOrgan) -> bool {
     }
 }
 
+/// One 14-bit CC pair: the MSB organ carries the action, the LSB organ is its low seven bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pair14 {
+    /// Most significant byte (the bound CC).
+    pub msb: MidiOrgan,
+    /// Least significant byte.
+    pub lsb: MidiOrgan,
+}
+
+/// Reads `midi.pair14.<lsb organ> = "midi.<msb organ>"` lines from a profile.
+#[must_use]
+pub fn pair14_from_bindings(bindings: &BTreeMap<String, String>) -> Vec<Pair14> {
+    let mut pairs = Vec::new();
+    for (key, value) in bindings {
+        let Some(rest) = key.strip_prefix("midi.pair14.") else {
+            continue;
+        };
+        let Some(lsb) = MidiOrgan::parse(&format!("midi.{rest}")) else {
+            continue;
+        };
+        let Some(msb) = MidiOrgan::parse(value.trim()) else {
+            continue;
+        };
+        if matches!(lsb.kind, MidiKind::ControlChange(_))
+            && matches!(msb.kind, MidiKind::ControlChange(_))
+            && lsb.channel.is_some()
+            && lsb.channel == msb.channel
+            && lsb != msb
+        {
+            pairs.push(Pair14 { msb, lsb });
+        }
+    }
+    pairs
+}
+
+/// Turns a CC byte of a declared 14-bit pair into a level event once both halves are known.
+#[must_use]
+pub fn pair14_controls(
+    message: MidiMessage,
+    pairs: &[Pair14],
+    state: &mut BTreeMap<String, (Option<u8>, Option<u8>)>,
+) -> Vec<MidiControl> {
+    let MidiMessage::ControlChange {
+        channel,
+        controller,
+        value,
+    } = message
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for pair in pairs {
+        let Some(pair_channel) = pair.msb.channel else {
+            continue;
+        };
+        if pair_channel != channel {
+            continue;
+        }
+        let (msb_controller, lsb_controller) = match (pair.msb.kind, pair.lsb.kind) {
+            (MidiKind::ControlChange(msb), MidiKind::ControlChange(lsb)) => (msb, lsb),
+            _ => continue,
+        };
+        let key = pair.msb.name();
+        let entry = state.entry(key.clone()).or_insert((None, None));
+        if controller == msb_controller {
+            entry.0 = Some(value);
+        } else if controller == lsb_controller {
+            entry.1 = Some(value);
+        } else {
+            continue;
+        }
+        if let (Some(msb), Some(lsb)) = *entry {
+            let fourteen = (u16::from(msb) << 7) | u16::from(lsb);
+            out.push(MidiControl {
+                event: ControlEvent::level(key, f32::from(fourteen) / 16_383.0),
+                coalesce: true,
+            });
+        }
+    }
+    out
+}
+
 /// The Shift organs a profile names (`midi.shift = "midi.ch1.note.60, midi.ch1.cc.1"`).
 #[must_use]
 pub fn shift_organs(bindings: &BTreeMap<String, String>) -> Vec<MidiOrgan> {
@@ -1094,5 +1176,39 @@ mod tests {
                 value: 64,
             })
         );
+    }
+
+    #[test]
+    fn a_14_bit_cc_pair_combines_its_two_halves() {
+        let map = bindings(&[
+            ("midi.ch1.cc.1", "channel_fader_a"),
+            ("midi.pair14.ch1.cc.33", "midi.ch1.cc.1"),
+        ]);
+        let pairs = pair14_from_bindings(&map);
+        assert_eq!(pairs.len(), 1);
+        let mut state = BTreeMap::new();
+        let lsb = pair14_controls(
+            MidiMessage::ControlChange {
+                channel: 0,
+                controller: 33,
+                value: 64,
+            },
+            &pairs,
+            &mut state,
+        );
+        assert!(lsb.is_empty());
+        let both = pair14_controls(
+            MidiMessage::ControlChange {
+                channel: 0,
+                controller: 1,
+                value: 64,
+            },
+            &pairs,
+            &mut state,
+        );
+        assert_eq!(both.len(), 1);
+        assert_eq!(both[0].event.control, "midi.ch1.cc.1");
+        assert!((both[0].event.value - 0.5).abs() < 0.01);
+        assert!(both[0].coalesce);
     }
 }

@@ -697,6 +697,8 @@ fn midi_worker(
         input.name()
     );
     let layer_settings = midi::layers_from_bindings(&bindings);
+    let pair14 = midi::pair14_from_bindings(&bindings);
+    let mut pair14_state = std::collections::BTreeMap::new();
     let mut active_layer = 0u8;
     let mut view = midi::bindings_for_layer(&bindings, active_layer);
     let mut shift = midi::shift_organs(&view);
@@ -809,7 +811,8 @@ fn midi_worker(
             last_frame.clear();
             continue;
         }
-        let controls = midi::controls_for(message, &view, &shift, &mut pressed);
+        let mut controls = midi::pair14_controls(message, &pair14, &mut pair14_state);
+        controls.extend(midi::controls_for(message, &view, &shift, &mut pressed));
         if let Ok(state) = playing.lock() {
             for control in controls {
                 let commands = f1_commands(&control.event, &mut modifiers, &state, &bindings);

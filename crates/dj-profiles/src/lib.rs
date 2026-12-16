@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use dj_controller_core::Action;
 use dj_controller_core::lighting::{LightSetting, Setting};
 use dj_controller_core::midi::{
-    MidiOrgan, SHIFT_SETTING, parse_lamp_organ, parse_palette_setting, parse_shift_organs,
+    MidiKind, MidiOrgan, SHIFT_SETTING, parse_lamp_organ, parse_palette_setting, parse_shift_organs,
 };
 use serde::{Deserialize, Serialize};
 
@@ -305,6 +305,29 @@ fn validate_bindings(family: &str, profile: &Profile) -> Result<(), ProfileError
             if let Some(palette) = parse_palette_setting(organ, action) {
                 if let Err(why) = palette {
                     return Err(ProfileError::Invalid(format!("{}: {why}", profile.name)));
+                }
+                continue;
+            }
+            if let Some(rest) = organ.strip_prefix("midi.pair14.") {
+                let valid = match (
+                    MidiOrgan::parse(&format!("midi.{rest}")),
+                    MidiOrgan::parse(action.trim()),
+                ) {
+                    (Some(lsb), Some(msb)) => {
+                        lsb != msb
+                            && lsb.channel.is_some()
+                            && lsb.channel == msb.channel
+                            && matches!(lsb.kind, MidiKind::ControlChange(_))
+                            && matches!(msb.kind, MidiKind::ControlChange(_))
+                            && profile.bindings.contains_key(&msb.name())
+                    }
+                    _ => false,
+                };
+                if !valid {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {organ} = {action:?} is not a MIDI 14-bit CC pair (lsb organ = msb organ, both bound)",
+                        profile.name
+                    )));
                 }
                 continue;
             }
