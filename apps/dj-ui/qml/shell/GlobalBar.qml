@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import "../controls"
 
 Pane {
@@ -12,6 +13,21 @@ Pane {
     signal settingsAsked()
 
     background: Rectangle { color: UiSettings.themeBackground }
+
+    // Empty parts of the strip drag the frameless window; the buttons over it keep their presses.
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton
+        cursorShape: Qt.SizeAllCursor
+        onPressed: Window.window.startSystemMove()
+        onDoubleClicked: {
+            if (Window.window.visibility === Window.Maximized) {
+                Window.window.showNormal()
+            } else {
+                Window.window.showMaximized()
+            }
+        }
+    }
 
     /// The name a layout wears in the menu and on the button. The stored value stays short and stable;
     /// only the label carries the words.
@@ -166,6 +182,42 @@ Pane {
                     ToolTip.text: qsTr("Sound, library, effects, interface")
                     ToolTip.visible: hovered
                     onClicked: bar.settingsAsked()
+                }
+                HoverButton {
+                    objectName: "windowMinimize"
+                    Layout.preferredWidth: 26
+                    text: "—"
+                    font.pixelSize: 12
+                    padding: 4
+                    ToolTip.text: qsTr("Minimize")
+                    ToolTip.visible: hovered
+                    onClicked: Window.window.showMinimized()
+                }
+                HoverButton {
+                    objectName: "windowMaximize"
+                    Layout.preferredWidth: 26
+                    text: "□"
+                    font.pixelSize: 12
+                    padding: 4
+                    ToolTip.text: qsTr("Maximize / restore")
+                    ToolTip.visible: hovered
+                    onClicked: {
+                        if (Window.window.visibility === Window.Maximized) {
+                            Window.window.showNormal()
+                        } else {
+                            Window.window.showMaximized()
+                        }
+                    }
+                }
+                HoverButton {
+                    objectName: "windowClose"
+                    Layout.preferredWidth: 26
+                    text: "×"
+                    font.pixelSize: 13
+                    padding: 4
+                    ToolTip.text: qsTr("Close")
+                    ToolTip.visible: hovered
+                    onClicked: Window.window.close()
                 }
                 // The beat model is not a thing of the top bar: its button and its dialog live in
                 // Settings → AI, where a model is a setting and not a transport control (owner's request,
