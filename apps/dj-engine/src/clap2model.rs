@@ -6,11 +6,13 @@
 //! `dj-clap2` carries the four precomputed mood vectors.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use dj_clap2::{Clap2Model, MoodScores};
 use dj_models::{Store, parse_manifest};
+
+use crate::model_pool::ModelPool;
 
 /// The audio tower's manifest: description only, no weights in the repository.
 const MANIFEST: &str = include_str!("../../../models/clap2.toml");
@@ -25,10 +27,16 @@ struct Session {
     tried: bool,
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session {
-    model: None,
-    tried: false,
-});
+static POOL: OnceLock<ModelPool<Session>> = OnceLock::new();
+
+fn pool() -> &'static ModelPool<Session> {
+    POOL.get_or_init(ModelPool::new)
+}
+
+/// Set how many independent ONNX sessions this model may keep for parallel workers.
+pub fn set_jobs(jobs: usize) {
+    pool().set_jobs(jobs);
+}
 
 /// `mood_model = "off"` in the settings: no session, no work.
 static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -131,9 +139,7 @@ pub fn available() -> bool {
 /// Forget the loaded session: the next track reloads the store.
 #[allow(dead_code)]
 pub fn invalidate() {
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    session.model = None;
-    session.tried = false;
+    pool().invalidate();
 }
 
 /// Give the audio tower a mono track: loads on first use, `None` when there is no model.
@@ -141,29 +147,30 @@ pub fn analyse(mono: &[f32], rate: f64) -> Option<MoodScores> {
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    if !session.tried {
-        session.tried = true;
-        if let (Some(path), Some(library)) = (model_path(), library()) {
-            match Clap2Model::load(&library, &path, device()) {
-                Ok(model) => {
-                    eprintln!(
-                        "dj-engine: CLAP2 mood opinion ready: clap2-large-audioxl-s1B (Apache-2.0), device {} {}",
-                        model.device(),
-                        model.note().unwrap_or("")
-                    );
-                    session.model = Some(model);
-                }
-                Err(error) => {
-                    eprintln!("dj-engine: {error}; Detailed writes the proxy opinion only");
+    pool().with_session(|session| {
+        if !session.tried {
+            session.tried = true;
+            if let (Some(path), Some(library)) = (model_path(), library()) {
+                match Clap2Model::load(&library, &path, device()) {
+                    Ok(model) => {
+                        eprintln!(
+                            "dj-engine: CLAP2 mood opinion ready: clap2-large-audioxl-s1B (Apache-2.0), device {} {}",
+                            model.device(),
+                            model.note().unwrap_or("")
+                        );
+                        session.model = Some(model);
+                    }
+                    Err(error) => {
+                        eprintln!("dj-engine: {error}; Detailed writes the proxy opinion only");
+                    }
                 }
             }
         }
-    }
-    session
-        .model
-        .as_mut()
-        .and_then(|model| model.analyse(mono, rate).ok())
+        session
+            .model
+            .as_mut()
+            .and_then(|model| model.analyse(mono, rate).ok())
+    })
 }
 
 #[cfg(test)]

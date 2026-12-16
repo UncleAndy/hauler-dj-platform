@@ -77,7 +77,7 @@ Usage:
             [--seconds S] [--autoplay] [--state-hz N] [--crossfader-curve LAW]
   dj-engine [--socket PATH] --stop      ask a running engine to shut down
   dj-engine --rebuild-index ROOT...     make the index out of the .djmeta records and exit
-  dj-engine --analyze-detailed-collection [--jobs N]
+  dj-engine --analyze-detailed-collection [--jobs N] [--model-jobs N]
                                           analyze tracks not yet at Detailed level and exit
 
 Defaults: socket $XDG_RUNTIME_DIR/hauler-dj-engine.sock on Linux, named pipe hauler-dj-engine-<user> on
@@ -101,6 +101,8 @@ blocked by the audio backend, so a stop must also be possible without one.
 --analyze-detailed-collection runs Detailed analysis over indexed tracks. Existing detailed/deep
 levels and locked tracks are skipped; rerunning resumes the remaining tracks.
 --jobs N sets the number of parallel workers for that command (default 1).
+--model-jobs N sets the number of independent ONNX sessions per model for that command
+(default min(--jobs, 2); 1 disables model-session pooling).
 
 Exit codes: 0 stopped by a signal, 2 bad usage or a device that will not open.
 ";
@@ -525,7 +527,7 @@ fn rebuild_index(roots: &[PathBuf]) -> Result<(), String> {
 /// Work is handed to `jobs` workers. Each worker handles one track at a time (the per-track analysis already uses
 /// one shared model session per model), so `--jobs` overlaps decoding, base analysis and the different model stages
 /// across tracks instead of walking the collection strictly one file after another.
-fn analyze_detailed_collection(jobs: usize) -> Result<(), String> {
+fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), String> {
     use dj_library::index::{Index, PageQuery};
 
     const PAGE_SIZE: usize = 512;
@@ -588,7 +590,7 @@ fn analyze_detailed_collection(jobs: usize) -> Result<(), String> {
     let pending_total = pending.len();
     let workers = jobs.min(pending_total).max(1);
     println!(
-        "dj-engine: using {workers} parallel worker(s) for Detailed analysis (requested --jobs {jobs})"
+        "dj-engine: using {workers} parallel worker(s) for Detailed analysis (requested --jobs {jobs}, model sessions {model_jobs})"
     );
 
     std::thread::scope(|scope| {
@@ -703,6 +705,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     let mut request_stop = false;
     let mut analyze_detailed_requested = false;
     let mut jobs = 1usize;
+    let mut model_jobs: Option<usize> = None;
     // Settings first, so the flags default to them rather than to numbers scattered in the code. The file
     // is found in a pre-pass, because every default below depends on it: a flag still wins over the file,
     // and a file that cannot be read is named rather than quietly ignored (docs/operations/settings.md).
@@ -795,6 +798,16 @@ fn run(argv: &[String]) -> Result<(), String> {
                     return Err("--jobs must be at least 1".to_string());
                 }
                 jobs = parsed;
+                index += 2;
+            }
+            "--model-jobs" => {
+                let parsed: usize = value(1)?
+                    .parse()
+                    .map_err(|_| "--model-jobs expects a positive whole number".to_string())?;
+                if parsed == 0 {
+                    return Err("--model-jobs must be at least 1".to_string());
+                }
+                model_jobs = Some(parsed);
                 index += 2;
             }
             "--null-sink" => {
@@ -980,8 +993,19 @@ fn run(argv: &[String]) -> Result<(), String> {
 
     // The terminal batch has no device, socket or audio engine to open. It uses the same Detailed worker and
     // settings as the interactive command, but builds its work list from the complete index and reports progress.
+    let model_jobs = match model_jobs {
+        Some(jobs) => jobs,
+        None if analyze_detailed_requested => jobs.clamp(1, 2),
+        None => 1,
+    };
+    dj_engine::beatmodel::set_jobs(model_jobs);
+    dj_engine::keymodel::set_jobs(model_jobs);
+    dj_engine::stemmodel::set_jobs(model_jobs);
+    dj_engine::duality::set_jobs(model_jobs);
+    dj_engine::clap2model::set_jobs(model_jobs);
+
     if analyze_detailed_requested {
-        return analyze_detailed_collection(jobs);
+        return analyze_detailed_collection(jobs, model_jobs);
     }
 
     // Look at the device before claiming the socket: a wrong name should not leave a socket behind

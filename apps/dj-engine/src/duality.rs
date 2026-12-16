@@ -6,12 +6,14 @@
 //! vocal curve and writes no lead/backing fields.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 pub use dj_duality::{BarGrid, Summary as DualitySummary};
 use dj_duality::{DualityModel, Summary};
 use dj_models::{Store, parse_manifest};
+
+use crate::model_pool::ModelPool;
 
 /// The stem manifest: description only, the weights live outside the repository.
 const MANIFEST: &str = include_str!("../../../models/stems.toml");
@@ -24,10 +26,16 @@ struct Session {
     tried: bool,
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session {
-    model: None,
-    tried: false,
-});
+static POOL: OnceLock<ModelPool<Session>> = OnceLock::new();
+
+fn pool() -> &'static ModelPool<Session> {
+    POOL.get_or_init(ModelPool::new)
+}
+
+/// Set how many independent ONNX sessions this model may keep for parallel workers.
+pub fn set_jobs(jobs: usize) {
+    pool().set_jobs(jobs);
+}
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -102,27 +110,28 @@ pub fn analyse(mono: &[f32], rate: f64, grid: Option<BarGrid>) -> Option<Summary
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    if !session.tried {
-        session.tried = true;
-        if let (Some(path), Some(library)) = (model_path(), library()) {
-            match DualityModel::load(&library, &path, device()) {
-                Ok(model) => {
-                    eprintln!(
-                        "dj-engine: duality lead/backing ready (Apache-2.0), device {} {}",
-                        model.device(),
-                        model.note().unwrap_or("")
-                    );
-                    session.model = Some(model);
-                }
-                Err(error) => {
-                    eprintln!("dj-engine: {error}; Detailed writes no lead/backing fields");
+    pool().with_session(|session| {
+        if !session.tried {
+            session.tried = true;
+            if let (Some(path), Some(library)) = (model_path(), library()) {
+                match DualityModel::load(&library, &path, device()) {
+                    Ok(model) => {
+                        eprintln!(
+                            "dj-engine: duality lead/backing ready (Apache-2.0), device {} {}",
+                            model.device(),
+                            model.note().unwrap_or("")
+                        );
+                        session.model = Some(model);
+                    }
+                    Err(error) => {
+                        eprintln!("dj-engine: {error}; Detailed writes no lead/backing fields");
+                    }
                 }
             }
         }
-    }
-    session
-        .model
-        .as_mut()
-        .and_then(|model| model.analyse(mono, rate, grid).ok())
+        session
+            .model
+            .as_mut()
+            .and_then(|model| model.analyse(mono, rate, grid).ok())
+    })
 }

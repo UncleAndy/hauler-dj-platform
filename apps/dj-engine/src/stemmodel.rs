@@ -8,10 +8,12 @@
 //! One session per process: the split graph is 2.7 MB, with 113 MB of external weights.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use dj_models::{Store, parse_manifest};
+
+use crate::model_pool::ModelPool;
 use dj_stemmodel::StemModel;
 pub use dj_stemmodel::Summary;
 
@@ -28,10 +30,16 @@ struct Session {
     tried: bool,
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session {
-    model: None,
-    tried: false,
-});
+static POOL: OnceLock<ModelPool<Session>> = OnceLock::new();
+
+fn pool() -> &'static ModelPool<Session> {
+    POOL.get_or_init(ModelPool::new)
+}
+
+/// Set how many independent ONNX sessions this model may keep for parallel workers.
+pub fn set_jobs(jobs: usize) {
+    pool().set_jobs(jobs);
+}
 
 /// `stem_model = "off"` in the settings: no session, no work.
 static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -106,9 +114,7 @@ pub fn available() -> bool {
 /// Forget the loaded session: the next track reloads the store.
 #[allow(dead_code)]
 pub fn invalidate() {
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    session.model = None;
-    session.tried = false;
+    pool().invalidate();
 }
 
 /// Give the model a mono track: loads on first use, `None` when there is no model or it did not load.
@@ -125,29 +131,30 @@ pub fn analyse_with_grid(
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    if !session.tried {
-        session.tried = true;
-        if let (Some(path), Some(library)) = (model_path(), library()) {
-            match StemModel::load(&library, &path, device()) {
-                Ok(model) => {
-                    eprintln!(
-                        "dj-engine: stem model ready: htdemucs_6s (MIT), device {} {}",
-                        model.device(),
-                        model.note().unwrap_or("")
-                    );
-                    session.model = Some(model);
-                }
-                Err(error) => {
-                    eprintln!("dj-engine: {error}; Detailed writes deep-1 only");
+    pool().with_session(|session| {
+        if !session.tried {
+            session.tried = true;
+            if let (Some(path), Some(library)) = (model_path(), library()) {
+                match StemModel::load(&library, &path, device()) {
+                    Ok(model) => {
+                        eprintln!(
+                            "dj-engine: stem model ready: htdemucs_6s (MIT), device {} {}",
+                            model.device(),
+                            model.note().unwrap_or("")
+                        );
+                        session.model = Some(model);
+                    }
+                    Err(error) => {
+                        eprintln!("dj-engine: {error}; Detailed writes deep-1 only");
+                    }
                 }
             }
         }
-    }
-    session
-        .model
-        .as_mut()
-        .and_then(|model| model.analyse_with_grid(mono, rate, grid).ok())
+        session
+            .model
+            .as_mut()
+            .and_then(|model| model.analyse_with_grid(mono, rate, grid).ok())
+    })
 }
 
 /// Run the Detailed stem pass once and return its summary and audio for the save-only command.
@@ -160,24 +167,25 @@ pub fn analyse_with_grid_and_stems(
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    if !session.tried {
-        session.tried = true;
-        if let (Some(path), Some(library)) = (model_path(), library()) {
-            match StemModel::load(&library, &path, device()) {
-                Ok(model) => session.model = Some(model),
-                Err(error) => eprintln!("dj-engine: {error}; stem creation produced no files"),
+    pool().with_session(|session| {
+        if !session.tried {
+            session.tried = true;
+            if let (Some(path), Some(library)) = (model_path(), library()) {
+                match StemModel::load(&library, &path, device()) {
+                    Ok(model) => session.model = Some(model),
+                    Err(error) => eprintln!("dj-engine: {error}; stem creation produced no files"),
+                }
             }
         }
-    }
-    session.model.as_mut().and_then(|model| {
-        match model.analyse_with_grid_and_stems(mono, stereo, rate, grid) {
-            Ok(result) => Some(result),
-            Err(error) => {
-                crate::log::error(format!("stem creation failed: {error}"));
-                None
+        session.model.as_mut().and_then(|model| {
+            match model.analyse_with_grid_and_stems(mono, stereo, rate, grid) {
+                Ok(result) => Some(result),
+                Err(error) => {
+                    crate::log::error(format!("stem creation failed: {error}"));
+                    None
+                }
             }
-        }
+        })
     })
 }
 

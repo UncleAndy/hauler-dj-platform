@@ -6,12 +6,14 @@
 //! работает классический детектор, и это не ошибка, а штатный путь.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use dj_analysis::tempo::{LevelPrior, Tempo};
 use dj_beatmodel::{BeatModel, DbnConfig, prior_and_beats};
 use dj_models::{ModelEntry, Store, parse_manifest, prefer};
+
+use crate::model_pool::ModelPool;
 
 /// Манифест моделей: только описание, весов в репозитории нет.
 const MANIFEST: &str = include_str!("../../../models/model.toml");
@@ -212,54 +214,59 @@ struct Session {
     tried: bool,
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session {
-    model: None,
-    tried: false,
-});
+static POOL: OnceLock<ModelPool<Session>> = OnceLock::new();
+
+fn pool() -> &'static ModelPool<Session> {
+    POOL.get_or_init(ModelPool::new)
+}
+
+/// Set how many independent ONNX sessions this model may keep for parallel workers.
+pub fn set_jobs(jobs: usize) {
+    pool().set_jobs(jobs);
+}
 
 /// Забыть загруженную сессию: после скачивания или удаления модель другая.
 fn invalidate() {
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    session.model = None;
-    session.tried = false;
+    pool().invalidate();
 }
 
 /// Дать модели посчитать: загружает при первом обращении, `None` — модели нет или она не встала.
 fn with_model<T>(work: impl FnOnce(&mut BeatModel) -> T) -> Option<T> {
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    if !session.tried {
-        session.tried = true;
-        if let (Some(installed), Some(library)) = (installed(), library()) {
-            match BeatModel::load(&library, &installed.path, wanted()) {
-                Ok(model) => {
-                    // Which provider actually took the session, and why not CUDA if it did not: a card that is
-                    // present but unusable and a card that is absent look the same from outside otherwise.
-                    match model.note() {
-                        Some(reason) => eprintln!(
-                            "dj-engine: beat model ready: {} ({}) — device {}, CUDA refused: {reason}",
-                            installed.entry.variant,
-                            installed.entry.license,
-                            model.device()
-                        ),
-                        None => eprintln!(
-                            "dj-engine: beat model ready: {} ({}) — device {}",
-                            installed.entry.variant,
-                            installed.entry.license,
-                            model.device()
-                        ),
+    pool().with_session(|session| {
+        if !session.tried {
+            session.tried = true;
+            if let (Some(installed), Some(library)) = (installed(), library()) {
+                match BeatModel::load(&library, &installed.path, wanted()) {
+                    Ok(model) => {
+                        // Which provider actually took the session, and why not CUDA if it did not: a card that is
+                        // present but unusable and a card that is absent look the same from outside otherwise.
+                        match model.note() {
+                            Some(reason) => eprintln!(
+                                "dj-engine: beat model ready: {} ({}) — device {}, CUDA refused: {reason}",
+                                installed.entry.variant,
+                                installed.entry.license,
+                                model.device()
+                            ),
+                            None => eprintln!(
+                                "dj-engine: beat model ready: {} ({}) — device {}",
+                                installed.entry.variant,
+                                installed.entry.license,
+                                model.device()
+                            ),
+                        }
+                        *LOADED.lock().unwrap_or_else(|error| error.into_inner()) =
+                            Some((model.device(), model.note().map(str::to_string)));
+                        session.model = Some(model);
                     }
-                    *LOADED.lock().unwrap_or_else(|error| error.into_inner()) =
-                        Some((model.device(), model.note().map(str::to_string)));
-                    session.model = Some(model);
-                }
-                Err(error) => {
-                    *LOADED.lock().unwrap_or_else(|error| error.into_inner()) = None;
-                    eprintln!("dj-engine: {error}; using the built-in detector");
+                    Err(error) => {
+                        *LOADED.lock().unwrap_or_else(|error| error.into_inner()) = None;
+                        eprintln!("dj-engine: {error}; using the built-in detector");
+                    }
                 }
             }
         }
-    }
-    session.model.as_mut().map(work)
+        session.model.as_mut().map(work)
+    })
 }
 
 /// Объявить установленную модель в состоянии движка: с первой публикации после старта.

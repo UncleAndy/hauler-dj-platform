@@ -8,11 +8,13 @@
 //! Detailed Analyzer inherits this answer: it does not measure the key again.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use dj_analysis::key::Key;
 use dj_keymodel::KeyModel;
 use dj_models::{Store, parse_manifest};
+
+use crate::model_pool::ModelPool;
 
 /// The key model's manifest: description only, no weights in the repository.
 const MANIFEST: &str = include_str!("../../../models/key.toml");
@@ -27,10 +29,16 @@ struct Session {
     tried: bool,
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session {
-    model: None,
-    tried: false,
-});
+static POOL: OnceLock<ModelPool<Session>> = OnceLock::new();
+
+fn pool() -> &'static ModelPool<Session> {
+    POOL.get_or_init(ModelPool::new)
+}
+
+/// Set how many independent ONNX sessions this model may keep for parallel workers.
+pub fn set_jobs(jobs: usize) {
+    pool().set_jobs(jobs);
+}
 
 /// Where the model file is: `DJ_KEYMODEL` first, then the installed store entry.
 fn model_path() -> Option<PathBuf> {
@@ -66,29 +74,28 @@ fn library() -> Option<PathBuf> {
 
 /// Forget the loaded session: the next track reloads the store.
 pub fn invalidate() {
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    session.model = None;
-    session.tried = false;
+    pool().invalidate();
 }
 
 /// Give the model a CQT: loads on first use, `None` when there is no model or it did not load.
 fn with_model<T>(work: impl FnOnce(&mut KeyModel) -> T) -> Option<T> {
-    let mut session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    if !session.tried {
-        session.tried = true;
-        if let (Some(path), Some(library)) = (model_path(), library()) {
-            match KeyModel::load(&library, &path) {
-                Ok(model) => {
-                    eprintln!("dj-engine: key model ready: openkeyscan3 (MIT)");
-                    session.model = Some(model);
-                }
-                Err(error) => {
-                    eprintln!("dj-engine: {error}; using the built-in key detector");
+    pool().with_session(|session| {
+        if !session.tried {
+            session.tried = true;
+            if let (Some(path), Some(library)) = (model_path(), library()) {
+                match KeyModel::load(&library, &path) {
+                    Ok(model) => {
+                        eprintln!("dj-engine: key model ready: openkeyscan3 (MIT)");
+                        session.model = Some(model);
+                    }
+                    Err(error) => {
+                        eprintln!("dj-engine: {error}; using the built-in key detector");
+                    }
                 }
             }
         }
-    }
-    session.model.as_mut().map(work)
+        session.model.as_mut().map(work)
+    })
 }
 
 /// The key by the model, or `None` when the model is absent or failed.
