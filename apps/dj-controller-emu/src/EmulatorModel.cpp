@@ -105,6 +105,8 @@ QVariant EmulatorModel::data(const QModelIndex &index, int role) const
         return row.posW;
     case PosHRole:
         return row.posH;
+    case ZRole:
+        return -index.row();
     default:
         return {};
     }
@@ -135,6 +137,7 @@ QHash<int, QByteArray> EmulatorModel::roleNames() const
         {PosYRole, "py"},
         {PosWRole, "pw"},
         {PosHRole, "ph"},
+        {ZRole, "z"},
     };
 }
 
@@ -227,6 +230,7 @@ bool EmulatorModel::load(const emu::ControllerMapping &mapping,
                          const QString &xmlPath,
                          const QStringList &inputFiles,
                          const QString &imageOverride,
+                         const QString &layoutOverride,
                          QString *error)
 {
     Q_UNUSED(error);
@@ -277,9 +281,66 @@ bool EmulatorModel::load(const emu::ControllerMapping &mapping,
     }
 
     buildRows(mapping);
+    m_layoutSource.clear();
+    m_layoutApplied = 0;
+    if (!layoutOverride.isEmpty()) {
+        QFile layoutFile(layoutOverride);
+        if (layoutFile.open(QIODevice::ReadOnly)) {
+            if (!applyLayoutData(layoutFile.readAll(), layoutOverride)) {
+                m_warnings.append(QStringLiteral("layout file %1 is not valid JSON with positions").arg(layoutOverride));
+            }
+        } else {
+            m_warnings.append(QStringLiteral("layout file %1 could not be opened").arg(layoutOverride));
+        }
+    } else {
+        const QStringList keys = emu::candidateImageKeys(mapping);
+        for (const QString &key : keys) {
+            const QString resource = QStringLiteral(":/layouts/%1.json").arg(key);
+            if (QFile::exists(resource)) {
+                QFile layoutFile(resource);
+                if (layoutFile.open(QIODevice::ReadOnly)) {
+                    applyLayoutData(layoutFile.readAll(), resource);
+                    break;
+                }
+            }
+        }
+    }
     emit imageSourceChanged();
     emit mappingChanged();
     return true;
+}
+
+bool EmulatorModel::applyLayoutData(const QByteArray &data, const QString &source)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(data);
+    if (!document.isObject()) {
+        return false;
+    }
+    const QJsonObject positions = document.object().value(QStringLiteral("positions")).toObject();
+    if (positions.isEmpty()) {
+        return false;
+    }
+    int applied = 0;
+    for (auto it = positions.constBegin(); it != positions.constEnd(); ++it) {
+        const auto found = m_indexById.constFind(it.key());
+        if (found == m_indexById.constEnd()) {
+            continue;
+        }
+        const QJsonObject box = it.value().toObject();
+        Row &row = m_rows[found.value()];
+        const double x = box.value(QStringLiteral("x")).toDouble(row.posX);
+        const double y = box.value(QStringLiteral("y")).toDouble(row.posY);
+        const double w = box.value(QStringLiteral("w")).toDouble(row.posW);
+        const double h = box.value(QStringLiteral("h")).toDouble(row.posH);
+        row.posW = std::clamp(w, 0.005, 0.5);
+        row.posH = std::clamp(h, 0.005, 0.5);
+        row.posX = std::clamp(x, 0.0, 1.0 - row.posW);
+        row.posY = std::clamp(y, 0.0, 1.0 - row.posH);
+        ++applied;
+    }
+    m_layoutApplied = applied;
+    m_layoutSource = source;
+    return applied > 0;
 }
 
 void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
@@ -817,6 +878,8 @@ QByteArray EmulatorModel::dumpJson() const
     root.insert(QStringLiteral("manual"), m_manual);
     root.insert(QStringLiteral("image"), m_imageSource);
     root.insert(QStringLiteral("imageHint"), m_imageHint);
+    root.insert(QStringLiteral("layout"), m_layoutSource);
+    root.insert(QStringLiteral("layoutApplied"), m_layoutApplied);
     root.insert(QStringLiteral("sourceFiles"), m_sourceFiles);
     root.insert(QStringLiteral("warnings"), QJsonArray::fromStringList(m_warnings));
     root.insert(QStringLiteral("inputBindings"), m_inputCount);

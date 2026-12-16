@@ -51,6 +51,15 @@ if (EMU_IMAGE_FILES)
     )
 endif ()
 
+file(GLOB EMU_LAYOUT_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/layouts/*.json")
+if (EMU_LAYOUT_FILES)
+    qt_add_resources(dj-controller-emu "controllerlayouts"
+        PREFIX "/layouts"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/layouts"
+        FILES ${EMU_LAYOUT_FILES}
+    )
+endif ()
+
 set_target_properties(dj-controller-emu PROPERTIES
     WIN32_EXECUTABLE ON
     MACOSX_BUNDLE OFF

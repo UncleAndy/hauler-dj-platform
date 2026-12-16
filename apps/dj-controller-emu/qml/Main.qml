@@ -123,6 +123,7 @@ ApplicationWindow {
                     model: Emu
 
                     delegate: ControlHotspot {
+                        z: model.z
                         x: model.px * content.width
                         y: model.py * content.height
                         width: Math.max(16, model.pw * content.width)

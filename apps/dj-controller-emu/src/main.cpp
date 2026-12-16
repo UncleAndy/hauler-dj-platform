@@ -29,6 +29,7 @@ struct Options {
     bool help = false;
     QString port;
     QString image;
+    QString layout;
     QString error;
 };
 
@@ -57,6 +58,12 @@ Options parseArgs(int argc, char *argv[])
                 return options;
             }
             options.image = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == QLatin1String("--layout")) {
+            if (i + 1 >= argc) {
+                options.error = QStringLiteral("--layout needs a value");
+                return options;
+            }
+            options.layout = QString::fromLocal8Bit(argv[++i]);
         } else if (arg.startsWith(QLatin1Char('-'))) {
             options.error = QStringLiteral("unknown option %1 (try --help)").arg(arg);
             return options;
@@ -92,6 +99,7 @@ void printUsage()
         "Options:\n"
         "  --port <name>    name of the virtual ALSA MIDI port (default: controller name)\n"
         "  --image <file>   use this picture instead of the build-time picture\n"
+        "  --layout <file>  use this hotspot layout JSON instead of the built-in one\n"
         "  --no-midi        do not open a virtual MIDI port (offline UI)\n"
         "  --dump           print the parsed controller and control surface as JSON, then exit\n"
         "  --check          run the built-in self-check under the offscreen platform, then exit\n"
@@ -166,6 +174,14 @@ bool runCheck()
         }
         file.write(fixtureXml());
     }
+    const QString layoutPath = temp.filePath(QStringLiteral("check-layout.json"));
+    {
+        QFile file(layoutPath);
+        if (!check(file.open(QIODevice::WriteOnly), "layout fixture file")) {
+            return 1;
+        }
+        file.write("{\"positions\":{\"note:0:11\":{\"x\":0.2,\"y\":0.3,\"w\":0.05,\"h\":0.05}}}");
+    }
     const QString jsPath = temp.filePath(QStringLiteral("check-scripts.js"));
     {
         QFile file(jsPath);
@@ -189,7 +205,7 @@ bool runCheck()
     }
 
     EmulatorModel model;
-    if (!check(model.load(mapping, xmlPath, {xmlPath, jsPath}, QString(), &error), "load model")) {
+    if (!check(model.load(mapping, xmlPath, {xmlPath, jsPath}, QString(), layoutPath, &error), "load model")) {
         return 1;
     }
     if (!check(model.elementCount() == 3 && model.controllerName() == QLatin1String("Check Controller"),
@@ -208,6 +224,14 @@ bool runCheck()
         }
     }
     if (!check(layoutOk, "controls are laid out over the picture")) {
+        return 1;
+    }
+    const int layoutRow = findRow(model, QStringLiteral("note:0:11"));
+    if (!check(layoutRow >= 0
+                   && model.data(model.index(layoutRow, 0), EmulatorModel::PosXRole).toDouble() == 0.2
+                   && model.data(model.index(layoutRow, 0), EmulatorModel::PosYRole).toDouble() == 0.3
+                   && model.layoutSource() == layoutPath,
+               "layout file overrides hotspots")) {
         return 1;
     }
 
@@ -326,7 +350,7 @@ int main(int argc, char *argv[])
         QCoreApplication app(argc, argv);
         EmulatorModel model;
         QString loadError;
-        if (!model.load(mapping, options.xmlPath, options.files, options.image, &loadError)) {
+        if (!model.load(mapping, options.xmlPath, options.files, options.image, options.layout, &loadError)) {
             std::fprintf(stderr, "dj-controller-emu: %s\n", qPrintable(loadError));
             return 1;
         }
@@ -353,7 +377,7 @@ int main(int argc, char *argv[])
 
     EmulatorModel model;
     QString loadError;
-    if (!model.load(mapping, options.xmlPath, options.files, options.image, &loadError)) {
+    if (!model.load(mapping, options.xmlPath, options.files, options.image, options.layout, &loadError)) {
         std::fprintf(stderr, "dj-controller-emu: %s\n", qPrintable(loadError));
         return 1;
     }

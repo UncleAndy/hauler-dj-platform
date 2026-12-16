@@ -30,6 +30,7 @@ class EmulatorModel : public QAbstractListModel
     Q_PROPERTY(QString sourceFiles READ sourceFiles CONSTANT)
     Q_PROPERTY(QString imageSource READ imageSource NOTIFY imageSourceChanged)
     Q_PROPERTY(QString imageHint READ imageHint NOTIFY imageSourceChanged)
+    Q_PROPERTY(QString layoutSource READ layoutSource NOTIFY mappingChanged)
     Q_PROPERTY(QString portStatus READ portStatus NOTIFY portStatusChanged)
     Q_PROPERTY(QString portName READ portName NOTIFY portStatusChanged)
     Q_PROPERTY(QString lastMessage READ lastMessage NOTIFY lastMessageChanged)
@@ -65,6 +66,7 @@ public:
         PosYRole,
         PosWRole,
         PosHRole,
+        ZRole,
     };
 
     explicit EmulatorModel(QObject *parent = nullptr);
@@ -73,6 +75,7 @@ public:
               const QString &xmlPath,
               const QStringList &inputFiles,
               const QString &imageOverride,
+              const QString &layoutOverride,
               QString *error);
 
     // Opens a virtual ALSA port named `portOverride`, or the controller's own name when empty.
@@ -87,6 +90,7 @@ public:
     QString sourceFiles() const { return m_sourceFiles; }
     QString imageSource() const { return m_imageSource; }
     QString imageHint() const { return m_imageHint; }
+    QString layoutSource() const { return m_layoutSource; }
     QString portStatus() const { return m_portStatus; }
     QString portName() const { return m_portName; }
     QString lastMessage() const { return m_lastMessage; }
@@ -153,6 +157,7 @@ private:
 
     void buildRows(const emu::ControllerMapping &mapping);
     void assignLayout(QList<Row> &rows);
+    bool applyLayoutData(const QByteArray &data, const QString &source);
     void sendBytes(const QByteArray &message);
     void noteOutgoing(const QByteArray &message);
     void updateRow(int index, const QList<int> &roles);
@@ -174,6 +179,8 @@ private:
     QString m_sourceFiles;
     QString m_imageSource;
     QString m_imageHint;
+    QString m_layoutSource;
+    int m_layoutApplied = 0;
     QString m_portStatus;
     QString m_portName;
     QString m_lastMessage;
