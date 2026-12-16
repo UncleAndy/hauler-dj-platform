@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace {
 
@@ -655,6 +656,8 @@ void EmulatorModel::noteOutgoing(const QByteArray &message)
     ++m_sentCount;
     m_lastMessage = QStringLiteral("sent: %1").arg(hexBytes(message));
     m_lastDirection = QStringLiteral("sent");
+    std::fprintf(stderr, "MIDI TX: %s\n", qPrintable(hexBytes(message)));
+    std::fflush(stderr);
     emit lastMessageChanged();
     emit countersChanged();
     emit outgoing(message);
@@ -912,6 +915,8 @@ void EmulatorModel::receiveMidi(const QByteArray &message)
     ++m_receivedCount;
     m_lastMessage = QStringLiteral("recv: %1").arg(hexBytes(message));
     m_lastDirection = QStringLiteral("recv");
+    std::fprintf(stderr, "MIDI RX: %s\n", qPrintable(hexBytes(message)));
+    std::fflush(stderr);
     emit lastMessageChanged();
     emit countersChanged();
 

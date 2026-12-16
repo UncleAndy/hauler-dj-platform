@@ -103,6 +103,8 @@ void printUsage()
         "  --no-midi        do not open a virtual MIDI port (offline UI)\n"
         "  --dump           print the parsed controller and control surface as JSON, then exit\n"
         "  --check          run the built-in self-check under the offscreen platform, then exit\n"
+        "\n"
+        "All sent and received MIDI messages are printed to stderr as 'MIDI TX: ...' / 'MIDI RX: ...'\n"
         "  -h, --help       this text\n");
 }
 
