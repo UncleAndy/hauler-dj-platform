@@ -6,8 +6,8 @@
 ## Итог
 
 - XML-пресетов: **144**; готовых раскладок: **132** (12 script-only/пустых без раскладки).
-- В готовых раскладках: **4744 строки привязок/настроек** (**4683 входа + 57 пар 14-bit**) и **1232 строки ламп/палитр/значений** (849 правил из XML, 110 из статических callback JS, 28 ручных правил LPD8, 144 строки палитр в 8 профилях; 324 дубля и 280 mixed on/off пропущено).
-- Лампы есть у **57 из 132** профилей; у **75** готовых профилей ламп нет.
+- В готовых раскладках: **4778 строк привязок/настроек** (**4717 входов + 61 пара 14-bit**) и **1256 строк ламп/палитр/значений** (849 правил из XML, 110 из статических callback JS, 52 ручных правила LPD8/DDJ-200, 144 строки палитр в 8 профилях, 100 value-ламп, 1 refresh_ms; 324 дубля и 280 mixed on/off пропущено).
+- Лампы есть у **58 из 132** профилей; у **74** готовых профилей ламп нет.
 - Расширен словарь событий ламп: добавлены `loaded_a..d`, `hotcue_1_a..hotcue_8_d`; `cue_indicator` сведён к `paused_x`, `track_loaded` — к `loaded_x`; `hotcue_N_enabled/status` — к `hotcue_N_x`; `play_indicator/play` — `playing_x`.
 
 ## XML `<outputs>`: куда ушли 2318 записей
@@ -25,7 +25,7 @@
 
 - 123 JS-файла; 93 вызывают `midi.sendShortMsg` (2327 вызовов после снятия комментариев); 142 вызова SysEx; 16 файлов с цветами/velocity.
 - Взято: **110** статических правил из `engine.connectControl`/`makeConnection` с callback-ом, содержащим буквальный `midi.sendShortMsg(status, control, …)` и состояние из нашего `Event`.
-- Вручную по фактам поведения: **28** правил для `Akai_LPD8` (hotcue 1–6 на деках A–D и `loop_enabled` на `cc.1`; палитра 18 цветов, все включённые — `value:1`, `off` — `value:0`). Банки hotcue 2–5 и `beatloop_N_enabled` в словарь событий не входят и не угадываются.
+- Вручную по фактам поведения: **52** правила — 28 для `Akai_LPD8` (hotcue 1–6 на деках A–D и `loop_enabled` на `cc.1`; палитра 18 цветов, все включённые — `value:1`, `off` — `value:0`) и 24 для `Pioneer_DDJ_200` (play/cue/sync/PFL и 8 hotcue-падов на деку). Банки hotcue 2–5 и `beatloop_N_enabled` в словарь событий не входят и не угадываются.
 - Не взято (не копируем и не угадываем): динамические `lightLED(status,ctrl,state)`/таблицы, цветовые сдвиги (Xone K2 `control+36`, `colorCode` Launchpad), банки/страницы, таймеры мигания, SysEx-RGB (Launchpad MK2/Pro), логика вне `connectControl` (input/timer), скриптовые цвета.
 
 ## 12 пресетов без готовой раскладки
@@ -43,7 +43,7 @@
 - `Stanton SCS.3m.midi.xml` — Stanton SCS.3m
 - `Vestax VCI-100-hile.midi.xml` — Vestax VCI-100 Hile Mod
 
-## Профили с лампами (57):
+## Профили с лампами (58):
 
 - `Akai_LPD8` — 28 правил, palette 18
 - `American_Audio_VMS2` — 16 правил
@@ -87,6 +87,7 @@
 - `Numark_NS7` — 4 правил
 - `Numark_V7` — 80 правил
 - `Numark_iDJ_Live_II` — 4 правил
+- `Pioneer_DDJ_200` — 24 правил
 - `Pioneer_DDJ_400` — 64 правил
 - `Pioneer_DDJ_FLX4` — 64 правил
 - `Reloop_Beatmix_2_4_MK2` — 32 правил
@@ -103,7 +104,7 @@
 - `Vestax_VCI_400` — 36 правил
 - `Yaeltex_MiniMixxx` — 4 правил
 
-## Готовые профили без ламп (75):
+## Готовые профили без ламп (74):
 
-`Akai_MPD24`, `Allen_and_Heath_Xone_K1_K2_K3`, `American_Audio_Radius_2000_CH1`, `American_Audio_Radius_2000_CH2`, `Arturia_KeyLab_Mk_1`, `Behringer_CMD_MM_1`, `DJ_TechTools_MIDI_Fighter`, `DJ_TechTools_MIDI_Fighter_Twister`, `DJ_Tech_DJM_101`, `DJ_Tech_i_Mix_Reload`, `Denon_DN_SC2000`, `Denon_HS5500`, `Denon_MC3000_v0_995`, `Denon_MC6000MK2`, `Denon_MC7000`, `Electrix_Tweaker`, `Evolution_X_Session`, `FaderFox_DJ2`, `Gemini_FirstMix`, `Hercules_DJ_Console_Mac_Edition`, `Hercules_DJ_Control_MP3`, `Hercules_DJ_Control_MP3_e2_MP3_LE_Glow`, `Hercules_P32_DJ`, `Icon_P1_Nano_MIDI_1`, `Icon_iControls`, `Intech_TEK2`, `Ion_Discover_DJ`, `Keith_McMillen_Instruments_QuNeo`, `Kontrol_DJ_KDJ500`, `Korg_nanoKONTROL`, `Korg_nanoKONTROL2`, `Korg_nanoPAD2`, `MIDI_Keyboard`, `M_Audio_X_Session_Pro`, `M_Vave_SMC_Mixer`, `M_Vave_SMK_25_II`, `MidiTech_MidiControl`, `MixVibes_U_Mix_Control_2`, `Mixman_DM2_OS_X`, `Mixman_DM2_Windows`, `Native_Instruments_Traktor_Kontrol_X1`, `Novation_Dicer`, `Numark_DJ2GO2_Touch`, `Numark_DJ2Go`, `Numark_MixTrack_Pro`, `Numark_Mixtrack_Platinum_FX`, `Numark_Mixtrack_Pro_3`, `Numark_Mixtrack_Pro_FX`, `Numark_N4`, `Numark_NS6II`, `Numark_Omni_Control`, `Numark_Party_Mix`, `Numark_Scratch`, `Numark_Total_Control`, `Pioneer_CDJ_2000`, `Pioneer_CDJ_350_CH1`, `Pioneer_CDJ_350_CH2`, `Pioneer_CDJ_850`, `Pioneer_DDJ_200`, `Pioneer_DDJ_SB`, `Pioneer_DDJ_SB2`, `Pioneer_DDJ_SB3`, `Pioneer_DDJ_SX`, `Reloop_Beatpad`, `Reloop_Mixage`, `Roland_DJ_505`, `Soundless_joyMIDI`, `Stanton_SCS_1d_unfinished`, `Stanton_SCS_1m`, `Stanton_SCS_3d`, `Tascam_US_428`, `TrakProDJ_iPad`, `Vestax_VCI_100`, `Vestax_VCI_100_MixVibes_3DEX_Editon`, `Wireless_DJ_App`
+`Akai_MPD24`, `Allen_and_Heath_Xone_K1_K2_K3`, `American_Audio_Radius_2000_CH1`, `American_Audio_Radius_2000_CH2`, `Arturia_KeyLab_Mk_1`, `Behringer_CMD_MM_1`, `DJ_TechTools_MIDI_Fighter`, `DJ_TechTools_MIDI_Fighter_Twister`, `DJ_Tech_DJM_101`, `DJ_Tech_i_Mix_Reload`, `Denon_DN_SC2000`, `Denon_HS5500`, `Denon_MC3000_v0_995`, `Denon_MC6000MK2`, `Denon_MC7000`, `Electrix_Tweaker`, `Evolution_X_Session`, `FaderFox_DJ2`, `Gemini_FirstMix`, `Hercules_DJ_Console_Mac_Edition`, `Hercules_DJ_Control_MP3`, `Hercules_DJ_Control_MP3_e2_MP3_LE_Glow`, `Hercules_P32_DJ`, `Icon_P1_Nano_MIDI_1`, `Icon_iControls`, `Intech_TEK2`, `Ion_Discover_DJ`, `Keith_McMillen_Instruments_QuNeo`, `Kontrol_DJ_KDJ500`, `Korg_nanoKONTROL`, `Korg_nanoKONTROL2`, `Korg_nanoPAD2`, `MIDI_Keyboard`, `M_Audio_X_Session_Pro`, `M_Vave_SMC_Mixer`, `M_Vave_SMK_25_II`, `MidiTech_MidiControl`, `MixVibes_U_Mix_Control_2`, `Mixman_DM2_OS_X`, `Mixman_DM2_Windows`, `Native_Instruments_Traktor_Kontrol_X1`, `Novation_Dicer`, `Numark_DJ2GO2_Touch`, `Numark_DJ2Go`, `Numark_MixTrack_Pro`, `Numark_Mixtrack_Platinum_FX`, `Numark_Mixtrack_Pro_3`, `Numark_Mixtrack_Pro_FX`, `Numark_N4`, `Numark_NS6II`, `Numark_Omni_Control`, `Numark_Party_Mix`, `Numark_Scratch`, `Numark_Total_Control`, `Pioneer_CDJ_2000`, `Pioneer_CDJ_350_CH1`, `Pioneer_CDJ_350_CH2`, `Pioneer_CDJ_850`, `Pioneer_DDJ_SB`, `Pioneer_DDJ_SB2`, `Pioneer_DDJ_SB3`, `Pioneer_DDJ_SX`, `Reloop_Beatpad`, `Reloop_Mixage`, `Roland_DJ_505`, `Soundless_joyMIDI`, `Stanton_SCS_1d_unfinished`, `Stanton_SCS_1m`, `Stanton_SCS_3d`, `Tascam_US_428`, `TrakProDJ_iPad`, `Vestax_VCI_100`, `Vestax_VCI_100_MixVibes_3DEX_Editon`, `Wireless_DJ_App`
 

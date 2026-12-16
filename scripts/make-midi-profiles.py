@@ -72,6 +72,21 @@ def lp8_lamp_facts(file_stem: str) -> list[tuple[str, str, int, int]]:
     return rules
 
 
+def ddj200_lamp_facts(file_stem: str) -> list[tuple[str, str, int, int]]:
+    """Static LED facts translated by hand from the DDJ-200 script behaviour (no JS copied)."""
+    if file_stem not in ("Pioneer-DDJ-200", "Pioneer DDJ-200"):
+        return []
+    rules = []
+    for deck, suffix, button_channel, pad_channel in ((1, "a", 1, 8), (2, "b", 2, 10)):
+        rules.append((f"ch{button_channel}.note.11", f"playing_{suffix}", 0x7F, 0))
+        rules.append((f"ch{button_channel}.note.12", f"paused_{suffix}", 0x7F, 0))
+        rules.append((f"ch{button_channel}.note.84", f"monitoring_{suffix}", 0x7F, 0))
+        rules.append((f"ch{button_channel}.note.88", f"synced_{suffix}", 0x7F, 0))
+        for slot in range(1, 9):
+            rules.append((f"ch{pad_channel}.note.{slot - 1}", f"hotcue_{slot}_{suffix}", 0x7F, 0))
+    return rules
+
+
 def script_action(file_stem: str, group: str, key: str, midino: str) -> str | None:
     """Script-bound control analysed by hand into one of our actions (behaviour only, no JS copied)."""
     if file_stem == "Pioneer-DDJ-400":
@@ -92,6 +107,44 @@ def script_action(file_stem: str, group: str, key: str, midino: str) -> str | No
                 return f"deck_{deck}.sync"
             if key == "PioneerDDJ400.jogTouch" and number in (0x36, 0x67):
                 return f"deck_{deck}.jog_touch"
+        return None
+    if file_stem in ("Pioneer-DDJ-200", "Pioneer DDJ-200"):
+        group_name = group.strip("[]")
+        deck = {"Channel1": "a", "Channel2": "b"}.get(group_name)
+        if deck is None:
+            channel_match = re.search(r"Channel([1-4])", group)
+            if channel_match:
+                deck = deck_letter(int(channel_match.group(1)))
+        if deck is None:
+            return None
+        try:
+            number = int(midino, 0)
+        except ValueError:
+            number = -1
+        if key == "DDJ200.volumeMSB":
+            return f"channel_fader_{deck}"
+        if key == "DDJ200.rateMSB":
+            return f"deck_{deck}.pitch"
+        if key in ("DDJ200.volumeLSB", "DDJ200.rateLSB"):
+            return None
+        if key == "DDJ200.eq":
+            band = {0x0F: "low", 0x0B: "mid", 0x07: "high"}.get(number)
+            return f"channel_eq_{band}_{deck}" if band else None
+        if key == "DDJ200.play":
+            return f"deck_{deck}.play"
+        if key in ("DDJ200.cueDefault", "DDJ200.cueGotoandstop"):
+            return f"deck_{deck}.cue"
+        if key == "DDJ200.pfl":
+            return f"channel_cue_{deck}"
+        if key == "DDJ200.syncEnabled":
+            return f"deck_{deck}.sync"
+        if key in ("DDJ200.jog", "DDJ200.scratch", "DDJ200.seek"):
+            return f"deck_{deck}.jog"
+        if key == "DDJ200.touch":
+            return f"deck_{deck}.jog_touch"
+        if key == "DDJ200.hotcueNActivate":
+            slot = number + 1
+            return f"deck_{deck}.hotcue_{slot}" if 1 <= slot <= 8 else None
         return None
     if file_stem != "Akai-LPD8-RK":
         return None
@@ -788,6 +841,7 @@ def build(mixxx_dir: str):
     output_stats = Counter()
     for path in files:
         root = ET.parse(path).getroot()
+        stem = os.path.basename(path).removesuffix(".midi.xml")
         title = (root.findtext(".//info/name") or "").strip()
         if not title:
             title = os.path.basename(path).removesuffix(".midi.xml")
@@ -815,9 +869,11 @@ def build(mixxx_dir: str):
                 if "fourteen-bit-lsb" in tags:
                     pair14_lsb[(group, key)] = short
             if script_bound:
-                action = script_action(
-                    os.path.basename(path).removesuffix(".midi.xml"), group, key, midino
-                )
+                if stem in ("Pioneer-DDJ-200", "Pioneer DDJ-200") and key in {
+                    "DDJ200.volumeLSB", "DDJ200.rateLSB", "DDJ200.hotcueNClear",
+                }:
+                    continue
+                action = script_action(stem, group, key, midino)
                 organ = parse_organ(status, midino)
                 if not action and organ:
                     action = _generic_script_action(
@@ -868,6 +924,14 @@ def build(mixxx_dir: str):
             if lsb_short and msb_organ in bindings:
                 bindings[f"midi.pair14.{lsb_short}"] = msb_organ
                 output_stats["pair14"] += 1
+        if stem in ("Pioneer-DDJ-200", "Pioneer DDJ-200"):
+            for channel in (1, 2):
+                for lsb, msb in ((51, 19), (32, 0)):
+                    msb_organ = f"midi.ch{channel}.cc.{msb}"
+                    pair_organ = f"midi.pair14.ch{channel}.cc.{lsb}"
+                    if msb_organ in bindings and pair_organ not in bindings:
+                        bindings[pair_organ] = msb_organ
+                        output_stats["pair14"] += 1
         if not bindings:
             skipped_without_bindings.append((os.path.basename(path), title))
             continue
@@ -877,8 +941,8 @@ def build(mixxx_dir: str):
         # values are not guessed and the uniform 127/0 rows of that preset are kept alone.
         raw_xml = _xml_output_rules(path, root)
         raw_js = [(organ, event, 0x7F, 0x00) for organ, event in _js_output_rules(path, root, js_functions)]
-        manual_lamps = lp8_lamp_facts(os.path.basename(path).removesuffix(".midi.xml"))
-        if os.path.basename(path).removesuffix(".midi.xml") == "Akai-LPD8-RK":
+        manual_lamps = lp8_lamp_facts(stem) + ddj200_lamp_facts(stem)
+        if stem == "Akai-LPD8-RK":
             bindings["midi.lights.refresh_ms"] = "300"
             output_stats["refresh"] += 1
         for organ, event in _xml_value_rules(path, root):

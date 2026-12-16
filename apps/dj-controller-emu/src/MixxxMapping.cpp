@@ -109,6 +109,61 @@ void parseControls(QXmlStreamReader &reader, ControllerMapping *mapping, int *sk
     }
 }
 
+// Some presets (Pioneer DDJ-200) combine a 14-bit MSB/LSB pair in their script instead of
+// declaring <fourteen-bit-msb/> / <fourteen-bit-lsb/> on both controls. Their control keys
+// carry the two halves as ...MSB / ...LSB with the same group and description; pair them so
+// one drag still sends both bytes.
+void pairScriptFourteenBit(ControllerMapping *mapping)
+{
+    const auto side = [](const QString &key, QString *base) -> int {
+        const QString trimmed = key.trimmed();
+        if (trimmed.endsWith(QLatin1String("msb"), Qt::CaseInsensitive)) {
+            if (base != nullptr) {
+                *base = trimmed.left(trimmed.size() - 3);
+            }
+            return 1;
+        }
+        if (trimmed.endsWith(QLatin1String("lsb"), Qt::CaseInsensitive)) {
+            if (base != nullptr) {
+                *base = trimmed.left(trimmed.size() - 3);
+            }
+            return 2;
+        }
+        return 0;
+    };
+    for (int i = 0; i < mapping->inputs.size(); ++i) {
+        InputBinding &a = mapping->inputs[i];
+        QString aBase;
+        const int aSide = side(a.key, &aBase);
+        if (aSide == 0 || a.status < 0xb0 || a.status > 0xbf) {
+            continue;
+        }
+        const int aChannel = a.status & 0x0f;
+        for (int j = i + 1; j < mapping->inputs.size(); ++j) {
+            InputBinding &b = mapping->inputs[j];
+            QString bBase;
+            const int bSide = side(b.key, &bBase);
+            if (bSide == 0 || bSide == aSide || aBase.compare(bBase, Qt::CaseInsensitive) != 0) {
+                continue;
+            }
+            if (b.status < 0xb0 || b.status > 0xbf || (b.status & 0x0f) != aChannel) {
+                continue;
+            }
+            if (a.group.trimmed() != b.group.trimmed()
+                || a.description.trimmed() != b.description.trimmed()) {
+                continue;
+            }
+            if (aSide == 1) {
+                a.fourteenBitMsb = true;
+                b.fourteenBitLsb = true;
+            } else {
+                a.fourteenBitLsb = true;
+                b.fourteenBitMsb = true;
+            }
+        }
+    }
+}
+
 void parseOutputs(QXmlStreamReader &reader, ControllerMapping *mapping, int *skipped)
 {
     while (reader.readNextStartElement()) {
@@ -316,6 +371,8 @@ bool parseXmlFile(const QString &path, ControllerMapping *mapping, QString *erro
             reader.skipCurrentElement();
         }
     }
+
+    pairScriptFourteenBit(mapping);
 
     if (reader.hasError()) {
         if (error != nullptr) {

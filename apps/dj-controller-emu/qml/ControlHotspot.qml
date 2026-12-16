@@ -29,7 +29,8 @@ Item {
     readonly property bool jogPlatter: kind === "rotary"
             && ((label + " " + detail).toLowerCase().indexOf("jog") >= 0
                 || (label + " " + detail).toLowerCase().indexOf("platter") >= 0
-                || (label + " " + detail).toLowerCase().indexOf("scratch") >= 0)
+                || (label + " " + detail).toLowerCase().indexOf("scratch") >= 0
+                || (label + " " + detail).toLowerCase().indexOf("seek") >= 0)
 
     Rectangle {
         visible: root.lit > 0

@@ -219,12 +219,21 @@ QString EmulatorModel::widgetKindFor(emu::MidiKind kind, const emu::InputBinding
         const QString haystack = (binding.key + QLatin1Char(' ') + binding.description).toLower();
         // Endless relative encoders: jog wheels and the browse selector rotate without limits.
         if (haystack.contains(QStringLiteral("jog"))
+            || haystack.contains(QStringLiteral("scratch"))
+            || haystack.contains(QStringLiteral("platter"))
+            || haystack.contains(QStringLiteral("seek"))
             || (haystack.contains(QStringLiteral("browse")) && haystack.contains(QStringLiteral("rotate")))) {
             return QStringLiteral("rotary");
         }
         // An explicit fader/slider type wins over the "rotate" word used for knobs.
         if (haystack.contains(QStringLiteral("fader")) || haystack.contains(QStringLiteral("slider"))
             || haystack.contains(QStringLiteral("crossfader"))) {
+            return QStringLiteral("fader");
+        }
+        // Which presets describe their pitch fader as a playback-speed controller and carry the
+        // real 14-bit positions in rateMSB/rateLSB controls.
+        if (binding.key.contains(QStringLiteral("rate"), Qt::CaseInsensitive)
+            && haystack.contains(QStringLiteral("playback speed"))) {
             return QStringLiteral("fader");
         }
         if (haystack.contains(QStringLiteral("rotate")) || haystack.contains(QStringLiteral("knob"))
@@ -474,7 +483,16 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
     QHash<QString, int> elementIndex;
     QHash<QString, int> outputOnlyIndex;
 
-    // Pair 14-bit MSB/LSB controls that share the same profile group+key.
+    // Pair 14-bit MSB/LSB controls that share the same profile group+key. Script-combined pairs
+    // carry the half in the key suffix (...MSB/...LSB), so strip it before comparing.
+    const auto pairKeyFor = [](const emu::InputBinding &binding) {
+        QString key = binding.key.trimmed();
+        if (key.endsWith(QLatin1String("msb"), Qt::CaseInsensitive)
+            || key.endsWith(QLatin1String("lsb"), Qt::CaseInsensitive)) {
+            key.chop(3);
+        }
+        return binding.group.trimmed() + QLatin1Char('\n') + key;
+    };
     QHash<QString, QString> msbByKey;
     QHash<QString, QString> lsbByKey;
     for (const emu::InputBinding &binding : mapping.inputs) {
@@ -482,7 +500,7 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         if (!addr.valid) {
             continue;
         }
-        const QString pairKey = binding.group.trimmed() + QLatin1Char('\n') + binding.key.trimmed();
+        const QString pairKey = pairKeyFor(binding);
         if (binding.fourteenBitMsb) {
             msbByKey.insert(pairKey, addr.key());
         }
@@ -524,7 +542,7 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         row.horizontal = horizontalControl(binding);
         row.fourteenBitMsb = binding.fourteenBitMsb;
         row.fourteenBitLsb = binding.fourteenBitLsb;
-        const QString pairKey = binding.group.trimmed() + QLatin1Char('\n') + binding.key.trimmed();
+        const QString pairKey = pairKeyFor(binding);
         if (binding.fourteenBitLsb) {
             row.pairAddress = msbByKey.value(pairKey);
         } else if (binding.fourteenBitMsb) {
@@ -719,37 +737,85 @@ void EmulatorModel::markShadowedRows(bool notify)
         row.longPressId.clear();
         row.touchId.clear();
     }
+
+    // Rows sharing a hotspot are alternate layers of one physical control (Shift notes, hotcue
+    // clear notes, the jog's jog/scratch/touch messages). Pick one primary per box: a relative
+    // rotary wins over wrapper buttons, because the jog wheel carries several CC/note messages
+    // and the wheel itself must stay draggable.
+    QList<QList<int>> groups;
     for (int i = 0; i < m_rows.size(); ++i) {
-        Row &row = m_rows[i];
-        if (row.header) {
+        if (m_rows.at(i).header) {
             continue;
         }
-        for (int j = 0; j < i; ++j) {
-            const Row &earlier = m_rows.at(j);
-            if (earlier.header || paired(row, earlier)) {
-                continue;
-            }
-            if (sameBox(row, earlier)) {
-                row.shadowed = true;
-                const QString haystack = (row.label + QLatin1Char(' ') + row.detail).toLower();
-                const bool longPress = haystack.contains(QStringLiteral("long press"))
-                                       || haystack.contains(QStringLiteral("longpress"))
-                                       || haystack.contains(QStringLiteral("long-press"));
-                if (longPress && earlier.hasInput && earlier.kind == QLatin1String("button")
-                    && m_rows[j].longPressId.isEmpty()) {
-                    m_rows[j].longPressId = row.id;
-                }
-                const bool jogTouch = haystack.contains(QStringLiteral("jog"))
-                                      && haystack.contains(QStringLiteral("touch"));
-                if (jogTouch && earlier.hasInput && earlier.kind == QLatin1String("rotary")
-                    && row.hasInput && row.kind == QLatin1String("button")
-                    && m_rows[j].touchId.isEmpty()) {
-                    m_rows[j].touchId = row.id;
-                }
+        bool placed = false;
+        for (QList<int> &group : groups) {
+            if (sameBox(m_rows.at(i), m_rows.at(group.first()))) {
+                group.append(i);
+                placed = true;
                 break;
             }
         }
+        if (!placed) {
+            groups.append(QList<int>{i});
+        }
     }
+
+    for (const QList<int> &group : groups) {
+        if (group.size() < 2) {
+            continue;
+        }
+        int primaryIndex = group.first();
+        bool foundRotary = false;
+        for (const int index : group) {
+            const Row &candidate = m_rows.at(index);
+            if (candidate.hasInput && candidate.kind == QLatin1String("rotary")) {
+                primaryIndex = index;
+                foundRotary = true;
+                break;
+            }
+        }
+        if (!foundRotary) {
+            for (const int index : group) {
+                if (m_rows.at(index).hasInput) {
+                    primaryIndex = index;
+                    break;
+                }
+            }
+        }
+        Row &primary = m_rows[primaryIndex];
+        const QString primaryText = (primary.label + QLatin1Char(' ') + primary.detail).toLower();
+        for (const int index : group) {
+            if (index == primaryIndex) {
+                continue;
+            }
+            Row &row = m_rows[index];
+            if (paired(row, primary)) {
+                continue;
+            }
+            row.shadowed = true;
+            const QString haystack = (row.label + QLatin1Char(' ') + row.detail).toLower();
+            const bool longPress = haystack.contains(QStringLiteral("long press"))
+                                   || haystack.contains(QStringLiteral("longpress"))
+                                   || haystack.contains(QStringLiteral("long-press"));
+            if (longPress && primary.hasInput && primary.kind == QLatin1String("button")
+                && primary.longPressId.isEmpty()) {
+                primary.longPressId = row.id;
+            }
+            const bool touchWord = haystack.contains(QStringLiteral("touch"));
+            const bool platterWord = haystack.contains(QStringLiteral("jog"))
+                                     || haystack.contains(QStringLiteral("platter"))
+                                     || haystack.contains(QStringLiteral("scratch"))
+                                     || primaryText.contains(QStringLiteral("jog"))
+                                     || primaryText.contains(QStringLiteral("platter"))
+                                     || primaryText.contains(QStringLiteral("scratch"));
+            if (touchWord && platterWord && primary.hasInput
+                && primary.kind == QLatin1String("rotary") && row.hasInput
+                && row.kind == QLatin1String("button") && primary.touchId.isEmpty()) {
+                primary.touchId = row.id;
+            }
+        }
+    }
+
     if (notify && !m_rows.isEmpty()) {
         emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {ShadowedRole});
     }

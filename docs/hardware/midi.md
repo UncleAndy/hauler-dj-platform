@@ -184,6 +184,8 @@ dj-controller-emu /path/to/Akai-LPD8-RK.midi.xml /path/to/Akai-LPD8-RK-scripts.j
   `MIDI TX 90 0B 7F  Note On ch1 note 11 (0x0B) vel 127 => [Channel1] key=play "..."`.
   Для 14-битных пар (`fourteen-bit-msb`/`fourteen-bit-lsb` с одинаковыми group+key) перетаскивание
   физического органа отправляет обе половины (MSB и LSB), а в логе указывается `[14-bit pair: ...]`.
+  Пары, которые пресет собирает скриптом (ключи `...MSB`/`...LSB` с одинаковыми group и описанием,
+  например DDJ-200 volume/rate), эмулятор распознаёт сам и тоже шлёт обе половины.
   Относительные энкодеры (крутилка Browse, джог) шлют тики 1…63 вперёд и 65…127 назад; отпускание
   крутилки посылает центр 64 (для джога это `Hand → held: false`, для браузера игнорируется).
   Касание платтера дополнительно посылает ноту сенсора: нажатие — `Hand → held: true` (остановка),
@@ -195,6 +197,11 @@ dj-controller-emu /path/to/Akai-LPD8-RK.midi.xml /path/to/Akai-LPD8-RK-scripts.j
   (фото top view и официальной Quick Start Guide): векторный SVG `apps/dj-controller-emu/assets/pioneer_ddj_400.svg`
   встраивается локально и перекрывает скачиваемую картинку; все 215 MIDI-адресов привязаны к
   физическим органам (см. `apps/dj-controller-emu/assets/README.md` и `layouts/README.md`).
+  Для Pioneer DDJ-200 все 80 MIDI-адресов привязаны к нарисованным органам скачанной картинки
+  Mixxx manual: джог (внешнее кольцо — Seek, внутренняя площадка — Jog/Scratch/Touch), 8 hotcue-падов
+  на деке, EQ/CFX-ручки, 14-битные фейдеры громкости и темпа, кроссфейдер, кнопки play/cue/sync/PFL/
+  headMix и подсветки play/cue/sync/PFL/hotcue (правила ламп — из поведения скрипта, т.к. `<outputs>`
+  в пресете закомментированы).
 - **Ограничения первого шага.** Только MIDI (не HID); для точного совпадения хотспотов с нарисованными органами
   нужна отдельная карта координат (в XML Mixxx её нет). Если ALSA sequencer недоступен (например, в контейнере без
   `/dev/snd/seq`), окно остаётся рабочим офлайн и печатает причину.
