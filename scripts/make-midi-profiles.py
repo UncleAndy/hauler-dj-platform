@@ -810,17 +810,12 @@ def build(mixxx_dir: str):
             pairs = {(0x7F, 0x00)}
         pair = next(iter(pairs)) if pairs else (0x7F, 0x00)
         if pairs and pair != (0x7F, 0x00):
-            if manual_lamps:
-                # A monochrome panel: every colour name is the same on value, so a rule in any
-                # colour still lights it and only `off` is dark.
-                for colour in LPD8_COLOURS:
-                    bindings[f"midi.lights.colours.{colour}"] = (
-                        f"value:{pair[1]}" if colour == "off" else f"value:{pair[0]}"
-                    )
-            else:
-                bindings["midi.lights.colours.yellow"] = f"value:{pair[0]}"
-                bindings["midi.lights.colours.red"] = f"value:{pair[0]}"
-                bindings["midi.lights.colours.off"] = f"value:{pair[1]}"
+            # Every colour name gets the profile's single on value and off gets its off value:
+            # a rule in any of the 18 colours then reaches the wire as the device expects.
+            for colour in LPD8_COLOURS:
+                bindings[f"midi.lights.colours.{colour}"] = (
+                    f"value:{pair[1]}" if colour == "off" else f"value:{pair[0]}"
+                )
             output_stats["palettes"] += 1
         for source_rules, source in ((raw_xml, "xml"), (raw_js, "js"), (manual_lamps, "manual")):
             for organ, event, on, off in source_rules:

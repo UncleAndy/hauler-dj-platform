@@ -6,7 +6,7 @@
 ## Итог
 
 - XML-пресетов: **144**; готовых раскладок: **132** (12 script-only/пустых без раскладки).
-- В готовых раскладках: **4414 привязок входа** и **1026 строк ламп/палитр** (849 правил из XML, 110 из статических callback JS, 28 ручных правил LPD8, 39 строк палитр в 8 профилях; 284 дубля и 280 mixed on/off пропущено).
+- В готовых раскладках: **4414 привязок входа** и **1131 строк ламп/палитр** (849 правил из XML, 110 из статических callback JS, 28 ручных правил LPD8, 144 строки палитр в 8 профилях; 284 дубля и 280 mixed on/off пропущено).
 - Лампы есть у **57 из 132** профилей; у **75** готовых профилей ламп нет.
 - Расширен словарь событий ламп: добавлены `loaded_a..d`, `hotcue_1_a..hotcue_8_d`; `cue_indicator` сведён к `paused_x`, `track_loaded` — к `loaded_x`; `hotcue_N_enabled/status` — к `hotcue_N_x`; `play_indicator/play` — `playing_x`.
 
@@ -51,8 +51,8 @@
 - `Behringer_BCD2000` — 6 правил
 - `Behringer_BCD3000` — 6 правил
 - `Behringer_BCD3000_Advanced` — 6 правил
-- `Behringer_CMD_Micro` — 6 правил, palette 3
-- `Behringer_CMD_STUDIO_4a` — 56 правил, palette 3
+- `Behringer_CMD_Micro` — 6 правил, palette 18
+- `Behringer_CMD_STUDIO_4a` — 56 правил, palette 18
 - `DJ_Tech_CDJ_101` — 2 правил
 - `DJ_Tech_MIX_101` — 4 правил
 - `DJ_Tech_Mixer_One` — 4 правил
@@ -75,13 +75,13 @@
 - `Hercules_DJ_Control_AIR` — 6 правил
 - `Hercules_DJ_Control_Instinct` — 16 правил
 - `Hercules_DJ_Control_Steel` — 2 правил
-- `Ion_Discover_DJ_Pro` — 6 правил, palette 3
-- `Korg_KAOSS_DJ` — 16 правил, palette 3
+- `Ion_Discover_DJ_Pro` — 6 правил, palette 18
+- `Korg_KAOSS_DJ` — 16 правил, palette 18
 - `MixVibes_U_Mix_Control_Pro_2` — 10 правил
 - `Mixman_DM2_Linux` — 2 правил
-- `Numark_MIXTRACK` — 4 правил, palette 3
-- `Numark_MixTrack_Pro_II` — 16 правил, palette 3
-- `Numark_Mixstream_Pro` — 8 правил, palette 3
+- `Numark_MIXTRACK` — 4 правил, palette 18
+- `Numark_MixTrack_Pro_II` — 16 правил, palette 18
+- `Numark_Mixstream_Pro` — 8 правил, palette 18
 - `Numark_Mixtrack_Platinum` — 4 правил
 - `Numark_NS4FX` — 6 правил
 - `Numark_NS7` — 4 правил
