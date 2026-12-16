@@ -3915,7 +3915,7 @@ fn serve(
         .filter(|device| device.family.name() == "midi" && device.enabled)
         .collect();
     for instance in midi_instances {
-        let profile_name = instance.profile.as_deref().unwrap_or("default").to_string();
+        let profile_name = resolved_midi_profile(instance, None);
         println!(
             "dj-controller: midi: instance {:?}, family {}, physical {:?}, enabled {}",
             instance.name,
@@ -8295,6 +8295,88 @@ fn parse_pad_set(text: &str) -> Result<(u8, [u8; 3]), String> {
     Ok((pad, colour))
 }
 
+/// Letters and digits only, lower-case: `Akai LPD8` and `Akai_LPD8` compare the same.
+fn normalized_midi_name(text: &str) -> String {
+    text.chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
+}
+
+/// The built-in MIDI profile whose title/name best matches one of the device names.
+///
+/// The longest matching title or slug wins; if two different profiles tie at the longest
+/// match, the answer is `None` (do not guess between two controllers).
+fn match_midi_profile(names: &[&str]) -> Option<String> {
+    let devices: Vec<String> = names
+        .iter()
+        .map(|name| normalized_midi_name(name))
+        .filter(|name| !name.is_empty())
+        .collect();
+    if devices.is_empty() {
+        return None;
+    }
+    let mut best_len = 0usize;
+    let mut best_names: Vec<String> = Vec::new();
+    for name in dj_profiles::Library::builtin_names("midi")
+        .into_iter()
+        .skip(1)
+    {
+        let Some(profile) = dj_profiles::Library::builtin_profile("midi", &name) else {
+            continue;
+        };
+        let mut keys = vec![
+            normalized_midi_name(&profile.title),
+            normalized_midi_name(&profile.name),
+        ];
+        if let Some((_, rest)) = profile.title.trim().split_once(char::is_whitespace) {
+            keys.push(normalized_midi_name(rest));
+        }
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            if key.len() < 4 {
+                continue;
+            }
+            if !devices.iter().any(|device| device.contains(&key)) {
+                continue;
+            }
+            if key.len() > best_len {
+                best_len = key.len();
+                best_names.clear();
+                best_names.push(name.clone());
+            } else if key.len() == best_len && !best_names.contains(&name) {
+                best_names.push(name.clone());
+            }
+        }
+    }
+    if best_names.len() == 1 {
+        best_names.pop()
+    } else {
+        None
+    }
+}
+
+/// The profile a MIDI device should run with: an explicitly named one wins; when the profile is
+/// absent (or still the placeholder `default`), match the model in the device/port name against
+/// the built-in layouts, and fall back to `default` when nothing matches.
+fn resolved_midi_profile(device: &dj_config::Device, port_name: Option<&str>) -> String {
+    if let Some(profile) = device.profile.as_deref()
+        && !profile.is_empty()
+        && profile != "default"
+    {
+        return profile.to_string();
+    }
+    let mut names = vec![device.name.as_str()];
+    if let Some(physical) = device.physical.as_deref() {
+        names.push(physical);
+    }
+    if let Some(port) = port_name {
+        names.push(port);
+    }
+    match_midi_profile(&names).unwrap_or_else(|| "default".to_string())
+}
+
 /// One offer row for a MIDI input the settings have not claimed yet.
 ///
 /// Eight fields, `name|model|family|phys|status|enabled|profile|out`: the empty name and the port name as both
@@ -8881,7 +8963,8 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
             "Absent"
         };
         let enabled = if device.enabled { "on" } else { "off" };
-        let profile = device.profile.as_deref().unwrap_or("default");
+        let profile = resolved_midi_profile(device, port.map(String::as_str));
+        let profile = profile.as_str();
         let model = port.map(String::as_str).unwrap_or("");
         let output = dj_midi::paired_output(physical, &midi_outputs).unwrap_or_default();
         println!(
@@ -10701,7 +10784,30 @@ mod tests {
 
 #[cfg(test)]
 mod midi_row_tests {
-    use super::{midi_send_message, unclaimed_midi_row};
+    use super::{match_midi_profile, midi_send_message, resolved_midi_profile, unclaimed_midi_row};
+
+    #[test]
+    fn a_midi_port_name_picks_the_matching_builtin_profile_and_falls_back() {
+        assert_eq!(
+            match_midi_profile(&["Akai LPD8:Akai LPD8 MIDI 1"]),
+            Some("Akai_LPD8".to_string())
+        );
+        assert_eq!(match_midi_profile(&["Some Unknown Controller 9000"]), None);
+        let mut device = dj_config::Device {
+            name: "akai-lpd8".to_string(),
+            family: dj_config::DeviceFamily::Midi,
+            physical: Some("Akai LPD8:Akai LPD8 MIDI 1".to_string()),
+            profile: None,
+            enabled: true,
+        };
+        assert_eq!(resolved_midi_profile(&device, None), "Akai_LPD8");
+        device.profile = Some("my-custom".to_string());
+        assert_eq!(resolved_midi_profile(&device, None), "my-custom");
+        device.profile = None;
+        device.name = "my-midi".to_string();
+        device.physical = Some("Unknown Controller".to_string());
+        assert_eq!(resolved_midi_profile(&device, None), "default");
+    }
 
     #[test]
     fn an_unclaimed_midi_port_has_the_eight_fields_the_window_reads() {
