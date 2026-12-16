@@ -170,6 +170,10 @@ Item {
 
         property real lastX: 0
         property real lastY: 0
+        // Relative encoders send whole MIDI ticks; keep the fraction between small mouse moves and
+        // wheel events, otherwise a slow drag loses every sub-tick step and a wheel notch sends too much.
+        property real rotaryTicks: 0
+        property real wheelTicks: 0
 
         onPressed: function (mouse) {
             if (!root.interactive) {
@@ -185,6 +189,8 @@ Item {
                 startY = mouse.y
                 lastX = mouse.x
                 lastY = mouse.y
+                rotaryTicks = 0
+                wheelTicks = 0
                 dragging = true
             }
         }
@@ -197,9 +203,13 @@ Item {
                 lastX = mouse.x
                 lastY = mouse.y
                 root.spinAngle += deltaPx * 1.5
-                const ticks = Math.round(deltaPx * 0.25)
-                if (ticks !== 0 && root.hasInput) {
-                    Emu.rotate(root.controlId, ticks)
+                rotaryTicks += deltaPx * 0.25
+                const ticks = Math.trunc(rotaryTicks)
+                if (ticks !== 0) {
+                    rotaryTicks -= ticks
+                    if (root.hasInput) {
+                        Emu.rotate(root.controlId, ticks)
+                    }
                 }
             } else if (root.kind === "wheel") {
                 const delta = (mouse.x - startX) / Math.max(root.width, 1) * 16383
@@ -226,14 +236,21 @@ Item {
             dragging = false
         }
         onWheel: function (wheel) {
-            if (!root.interactive) {
+            if (!root.interactive || wheel.angleDelta.y === 0) {
                 return
             }
             const up = wheel.angleDelta.y > 0
             if (root.kind === "rotary") {
-                root.spinAngle += up ? 15 : -15
-                if (root.hasInput) {
-                    Emu.rotate(root.controlId, up ? 2 : -2)
+                // A wheel notch is 120 units and one detent of the encoder; accumulate partial
+                // trackpad deltas so smooth scrolling still sends one tick when it reaches a notch.
+                wheelTicks += wheel.angleDelta.y / 120.0
+                const ticks = Math.trunc(wheelTicks)
+                if (ticks !== 0) {
+                    wheelTicks -= ticks
+                    root.spinAngle += ticks * 15
+                    if (root.hasInput) {
+                        Emu.rotate(root.controlId, ticks)
+                    }
                 }
             } else if (root.kind === "knob" || root.kind === "fader") {
                 const step = up ? 1 : -1
