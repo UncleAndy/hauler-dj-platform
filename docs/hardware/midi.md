@@ -178,6 +178,9 @@ dj-controller-emu /path/to/Akai-LPD8-RK.midi.xml /path/to/Akai-LPD8-RK-scripts.j
   `MIDI TX 90 0B 7F  Note On ch1 note 11 (0x0B) vel 127 => [Channel1] key=play "..."`.
   Для 14-битных пар (`fourteen-bit-msb`/`fourteen-bit-lsb` с одинаковыми group+key) перетаскивание
   физического органа отправляет обе половины (MSB и LSB), а в логе указывается `[14-bit pair: ...]`.
+  Кнопки с альтернативным выходом `LONG PRESS` (например, DDJ-400/FLX4 MASTER/BEAT SYNC): короткое
+  нажатие отпускании отправляет обычную ноту, удержание дольше 500 мс — альтернативную ноту
+  (например, `0x5C` вместо `0x58`) без короткой; отпускание гасит отправленную ноту.
   Для пилотного Pioneer DDJ-400 раскладка и иллюстрация пересобраны по качественным референсам
   (фото top view и официальной Quick Start Guide): векторный SVG `apps/dj-controller-emu/assets/pioneer_ddj_400.svg`
   встраивается локально и перекрывает скачиваемую картинку; все 215 MIDI-адресов привязаны к

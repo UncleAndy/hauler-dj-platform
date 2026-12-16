@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTimer>
 #include <QUrl>
 
 #include <algorithm>
@@ -713,9 +714,12 @@ void EmulatorModel::markShadowedRows(bool notify)
     const auto paired = [](const Row &a, const Row &b) {
         return (!a.pairAddress.isEmpty() && (a.pairAddress == b.id || b.pairAddress == a.id));
     };
+    for (Row &row : m_rows) {
+        row.shadowed = false;
+        row.longPressId.clear();
+    }
     for (int i = 0; i < m_rows.size(); ++i) {
         Row &row = m_rows[i];
-        row.shadowed = false;
         if (row.header) {
             continue;
         }
@@ -726,6 +730,14 @@ void EmulatorModel::markShadowedRows(bool notify)
             }
             if (sameBox(row, earlier)) {
                 row.shadowed = true;
+                const QString haystack = (row.label + QLatin1Char(' ') + row.detail).toLower();
+                const bool longPress = haystack.contains(QStringLiteral("long press"))
+                                       || haystack.contains(QStringLiteral("longpress"))
+                                       || haystack.contains(QStringLiteral("long-press"));
+                if (longPress && earlier.hasInput && earlier.kind == QLatin1String("button")
+                    && m_rows[j].longPressId.isEmpty()) {
+                    m_rows[j].longPressId = row.id;
+                }
                 break;
             }
         }
@@ -890,18 +902,9 @@ void EmulatorModel::sendBytes(const QByteArray &message)
     }
 }
 
-void EmulatorModel::press(const QString &id, bool down)
+void EmulatorModel::sendButtonState(int index, bool down)
 {
-    const auto found = m_indexById.constFind(id);
-    if (found == m_indexById.constEnd()) {
-        return;
-    }
-    const int index = found.value();
     Row &row = m_rows[index];
-    if (row.header || !row.hasInput || row.kind != QLatin1String("button")) {
-        return;
-    }
-
     const quint8 channel = static_cast<quint8>(row.channel & 0x0f);
     const quint8 number = static_cast<quint8>(row.number & 0x7f);
     if (row.midiKind == emu::MidiKind::Note) {
@@ -934,6 +937,85 @@ void EmulatorModel::press(const QString &id, bool down)
     row.pressed = down;
     row.value = down ? 1.0 : 0.0;
     updateRow(index, {PressedRole, ValueRole});
+}
+
+void EmulatorModel::press(const QString &id, bool down)
+{
+    const auto found = m_indexById.constFind(id);
+    if (found == m_indexById.constEnd()) {
+        return;
+    }
+    const int index = found.value();
+    Row &row = m_rows[index];
+    if (row.header || !row.hasInput || row.kind != QLatin1String("button")) {
+        return;
+    }
+
+    // A button with a long-press alternate waits for the hold threshold. A short click emits the
+    // normal note on release; holding past the threshold emits the alternate note and suppresses
+    // the short one, the way the DDJ-400/FLX4 MASTER/BEAT SYNC button sends different notes.
+    if (!row.longPressId.isEmpty()) {
+        if (down) {
+            if (row.buttonHeld) {
+                return;
+            }
+            row.buttonHeld = true;
+            row.longPressFired = false;
+            row.pressed = true;
+            row.value = 1.0;
+            updateRow(index, {PressedRole, ValueRole});
+            if (QTimer *old = m_longPressTimers.take(index)) {
+                old->stop();
+                old->deleteLater();
+            }
+            auto *timer = new QTimer(this);
+            timer->setSingleShot(true);
+            connect(timer, &QTimer::timeout, this, [this, index]() {
+                if (index < 0 || index >= m_rows.size()) {
+                    return;
+                }
+                Row &held = m_rows[index];
+                if (!held.buttonHeld || held.longPressFired || held.longPressId.isEmpty()) {
+                    return;
+                }
+                const auto target = m_indexById.constFind(held.longPressId);
+                if (target == m_indexById.constEnd()) {
+                    return;
+                }
+                held.longPressFired = true;
+                sendButtonState(target.value(), true);
+            });
+            m_longPressTimers.insert(index, timer);
+            timer->start(LongPressMs);
+        } else {
+            if (!row.buttonHeld) {
+                return;
+            }
+            if (QTimer *timer = m_longPressTimers.take(index)) {
+                timer->stop();
+                timer->deleteLater();
+            }
+            const bool fired = row.longPressFired;
+            const QString alternate = row.longPressId;
+            row.buttonHeld = false;
+            row.longPressFired = false;
+            if (fired) {
+                const auto target = m_indexById.constFind(alternate);
+                if (target != m_indexById.constEnd()) {
+                    sendButtonState(target.value(), false);
+                }
+                row.pressed = false;
+                row.value = 0.0;
+                updateRow(index, {PressedRole, ValueRole});
+            } else {
+                sendButtonState(index, true);
+                sendButtonState(index, false);
+            }
+        }
+        return;
+    }
+
+    sendButtonState(index, down);
 }
 
 void EmulatorModel::setValue(const QString &id, double value)
@@ -1268,6 +1350,7 @@ QByteArray EmulatorModel::dumpJson() const
         item.insert(QStringLiteral("outputOff"), row.outputOff);
         item.insert(QStringLiteral("shadowed"), row.shadowed);
         item.insert(QStringLiteral("levelMeter"), row.levelMeter);
+        item.insert(QStringLiteral("longPress"), row.longPressId);
         rows.append(item);
     }
     root.insert(QStringLiteral("elements"), rows);

@@ -11,6 +11,7 @@
 #include "MixxxMapping.h"
 
 class AlsaMidi;
+class QTimer;
 
 // The interactive surface derived from a Mixxx MIDI preset.
 //
@@ -43,6 +44,9 @@ class EmulatorModel : public QAbstractListModel
     Q_PROPERTY(QStringList warnings READ warnings NOTIFY mappingChanged)
 
 public:
+    // How long a button with a long-press alternate must be held before the alternate MIDI note is sent.
+    static constexpr int LongPressMs = 500;
+
     enum Role {
         IdRole = Qt::UserRole + 1,
         GroupRole,
@@ -162,6 +166,9 @@ private:
         bool levelMeter = false;
         bool peakMeter = false;
         bool shadowed = false; // an earlier row draws the same physical hotspot
+        QString longPressId;   // alternate MIDI address sent while this button is held
+        bool buttonHeld = false;
+        bool longPressFired = false;
     };
 
     static QString cleanGroup(const QString &group);
@@ -176,6 +183,7 @@ private:
     void buildRows(const emu::ControllerMapping &mapping);
     void assignLayout(QList<Row> &rows);
     void markShadowedRows(bool notify);
+    void sendButtonState(int index, bool down);
     bool applyLayoutData(const QByteArray &data, const QString &source);
     void logMidi(const char *direction, const QByteArray &message) const;
     void sendBytes(const QByteArray &message);
@@ -190,6 +198,7 @@ private:
     QHash<QString, int> m_indexById;
     QHash<QString, QList<int>> m_rowsByAddress;
     QHash<int, bool> m_dynamicGroups;
+    QHash<int, QTimer *> m_longPressTimers;
 
     QString m_controllerName;
     QString m_controllerId;

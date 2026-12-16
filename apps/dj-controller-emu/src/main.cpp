@@ -5,6 +5,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -133,6 +134,10 @@ QByteArray fixtureXml()
         "<midino>0x07</midino><description>Volume</description></control>\n"
         "      <control><group>[Channel1]</group><key>CHECK.wheel</key><status>0xE0</status>"
         "<midino>0x00</midino><description>Wheel</description></control>\n"
+        "      <control><group>[Channel1]</group><key>CHECK.sync</key><status>0x90</status>"
+        "<midino>0x58</midino><description>BEAT SYNC</description></control>\n"
+        "      <control><group>[Channel1]</group><key>CHECK.sync</key><status>0x90</status>"
+        "<midino>0x5C</midino><description>BEAT SYNC LONG PRESS</description></control>\n"
         "      <control><group>[Channel1]</group><key>CHECK.fader</key><status>0xB0</status>"
         "<midino>0x33</midino><description>Fader</description><options><fourteen-bit-lsb/></options></control>\n"
         "      <control><group>[Channel1]</group><key>CHECK.fader</key><status>0xB0</status>"
@@ -191,7 +196,9 @@ bool runCheck()
         }
         file.write("{\"positions\":{\"note:0:11\":{\"x\":0.2,\"y\":0.3,\"w\":0.05,\"h\":0.05},"
                    "\"cc:0:7\":{\"x\":0.5,\"y\":0.5,\"w\":0.05,\"h\":0.05},"
-                   "\"cc:0:51\":{\"x\":0.5,\"y\":0.5,\"w\":0.05,\"h\":0.05}}}");
+                   "\"cc:0:51\":{\"x\":0.5,\"y\":0.5,\"w\":0.05,\"h\":0.05},"
+                   "\"note:0:88\":{\"x\":0.7,\"y\":0.2,\"w\":0.05,\"h\":0.05},"
+                   "\"note:0:92\":{\"x\":0.7,\"y\":0.2,\"w\":0.05,\"h\":0.05}}}");
     }
     const QString jsPath = temp.filePath(QStringLiteral("check-scripts.js"));
     {
@@ -209,7 +216,7 @@ bool runCheck()
     }
     if (!check(mapping.name == QLatin1String("Check Controller") && mapping.controllerId == QLatin1String("CHECK-1")
                    && mapping.manual == QLatin1String("pioneer_ddj_sb3")
-                   && mapping.inputs.size() == 6 && mapping.outputs.size() == 2
+                   && mapping.inputs.size() == 8 && mapping.outputs.size() == 2
                    && mapping.scriptFiles.contains(QStringLiteral("check-scripts.js")),
                "identify controller and collect controls")) {
         return 1;
@@ -219,7 +226,7 @@ bool runCheck()
     if (!check(model.load(mapping, xmlPath, {xmlPath, jsPath}, QString(), layoutPath, &error), "load model")) {
         return 1;
     }
-    if (!check(model.elementCount() == 6 && model.controllerName() == QLatin1String("Check Controller"),
+    if (!check(model.elementCount() == 8 && model.controllerName() == QLatin1String("Check Controller"),
                "one element per MIDI address")) {
         return 1;
     }
@@ -327,6 +334,38 @@ bool runCheck()
     model.receiveMidi(QByteArray::fromHex("90207F"));
     if (!check(model.data(model.index(vuRow, 0), EmulatorModel::LitRole).toDouble() == 1.0,
                "level meter segment lights at its threshold")) {
+        return 1;
+    }
+
+    const size_t beforeShort = outgoing.size();
+    model.press(QStringLiteral("note:0:88"), true);
+    if (!check(outgoing.size() == beforeShort,
+               "long-press button waits for release before sending a short press")) {
+        return 1;
+    }
+    model.press(QStringLiteral("note:0:88"), false);
+    if (!check(outgoing.size() == beforeShort + 2
+                   && outgoing[beforeShort] == QByteArray::fromHex("90587F")
+                   && outgoing[beforeShort + 1] == QByteArray::fromHex("805800"),
+               "short press sends the normal note")) {
+        return 1;
+    }
+    const size_t beforeLong = outgoing.size();
+    model.press(QStringLiteral("note:0:88"), true);
+    {
+        QEventLoop wait;
+        QTimer::singleShot(EmulatorModel::LongPressMs + 80, &wait, &QEventLoop::quit);
+        wait.exec();
+    }
+    if (!check(outgoing.size() == beforeLong + 1
+                   && outgoing.back() == QByteArray::fromHex("905C7F"),
+               "long press sends the alternate MIDI note while held")) {
+        return 1;
+    }
+    model.press(QStringLiteral("note:0:88"), false);
+    if (!check(outgoing.size() == beforeLong + 2
+                   && outgoing.back() == QByteArray::fromHex("805C00"),
+               "long press releases the alternate MIDI note")) {
         return 1;
     }
 
