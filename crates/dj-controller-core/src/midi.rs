@@ -84,6 +84,121 @@ impl MidiOrgan {
     }
 }
 
+/// A colour palette entry of a MIDI profile: how a named colour is put on the wire.
+///
+/// The base organ of a lamp rule says channel, kind and number. A palette entry may shift the status byte (`status-16`
+/// turns Note On into Note Off), shift the control/note number (`control+36` is how Xone K2 selects amber instead of
+/// red) and choose the value (`value:4` is the black of Launchpad Mini). No field means the default: 127 for a colour,
+/// 0 for off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MidiColour {
+    /// Added to the status byte of the base organ.
+    pub status_delta: i16,
+    /// Added to the control/note number of the base organ.
+    pub control_delta: i16,
+    /// Explicit value, or `None` for the default 127/0.
+    pub value: Option<u8>,
+}
+
+impl MidiColour {
+    /// Parses `[status+Δ] [control+Δ] [value:N]`; strict about tokens, ranges and duplicates.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut colour = Self::default();
+        let mut seen_status = false;
+        let mut seen_control = false;
+        let mut seen_value = false;
+        for token in text.split_whitespace() {
+            if let Some(rest) = token.strip_prefix("value:") {
+                if seen_value {
+                    return Err(format!("a colour names value once, not twice: {text:?}"));
+                }
+                let value: u8 = rest
+                    .parse()
+                    .ok()
+                    .filter(|value| *value <= 127)
+                    .ok_or_else(|| format!("value wants 0…127, not {rest:?}"))?;
+                colour.value = Some(value);
+                seen_value = true;
+            } else if let Some(rest) = token.strip_prefix("status") {
+                if seen_status {
+                    return Err(format!("a colour names status once, not twice: {text:?}"));
+                }
+                colour.status_delta = parse_delta(rest)
+                    .ok_or_else(|| format!("status wants +N or -N (0…127), not {token:?}"))?;
+                seen_status = true;
+            } else if let Some(rest) = token.strip_prefix("control") {
+                if seen_control {
+                    return Err(format!("a colour names control once, not twice: {text:?}"));
+                }
+                colour.control_delta = parse_delta(rest)
+                    .ok_or_else(|| format!("control wants +N or -N (0…127), not {token:?}"))?;
+                seen_control = true;
+            } else {
+                return Err(format!(
+                    "a colour descriptor is [status+Δ] [control+Δ] [value:N], not {token:?}"
+                ));
+            }
+        }
+        if !seen_status && !seen_control && !seen_value {
+            return Err("a colour descriptor wants status+Δ, control+Δ or value:N".to_string());
+        }
+        Ok(colour)
+    }
+}
+
+fn parse_delta(text: &str) -> Option<i16> {
+    let bytes = text.as_bytes();
+    let (negative, number) = match bytes.first()? {
+        b'+' => (false, &text[1..]),
+        b'-' => (true, &text[1..]),
+        _ => return None,
+    };
+    let amount: u16 = number.parse().ok()?;
+    if amount > 127 {
+        return None;
+    }
+    let amount = amount as i16;
+    Some(if negative { -amount } else { amount })
+}
+
+/// Recognises `midi.lights.colours.<colour> = <descriptor>`; `None` for any other line.
+///
+/// The palette is per profile: the same `green` may be a velocity on one controller and a control-number offset on
+/// another. Unknown colour names and malformed descriptors are errors, never ignored lines.
+pub fn parse_palette_setting(
+    key: &str,
+    value: &str,
+) -> Option<Result<(crate::lighting::Colour, MidiColour), String>> {
+    let key = key.trim();
+    let body = key.find("lights.").map_or(key, |at| &key[at..]);
+    let rest = body.strip_prefix("lights.colours.")?;
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Some(Err("a palette line needs a colour name".to_string()));
+    }
+    let Some(colour) = crate::lighting::Colour::parse(rest) else {
+        return Some(Err(format!("no such colour: {rest:?}")));
+    };
+    Some(MidiColour::parse(value).map(|descriptor| (colour, descriptor)))
+}
+
+/// The MIDI organ a lamp rule names, `ch1.note.60` or `ch1.cc.7` in the lamp key.
+///
+/// A MIDI lamp organ is a concrete channel and a Note or CC; `any`, pitch bend and program change are not lamps.
+/// The long spelling `midi.lights.midi.ch1...` is refused so one organ has one spelling.
+pub fn parse_lamp_organ(organ: &str) -> Option<MidiOrgan> {
+    let organ = organ.trim();
+    if organ.is_empty() || organ.starts_with("midi.") {
+        return None;
+    }
+    let parsed = MidiOrgan::parse(&format!("midi.{organ}"))?;
+    let _ = parsed.channel?;
+    match parsed.kind {
+        MidiKind::Note(_) | MidiKind::ControlChange(_) => Some(parsed),
+        MidiKind::PitchBend | MidiKind::ProgramChange(_) => None,
+    }
+}
+
 /// A profile line that names the Shift organ: `midi.shift = "midi.ch1.note.60"`.
 ///
 /// The value is an ordinary organ spelling (without `midi.shift+`); the service turns that organ's events into
@@ -177,5 +292,89 @@ mod tests {
             })
         );
         assert_eq!(parse_shift_setting("deck_a.play"), None);
+    }
+
+    #[test]
+    fn a_colour_descriptor_carries_status_control_and_value() {
+        assert_eq!(
+            MidiColour::parse("value:5"),
+            Ok(MidiColour {
+                status_delta: 0,
+                control_delta: 0,
+                value: Some(5)
+            })
+        );
+        assert_eq!(
+            MidiColour::parse("status-16 control+36 value:127"),
+            Ok(MidiColour {
+                status_delta: -16,
+                control_delta: 36,
+                value: Some(127)
+            })
+        );
+        for bad in [
+            "",
+            "value:128",
+            "control",
+            "control+",
+            "status+x",
+            "value:5 value:6",
+            "red",
+        ] {
+            assert!(MidiColour::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn a_palette_line_names_a_colour_and_leaves_other_lines_alone() {
+        let parsed = parse_palette_setting("midi.lights.colours.red", "value:5");
+        assert_eq!(
+            parsed,
+            Some(Ok((
+                crate::lighting::Colour::Red,
+                MidiColour {
+                    status_delta: 0,
+                    control_delta: 0,
+                    value: Some(5)
+                }
+            )))
+        );
+        assert!(matches!(
+            parse_palette_setting("midi.lights.colours.chartreuse", "value:5"),
+            Some(Err(_))
+        ));
+        assert_eq!(
+            parse_palette_setting("midi.lights.ch1.note.60.playing_a", "green"),
+            None
+        );
+        assert_eq!(parse_palette_setting("f1.lights.hotcue", "green"), None);
+    }
+
+    #[test]
+    fn a_lamp_organ_is_a_concrete_note_or_cc_without_the_midi_prefix() {
+        assert_eq!(
+            parse_lamp_organ("ch1.note.60"),
+            Some(MidiOrgan {
+                channel: Some(0),
+                kind: MidiKind::Note(60)
+            })
+        );
+        assert_eq!(
+            parse_lamp_organ("ch2.cc.7"),
+            Some(MidiOrgan {
+                channel: Some(1),
+                kind: MidiKind::ControlChange(7)
+            })
+        );
+        for bad in [
+            "midi.ch1.note.60",
+            "ch1.pb",
+            "ch1.pc.5",
+            "any.note.60",
+            "ch17.note.1",
+            "",
+        ] {
+            assert_eq!(parse_lamp_organ(bad), None, "{bad:?}");
+        }
     }
 }

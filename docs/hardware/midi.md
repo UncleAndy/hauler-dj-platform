@@ -51,6 +51,28 @@ dj-controller --device set-profile --name pad1 --with-profile pad1
   под ним ищутся ключи вида `midi.shift+ch1.note.60`. Для CC-модификатора переход через 0.5 включает/выключает Shift.
 
 
+## Лампы (Lamp rules) и палитра цветов
+
+Правило лампы — обычная строка профиля `midi.lights.<орган-выхода>.<событие> = <цвет>[/blink]`:
+
+```
+midi.lights.ch1.note.60.playing_a = green/blink
+midi.lights.ch1.cc.7.monitoring_a = off
+```
+
+- Орган выхода пишется **без** ведущего `midi.`: `ch1.note.60`, `ch2.cc.7` (конкретный канал 1…16, только Note
+  или CC; `any`, `pb`, `pc` и полное `midi.lights.midi.ch1...` отвергаются как ошибка профиля).
+- Событие — из словаря `Event` (`playing_a`, `paused_b`, `end_warning_a`, `monitoring_a`, `master_a`, `synced_a`,
+  `reversed_a`, `slipped_a`, `loop_a`, `recording`, `browser_open`, `connected`), цвет — из 18 имён, режим `steady`
+  или `blink`.
+- Без палитры: цвет `off` → value 0, любой другой → value 127 (бинарная лампа).
+- Цветная лампа настраивается палитрой профиля
+  `midi.lights.colours.<цвет> = [status+Δ] [control+Δ] [value:N]`:
+  `value:5` — velocity/CC, `control+36` — сдвиг номера control/note (Xone K2), `status-16` — перевод Note On в
+  Note Off; хотя бы одно поле, диапазоны 0…127. Палитра действует на все лампы профиля.
+- Привязка правил к реальным LED и отправка сообщений в `midi_worker` — следующий этап; в этой ревизии профиль
+  уже принимает и проверяет строки, но лампами ещё не управляет.
+
 ## Готовые профили контроллеров
 
 Для семейства `midi` собраны готовые раскладки по фактам XML-пресетов Mixxx (`tmp/mixxx/res/controllers/*.midi.xml`):

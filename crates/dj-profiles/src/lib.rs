@@ -17,7 +17,9 @@ use std::path::PathBuf;
 
 use dj_controller_core::Action;
 use dj_controller_core::lighting::Setting;
-use dj_controller_core::midi::{MidiOrgan, SHIFT_SETTING, parse_shift_setting};
+use dj_controller_core::midi::{
+    MidiOrgan, SHIFT_SETTING, parse_lamp_organ, parse_palette_setting, parse_shift_setting,
+};
 use serde::{Deserialize, Serialize};
 
 mod midi_builtin;
@@ -281,14 +283,36 @@ fn validate_bindings(family: &str, profile: &Profile) -> Result<(), ProfileError
             )));
         }
         if family == "midi" {
-            // A MIDI profile has exactly two kinds of lines: a bound organ (`midi.ch1.cc.7 = deck_a.play`) and the
-            // Shift organ (`midi.shift = midi.ch1.note.60`). Anything else is a typo: a line that silently does
-            // nothing is the failure this strictness exists to prevent.
+            // A MIDI profile carries bound organs (`midi.ch1.cc.7 = deck_a.play`), the Shift organ
+            // (`midi.shift = midi.ch1.note.60`), Lamp rules (`midi.lights.ch1.note.60.playing_a = green/blink`)
+            // and the colour palette (`midi.lights.colours.red = value:5`). Anything else is a typo: a line that
+            // silently does nothing is the failure this strictness exists to prevent.
+            if let Some(palette) = parse_palette_setting(organ, action) {
+                if let Err(why) = palette {
+                    return Err(ProfileError::Invalid(format!("{}: {why}", profile.name)));
+                }
+                continue;
+            }
             if organ == SHIFT_SETTING {
                 if parse_shift_setting(action).is_none() {
                     return Err(ProfileError::Invalid(format!(
                         "{}: {SHIFT_SETTING} = {action:?} is not a MIDI organ",
                         profile.name
+                    )));
+                }
+                continue;
+            }
+            if organ.starts_with("midi.lights.") {
+                let Some(Ok(Setting::Lamp(rule))) = Setting::parse(organ, action) else {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {organ} = {action:?} is not a MIDI lamp rule (lights.<ch1..16.note|cc.N>.<event>)",
+                        profile.name
+                    )));
+                };
+                if parse_lamp_organ(&rule.organ).is_none() {
+                    return Err(ProfileError::Invalid(format!(
+                        "{}: {:?} is not a MIDI lamp organ (ch1..16.note/cc.N expected)",
+                        profile.name, rule.organ
                     )));
                 }
                 continue;
@@ -735,6 +759,81 @@ mod tests {
             ("midi.ch1.cc.7", "deck_x.play"),
             ("midi.shift", "deck_a.play"),
             ("midi.lights.hotcue", "green"),
+        ] {
+            let mut profile = Profile {
+                name: "broken".to_string(),
+                title: String::new(),
+                bindings: BTreeMap::new(),
+            };
+            profile
+                .bindings
+                .insert(organ.to_string(), value.to_string());
+            assert!(
+                library.save("midi", &profile).is_err(),
+                "{organ} = {value} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn a_midi_profile_keeps_lamp_rules_and_the_colour_palette() {
+        let library = Library::new(scratch());
+        let mut profile = Profile {
+            name: "lit".to_string(),
+            title: String::new(),
+            bindings: BTreeMap::new(),
+        };
+        for (key, value) in [
+            ("midi.ch1.note.60", "deck_a.play"),
+            ("midi.lights.ch1.note.60.playing_a", "green/blink"),
+            ("midi.lights.ch1.cc.7.monitoring_a", "off"),
+            ("midi.lights.colours.off", "value:4"),
+            ("midi.lights.colours.red", "status-16 control+36 value:127"),
+            ("midi.lights.colours.green", "value:21"),
+        ] {
+            profile.bindings.insert(key.to_string(), value.to_string());
+        }
+        library
+            .save("midi", &profile)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let back = library
+            .load("midi", "lit")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            back.bindings
+                .get("midi.lights.ch1.note.60.playing_a")
+                .map(String::as_str),
+            Some("green/blink")
+        );
+        assert_eq!(
+            back.bindings
+                .get("midi.lights.colours.red")
+                .map(String::as_str),
+            Some("status-16 control+36 value:127")
+        );
+        assert_eq!(
+            back.bindings
+                .get("midi.lights.colours.off")
+                .map(String::as_str),
+            Some("value:4")
+        );
+    }
+
+    #[test]
+    fn a_midi_lamp_rule_or_palette_typo_fails_the_load() {
+        let library = Library::new(scratch());
+        for (organ, value) in [
+            ("midi.lights.midi.ch1.note.60.playing_a", "green"),
+            ("midi.lights.any.note.60.playing_a", "green"),
+            ("midi.lights.ch1.pb.playing_a", "green"),
+            ("midi.lights.ch1.pc.5.playing_a", "green"),
+            ("midi.lights.ch1.note.60.playing_e", "green"),
+            ("midi.lights.ch1.note.60.playing_a", "chartreuse"),
+            ("midi.lights.ch1.note.60.playing_a", "green/fast"),
+            ("midi.lights.colours.chartreuse", "value:5"),
+            ("midi.lights.colours.red", "value:128"),
+            ("midi.lights.colours.red", "control+"),
+            ("midi.lights.colours.red", ""),
         ] {
             let mut profile = Profile {
                 name: "broken".to_string(),
