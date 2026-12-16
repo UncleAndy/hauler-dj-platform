@@ -104,7 +104,8 @@ void printUsage()
         "  --dump           print the parsed controller and control surface as JSON, then exit\n"
         "  --check          run the built-in self-check under the offscreen platform, then exit\n"
         "\n"
-        "All sent and received MIDI messages are printed to stderr as 'MIDI TX: ...' / 'MIDI RX: ...'\n"
+        "All sent and received MIDI messages are printed to stderr as 'MIDI TX/RX <hex>'\n"
+        "with decoded type/channel/data and the matching profile group/key/description.\n"
         "  -h, --help       this text\n");
 }
 

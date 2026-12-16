@@ -133,6 +133,8 @@ private:
         QString label;
         QString detail;
         QString address;
+        QStringList inputProfile;  // exact profile <controls> entries bound to this address
+        QStringList outputProfile; // exact profile <outputs> entries bound to this address
         QString kind; // header, button, knob, fader, wheel, indicator
         emu::MidiKind midiKind = emu::MidiKind::Unknown;
         int channel = 0;
@@ -155,6 +157,7 @@ private:
     };
 
     static QString cleanGroup(const QString &group);
+    static QString profileEntry(const QString &group, const QString &key, const QString &description);
     static QString widgetKindFor(emu::MidiKind kind, const emu::InputBinding &binding);
     static bool horizontalControl(const emu::InputBinding &binding);
     static QString labelFor(const QString &description, const QString &key, const QString &fallback);
@@ -164,6 +167,7 @@ private:
     void buildRows(const emu::ControllerMapping &mapping);
     void assignLayout(QList<Row> &rows);
     bool applyLayoutData(const QByteArray &data, const QString &source);
+    void logMidi(const char *direction, const QByteArray &message) const;
     void sendBytes(const QByteArray &message);
     void noteOutgoing(const QByteArray &message);
     void updateRow(int index, const QList<int> &roles);

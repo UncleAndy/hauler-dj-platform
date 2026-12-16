@@ -168,6 +168,21 @@ QString EmulatorModel::cleanGroup(const QString &group)
     return out.isEmpty() ? QStringLiteral("Ungrouped") : out;
 }
 
+QString EmulatorModel::profileEntry(const QString &group, const QString &key, const QString &description)
+{
+    QStringList parts;
+    if (!group.trimmed().isEmpty()) {
+        parts.append(group.trimmed());
+    }
+    if (!key.trimmed().isEmpty()) {
+        parts.append(QStringLiteral("key=%1").arg(key.trimmed()));
+    }
+    if (!description.simplified().isEmpty()) {
+        parts.append(QStringLiteral("\"%1\"").arg(description.simplified()));
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
 QString EmulatorModel::labelFor(const QString &description, const QString &key, const QString &fallback)
 {
     if (!description.trimmed().isEmpty()) {
@@ -432,11 +447,15 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         }
         const QString key = address.key();
         const auto existing = elementIndex.constFind(key);
+        const QString entry = profileEntry(binding.group, binding.key, binding.description);
         if (existing != elementIndex.constEnd()) {
             Row &row = elements[*existing];
             const QString extra = binding.key + QStringLiteral(" ") + cleanGroup(binding.group);
             if (!row.detail.contains(extra)) {
                 row.detail += QStringLiteral(" · ") + extra;
+            }
+            if (!entry.isEmpty() && !row.inputProfile.contains(entry)) {
+                row.inputProfile.append(entry);
             }
             continue;
         }
@@ -454,6 +473,9 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         row.detail = binding.key.isEmpty()
                          ? row.address
                          : QStringLiteral("%1 · %2").arg(binding.key, row.address);
+        if (!entry.isEmpty()) {
+            row.inputProfile.append(entry);
+        }
         if (address.kind == emu::MidiKind::ControlChange) {
             // Neutral position for pots/faders (tempo, crossfader...) is the centre.
             row.value = 64.0;
@@ -470,9 +492,13 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
             continue;
         }
         const QString key = address.key();
+        const QString entry = profileEntry(binding.group, binding.key, binding.description);
         const auto input = elementIndex.constFind(key);
         if (input != elementIndex.constEnd()) {
             Row &row = elements[*input];
+            if (!entry.isEmpty() && !row.outputProfile.contains(entry)) {
+                row.outputProfile.append(entry);
+            }
             row.hasOutput = true;
             if (binding.onValue >= 0) {
                 row.outputOn = binding.onValue;
@@ -484,6 +510,9 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         }
         if (outputOnlyIndex.contains(key)) {
             Row &row = elements[outputOnlyIndex.value(key)];
+            if (!entry.isEmpty() && !row.outputProfile.contains(entry)) {
+                row.outputProfile.append(entry);
+            }
             if (binding.onValue >= 0) {
                 row.outputOn = binding.onValue;
             }
@@ -505,6 +534,9 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         row.detail = binding.key.isEmpty()
                          ? row.address
                          : QStringLiteral("%1 · %2").arg(binding.key, row.address);
+        if (!entry.isEmpty()) {
+            row.outputProfile.append(entry);
+        }
         if (binding.onValue >= 0) {
             row.outputOn = binding.onValue;
         }
@@ -651,13 +683,84 @@ void EmulatorModel::updateRow(int index, const QList<int> &roles)
     emit dataChanged(modelIndex, modelIndex, roles);
 }
 
+void EmulatorModel::logMidi(const char *direction, const QByteArray &message) const
+{
+    if (message.isEmpty()) {
+        return;
+    }
+    const quint8 status = static_cast<quint8>(message.at(0));
+    const quint8 high = status & 0xf0;
+    const int channel = (status & 0x0f) + 1;
+    const quint8 d1 = message.size() > 1 ? static_cast<quint8>(message.at(1)) & 0x7f : 0;
+    const quint8 d2 = message.size() > 2 ? static_cast<quint8>(message.at(2)) & 0x7f : 0;
+
+    QString decoded;
+    QString profile;
+    const bool incoming = qstrcmp(direction, "RX") == 0;
+    if (status == 0xf0) {
+        decoded = QStringLiteral("SysEx (%1 bytes)").arg(message.size());
+    } else if (high == 0x80) {
+        decoded = QStringLiteral("Note Off  ch%1  note %2 (0x%3)  vel %4")
+                      .arg(channel).arg(d1).arg(d1, 2, 16, QLatin1Char('0')).arg(d2);
+    } else if (high == 0x90) {
+        decoded = QStringLiteral("Note On   ch%1  note %2 (0x%3)  vel %4")
+                      .arg(channel).arg(d1).arg(d1, 2, 16, QLatin1Char('0')).arg(d2);
+    } else if (high == 0xa0) {
+        decoded = QStringLiteral("Poly AT   ch%1  note %2  pressure %3").arg(channel).arg(d1).arg(d2);
+    } else if (high == 0xb0) {
+        decoded = QStringLiteral("CC        ch%1  cc %2 (0x%3)  value %4")
+                      .arg(channel).arg(d1).arg(d1, 2, 16, QLatin1Char('0')).arg(d2);
+    } else if (high == 0xc0) {
+        decoded = QStringLiteral("Program   ch%1  program %2").arg(channel).arg(d1);
+    } else if (high == 0xe0) {
+        const int raw = (static_cast<int>(d2) << 7) | static_cast<int>(d1);
+        decoded = QStringLiteral("PitchBend ch%1  value %2 (raw %3)")
+                      .arg(channel).arg(raw - 8192).arg(raw);
+    } else if (high == 0xd0) {
+        decoded = QStringLiteral("Chan AT   ch%1  pressure %2").arg(channel).arg(d1);
+    } else {
+        decoded = QStringLiteral("status 0x%1").arg(status, 2, 16, QLatin1Char('0'));
+    }
+
+    if (status != 0xf0) {
+        const emu::MidiAddress address = emu::addressOf(status, d1);
+        if (address.valid) {
+            const auto found = m_indexById.constFind(address.key());
+            if (found != m_indexById.constEnd()) {
+                const Row &row = m_rows.at(found.value());
+                QStringList entries = incoming ? row.outputProfile : row.inputProfile;
+                if (entries.isEmpty()) {
+                    entries = incoming ? row.inputProfile : row.outputProfile;
+                }
+                if (!entries.isEmpty()) {
+                    profile = entries.join(QStringLiteral("  ;  "));
+                } else if (!row.local) {
+                    profile = QStringLiteral("[%1] %2").arg(row.group, row.label);
+                }
+            }
+            if (profile.isEmpty()) {
+                profile = incoming ? QStringLiteral("no matching <output> in profile")
+                                   : QStringLiteral("no matching <control> in profile");
+            }
+        }
+    } else {
+        profile = QStringLiteral("SysEx (shared/broadcast address, see profile outputs)");
+    }
+
+    std::fprintf(stderr, "MIDI %s %s  %s", direction, qPrintable(hexBytes(message)), qPrintable(decoded));
+    if (!profile.isEmpty()) {
+        std::fprintf(stderr, "  =>  %s", qPrintable(profile));
+    }
+    std::fprintf(stderr, "\n");
+    std::fflush(stderr);
+}
+
 void EmulatorModel::noteOutgoing(const QByteArray &message)
 {
     ++m_sentCount;
     m_lastMessage = QStringLiteral("sent: %1").arg(hexBytes(message));
     m_lastDirection = QStringLiteral("sent");
-    std::fprintf(stderr, "MIDI TX: %s\n", qPrintable(hexBytes(message)));
-    std::fflush(stderr);
+    logMidi("TX", message);
     emit lastMessageChanged();
     emit countersChanged();
     emit outgoing(message);
@@ -915,8 +1018,7 @@ void EmulatorModel::receiveMidi(const QByteArray &message)
     ++m_receivedCount;
     m_lastMessage = QStringLiteral("recv: %1").arg(hexBytes(message));
     m_lastDirection = QStringLiteral("recv");
-    std::fprintf(stderr, "MIDI RX: %s\n", qPrintable(hexBytes(message)));
-    std::fflush(stderr);
+    logMidi("RX", message);
     emit lastMessageChanged();
     emit countersChanged();
 
