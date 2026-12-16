@@ -67,6 +67,8 @@ public:
         PosWRole,
         PosHRole,
         ZRole,
+        HorizontalRole,
+        LocalRole,
     };
 
     explicit EmulatorModel(QObject *parent = nullptr);
@@ -108,6 +110,7 @@ public:
 
     Q_INVOKABLE void press(const QString &id, bool down);
     Q_INVOKABLE void setValue(const QString &id, double value);
+    Q_INVOKABLE void rotate(const QString &id, double delta);
     Q_INVOKABLE void receiveMidi(const QByteArray &message);
 
     // JSON summary for `--dump` and self-checks.
@@ -147,10 +150,13 @@ private:
         double posY = 0.0;
         double posW = 0.0;
         double posH = 0.0;
+        bool horizontal = false;
+        bool local = false; // UI-only hardware control with no MIDI address in the preset
     };
 
     static QString cleanGroup(const QString &group);
     static QString widgetKindFor(emu::MidiKind kind, const emu::InputBinding &binding);
+    static bool horizontalControl(const emu::InputBinding &binding);
     static QString labelFor(const QString &description, const QString &key, const QString &fallback);
     static QString hexBytes(const QByteArray &bytes);
     static QString addressLabel(const emu::MidiAddress &address);

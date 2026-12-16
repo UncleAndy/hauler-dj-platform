@@ -33,3 +33,12 @@ Mixxx-manual fetched entry for `pioneer_ddj_400.svg` was removed from
 - all alternate modes/Shift variants share the physical hotspot of their control (e.g. Hot Cue /
   Beat Loop / Beat Jump / Sampler notes map to the same 8 pads; Shift variants map to the same
   buttons); Beat FX CH SELECT's three notes map to the three positions of the switch.
+
+`virtualControls` in the layout file adds two local-only knobs drawn over hardware controls that the
+Mixxx preset leaves unmapped on purpose (`HEADPHONES MIXING` and `MASTER LEVEL`; the DDJ-400 mixes
+headphones in hardware and the XML has no MIDI address for them). They rotate locally for visual
+emulation and are marked `local` in the UI; no MIDI is sent.
+
+UI notes for this controller: tempo sliders and the crossfader default to the centre (neutral),
+the crossfader is drawn/dragged horizontally, and the jog wheels plus the BROWSE encoder are
+endless relative rotaries (unlimited pointer rotation, relative CC offset from 64).

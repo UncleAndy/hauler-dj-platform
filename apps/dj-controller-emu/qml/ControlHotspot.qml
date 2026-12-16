@@ -18,8 +18,12 @@ Item {
     property string colour: "#262626"
     property bool hasInput: true
     property bool hasOutput: false
+    property bool horizontal: false
+    property bool localControl: false
+    property real spinAngle: 0
 
-    readonly property bool round: kind === "knob" || kind === "indicator"
+    readonly property bool round: kind === "knob" || kind === "rotary" || kind === "indicator"
+    readonly property bool interactive: root.hasInput || root.localControl
     readonly property bool showLabel: width >= 54 && height >= 26
 
     Rectangle {
@@ -57,9 +61,10 @@ Item {
         opacity: 0.65
     }
 
-    // Knob: a ring with a pointer that follows the 0..127 value.
+    // Knob / endless rotary: a ring with a pointer. Knobs follow the 0..127 value
+    // (-135..+135 deg); rotary encoders (jogs, browse) spin without limits.
     Item {
-        visible: root.kind === "knob"
+        visible: root.kind === "knob" || root.kind === "rotary"
         anchors.centerIn: parent
         width: Math.min(root.width, root.height) * 0.72
         height: width
@@ -69,29 +74,31 @@ Item {
             radius: width / 2
             color: "transparent"
             border.width: 1
-            border.color: root.lit > 0 ? root.colour : "#e6edf2"
+            border.color: root.lit > 0 ? root.colour
+                          : root.kind === "rotary" ? "#7fd3ff" : "#e6edf2"
         }
         Rectangle {
             width: 2
             height: parent.height * 0.34
             radius: 1
-            color: "#f0f3f6"
+            color: root.kind === "rotary" ? "#bfe6ff" : "#f0f3f6"
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: parent.height * 0.07
             transformOrigin: Item.Bottom
-            rotation: -135 + Math.max(0, Math.min(1, root.value / 127)) * 270
+            rotation: root.kind === "rotary"
+                      ? root.spinAngle
+                      : -135 + Math.max(0, Math.min(1, root.value / 127)) * 270
         }
     }
 
-    // Fader / pitch wheel: a track with a thumb.
+    // Vertical fader (tempo, channel fader): a track with a thumb.
     Item {
-        visible: root.kind === "fader" || root.kind === "wheel"
+        visible: root.kind === "fader" && !root.horizontal
         anchors.fill: parent
         anchors.margins: 3
 
         Rectangle {
-            visible: root.kind === "fader"
             anchors.horizontalCenter: parent.horizontalCenter
             width: 4
             height: parent.height
@@ -106,9 +113,38 @@ Item {
                 color: "#5090f0"
             }
         }
+    }
+
+    // Horizontal fader (crossfader): a horizontal track with a thumb.
+    Item {
+        visible: root.kind === "fader" && root.horizontal
+        anchors.fill: parent
+        anchors.margins: 3
 
         Rectangle {
-            visible: root.kind === "wheel"
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
+            height: 4
+            radius: 2
+            color: "#cfd6db"
+
+            Rectangle {
+                width: Math.max(8, Math.min(16, parent.width * 0.18))
+                height: 12
+                y: -4
+                x: Math.max(0, Math.min(1, root.value / 127)) * (parent.width - width)
+                color: "#5090f0"
+            }
+        }
+    }
+
+    // Pitch wheel (pitch bend): horizontal track around the centre.
+    Item {
+        visible: root.kind === "wheel"
+        anchors.fill: parent
+        anchors.margins: 3
+
+        Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width
             height: 4
@@ -164,59 +200,95 @@ Item {
         property real startY: 0
         property bool dragging: false
 
+        property real lastX: 0
+        property real lastY: 0
+
         onPressed: function (mouse) {
-            if (!root.hasInput) {
+            if (!root.interactive) {
                 return
             }
             if (root.kind === "button") {
-                Emu.press(root.controlId, true)
+                if (root.hasInput) {
+                    Emu.press(root.controlId, true)
+                }
             } else {
                 startValue = root.value
                 startX = mouse.x
                 startY = mouse.y
+                lastX = mouse.x
+                lastY = mouse.y
                 dragging = true
             }
         }
         onPositionChanged: function (mouse) {
-            if (!root.hasInput || !dragging) {
+            if (!root.interactive || !dragging) {
                 return
             }
-            if (root.kind === "wheel") {
+            if (root.kind === "rotary") {
+                const deltaPx = (mouse.x - lastX) + (lastY - mouse.y)
+                lastX = mouse.x
+                lastY = mouse.y
+                root.spinAngle += deltaPx * 1.5
+                const ticks = Math.round(deltaPx * 0.25)
+                if (ticks !== 0 && root.hasInput) {
+                    Emu.rotate(root.controlId, ticks)
+                }
+            } else if (root.kind === "wheel") {
                 const delta = (mouse.x - startX) / Math.max(root.width, 1) * 16383
-                Emu.setValue(root.controlId, Math.round(Math.max(-8192, Math.min(8191, startValue + delta))))
+                if (root.hasInput) {
+                    Emu.setValue(root.controlId, Math.round(Math.max(-8192, Math.min(8191, startValue + delta))))
+                }
             } else if (root.kind === "knob" || root.kind === "fader") {
-                const delta = (startY - mouse.y) / Math.max(root.height, 1) * 127
+                const delta = (root.kind === "fader" && root.horizontal)
+                              ? (mouse.x - startX) / Math.max(root.width, 1) * 127
+                              : (startY - mouse.y) / Math.max(root.height, 1) * 127
                 Emu.setValue(root.controlId, Math.round(Math.max(0, Math.min(127, startValue + delta))))
             }
         }
         onReleased: function (mouse) {
-            if (root.kind === "button") {
+            if (root.kind === "button" && root.hasInput) {
                 Emu.press(root.controlId, false)
             }
             dragging = false
         }
         onCanceled: {
-            if (root.kind === "button") {
+            if (root.kind === "button" && root.hasInput) {
                 Emu.press(root.controlId, false)
             }
             dragging = false
         }
         onWheel: function (wheel) {
-            if (!root.hasInput) {
+            if (!root.interactive) {
                 return
             }
-            if (root.kind === "knob" || root.kind === "fader") {
-                const step = wheel.angleDelta.y > 0 ? 1 : -1
+            const up = wheel.angleDelta.y > 0
+            if (root.kind === "rotary") {
+                root.spinAngle += up ? 15 : -15
+                if (root.hasInput) {
+                    Emu.rotate(root.controlId, up ? 2 : -2)
+                }
+            } else if (root.kind === "knob" || root.kind === "fader") {
+                const step = up ? 1 : -1
                 const next = Math.max(0, Math.min(127, Math.round(root.value) + step))
                 Emu.setValue(root.controlId, next)
             } else if (root.kind === "wheel") {
-                const step = (wheel.angleDelta.y > 0 ? 1 : -1) * 64
-                Emu.setValue(root.controlId, Math.round(Math.max(-8192, Math.min(8191, root.value + step))))
+                const step = (up ? 1 : -1) * 64
+                if (root.hasInput) {
+                    Emu.setValue(root.controlId, Math.round(Math.max(-8192, Math.min(8191, root.value + step))))
+                }
             }
         }
         onDoubleClicked: {
-            if (root.hasInput && root.kind !== "button") {
-                Emu.setValue(root.controlId, 0)
+            if (root.kind === "rotary") {
+                root.spinAngle = 0
+            } else if (root.interactive && root.kind !== "button") {
+                if (root.kind === "wheel") {
+                    if (root.hasInput) {
+                        Emu.setValue(root.controlId, 0)
+                    }
+                } else {
+                    Emu.setValue(root.controlId, 64)
+                }
             }
         }
 
@@ -225,6 +297,7 @@ Item {
         ToolTip.text: root.label
                        + (root.group !== "" ? "  ·  " + root.group : "")
                        + "\n" + root.address
+                       + (root.localControl ? "  ·  local (hardware, no MIDI)" : "")
                        + (root.hasOutput ? "  ·  LED " + Math.round(root.lit * 100) + "%" : "")
     }
 }

@@ -107,6 +107,10 @@ QVariant EmulatorModel::data(const QModelIndex &index, int role) const
         return row.posH;
     case ZRole:
         return -index.row();
+    case HorizontalRole:
+        return row.horizontal;
+    case LocalRole:
+        return row.local;
     default:
         return {};
     }
@@ -138,6 +142,8 @@ QHash<int, QByteArray> EmulatorModel::roleNames() const
         {PosWRole, "pw"},
         {PosHRole, "ph"},
         {ZRole, "z"},
+        {HorizontalRole, "horizontal"},
+        {LocalRole, "localControl"},
     };
 }
 
@@ -188,13 +194,19 @@ QString EmulatorModel::widgetKindFor(emu::MidiKind kind, const emu::InputBinding
     }
     if (kind == emu::MidiKind::ControlChange) {
         const QString haystack = (binding.key + QLatin1Char(' ') + binding.description).toLower();
-        const QStringList faderWords = {
-            QStringLiteral("fader"), QStringLiteral("slider"), QStringLiteral("tempo"),
-            QStringLiteral("pitch"), QStringLiteral("volume"), QStringLiteral("crossfader"),
-            QStringLiteral("trim"), QStringLiteral("level"),
-        };
-        if (hasWord(haystack, faderWords)) {
+        // Endless relative encoders: jog wheels and the browse selector rotate without limits.
+        if (haystack.contains(QStringLiteral("jog"))
+            || (haystack.contains(QStringLiteral("browse")) && haystack.contains(QStringLiteral("rotate")))) {
+            return QStringLiteral("rotary");
+        }
+        // An explicit fader/slider type wins over the "rotate" word used for knobs.
+        if (haystack.contains(QStringLiteral("fader")) || haystack.contains(QStringLiteral("slider"))
+            || haystack.contains(QStringLiteral("crossfader"))) {
             return QStringLiteral("fader");
+        }
+        if (haystack.contains(QStringLiteral("rotate")) || haystack.contains(QStringLiteral("knob"))
+            || haystack.contains(QStringLiteral("rotary")) || haystack.contains(QStringLiteral("dial"))) {
+            return QStringLiteral("knob");
         }
         const QStringList buttonWords = {
             QStringLiteral("button"), QStringLiteral("trigger"), QStringLiteral("toggle"),
@@ -202,13 +214,27 @@ QString EmulatorModel::widgetKindFor(emu::MidiKind kind, const emu::InputBinding
             QStringLiteral("play"), QStringLiteral("pause"), QStringLiteral("cue"),
             QStringLiteral("pad"), QStringLiteral("load"), QStringLiteral("loop"),
         };
-        if (hasWord(haystack, buttonWords) && !hasWord(haystack, {QStringLiteral("knob"), QStringLiteral("dial"),
-                                                                  QStringLiteral("eq"), QStringLiteral("filter")})) {
+        if (hasWord(haystack, buttonWords)) {
             return QStringLiteral("button");
+        }
+        const QStringList faderWords = {
+            QStringLiteral("volume"), QStringLiteral("level"), QStringLiteral("tempo"),
+            QStringLiteral("pitch"), QStringLiteral("trim"),
+        };
+        if (hasWord(haystack, faderWords)) {
+            return QStringLiteral("fader");
         }
         return QStringLiteral("knob");
     }
     return QStringLiteral("indicator");
+}
+
+bool EmulatorModel::horizontalControl(const emu::InputBinding &binding)
+{
+    const QString haystack = (binding.key + QLatin1Char(' ') + binding.description).toLower();
+    return haystack.contains(QStringLiteral("crossfader"))
+           || haystack.contains(QStringLiteral("cross-fader"))
+           || haystack.contains(QStringLiteral("x-fader"));
 }
 
 QString EmulatorModel::hexBytes(const QByteArray &bytes)
@@ -340,6 +366,49 @@ bool EmulatorModel::applyLayoutData(const QByteArray &data, const QString &sourc
     }
     m_layoutApplied = applied;
     m_layoutSource = source;
+
+    const QJsonArray virtuals = document.object().value(QStringLiteral("virtualControls")).toArray();
+    if (!virtuals.isEmpty()) {
+        QList<Row> extraRows;
+        for (const QJsonValue &value : virtuals) {
+            const QJsonObject entry = value.toObject();
+            const QString id = entry.value(QStringLiteral("id")).toString();
+            if (id.isEmpty() || m_indexById.contains(id)) {
+                continue;
+            }
+            Row row;
+            row.id = id;
+            row.group = entry.value(QStringLiteral("group")).toString(QStringLiteral("Hardware controls"));
+            row.label = entry.value(QStringLiteral("label")).toString(id);
+            row.detail = entry.value(QStringLiteral("detail")).toString(QStringLiteral("local control (no MIDI address)"));
+            row.address = entry.value(QStringLiteral("address")).toString(QStringLiteral("local"));
+            row.kind = entry.value(QStringLiteral("kind")).toString(QStringLiteral("knob"));
+            row.local = true;
+            row.hasInput = false;
+            row.hasOutput = false;
+            row.value = 64.0;
+            const double x = entry.value(QStringLiteral("x")).toDouble(0.0);
+            const double y = entry.value(QStringLiteral("y")).toDouble(0.0);
+            const double w = entry.value(QStringLiteral("w")).toDouble(0.03);
+            const double h = entry.value(QStringLiteral("h")).toDouble(0.05);
+            row.posW = std::clamp(w, 0.005, 0.5);
+            row.posH = std::clamp(h, 0.005, 0.5);
+            row.posX = std::clamp(x, 0.0, 1.0 - row.posW);
+            row.posY = std::clamp(y, 0.0, 1.0 - row.posH);
+            row.horizontal = entry.value(QStringLiteral("horizontal")).toBool(false);
+            extraRows.append(row);
+        }
+        if (!extraRows.isEmpty()) {
+            const int first = static_cast<int>(m_rows.size());
+            beginInsertRows(QModelIndex(), first, first + static_cast<int>(extraRows.size()) - 1);
+            for (const Row &row : extraRows) {
+                const int index = static_cast<int>(m_rows.size());
+                m_indexById.insert(row.id, index);
+                m_rows.append(row);
+            }
+            endInsertRows();
+        }
+    }
     return applied > 0;
 }
 
@@ -379,12 +448,14 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         row.number = address.number;
         row.hasInput = true;
         row.kind = widgetKindFor(address.kind, binding);
+        row.horizontal = horizontalControl(binding);
         row.label = labelFor(binding.description, binding.key, row.address);
         row.detail = binding.key.isEmpty()
                          ? row.address
                          : QStringLiteral("%1 · %2").arg(binding.key, row.address);
         if (address.kind == emu::MidiKind::ControlChange) {
-            row.value = 0.0;
+            // Neutral position for pots/faders (tempo, crossfader...) is the centre.
+            row.value = 64.0;
         } else if (address.kind == emu::MidiKind::PitchBend) {
             row.value = 0.0;
         }
@@ -657,7 +728,15 @@ void EmulatorModel::setValue(const QString &id, double value)
     }
     const int index = found.value();
     Row &row = m_rows[index];
-    if (row.header || !row.hasInput) {
+    if (row.header) {
+        return;
+    }
+    if (row.local) {
+        row.value = std::clamp(value, 0.0, 127.0);
+        updateRow(index, {ValueRole});
+        return;
+    }
+    if (!row.hasInput) {
         return;
     }
     const quint8 channel = static_cast<quint8>(row.channel & 0x0f);
@@ -681,6 +760,26 @@ void EmulatorModel::setValue(const QString &id, double value)
         sendBytes(message);
         updateRow(index, {ValueRole});
     }
+}
+
+void EmulatorModel::rotate(const QString &id, double delta)
+{
+    const auto found = m_indexById.constFind(id);
+    if (found == m_indexById.constEnd()) {
+        return;
+    }
+    const int index = found.value();
+    const Row &row = m_rows.at(index);
+    if (row.header || !row.hasInput || row.midiKind != emu::MidiKind::ControlChange) {
+        return;
+    }
+    const quint8 channel = static_cast<quint8>(row.channel & 0x0f);
+    const int raw = std::clamp(static_cast<int>(std::lround(64.0 + delta)), 0, 127);
+    QByteArray message;
+    message.append(static_cast<char>(0xb0 | channel));
+    message.append(static_cast<char>(row.number & 0x7f));
+    message.append(static_cast<char>(raw));
+    sendBytes(message);
 }
 
 int EmulatorModel::ensureIndicator(const emu::MidiAddress &address, const QString &label)
@@ -897,6 +996,9 @@ QByteArray EmulatorModel::dumpJson() const
         item.insert(QStringLiteral("address"), row.address);
         item.insert(QStringLiteral("hasInput"), row.hasInput);
         item.insert(QStringLiteral("hasOutput"), row.hasOutput);
+        item.insert(QStringLiteral("horizontal"), row.horizontal);
+        item.insert(QStringLiteral("localControl"), row.local);
+        item.insert(QStringLiteral("value"), row.value);
         item.insert(QStringLiteral("outputOn"), row.outputOn);
         item.insert(QStringLiteral("outputOff"), row.outputOff);
         rows.append(item);

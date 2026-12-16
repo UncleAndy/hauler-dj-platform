@@ -40,3 +40,8 @@ measured from the official Quick Start Guide part diagram and a clean 900px top-
 cross-checked against the manual front-panel drawing, and paired with the locally authored vector
 illustration `../assets/pioneer_ddj_400.svg`. All 215 MIDI addresses of the Mixxx DDJ-400 mapping
 are bound (see `../assets/README.md` for sources and binding details).
+
+Optional `"virtualControls"` array (used by DDJ-400 for hardware-only `HEADPHONES MIXING` and
+`MASTER LEVEL` knobs) adds local-only UI controls without a MIDI address:
+`{id, label, kind, group, detail, address, x, y, w, h}`. The model marks them `localControl`;
+dragging them updates only the local value and never emits MIDI.

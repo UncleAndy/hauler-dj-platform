@@ -252,6 +252,16 @@ bool runCheck()
     if (!check(outgoing.back() == QByteArray::fromHex("b00740"), "CC value on move")) {
         return 1;
     }
+    const int ccRow = findRow(model, QStringLiteral("cc:0:7"));
+    if (!check(ccRow >= 0
+                   && model.data(model.index(ccRow, 0), EmulatorModel::ValueRole).toDouble() == 64.0,
+               "CC controls default to the centre")) {
+        return 1;
+    }
+    model.rotate(QStringLiteral("cc:0:7"), 5);
+    if (!check(outgoing.back() == QByteArray::fromHex("b00745"), "rotary encoder sends relative CC")) {
+        return 1;
+    }
     model.setValue(QStringLiteral("pb:0:0"), -8192);
     if (!check(outgoing.back() == QByteArray::fromHex("e00000"), "pitch bend low edge")) {
         return 1;

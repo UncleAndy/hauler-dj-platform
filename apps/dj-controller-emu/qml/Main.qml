@@ -141,6 +141,8 @@ ApplicationWindow {
                         colour: model.colour
                         hasInput: model.hasInput
                         hasOutput: model.hasOutput
+                        horizontal: model.horizontal
+                        localControl: model.localControl
                     }
                 }
             }

@@ -1292,5 +1292,31 @@
    "w": 0.039,
    "h": 0.068
   }
- }
+ },
+ "virtualControls": [
+  {
+   "id": "ui:headphones_mixing",
+   "label": "HEADPHONES MIXING",
+   "kind": "knob",
+   "group": "Hardware controls",
+   "detail": "local knob (hardware control, no MIDI address in the Mixxx preset)",
+   "address": "local",
+   "x": 0.367,
+   "y": 0.4382,
+   "w": 0.038,
+   "h": 0.0636
+  },
+  {
+   "id": "ui:master_level",
+   "label": "MASTER LEVEL",
+   "kind": "knob",
+   "group": "Hardware controls",
+   "detail": "local knob (hardware control, no MIDI address in the Mixxx preset)",
+   "address": "local",
+   "x": 0.594,
+   "y": 0.1302,
+   "w": 0.038,
+   "h": 0.0636
+  }
+ ]
 }
