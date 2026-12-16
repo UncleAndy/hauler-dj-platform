@@ -38,8 +38,8 @@
         # shell can actually start on the owner's Wayland session; the build itself
         # needs qtbase + qtdeclarative.
         qt = pkgs.qt6;
-        qtModules = with qt; [ qtbase qtdeclarative ];
-        qtRuntime = with qt; [ qtbase qtdeclarative qtwayland ];
+        qtModules = with qt; [ qtbase qtdeclarative qtsvg ];
+        qtRuntime = with qt; [ qtbase qtdeclarative qtsvg qtwayland ];
 
         # Native libraries whose build scripts probe the environment:
         # cpal -> alsa-sys (bindgen) and libspa-sys (PipeWire headers), openssl for tls.
@@ -105,6 +105,17 @@
           done
           if [ -z "$binary" ]; then
             echo "dj-controller: not built yet — run 'dj-build' (or 'cargo build --release -p dj-controller')" >&2
+            exit 1
+          fi
+          exec "$binary" "$@"
+        '';
+        djControllerEmu = pkgs.writeShellScriptBin "dj-controller-emu" ''
+          set -eu
+          repo="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+          ui_build="''${DJ_UI_BUILD_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/dj-platform-ui-build}"
+          binary="$ui_build/apps/dj-controller-emu/dj-controller-emu"
+          if [ ! -x "$binary" ]; then
+            echo "dj-controller-emu: not built yet — run 'dj-build --ui-only'" >&2
             exit 1
           fi
           exec "$binary" "$@"
@@ -320,6 +331,7 @@
             bubblewrap
             djBuild
             djController
+            djControllerEmu
             djBuildWin
             djRelease
           ];
@@ -355,7 +367,7 @@
             export BINDGEN_EXTRA_CLANG_ARGS="-isystem ${pkgs.glibc.dev}/include"
 
             export CMAKE_PREFIX_PATH="${qt.qtbase}:${qt.qtdeclarative}:''${CMAKE_PREFIX_PATH:-}"
-            export QT_PLUGIN_PATH="${qt.qtbase}/lib/qt-6/plugins:${qt.qtwayland}/lib/qt-6/plugins"
+            export QT_PLUGIN_PATH="${qt.qtbase}/lib/qt-6/plugins:${qt.qtsvg}/lib/qt-6/plugins:${qt.qtwayland}/lib/qt-6/plugins"
             export QML2_IMPORT_PATH="${qt.qtdeclarative}/lib/qt-6/qml:${qt.qtbase}/lib/qt-6/qml"
             export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath runtimeLibs}:''${LD_LIBRARY_PATH:-}"
             # `libcuda.so.1` — драйвер, а не пакет nixpkgs: на NixOS он лежит здесь, и без него CUDA-провайдер

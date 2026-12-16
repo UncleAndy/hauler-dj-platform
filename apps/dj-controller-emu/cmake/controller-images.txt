@@ -1,0 +1,45 @@
+# Controller pictures are taken from the Mixxx user manual repository at compile time.
+# They are NOT stored in this repository: the build fetches them into the build directory
+# and embeds them into the service binary. Missing files are reported as a warning and the
+# UI falls back to a named placeholder.
+#
+# Format: <file name>|<raw URL>
+behringer_bcr2000.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/behringer_bcr2000.svg
+behringer_cmd_micro.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/behringer_cmd_micro.svg
+denon_mc7000.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/denon_mc7000.svg
+dj_techtools_midi_fighter_spectra.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/dj_techtools_midi_fighter_spectra.svg
+dj_techtools_midi_fighter_twister.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/dj_techtools_midi_fighter_twister.svg
+hercules_djcontrol_air.jpg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/hercules_djcontrol_air.jpg
+hercules_djcontrol_inpulse_500.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/hercules_djcontrol_inpulse_500.svg
+hercules_djcontrol_instinct.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/hercules_djcontrol_instinct.svg
+icon_icontrols.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/icon_icontrols.svg
+icon_p1nano.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/icon_p1nano.svg
+intech_tek2.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/intech_tek2.png
+ion_discover_dj_pro.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/ion_discover_dj_pro.svg
+keith_mcmillen_quneo.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/keith_mcmillen_quneo.png
+korg_kaoss_dj.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/korg_kaoss_dj.png
+mixman_dm2.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/mixman_dm2.png
+mvave_smc_mixer.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/mvave_smc_mixer.svg
+numark_dj2go2_touch.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_dj2go2_touch.svg
+numark_mixstream_pro.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_mixstream_pro.svg
+numark_mixtrack.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_mixtrack.png
+numark_mixtrack_platinum.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_mixtrack_platinum.png
+numark_mixtrack_platinum_fx.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_mixtrack_platinum_fx.svg
+numark_mixtrack_pro.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_mixtrack_pro.png
+numark_mixtrack_pro_3.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_mixtrack_pro_3.svg
+numark_mixtrack_pro_fx.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_mixtrack_pro_fx.svg
+numark_n4.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_n4.svg
+numark_ns4fx.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_ns4fx.png
+numark_party_mix.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_party_mix.svg
+numark_scratch.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/numark_scratch.svg
+pioneer_ddj_200.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/pioneer_ddj_200.svg
+pioneer_ddj_400.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/pioneer_ddj_400.svg
+pioneer_ddj_flx4.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/pioneer_ddj_flx4.svg
+pioneer_ddj_sb3.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/pioneer_ddj_sb3.svg
+roland_dj_505.svg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/roland_dj_505.svg
+soundless_studio_joymidi.jpg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/soundless_studio_joymidi.jpg
+stanton_scs1m.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/stanton_scs1m.png
+stanton_scs3m.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/stanton_scs3m.png
+vestax_vci_300.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/vestax_vci_300.png
+vestax_vci_400.png|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/vestax_vci_400.png
+yaeltex_minimixxx.jpg|https://raw.githubusercontent.com/mixxxdj/manual/main/source/_static/controllers/yaeltex_minimixxx.jpg

@@ -16,3 +16,4 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 add_subdirectory(apps/dj-ui)
+add_subdirectory(apps/dj-controller-emu)

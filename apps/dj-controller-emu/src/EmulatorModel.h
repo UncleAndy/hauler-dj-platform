@@ -1,0 +1,180 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+
+#include "MixxxMapping.h"
+
+class AlsaMidi;
+
+// The interactive surface derived from a Mixxx MIDI preset.
+//
+// One row per MIDI address: a header row for every group and a control row for every unique
+// input or output. A Note On/Off pair is one button; a Control Change is a knob or a fader; a
+// Pitch Bend is a wheel; an output that has no matching input is an indicator cell. Incoming
+// host messages light indicators (including ones the mapping did not know about) and are
+// decoded for common RGB SysEx formats.
+class EmulatorModel : public QAbstractListModel
+{
+    Q_OBJECT
+    Q_PROPERTY(QString controllerName READ controllerName CONSTANT)
+    Q_PROPERTY(QString controllerId READ controllerId CONSTANT)
+    Q_PROPERTY(QString controllerAuthor READ controllerAuthor CONSTANT)
+    Q_PROPERTY(QString controllerDescription READ controllerDescription CONSTANT)
+    Q_PROPERTY(QString manual READ manual CONSTANT)
+    Q_PROPERTY(QString sourceFiles READ sourceFiles CONSTANT)
+    Q_PROPERTY(QString imageSource READ imageSource NOTIFY imageSourceChanged)
+    Q_PROPERTY(QString imageHint READ imageHint NOTIFY imageSourceChanged)
+    Q_PROPERTY(QString portStatus READ portStatus NOTIFY portStatusChanged)
+    Q_PROPERTY(QString portName READ portName NOTIFY portStatusChanged)
+    Q_PROPERTY(QString lastMessage READ lastMessage NOTIFY lastMessageChanged)
+    Q_PROPERTY(QString lastDirection READ lastDirection NOTIFY lastMessageChanged)
+    Q_PROPERTY(int sentCount READ sentCount NOTIFY countersChanged)
+    Q_PROPERTY(int receivedCount READ receivedCount NOTIFY countersChanged)
+    Q_PROPERTY(int elementCount READ elementCount NOTIFY mappingChanged)
+    Q_PROPERTY(int inputCount READ inputCount NOTIFY mappingChanged)
+    Q_PROPERTY(int outputCount READ outputCount NOTIFY mappingChanged)
+    Q_PROPERTY(QStringList warnings READ warnings NOTIFY mappingChanged)
+
+public:
+    enum Role {
+        IdRole = Qt::UserRole + 1,
+        GroupRole,
+        LabelRole,
+        DetailRole,
+        AddressRole,
+        KindRole,
+        ValueRole,
+        PressedRole,
+        LitRole,
+        ColourRole,
+        HasInputRole,
+        HasOutputRole,
+        ChannelRole,
+        MidiKindRole,
+        NumberRole,
+        OutputOnRole,
+        OutputOffRole,
+        LastOutputRole,
+    };
+
+    explicit EmulatorModel(QObject *parent = nullptr);
+
+    bool load(const emu::ControllerMapping &mapping,
+              const QString &xmlPath,
+              const QStringList &inputFiles,
+              const QString &imageOverride,
+              QString *error);
+
+    // Opens a virtual ALSA port named `portOverride`, or the controller's own name when empty.
+    // A missing sequencer is not fatal: the surface stays usable and says why it is offline.
+    bool startMidi(bool enabled, const QString &portOverride, QString *error);
+
+    QString controllerName() const { return m_controllerName; }
+    QString controllerId() const { return m_controllerId; }
+    QString controllerAuthor() const { return m_controllerAuthor; }
+    QString controllerDescription() const { return m_controllerDescription; }
+    QString manual() const { return m_manual; }
+    QString sourceFiles() const { return m_sourceFiles; }
+    QString imageSource() const { return m_imageSource; }
+    QString imageHint() const { return m_imageHint; }
+    QString portStatus() const { return m_portStatus; }
+    QString portName() const { return m_portName; }
+    QString lastMessage() const { return m_lastMessage; }
+    QString lastDirection() const { return m_lastDirection; }
+    int sentCount() const { return m_sentCount; }
+    int receivedCount() const { return m_receivedCount; }
+    int elementCount() const;
+    int inputCount() const { return m_inputCount; }
+    int outputCount() const { return m_outputCount; }
+    QStringList warnings() const { return m_warnings; }
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    Q_INVOKABLE void press(const QString &id, bool down);
+    Q_INVOKABLE void setValue(const QString &id, double value);
+    Q_INVOKABLE void receiveMidi(const QByteArray &message);
+
+    // JSON summary for `--dump` and self-checks.
+    QByteArray dumpJson() const;
+
+signals:
+    void imageSourceChanged();
+    void portStatusChanged();
+    void lastMessageChanged();
+    void countersChanged();
+    void mappingChanged();
+    // Every message the surface emits, even when no ALSA port is open; the check hears it.
+    void outgoing(const QByteArray &message);
+
+private:
+    struct Row {
+        bool header = false;
+        QString id;
+        QString group;
+        QString label;
+        QString detail;
+        QString address;
+        QString kind; // header, button, knob, fader, wheel, indicator
+        emu::MidiKind midiKind = emu::MidiKind::Unknown;
+        int channel = 0;
+        int number = 0;
+        bool hasInput = false;
+        bool hasOutput = false;
+        int outputOn = 127;
+        int outputOff = 0;
+        double value = 0.0;
+        bool pressed = false;
+        double lit = 0.0;
+        QString colour = QStringLiteral("#262626");
+        int lastOutput = -1;
+    };
+
+    static QString cleanGroup(const QString &group);
+    static QString widgetKindFor(emu::MidiKind kind, const emu::InputBinding &binding);
+    static QString labelFor(const QString &description, const QString &key, const QString &fallback);
+    static QString hexBytes(const QByteArray &bytes);
+    static QString addressLabel(const emu::MidiAddress &address);
+
+    void buildRows(const emu::ControllerMapping &mapping);
+    void sendBytes(const QByteArray &message);
+    void noteOutgoing(const QByteArray &message);
+    void updateRow(int index, const QList<int> &roles);
+    int ensureIndicator(const emu::MidiAddress &address, const QString &label);
+    void applyOutput(const emu::MidiAddress &address, double lit, const QString &colour, int raw);
+    void applySysex(const QByteArray &message);
+    void setPortStatus(const QString &status);
+
+    QList<Row> m_rows;
+    QHash<QString, int> m_indexById;
+    QHash<QString, QList<int>> m_rowsByAddress;
+    QHash<int, bool> m_dynamicGroups;
+
+    QString m_controllerName;
+    QString m_controllerId;
+    QString m_controllerAuthor;
+    QString m_controllerDescription;
+    QString m_manual;
+    QString m_sourceFiles;
+    QString m_imageSource;
+    QString m_imageHint;
+    QString m_portStatus;
+    QString m_portName;
+    QString m_lastMessage;
+    QString m_lastDirection;
+    QStringList m_warnings;
+    int m_sentCount = 0;
+    int m_receivedCount = 0;
+    int m_inputCount = 0;
+    int m_outputCount = 0;
+    bool m_liveOutputHeaderAdded = false;
+
+    AlsaMidi *m_midi = nullptr;
+};

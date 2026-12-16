@@ -1,0 +1,794 @@
+#include "EmulatorModel.h"
+
+#include "AlsaMidi.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrl>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+const char *kindName(emu::MidiKind kind)
+{
+    switch (kind) {
+    case emu::MidiKind::Note:
+        return "note";
+    case emu::MidiKind::ControlChange:
+        return "cc";
+    case emu::MidiKind::ProgramChange:
+        return "pc";
+    case emu::MidiKind::PitchBend:
+        return "pb";
+    case emu::MidiKind::Unknown:
+        return "unknown";
+    }
+    return "unknown";
+}
+
+bool hasWord(const QString &haystack, const QStringList &words)
+{
+    for (const QString &word : words) {
+        if (haystack.contains(word)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+EmulatorModel::EmulatorModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+    m_portStatus = QStringLiteral("offline (MIDI not started)");
+}
+
+int EmulatorModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : static_cast<int>(m_rows.size());
+}
+
+QVariant EmulatorModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size()) {
+        return {};
+    }
+    const Row &row = m_rows.at(index.row());
+    switch (role) {
+    case IdRole:
+        return row.id;
+    case GroupRole:
+        return row.group;
+    case LabelRole:
+        return row.label;
+    case DetailRole:
+        return row.detail;
+    case AddressRole:
+        return row.address;
+    case KindRole:
+        return row.kind;
+    case ValueRole:
+        return row.value;
+    case PressedRole:
+        return row.pressed;
+    case LitRole:
+        return row.lit;
+    case ColourRole:
+        return row.colour;
+    case HasInputRole:
+        return row.hasInput;
+    case HasOutputRole:
+        return row.hasOutput;
+    case ChannelRole:
+        return row.channel + 1;
+    case MidiKindRole:
+        return QString::fromLatin1(kindName(row.midiKind));
+    case NumberRole:
+        return row.number;
+    case OutputOnRole:
+        return row.outputOn;
+    case OutputOffRole:
+        return row.outputOff;
+    case LastOutputRole:
+        return row.lastOutput;
+    default:
+        return {};
+    }
+}
+
+QHash<int, QByteArray> EmulatorModel::roleNames() const
+{
+    return {
+        {IdRole, "id"},
+        {GroupRole, "group"},
+        {LabelRole, "label"},
+        {DetailRole, "detail"},
+        {AddressRole, "address"},
+        {KindRole, "kind"},
+        {ValueRole, "value"},
+        {PressedRole, "pressed"},
+        {LitRole, "lit"},
+        {ColourRole, "colour"},
+        {HasInputRole, "hasInput"},
+        {HasOutputRole, "hasOutput"},
+        {ChannelRole, "channel"},
+        {MidiKindRole, "midiKind"},
+        {NumberRole, "number"},
+        {OutputOnRole, "outputOn"},
+        {OutputOffRole, "outputOff"},
+        {LastOutputRole, "lastOutput"},
+    };
+}
+
+int EmulatorModel::elementCount() const
+{
+    int count = 0;
+    for (const Row &row : m_rows) {
+        if (!row.header) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+QString EmulatorModel::cleanGroup(const QString &group)
+{
+    QString out = group.trimmed();
+    if (out.startsWith(QLatin1Char('[')) && out.endsWith(QLatin1Char(']'))) {
+        out = out.mid(1, out.size() - 2);
+    }
+    return out.isEmpty() ? QStringLiteral("Ungrouped") : out;
+}
+
+QString EmulatorModel::labelFor(const QString &description, const QString &key, const QString &fallback)
+{
+    if (!description.trimmed().isEmpty()) {
+        return description.trimmed();
+    }
+    QString out = key.trimmed();
+    const int dot = out.lastIndexOf(QLatin1Char('.'));
+    if (dot >= 0 && dot + 1 < out.size()) {
+        out = out.mid(dot + 1);
+    }
+    out.replace(QLatin1Char('_'), QLatin1Char(' '));
+    if (out.trimmed().isEmpty()) {
+        return fallback;
+    }
+    return out.trimmed();
+}
+
+QString EmulatorModel::widgetKindFor(emu::MidiKind kind, const emu::InputBinding &binding)
+{
+    if (kind == emu::MidiKind::Note || kind == emu::MidiKind::ProgramChange) {
+        return QStringLiteral("button");
+    }
+    if (kind == emu::MidiKind::PitchBend) {
+        return QStringLiteral("wheel");
+    }
+    if (kind == emu::MidiKind::ControlChange) {
+        const QString haystack = (binding.key + QLatin1Char(' ') + binding.description).toLower();
+        const QStringList faderWords = {
+            QStringLiteral("fader"), QStringLiteral("slider"), QStringLiteral("tempo"),
+            QStringLiteral("pitch"), QStringLiteral("volume"), QStringLiteral("crossfader"),
+            QStringLiteral("trim"), QStringLiteral("level"),
+        };
+        if (hasWord(haystack, faderWords)) {
+            return QStringLiteral("fader");
+        }
+        const QStringList buttonWords = {
+            QStringLiteral("button"), QStringLiteral("trigger"), QStringLiteral("toggle"),
+            QStringLiteral("switch"), QStringLiteral("mute"), QStringLiteral("sync"),
+            QStringLiteral("play"), QStringLiteral("pause"), QStringLiteral("cue"),
+            QStringLiteral("pad"), QStringLiteral("load"), QStringLiteral("loop"),
+        };
+        if (hasWord(haystack, buttonWords) && !hasWord(haystack, {QStringLiteral("knob"), QStringLiteral("dial"),
+                                                                  QStringLiteral("eq"), QStringLiteral("filter")})) {
+            return QStringLiteral("button");
+        }
+        return QStringLiteral("knob");
+    }
+    return QStringLiteral("indicator");
+}
+
+QString EmulatorModel::hexBytes(const QByteArray &bytes)
+{
+    QStringList parts;
+    parts.reserve(bytes.size());
+    for (const char byte : bytes) {
+        parts.append(QStringLiteral("%1").arg(static_cast<quint8>(byte), 2, 16, QLatin1Char('0')).toUpper());
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
+QString EmulatorModel::addressLabel(const emu::MidiAddress &address)
+{
+    return address.spelling();
+}
+
+bool EmulatorModel::load(const emu::ControllerMapping &mapping,
+                         const QString &xmlPath,
+                         const QStringList &inputFiles,
+                         const QString &imageOverride,
+                         QString *error)
+{
+    Q_UNUSED(error);
+    m_controllerName = mapping.name;
+    m_controllerId = mapping.controllerId;
+    m_controllerAuthor = mapping.author;
+    m_controllerDescription = mapping.description;
+    m_manual = mapping.manual;
+    m_sourceFiles = inputFiles.join(QStringLiteral(", "));
+    if (m_sourceFiles.isEmpty()) {
+        m_sourceFiles = xmlPath;
+    }
+    m_warnings = mapping.warnings;
+    m_inputCount = static_cast<int>(mapping.inputs.size());
+    m_outputCount = static_cast<int>(mapping.outputs.size());
+
+    m_imageSource.clear();
+    if (!imageOverride.isEmpty()) {
+        const QFileInfo info(imageOverride);
+        if (info.exists() && info.isFile()) {
+            m_imageSource = QUrl::fromLocalFile(info.absoluteFilePath()).toString();
+            m_imageHint = QStringLiteral("picture supplied with --image");
+        } else {
+            m_imageHint = QStringLiteral("image file not found: %1").arg(imageOverride);
+        }
+    } else {
+        const QStringList extensions = {
+            QStringLiteral("svg"), QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+        };
+        const QStringList candidates = emu::candidateImageKeys(mapping);
+        for (const QString &key : candidates) {
+            for (const QString &extension : extensions) {
+                const QString resource = QStringLiteral(":/controller-images/%1.%2").arg(key, extension);
+                if (QFile::exists(resource)) {
+                    m_imageSource = QStringLiteral("qrc:/controller-images/%1.%2").arg(key, extension);
+                    m_imageHint = QStringLiteral("Mixxx manual picture, fetched at build time");
+                    break;
+                }
+            }
+            if (!m_imageSource.isEmpty()) {
+                break;
+            }
+        }
+        if (m_imageSource.isEmpty()) {
+            m_imageHint = QStringLiteral("no picture for %1 in the build-time manifest")
+                              .arg(m_controllerName);
+        }
+    }
+
+    buildRows(mapping);
+    emit imageSourceChanged();
+    emit mappingChanged();
+    return true;
+}
+
+void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
+{
+    beginResetModel();
+    m_rows.clear();
+    m_indexById.clear();
+    m_rowsByAddress.clear();
+    m_liveOutputHeaderAdded = false;
+
+    QList<Row> elements;
+    QHash<QString, int> elementIndex;
+    QHash<QString, int> outputOnlyIndex;
+
+    for (const emu::InputBinding &binding : mapping.inputs) {
+        const emu::MidiAddress address = emu::addressOf(binding.status, binding.midino);
+        if (!address.valid) {
+            continue;
+        }
+        const QString key = address.key();
+        const auto existing = elementIndex.constFind(key);
+        if (existing != elementIndex.constEnd()) {
+            Row &row = elements[*existing];
+            const QString extra = binding.key + QStringLiteral(" ") + cleanGroup(binding.group);
+            if (!row.detail.contains(extra)) {
+                row.detail += QStringLiteral(" · ") + extra;
+            }
+            continue;
+        }
+        Row row;
+        row.id = key;
+        row.group = cleanGroup(binding.group);
+        row.address = addressLabel(address);
+        row.midiKind = address.kind;
+        row.channel = address.channel;
+        row.number = address.number;
+        row.hasInput = true;
+        row.kind = widgetKindFor(address.kind, binding);
+        row.label = labelFor(binding.description, binding.key, row.address);
+        row.detail = binding.key.isEmpty()
+                         ? row.address
+                         : QStringLiteral("%1 · %2").arg(binding.key, row.address);
+        if (address.kind == emu::MidiKind::ControlChange) {
+            row.value = 0.0;
+        } else if (address.kind == emu::MidiKind::PitchBend) {
+            row.value = 0.0;
+        }
+        elementIndex.insert(key, static_cast<int>(elements.size()));
+        elements.append(row);
+    }
+
+    for (const emu::OutputBinding &binding : mapping.outputs) {
+        const emu::MidiAddress address = emu::addressOf(binding.status, binding.midino);
+        if (!address.valid) {
+            continue;
+        }
+        const QString key = address.key();
+        const auto input = elementIndex.constFind(key);
+        if (input != elementIndex.constEnd()) {
+            Row &row = elements[*input];
+            row.hasOutput = true;
+            if (binding.onValue >= 0) {
+                row.outputOn = binding.onValue;
+            }
+            if (binding.offValue >= 0) {
+                row.outputOff = binding.offValue;
+            }
+            continue;
+        }
+        if (outputOnlyIndex.contains(key)) {
+            Row &row = elements[outputOnlyIndex.value(key)];
+            if (binding.onValue >= 0) {
+                row.outputOn = binding.onValue;
+            }
+            if (binding.offValue >= 0) {
+                row.outputOff = binding.offValue;
+            }
+            continue;
+        }
+        Row row;
+        row.id = key;
+        row.group = cleanGroup(binding.group);
+        row.address = addressLabel(address);
+        row.midiKind = address.kind;
+        row.channel = address.channel;
+        row.number = address.number;
+        row.hasOutput = true;
+        row.kind = QStringLiteral("indicator");
+        row.label = labelFor(binding.description, binding.key, row.address);
+        row.detail = binding.key.isEmpty()
+                         ? row.address
+                         : QStringLiteral("%1 · %2").arg(binding.key, row.address);
+        if (binding.onValue >= 0) {
+            row.outputOn = binding.onValue;
+        }
+        if (binding.offValue >= 0) {
+            row.outputOff = binding.offValue;
+        }
+        outputOnlyIndex.insert(key, static_cast<int>(elements.size()));
+        elements.append(row);
+    }
+
+    QStringList groupOrder;
+    for (const Row &row : elements) {
+        if (!groupOrder.contains(row.group)) {
+            groupOrder.append(row.group);
+        }
+    }
+
+    QList<Row> ordered;
+    for (const QString &group : groupOrder) {
+        int count = 0;
+        for (const Row &row : elements) {
+            if (row.group == group) {
+                ++count;
+            }
+        }
+        Row header;
+        header.header = true;
+        header.id = QStringLiteral("header:") + group;
+        header.group = group;
+        header.label = group;
+        header.detail = QStringLiteral("%1 control%2").arg(count).arg(count == 1 ? QString() : QStringLiteral("s"));
+        header.kind = QStringLiteral("header");
+        ordered.append(header);
+        for (const Row &row : elements) {
+            if (row.group == group) {
+                ordered.append(row);
+            }
+        }
+    }
+
+    m_rows = ordered;
+    for (int index = 0; index < m_rows.size(); ++index) {
+        const Row &row = m_rows.at(index);
+        if (!row.header) {
+            m_indexById.insert(row.id, index);
+            m_rowsByAddress[row.id].append(index);
+        }
+    }
+    endResetModel();
+}
+
+void EmulatorModel::setPortStatus(const QString &status)
+{
+    if (m_portStatus == status) {
+        return;
+    }
+    m_portStatus = status;
+    emit portStatusChanged();
+}
+
+bool EmulatorModel::startMidi(bool enabled, const QString &portOverride, QString *error)
+{
+    if (m_midi == nullptr) {
+        m_midi = new AlsaMidi(this);
+        connect(m_midi, &AlsaMidi::received, this, [this](const QByteArray &message) {
+            receiveMidi(message);
+        });
+    }
+    if (!enabled) {
+        m_portName.clear();
+        setPortStatus(QStringLiteral("offline (MIDI disabled)"));
+        return true;
+    }
+
+    const QString clientName = m_controllerName.isEmpty() ? QStringLiteral("Hauler DJ Emu") : m_controllerName;
+    const QString portName = portOverride.trimmed().isEmpty() ? clientName : portOverride.trimmed();
+    QString openError;
+    if (!m_midi->open(clientName, portName, &openError)) {
+        m_portName.clear();
+        setPortStatus(QStringLiteral("offline: %1").arg(openError));
+        if (error != nullptr) {
+            *error = openError;
+        }
+        return false;
+    }
+    m_portName = portName;
+    setPortStatus(QStringLiteral("ready: %1").arg(portName));
+    return true;
+}
+
+void EmulatorModel::updateRow(int index, const QList<int> &roles)
+{
+    if (index < 0 || index >= m_rows.size()) {
+        return;
+    }
+    const QModelIndex modelIndex = this->index(index, 0);
+    emit dataChanged(modelIndex, modelIndex, roles);
+}
+
+void EmulatorModel::noteOutgoing(const QByteArray &message)
+{
+    ++m_sentCount;
+    m_lastMessage = QStringLiteral("sent: %1").arg(hexBytes(message));
+    m_lastDirection = QStringLiteral("sent");
+    emit lastMessageChanged();
+    emit countersChanged();
+    emit outgoing(message);
+}
+
+void EmulatorModel::sendBytes(const QByteArray &message)
+{
+    if (message.isEmpty()) {
+        return;
+    }
+    noteOutgoing(message);
+    if (m_midi != nullptr && m_midi->isOpen()) {
+        QString sendError;
+        if (!m_midi->send(message, &sendError)) {
+            setPortStatus(QStringLiteral("error: %1").arg(sendError));
+        }
+    }
+}
+
+void EmulatorModel::press(const QString &id, bool down)
+{
+    const auto found = m_indexById.constFind(id);
+    if (found == m_indexById.constEnd()) {
+        return;
+    }
+    const int index = found.value();
+    Row &row = m_rows[index];
+    if (row.header || !row.hasInput || row.kind != QLatin1String("button")) {
+        return;
+    }
+
+    const quint8 channel = static_cast<quint8>(row.channel & 0x0f);
+    const quint8 number = static_cast<quint8>(row.number & 0x7f);
+    if (row.midiKind == emu::MidiKind::Note) {
+        QByteArray message;
+        if (down) {
+            message.append(static_cast<char>(0x90 | channel));
+            message.append(static_cast<char>(number));
+            message.append(static_cast<char>(127));
+        } else {
+            message.append(static_cast<char>(0x80 | channel));
+            message.append(static_cast<char>(number));
+            message.append(static_cast<char>(0));
+        }
+        sendBytes(message);
+    } else if (row.midiKind == emu::MidiKind::ProgramChange) {
+        if (down) {
+            QByteArray message;
+            message.append(static_cast<char>(0xc0 | channel));
+            message.append(static_cast<char>(number));
+            sendBytes(message);
+        }
+    } else if (row.midiKind == emu::MidiKind::ControlChange) {
+        QByteArray message;
+        message.append(static_cast<char>(0xb0 | channel));
+        message.append(static_cast<char>(number));
+        message.append(static_cast<char>(down ? 127 : 0));
+        sendBytes(message);
+    }
+
+    row.pressed = down;
+    row.value = down ? 1.0 : 0.0;
+    updateRow(index, {PressedRole, ValueRole});
+}
+
+void EmulatorModel::setValue(const QString &id, double value)
+{
+    const auto found = m_indexById.constFind(id);
+    if (found == m_indexById.constEnd()) {
+        return;
+    }
+    const int index = found.value();
+    Row &row = m_rows[index];
+    if (row.header || !row.hasInput) {
+        return;
+    }
+    const quint8 channel = static_cast<quint8>(row.channel & 0x0f);
+    if (row.midiKind == emu::MidiKind::ControlChange) {
+        const int clamped = std::clamp(static_cast<int>(std::lround(value)), 0, 127);
+        row.value = static_cast<double>(clamped);
+        QByteArray message;
+        message.append(static_cast<char>(0xb0 | channel));
+        message.append(static_cast<char>(row.number & 0x7f));
+        message.append(static_cast<char>(clamped));
+        sendBytes(message);
+        updateRow(index, {ValueRole});
+    } else if (row.midiKind == emu::MidiKind::PitchBend) {
+        const int clamped = std::clamp(static_cast<int>(std::lround(value)), -8192, 8191);
+        row.value = static_cast<double>(clamped);
+        const int raw = clamped + 8192;
+        QByteArray message;
+        message.append(static_cast<char>(0xe0 | channel));
+        message.append(static_cast<char>(raw & 0x7f));
+        message.append(static_cast<char>((raw >> 7) & 0x7f));
+        sendBytes(message);
+        updateRow(index, {ValueRole});
+    }
+}
+
+int EmulatorModel::ensureIndicator(const emu::MidiAddress &address, const QString &label)
+{
+    const QString key = address.key();
+    const auto existing = m_indexById.constFind(key);
+    if (existing != m_indexById.constEnd()) {
+        return existing.value();
+    }
+
+    if (!m_liveOutputHeaderAdded) {
+        Row header;
+        header.header = true;
+        header.id = QStringLiteral("header:Live MIDI output");
+        header.group = QStringLiteral("Live MIDI output");
+        header.label = header.group;
+        header.detail = QStringLiteral("outputs not named by the mapping");
+        header.kind = QStringLiteral("header");
+        const int headerIndex = static_cast<int>(m_rows.size());
+        beginInsertRows(QModelIndex(), headerIndex, headerIndex);
+        m_rows.append(header);
+        endInsertRows();
+        m_liveOutputHeaderAdded = true;
+    }
+
+    Row row;
+    row.id = key;
+    row.group = QStringLiteral("Live MIDI output");
+    row.address = addressLabel(address);
+    row.midiKind = address.kind;
+    row.channel = address.channel;
+    row.number = address.number;
+    row.hasOutput = true;
+    row.kind = QStringLiteral("indicator");
+    row.label = label.isEmpty() ? row.address : label;
+    row.detail = QStringLiteral("dynamic · %1").arg(row.address);
+    const int index = static_cast<int>(m_rows.size());
+    beginInsertRows(QModelIndex(), index, index);
+    m_rows.append(row);
+    endInsertRows();
+    m_indexById.insert(key, index);
+    m_rowsByAddress[key].append(index);
+    return index;
+}
+
+void EmulatorModel::applyOutput(const emu::MidiAddress &address, double lit, const QString &colour, int raw)
+{
+    if (!address.valid) {
+        return;
+    }
+    const QString key = address.key();
+    QList<int> indices = m_rowsByAddress.value(key);
+    if (indices.isEmpty()) {
+        indices.append(ensureIndicator(address, addressLabel(address)));
+    }
+    for (const int index : indices) {
+        Row &row = m_rows[index];
+        row.lit = std::clamp(lit, 0.0, 1.0);
+        row.colour = colour;
+        row.lastOutput = raw;
+        if (row.kind == QLatin1String("indicator")) {
+            row.value = row.lit;
+        }
+        updateRow(index, {LitRole, ColourRole, LastOutputRole, ValueRole});
+    }
+}
+
+void EmulatorModel::applySysex(const QByteArray &message)
+{
+    const auto byte = [&message](int index) -> int {
+        return index < message.size() ? static_cast<quint8>(message.at(index)) : -1;
+    };
+    int note = -1;
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    if (message.size() >= 12 && byte(0) == 0xf0 && byte(1) == 0x00 && byte(2) == 0x20
+        && byte(3) == 0x29 && byte(4) == 0x02 && byte(5) == 0x18 && byte(6) == 0x0b
+        && byte(11) == 0xf7) {
+        // Novation Launchpad MK2 / Pro: F0 00 20 29 02 18 0B <note> <r> <g> <b> F7
+        note = byte(7);
+        r = byte(8);
+        g = byte(9);
+        b = byte(10);
+    } else if (message.size() >= 13 && byte(0) == 0xf0 && byte(1) == 0x00 && byte(2) == 0x20
+               && byte(3) == 0x29 && byte(4) == 0x02 && byte(5) == 0x0d && byte(6) == 0x03
+               && byte(7) == 0x03 && byte(12) == 0xf7) {
+        // Novation Launchpad Mini MK3: F0 00 20 29 02 0D 03 03 <note> <r> <g> <b> F7
+        note = byte(8);
+        r = byte(9);
+        g = byte(10);
+        b = byte(11);
+    }
+    if (note < 0) {
+        return;
+    }
+
+    const bool on = r != 0 || g != 0 || b != 0;
+    const QString colour = on
+        ? QStringLiteral("#%1%2%3")
+              .arg(r, 2, 16, QLatin1Char('0'))
+              .arg(g, 2, 16, QLatin1Char('0'))
+              .arg(b, 2, 16, QLatin1Char('0'))
+              .toUpper()
+        : QStringLiteral("#262626");
+    const int brightness = std::max({r, g, b});
+
+    QList<int> indices;
+    for (int index = 0; index < m_rows.size(); ++index) {
+        const Row &row = m_rows.at(index);
+        if (!row.header && row.midiKind == emu::MidiKind::Note && row.number == note) {
+            indices.append(index);
+        }
+    }
+    if (indices.isEmpty()) {
+        emu::MidiAddress address;
+        address.kind = emu::MidiKind::Note;
+        address.channel = 0;
+        address.number = note;
+        address.valid = true;
+        indices.append(ensureIndicator(address, QStringLiteral("Pad %1").arg(note)));
+    }
+    for (const int index : indices) {
+        Row &row = m_rows[index];
+        row.lit = on ? static_cast<double>(brightness) / 255.0 : 0.0;
+        row.colour = colour;
+        row.lastOutput = brightness;
+        if (row.kind == QLatin1String("indicator")) {
+            row.value = row.lit;
+        }
+        updateRow(index, {LitRole, ColourRole, LastOutputRole, ValueRole});
+    }
+}
+
+void EmulatorModel::receiveMidi(const QByteArray &message)
+{
+    if (message.isEmpty()) {
+        return;
+    }
+    ++m_receivedCount;
+    m_lastMessage = QStringLiteral("recv: %1").arg(hexBytes(message));
+    m_lastDirection = QStringLiteral("recv");
+    emit lastMessageChanged();
+    emit countersChanged();
+
+    const quint8 status = static_cast<quint8>(message.at(0));
+    if (status == 0xf0) {
+        applySysex(message);
+        return;
+    }
+    if (message.size() < 2) {
+        return;
+    }
+    const quint8 high = status & 0xf0;
+    const int channel = status & 0x0f;
+    const quint8 data1 = static_cast<quint8>(message.at(1)) & 0x7f;
+    const double value = message.size() > 2 ? static_cast<double>(static_cast<quint8>(message.at(2)) & 0x7f)
+                                            : 0.0;
+    if (high == 0x80 || high == 0x90) {
+        const bool on = high == 0x90 && value > 0.0;
+        const double lit = on ? value / 127.0 : 0.0;
+        emu::MidiAddress address;
+        address.kind = emu::MidiKind::Note;
+        address.channel = channel;
+        address.number = data1;
+        address.valid = true;
+        applyOutput(address, lit, on ? QStringLiteral("#FFCC44") : QStringLiteral("#262626"),
+                    on ? static_cast<int>(value) : 0);
+    } else if (high == 0xb0) {
+        emu::MidiAddress address;
+        address.kind = emu::MidiKind::ControlChange;
+        address.channel = channel;
+        address.number = data1;
+        address.valid = true;
+        const bool on = value > 0.0;
+        applyOutput(address, on ? value / 127.0 : 0.0,
+                    on ? QStringLiteral("#FFCC44") : QStringLiteral("#262626"),
+                    static_cast<int>(value));
+    } else if (high == 0xc0) {
+        emu::MidiAddress address;
+        address.kind = emu::MidiKind::ProgramChange;
+        address.channel = channel;
+        address.number = data1;
+        address.valid = true;
+        applyOutput(address, 1.0, QStringLiteral("#66aaff"), data1);
+    } else if (high == 0xe0 && message.size() > 2) {
+        const quint8 low = static_cast<quint8>(message.at(1)) & 0x7f;
+        const quint8 highByte = static_cast<quint8>(message.at(2)) & 0x7f;
+        const int raw = ((static_cast<int>(highByte) << 7) | static_cast<int>(low)) - 8192;
+        const double lit = static_cast<double>(raw + 8192) / 16383.0;
+        emu::MidiAddress address;
+        address.kind = emu::MidiKind::PitchBend;
+        address.channel = channel;
+        address.number = 0;
+        address.valid = true;
+        applyOutput(address, lit, QStringLiteral("#FFCC44"), raw);
+    }
+}
+
+QByteArray EmulatorModel::dumpJson() const
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("controller"), m_controllerName);
+    root.insert(QStringLiteral("id"), m_controllerId);
+    root.insert(QStringLiteral("manual"), m_manual);
+    root.insert(QStringLiteral("image"), m_imageSource);
+    root.insert(QStringLiteral("imageHint"), m_imageHint);
+    root.insert(QStringLiteral("sourceFiles"), m_sourceFiles);
+    root.insert(QStringLiteral("warnings"), QJsonArray::fromStringList(m_warnings));
+    root.insert(QStringLiteral("inputBindings"), m_inputCount);
+    root.insert(QStringLiteral("outputBindings"), m_outputCount);
+    QJsonArray rows;
+    for (const Row &row : m_rows) {
+        if (row.header) {
+            continue;
+        }
+        QJsonObject item;
+        item.insert(QStringLiteral("id"), row.id);
+        item.insert(QStringLiteral("group"), row.group);
+        item.insert(QStringLiteral("label"), row.label);
+        item.insert(QStringLiteral("kind"), row.kind);
+        item.insert(QStringLiteral("address"), row.address);
+        item.insert(QStringLiteral("hasInput"), row.hasInput);
+        item.insert(QStringLiteral("hasOutput"), row.hasOutput);
+        item.insert(QStringLiteral("outputOn"), row.outputOn);
+        item.insert(QStringLiteral("outputOff"), row.outputOff);
+        rows.append(item);
+    }
+    root.insert(QStringLiteral("elements"), rows);
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
