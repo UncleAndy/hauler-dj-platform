@@ -117,6 +117,45 @@ pub fn invalidate() {
     pool().invalidate();
 }
 
+fn load_into(session: &mut Session) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    if !session.tried {
+        session.tried = true;
+        if let (Some(path), Some(library)) = (model_path(), library()) {
+            let requested = device();
+            let loaded = StemModel::load(&library, &path, requested).or_else(|error| {
+                if requested == dj_ort::Device::Cpu {
+                    return Err(error);
+                }
+                eprintln!(
+                    "dj-engine: stem model GPU initialization failed ({error}); retrying on CPU"
+                );
+                StemModel::load(&library, &path, dj_ort::Device::Cpu)
+            });
+            match loaded {
+                Ok(model) => {
+                    eprintln!(
+                        "dj-engine: stem model ready: htdemucs_6s (MIT), device {} {}",
+                        model.device(),
+                        model.note().unwrap_or("")
+                    );
+                    session.model = Some(model);
+                }
+                Err(error) => {
+                    eprintln!("dj-engine: {error}; Detailed writes deep-1 only");
+                }
+            }
+        }
+    }
+}
+
+/// Load every configured session now instead of on the first track.
+pub fn preload() {
+    pool().preload(load_into);
+}
+
 /// Give the model a mono track: loads on first use, `None` when there is no model or it did not load.
 pub fn analyse(mono: &[f32], rate: f64) -> Option<Summary> {
     analyse_with_grid(mono, rate, None)
@@ -132,34 +171,7 @@ pub fn analyse_with_grid(
         return None;
     }
     pool().with_session(|session| {
-        if !session.tried {
-            session.tried = true;
-            if let (Some(path), Some(library)) = (model_path(), library()) {
-                let requested = device();
-                let loaded = StemModel::load(&library, &path, requested).or_else(|error| {
-                    if requested == dj_ort::Device::Cpu {
-                        return Err(error);
-                    }
-                    eprintln!(
-                        "dj-engine: stem model GPU initialization failed ({error}); retrying on CPU"
-                    );
-                    StemModel::load(&library, &path, dj_ort::Device::Cpu)
-                });
-                match loaded {
-                    Ok(model) => {
-                        eprintln!(
-                            "dj-engine: stem model ready: htdemucs_6s (MIT), device {} {}",
-                            model.device(),
-                            model.note().unwrap_or("")
-                        );
-                        session.model = Some(model);
-                    }
-                    Err(error) => {
-                        eprintln!("dj-engine: {error}; Detailed writes deep-1 only");
-                    }
-                }
-            }
-        }
+        load_into(session);
         session
             .model
             .as_mut()
@@ -178,25 +190,7 @@ pub fn analyse_with_grid_and_stems(
         return None;
     }
     pool().with_session(|session| {
-        if !session.tried {
-            session.tried = true;
-            if let (Some(path), Some(library)) = (model_path(), library()) {
-                let requested = device();
-                let loaded = StemModel::load(&library, &path, requested).or_else(|error| {
-                    if requested == dj_ort::Device::Cpu {
-                        return Err(error);
-                    }
-                    eprintln!(
-                        "dj-engine: stem model GPU initialization failed ({error}); retrying on CPU"
-                    );
-                    StemModel::load(&library, &path, dj_ort::Device::Cpu)
-                });
-                match loaded {
-                    Ok(model) => session.model = Some(model),
-                    Err(error) => eprintln!("dj-engine: {error}; stem creation produced no files"),
-                }
-            }
-        }
+        load_into(session);
         session.model.as_mut().and_then(|model| {
             match model.analyse_with_grid_and_stems(mono, stereo, rate, grid) {
                 Ok(result) => Some(result),

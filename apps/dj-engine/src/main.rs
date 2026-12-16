@@ -1001,6 +1001,14 @@ fn run(argv: &[String]) -> Result<(), String> {
     dj_engine::clap2model::set_jobs(model_jobs);
 
     if analyze_detailed_requested {
+        println!(
+            "dj-engine: preloading {model_jobs} model session(s) per model before the Detailed batch"
+        );
+        dj_engine::beatmodel::preload();
+        dj_engine::keymodel::preload();
+        dj_engine::stemmodel::preload();
+        dj_engine::duality::preload();
+        dj_engine::clap2model::preload();
         return analyze_detailed_collection(jobs, model_jobs);
     }
 

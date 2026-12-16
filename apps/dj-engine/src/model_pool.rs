@@ -57,6 +57,35 @@ impl<S: Default + Send> ModelPool<S> {
         self.ready.notify_all();
     }
 
+    /// Create and initialize every configured session up front.
+    ///
+    /// Model loading happens outside the pool lock, so a batch command can fail loudly at startup
+    /// (for example when two GPU sessions do not fit in VRAM) instead of discovering it mid-run.
+    pub fn preload(&self, mut init: impl FnMut(&mut S)) {
+        let (jobs, total) = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            (state.jobs, state.total)
+        };
+        let need = jobs.saturating_sub(total);
+        if need == 0 {
+            return;
+        }
+        let mut created = Vec::with_capacity(need);
+        for _ in 0..need {
+            let mut session = S::default();
+            init(&mut session);
+            created.push(session);
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        for session in created {
+            if state.total < state.jobs {
+                state.total += 1;
+                state.idle.push(session);
+            }
+        }
+        self.ready.notify_all();
+    }
+
     pub fn with_session<T>(&self, work: impl FnOnce(&mut S) -> T) -> T {
         let mut session = self.checkout();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut session)));

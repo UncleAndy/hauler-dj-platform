@@ -230,49 +230,60 @@ fn invalidate() {
     pool().invalidate();
 }
 
-/// Дать модели посчитать: загружает при первом обращении, `None` — модели нет или она не встала.
-fn with_model<T>(work: impl FnOnce(&mut BeatModel) -> T) -> Option<T> {
-    pool().with_session(|session| {
-        if !session.tried {
-            session.tried = true;
-            if let (Some(installed), Some(library)) = (installed(), library()) {
-                let requested = wanted();
-                let loaded = BeatModel::load(&library, &installed.path, requested).or_else(|error| {
-                    if matches!(requested, dj_beatmodel::Device::Cpu) {
-                        return Err(error);
+fn load_into(session: &mut Session) {
+    if !session.tried {
+        session.tried = true;
+        if let (Some(installed), Some(library)) = (installed(), library()) {
+            let requested = wanted();
+            let loaded = BeatModel::load(&library, &installed.path, requested).or_else(|error| {
+                if matches!(requested, dj_beatmodel::Device::Cpu) {
+                    return Err(error);
+                }
+                eprintln!(
+                    "dj-engine: beat model GPU initialization failed ({error}); retrying on CPU"
+                );
+                BeatModel::load(&library, &installed.path, dj_beatmodel::Device::Cpu)
+            });
+            match loaded {
+                Ok(model) => {
+                    // Which provider actually took the session, and why not CUDA if it did not: a card that is
+                    // present but unusable and a card that is absent look the same from outside otherwise.
+                    match model.note() {
+                        Some(reason) => eprintln!(
+                            "dj-engine: beat model ready: {} ({}) — device {}, CUDA refused: {reason}",
+                            installed.entry.variant,
+                            installed.entry.license,
+                            model.device()
+                        ),
+                        None => eprintln!(
+                            "dj-engine: beat model ready: {} ({}) — device {}",
+                            installed.entry.variant,
+                            installed.entry.license,
+                            model.device()
+                        ),
                     }
-                    eprintln!("dj-engine: beat model GPU initialization failed ({error}); retrying on CPU");
-                    BeatModel::load(&library, &installed.path, dj_beatmodel::Device::Cpu)
-                });
-                match loaded {
-                    Ok(model) => {
-                        // Which provider actually took the session, and why not CUDA if it did not: a card that is
-                        // present but unusable and a card that is absent look the same from outside otherwise.
-                        match model.note() {
-                            Some(reason) => eprintln!(
-                                "dj-engine: beat model ready: {} ({}) — device {}, CUDA refused: {reason}",
-                                installed.entry.variant,
-                                installed.entry.license,
-                                model.device()
-                            ),
-                            None => eprintln!(
-                                "dj-engine: beat model ready: {} ({}) — device {}",
-                                installed.entry.variant,
-                                installed.entry.license,
-                                model.device()
-                            ),
-                        }
-                        *LOADED.lock().unwrap_or_else(|error| error.into_inner()) =
-                            Some((model.device(), model.note().map(str::to_string)));
-                        session.model = Some(model);
-                    }
-                    Err(error) => {
-                        *LOADED.lock().unwrap_or_else(|error| error.into_inner()) = None;
-                        eprintln!("dj-engine: {error}; using the built-in detector");
-                    }
+                    *LOADED.lock().unwrap_or_else(|error| error.into_inner()) =
+                        Some((model.device(), model.note().map(str::to_string)));
+                    session.model = Some(model);
+                }
+                Err(error) => {
+                    *LOADED.lock().unwrap_or_else(|error| error.into_inner()) = None;
+                    eprintln!("dj-engine: {error}; using the built-in detector");
                 }
             }
         }
+    }
+}
+
+/// Load every configured session now instead of on the first track.
+pub fn preload() {
+    pool().preload(load_into);
+}
+
+/// Дать модели посчитать: загружает при первом обращении, `None` — модели нет или она не встала.
+fn with_model<T>(work: impl FnOnce(&mut BeatModel) -> T) -> Option<T> {
+    pool().with_session(|session| {
+        load_into(session);
         session.model.as_mut().map(work)
     })
 }

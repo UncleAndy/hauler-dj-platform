@@ -105,40 +105,52 @@ pub fn available() -> bool {
     model_path().is_some() && library().is_some()
 }
 
+fn load_into(session: &mut Session) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    if !session.tried {
+        session.tried = true;
+        if let (Some(path), Some(library)) = (model_path(), library()) {
+            let requested = device();
+            let loaded = DualityModel::load(&library, &path, requested).or_else(|error| {
+                if requested == dj_ort::Device::Cpu {
+                    return Err(error);
+                }
+                eprintln!(
+                    "dj-engine: duality GPU initialization failed ({error}); retrying on CPU"
+                );
+                DualityModel::load(&library, &path, dj_ort::Device::Cpu)
+            });
+            match loaded {
+                Ok(model) => {
+                    eprintln!(
+                        "dj-engine: duality lead/backing ready (Apache-2.0), device {} {}",
+                        model.device(),
+                        model.note().unwrap_or("")
+                    );
+                    session.model = Some(model);
+                }
+                Err(error) => {
+                    eprintln!("dj-engine: {error}; Detailed writes no lead/backing fields");
+                }
+            }
+        }
+    }
+}
+
+/// Load every configured session now instead of on the first track.
+pub fn preload() {
+    pool().preload(load_into);
+}
+
 /// Give the graph a mono track: loads on first use.
 pub fn analyse(mono: &[f32], rate: f64, grid: Option<BarGrid>) -> Option<Summary> {
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
     pool().with_session(|session| {
-        if !session.tried {
-            session.tried = true;
-            if let (Some(path), Some(library)) = (model_path(), library()) {
-                let requested = device();
-                let loaded = DualityModel::load(&library, &path, requested).or_else(|error| {
-                    if requested == dj_ort::Device::Cpu {
-                        return Err(error);
-                    }
-                    eprintln!(
-                        "dj-engine: duality GPU initialization failed ({error}); retrying on CPU"
-                    );
-                    DualityModel::load(&library, &path, dj_ort::Device::Cpu)
-                });
-                match loaded {
-                    Ok(model) => {
-                        eprintln!(
-                            "dj-engine: duality lead/backing ready (Apache-2.0), device {} {}",
-                            model.device(),
-                            model.note().unwrap_or("")
-                        );
-                        session.model = Some(model);
-                    }
-                    Err(error) => {
-                        eprintln!("dj-engine: {error}; Detailed writes no lead/backing fields");
-                    }
-                }
-            }
-        }
+        load_into(session);
         session
             .model
             .as_mut()

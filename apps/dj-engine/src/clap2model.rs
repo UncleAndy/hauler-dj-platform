@@ -142,40 +142,50 @@ pub fn invalidate() {
     pool().invalidate();
 }
 
+fn load_into(session: &mut Session) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    if !session.tried {
+        session.tried = true;
+        if let (Some(path), Some(library)) = (model_path(), library()) {
+            let requested = device();
+            let loaded = Clap2Model::load(&library, &path, requested).or_else(|error| {
+                if requested == dj_ort::Device::Cpu {
+                    return Err(error);
+                }
+                eprintln!("dj-engine: CLAP2 GPU initialization failed ({error}); retrying on CPU");
+                Clap2Model::load(&library, &path, dj_ort::Device::Cpu)
+            });
+            match loaded {
+                Ok(model) => {
+                    eprintln!(
+                        "dj-engine: CLAP2 mood opinion ready: clap2-large-audioxl-s1B (Apache-2.0), device {} {}",
+                        model.device(),
+                        model.note().unwrap_or("")
+                    );
+                    session.model = Some(model);
+                }
+                Err(error) => {
+                    eprintln!("dj-engine: {error}; Detailed writes the proxy opinion only");
+                }
+            }
+        }
+    }
+}
+
+/// Load every configured session now instead of on the first track.
+pub fn preload() {
+    pool().preload(load_into);
+}
+
 /// Give the audio tower a mono track: loads on first use, `None` when there is no model.
 pub fn analyse(mono: &[f32], rate: f64) -> Option<MoodScores> {
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
     pool().with_session(|session| {
-        if !session.tried {
-            session.tried = true;
-            if let (Some(path), Some(library)) = (model_path(), library()) {
-                let requested = device();
-                let loaded = Clap2Model::load(&library, &path, requested).or_else(|error| {
-                    if requested == dj_ort::Device::Cpu {
-                        return Err(error);
-                    }
-                    eprintln!(
-                        "dj-engine: CLAP2 GPU initialization failed ({error}); retrying on CPU"
-                    );
-                    Clap2Model::load(&library, &path, dj_ort::Device::Cpu)
-                });
-                match loaded {
-                    Ok(model) => {
-                        eprintln!(
-                            "dj-engine: CLAP2 mood opinion ready: clap2-large-audioxl-s1B (Apache-2.0), device {} {}",
-                            model.device(),
-                            model.note().unwrap_or("")
-                        );
-                        session.model = Some(model);
-                    }
-                    Err(error) => {
-                        eprintln!("dj-engine: {error}; Detailed writes the proxy opinion only");
-                    }
-                }
-            }
-        }
+        load_into(session);
         session
             .model
             .as_mut()

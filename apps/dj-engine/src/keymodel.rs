@@ -77,23 +77,32 @@ pub fn invalidate() {
     pool().invalidate();
 }
 
-/// Give the model a CQT: loads on first use, `None` when there is no model or it did not load.
-fn with_model<T>(work: impl FnOnce(&mut KeyModel) -> T) -> Option<T> {
-    pool().with_session(|session| {
-        if !session.tried {
-            session.tried = true;
-            if let (Some(path), Some(library)) = (model_path(), library()) {
-                match KeyModel::load(&library, &path) {
-                    Ok(model) => {
-                        eprintln!("dj-engine: key model ready: openkeyscan3 (MIT)");
-                        session.model = Some(model);
-                    }
-                    Err(error) => {
-                        eprintln!("dj-engine: {error}; using the built-in key detector");
-                    }
+fn load_into(session: &mut Session) {
+    if !session.tried {
+        session.tried = true;
+        if let (Some(path), Some(library)) = (model_path(), library()) {
+            match KeyModel::load(&library, &path) {
+                Ok(model) => {
+                    eprintln!("dj-engine: key model ready: openkeyscan3 (MIT)");
+                    session.model = Some(model);
+                }
+                Err(error) => {
+                    eprintln!("dj-engine: {error}; using the built-in key detector");
                 }
             }
         }
+    }
+}
+
+/// Load every configured session now instead of on the first track.
+pub fn preload() {
+    pool().preload(load_into);
+}
+
+/// Give the model a CQT: loads on first use, `None` when there is no model or it did not load.
+fn with_model<T>(work: impl FnOnce(&mut KeyModel) -> T) -> Option<T> {
+    pool().with_session(|session| {
+        load_into(session);
         session.model.as_mut().map(work)
     })
 }
