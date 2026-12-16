@@ -26,8 +26,8 @@ from collections import Counter
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Options that mean "this control's value is relative" (rotary encoder, jog): our level actions expect an absolute
-# 0…1 value and our relative decoder only exists for directional (`browser_step`) actions, so such a control is
-# skipped rather than mapped to a door that jumps around.
+# 0…1 value, while our relative decoder only exists for directional browser actions. Relative encoder controls are
+# therefore mapped only when map_control gives browser_step/browser_place_step, and skipped otherwise.
 RELATIVE_OPTIONS = {"rot64", "rot64fast", "spread64", "selectknob", "diff", "hercjogfast"}
 
 # Owner's instruction (16.12): a GPL script may be *read as a description of behaviour* to find the equivalent of a
@@ -540,7 +540,7 @@ def map_control(group: str, key: str) -> str | None:
             "headGain": "cue_gain",
             "headMix": "cue_mix",
         }.get(key)
-    if group == "[Playlist]" and key == "SelectTrackKnob":
+    if group in ("[Playlist]", "[Library]") and key in ("SelectTrackKnob", "MoveVertical"):
         return "browser_step"
     return None
 
@@ -815,13 +815,15 @@ def build(mixxx_dir: str):
                 if level_action and not continuous:
                     continue
             else:
-                if any(tag in RELATIVE_OPTIONS for tag in tags):
-                    continue
                 # A 14-bit pair has its own lsb control; the msb control still sends a usable 7-bit course value.
                 if "fourteen-bit-lsb" in tags:
                     continue
                 action = map_control(group, key)
                 if not action:
+                    continue
+                # Relative-option encoders are only safe for directional browser actions: our profile decoder
+                # interprets CC values as signed steps for those, while other actions expect absolute 0..1 levels.
+                if any(tag in RELATIVE_OPTIONS for tag in tags) and action not in ("browser_step", "browser_place_step"):
                     continue
                 organ = parse_organ(status, midino)
                 if not organ:

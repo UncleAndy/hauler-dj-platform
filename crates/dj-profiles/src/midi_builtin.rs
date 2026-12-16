@@ -6,7 +6,7 @@
 //! п. 9, DJP-LIC-003/006). The action vocabulary and organ spelling belong to Hauler DJ. Regenerate with
 //! `python3 scripts/make-midi-profiles.py`.
 
-// 132 controllers, 5703 rows (4471 bindings + 1232 lamp rules); 12 presets carry only script-bound controls; 2 conflicting rows skipped.
+// 132 controllers, 5726 rows (4494 bindings + 1232 lamp rules); 12 presets carry only script-bound controls; 2 conflicting rows skipped.
 
 /// One compiled-in MIDI layout.
 pub struct Builtin {
@@ -568,6 +568,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.cc.34", "channel_fader_b"),
             ("midi.ch1.cc.48", "master_gain"),
             ("midi.ch1.cc.49", "cue_gain"),
+            ("midi.ch1.cc.50", "browser_step"),
             ("midi.ch1.cc.64", "crossfader"),
             ("midi.ch1.note.18", "deck_a.loop"),
             ("midi.ch1.note.19", "deck_a.loop"),
@@ -613,6 +614,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
         name: "Behringer_CMD_STUDIO_4a",
         title: "Behringer CMD STUDIO 4a",
         bindings: &[
+            ("midi.ch1.cc.1", "browser_step"),
             ("midi.ch1.cc.112", "channel_fader_a"),
             ("midi.ch1.cc.114", "crossfader"),
             ("midi.ch1.cc.122", "cue_mix"),
@@ -849,6 +851,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
         name: "DJ_Tech_MIX_101",
         title: "DJ-Tech MIX-101",
         bindings: &[
+            ("midi.ch1.cc.17", "browser_step"),
             ("midi.ch1.cc.33", "channel_fader_a"),
             ("midi.ch1.cc.34", "channel_fader_b"),
             ("midi.ch1.cc.35", "crossfader"),
@@ -1113,6 +1116,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.note.32", "deck_a.nudge_back"),
             ("midi.ch1.note.33", "deck_a.nudge_forward"),
             ("midi.ch1.note.5", "deck_a.play"),
+            ("midi.ch16.cc.0", "browser_step"),
             ("midi.ch16.cc.12", "cue_gain"),
             ("midi.ch16.cc.13", "cue_mix"),
             ("midi.ch16.cc.8", "crossfader"),
@@ -1250,6 +1254,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.note.27", "channel_cue_a"),
             ("midi.ch1.note.5", "deck_a.play"),
             ("midi.ch1.note.6", "deck_a.slip"),
+            ("midi.ch16.cc.0", "browser_step"),
             ("midi.ch16.cc.8", "crossfader"),
             ("midi.ch2.cc.22", "channel_gain_b"),
             ("midi.ch2.cc.28", "channel_fader_b"),
@@ -1455,6 +1460,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.cc.21", "channel_eq_low_b"),
             ("midi.ch1.cc.22", "channel_gain_a"),
             ("midi.ch1.cc.23", "cue_mix"),
+            ("midi.ch1.cc.26", "browser_step"),
             ("midi.ch1.cc.28", "channel_gain_b"),
             ("midi.ch1.cc.8", "channel_eq_high_a"),
             ("midi.ch1.cc.9", "channel_eq_high_b"),
@@ -1547,6 +1553,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
         title: "Hercules DJControl Inpulse 200",
         bindings: &[
             ("midi.ch1.cc.0", "crossfader"),
+            ("midi.ch1.cc.1", "browser_step"),
             ("midi.ch2.cc.0", "channel_fader_a"),
             ("midi.ch2.cc.5", "channel_gain_a"),
             ("midi.ch2.cc.8", "deck_a.pitch"),
@@ -1612,6 +1619,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
         title: "Hercules DJControl Inpulse 300",
         bindings: &[
             ("midi.ch1.cc.0", "crossfader"),
+            ("midi.ch1.cc.1", "browser_step"),
             ("midi.ch2.cc.0", "channel_fader_a"),
             ("midi.ch2.cc.5", "channel_gain_a"),
             ("midi.ch2.cc.8", "deck_a.pitch"),
@@ -2393,7 +2401,9 @@ pub static MIDI_PROFILES: &[Builtin] = &[
     Builtin {
         name: "Hercules_DJ_Control_MP3_e2_MP3_LE_Glow",
         title: "Hercules DJ Control MP3 e2 / MP3 LE / Glow",
-        bindings: &[("midi.ch1.cc.56", "crossfader")],
+        bindings: &[
+            ("midi.ch1.cc.56", "crossfader"),
+        ],
     },
     Builtin {
         name: "Hercules_DJ_Control_Steel",
@@ -2533,6 +2543,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.cc.20", "channel_eq_mid_a"),
             ("midi.ch1.cc.21", "channel_eq_mid_b"),
             ("midi.ch1.cc.23", "master_gain"),
+            ("midi.ch1.cc.26", "browser_step"),
             ("midi.ch1.cc.8", "channel_eq_low_a"),
             ("midi.ch1.cc.9", "channel_eq_low_b"),
             ("midi.ch1.note.51", "deck_a.reverse"),
@@ -2949,6 +2960,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch2.pb", "deck_b.pitch"),
             ("midi.ch3.cc.1", "crossfader"),
             ("midi.ch3.cc.3", "master_gain"),
+            ("midi.ch3.cc.4", "browser_step"),
             ("midi.ch3.note.5", "deck_a.load"),
             ("midi.ch3.note.6", "deck_b.load"),
         ],
@@ -2985,6 +2997,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch2.note.9", "deck_b.hotcue_1"),
             ("midi.ch3.cc.1", "crossfader"),
             ("midi.ch3.cc.3", "master_gain"),
+            ("midi.ch3.cc.4", "browser_step"),
             ("midi.ch3.cc.7", "cue_mix"),
             ("midi.ch3.note.5", "deck_a.load"),
             ("midi.ch3.note.6", "deck_b.load"),
@@ -3383,6 +3396,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch16.cc.10", "cue_gain"),
             ("midi.ch16.cc.14", "crossfader"),
             ("midi.ch16.cc.15", "master_gain"),
+            ("midi.ch16.cc.5", "browser_step"),
             ("midi.ch16.cc.9", "cue_mix"),
             ("midi.ch16.note.1", "deck_a.load"),
             ("midi.ch16.note.2", "deck_b.load"),
@@ -3552,6 +3566,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.note.43", "deck_a.nudge_forward"),
             ("midi.ch1.note.44", "deck_a.nudge_back"),
             ("midi.ch1.note.5", "deck_a.cue"),
+            ("midi.ch16.cc.0", "browser_step"),
             ("midi.ch16.cc.8", "crossfader"),
             ("midi.ch16.note.2", "deck_a.load"),
             ("midi.ch16.note.3", "deck_b.load"),
@@ -4165,6 +4180,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
         bindings: &[
             ("midi.ch1.cc.36", "deck_a.pitch"),
             ("midi.ch1.cc.37", "deck_b.pitch"),
+            ("midi.ch1.cc.68", "browser_step"),
             ("midi.ch1.note.12", "deck_a.load"),
             ("midi.ch1.note.14", "deck_b.load"),
             ("midi.ch1.note.15", "deck_a.sync"),
@@ -4289,6 +4305,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
         bindings: &[
             ("midi.ch1.cc.10", "crossfader"),
             ("midi.ch1.cc.23", "master_gain"),
+            ("midi.ch1.cc.26", "browser_step"),
             ("midi.ch1.cc.8", "channel_fader_a"),
             ("midi.ch1.cc.9", "channel_fader_b"),
             ("midi.ch1.note.51", "deck_a.cue"),
@@ -4493,6 +4510,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch2.note.92", "deck_b.sync"),
             ("midi.ch7.cc.13", "cue_gain"),
             ("midi.ch7.cc.31", "crossfader"),
+            ("midi.ch7.cc.64", "browser_step"),
             ("midi.ch7.note.70", "deck_a.load"),
             ("midi.ch7.note.71", "deck_b.load"),
             ("midi.ch8.note.0", "deck_a.hotcue_1"),
@@ -4633,6 +4651,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch2.note.92", "deck_b.sync"),
             ("midi.ch7.cc.12", "cue_mix"),
             ("midi.ch7.cc.31", "crossfader"),
+            ("midi.ch7.cc.64", "browser_step"),
             ("midi.ch7.note.70", "deck_a.load"),
             ("midi.ch7.note.71", "deck_b.load"),
             ("midi.ch8.note.0", "deck_a.hotcue_1"),
@@ -5054,6 +5073,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch4.note.32", "deck_d.slip"),
             ("midi.ch4.note.77", "deck_d.loop"),
             ("midi.ch4.note.80", "deck_d.loop"),
+            ("midi.ch7.cc.64", "browser_step"),
             ("midi.ch7.note.70", "deck_a.load"),
             ("midi.ch7.note.71", "deck_b.load"),
             ("midi.ch7.note.72", "deck_c.load"),
@@ -5230,6 +5250,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch2.note.79", "deck_b.hotcue_4"),
             ("midi.ch2.note.94", "deck_b.cue"),
             ("midi.ch5.cc.3", "cue_gain"),
+            ("midi.ch5.cc.66", "browser_step"),
             ("midi.ch5.cc.67", "cue_gain"),
             ("midi.ch5.cc.69", "crossfader"),
         ],
@@ -5484,6 +5505,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.cc.46", "channel_eq_low_a"),
             ("midi.ch1.cc.49", "channel_fader_a"),
             ("midi.ch1.cc.51", "cue_mix"),
+            ("midi.ch1.cc.57", "browser_step"),
             ("midi.ch1.cc.58", "crossfader"),
             ("midi.ch1.note.12", "deck_a.loop"),
             ("midi.ch1.note.13", "deck_a.loop"),
@@ -5845,7 +5867,9 @@ pub static MIDI_PROFILES: &[Builtin] = &[
     Builtin {
         name: "Stanton_SCS_1d_unfinished",
         title: "Stanton SCS.1d (unfinished)",
-        bindings: &[("midi.ch1.cc.0", "crossfader")],
+        bindings: &[
+            ("midi.ch1.cc.0", "crossfader"),
+        ],
     },
     Builtin {
         name: "Stanton_SCS_1m",
@@ -6201,6 +6225,8 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch5.cc.18", "cue_gain"),
             ("midi.ch5.cc.19", "cue_mix"),
             ("midi.ch5.cc.20", "master_gain"),
+            ("midi.ch5.note.55", "browser_step"),
+            ("midi.ch5.note.56", "browser_step"),
             ("midi.lights.ch1.note.34.playing_a", "yellow"),
             ("midi.lights.ch1.note.35.paused_a", "yellow"),
             ("midi.lights.ch1.note.36.synced_a", "yellow"),
@@ -6363,6 +6389,7 @@ pub static MIDI_PROFILES: &[Builtin] = &[
         title: "Vestax VCI-400",
         bindings: &[
             ("midi.ch1.cc.20", "crossfader"),
+            ("midi.ch15.cc.40", "browser_step"),
             ("midi.ch15.cc.42", "cue_mix"),
             ("midi.ch15.cc.43", "master_gain"),
             ("midi.ch3.cc.1", "deck_a.sync"),

@@ -947,7 +947,13 @@ void EmulatorModel::rotate(const QString &id, double delta)
         return;
     }
     const quint8 channel = static_cast<quint8>(row.channel & 0x0f);
-    const int raw = std::clamp(static_cast<int>(std::lround(64.0 + delta)), 0, 127);
+    const int ticks = static_cast<int>(std::lround(delta));
+    int raw = 64;
+    if (ticks > 0) {
+        raw = std::clamp(ticks, 1, 63);
+    } else if (ticks < 0) {
+        raw = std::clamp(128 + ticks, 65, 127);
+    }
     QByteArray message;
     message.append(static_cast<char>(0xb0 | channel));
     message.append(static_cast<char>(row.number & 0x7f));
