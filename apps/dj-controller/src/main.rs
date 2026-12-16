@@ -343,10 +343,10 @@ impl F1Modifiers {
     }
 }
 
-/// Source frames per second one relative jog tick asks for. The emulator accumulates one tick per
-/// four pixels of drag, so a normal flick asks for roughly the deck's own speed while a slow turn
-/// creeps — the same relation the S4's `scratch_scale` gives its wheel.
-const JOG_FRAMES_PER_TICK: f64 = 9_600.0;
+/// Source frames one relative jog tick moves: a DDJ-class platter is 720 ticks a turn, and one
+/// turn at 33⅓ rpm is 1.8 seconds of 48 kHz material — `48000 * 1.8 / 720 = 120` frames a tick.
+/// The worker turns ticks per second into a hand speed, so a half turn moves half a turn of audio.
+const JOG_FRAMES_PER_TICK: f64 = 120.0;
 
 fn f1_commands(
     event: &dj_controller_core::ControlEvent,
@@ -514,8 +514,10 @@ fn f1_commands(
         // is the release. The engine releases a silent hand by itself after a quarter of a second,
         // so a missed release cannot leave a deck held for ever.
         dj_controller_core::Action::DeckJog { deck } => {
-            let step = f64::from(event.value);
-            if step == 0.0 {
+            // The worker turns relative steps into ticks per second, so the deck moves by the
+            // rotation rather than by how fast the mouse events happened to arrive.
+            let tick_rate = f64::from(event.value);
+            if tick_rate == 0.0 {
                 commands.push(dj_domain::DjCommand::Hand {
                     deck: deck_id(deck),
                     speed: 0.0,
@@ -524,7 +526,7 @@ fn f1_commands(
             } else {
                 commands.push(dj_domain::DjCommand::Hand {
                     deck: deck_id(deck),
-                    speed: step * JOG_FRAMES_PER_TICK,
+                    speed: tick_rate * JOG_FRAMES_PER_TICK,
                     held: true,
                 });
             }
@@ -760,6 +762,9 @@ fn midi_worker(
     let mut last_flush = std::time::Instant::now();
     let mut last_refresh = std::time::Instant::now();
     let mut said_present_at: Option<std::time::Instant> = None;
+    // When each deck's jog last spoke: a relative encoder sends distance, and the hand speed is
+    // distance over the time between reports. Reset on release (centre) so a new grab starts fresh.
+    let mut jog_last: [Option<std::time::Instant>; 4] = [None; 4];
     loop {
         if (!rules.is_empty() || !value_rules.is_empty()) && output.is_some() {
             if refresh_ms > 0
@@ -839,7 +844,23 @@ fn midi_worker(
         let mut controls = midi::pair14_controls(message, &pair14, &mut pair14_state);
         controls.extend(midi::controls_for(message, &view, &shift, &mut pressed));
         if let Ok(state) = playing.lock() {
-            for control in controls {
+            for mut control in controls {
+                if let Some(deck) = control.jog_deck {
+                    let index = usize::from(deck.min(3));
+                    if control.event.value == 0.0 {
+                        jog_last[index] = None;
+                    } else {
+                        let now = std::time::Instant::now();
+                        let elapsed = jog_last[index]
+                            .map(|last| now.saturating_duration_since(last).as_secs_f64())
+                            .filter(|elapsed| *elapsed > 0.0)
+                            .unwrap_or(0.016);
+                        jog_last[index] = Some(now);
+                        // A pause longer than the engine's hand silence is a new grab, not one giant step.
+                        let dt = elapsed.clamp(0.004, 0.25);
+                        control.event.value = (f64::from(control.event.value) / dt) as f32;
+                    }
+                }
                 let commands = f1_commands(&control.event, &mut modifiers, &state, &bindings);
                 if control.coalesce {
                     for command in commands {

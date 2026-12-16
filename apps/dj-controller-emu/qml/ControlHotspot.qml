@@ -24,6 +24,12 @@ Item {
 
     readonly property bool round: kind === "knob" || kind === "rotary" || kind === "indicator"
     readonly property bool interactive: root.hasInput || root.localControl
+    // A jog platter is a big endless encoder: a DDJ-class wheel is 720 ticks a revolution, so a
+    // drag across the platter width sends one turn and a half-platter drag sends half a turn.
+    readonly property bool jogPlatter: kind === "rotary"
+            && ((label + " " + detail).toLowerCase().indexOf("jog") >= 0
+                || (label + " " + detail).toLowerCase().indexOf("platter") >= 0
+                || (label + " " + detail).toLowerCase().indexOf("scratch") >= 0)
 
     Rectangle {
         visible: root.lit > 0
@@ -202,11 +208,18 @@ Item {
                 const deltaPx = (mouse.x - lastX) + (lastY - mouse.y)
                 lastX = mouse.x
                 lastY = mouse.y
-                root.spinAngle += deltaPx * 1.5
-                rotaryTicks += deltaPx * 0.25
+                if (root.jogPlatter) {
+                    rotaryTicks += deltaPx * 720.0 / Math.max(root.width, 1.0)
+                } else {
+                    root.spinAngle += deltaPx * 1.5
+                    rotaryTicks += deltaPx * 0.25
+                }
                 const ticks = Math.trunc(rotaryTicks)
                 if (ticks !== 0) {
                     rotaryTicks -= ticks
+                    if (root.jogPlatter) {
+                        root.spinAngle += ticks * 0.5
+                    }
                     if (root.hasInput) {
                         Emu.rotate(root.controlId, ticks)
                     }
@@ -248,11 +261,13 @@ Item {
             if (root.kind === "rotary") {
                 // A wheel notch is 120 units and one detent of the encoder; accumulate partial
                 // trackpad deltas so smooth scrolling still sends one tick when it reaches a notch.
-                wheelTicks += wheel.angleDelta.y / 120.0
+                // On a jog one notch means fifteen degrees of the 720-tick platter.
+                const perNotch = root.jogPlatter ? 30.0 : 1.0
+                wheelTicks += (wheel.angleDelta.y / 120.0) * perNotch
                 const ticks = Math.trunc(wheelTicks)
                 if (ticks !== 0) {
                     wheelTicks -= ticks
-                    root.spinAngle += ticks * 15
+                    root.spinAngle += root.jogPlatter ? ticks * 0.5 : ticks * 15
                     if (root.hasInput) {
                         Emu.rotate(root.controlId, ticks)
                     }
