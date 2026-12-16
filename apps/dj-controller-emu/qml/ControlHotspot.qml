@@ -197,6 +197,9 @@ Item {
                 lastY = mouse.y
                 rotaryTicks = 0
                 wheelTicks = 0
+                if (root.kind === "rotary") {
+                    Emu.touch(root.controlId, true)
+                }
                 dragging = true
             }
         }
@@ -239,17 +242,23 @@ Item {
         onReleased: function (mouse) {
             if (root.kind === "button" && root.hasInput) {
                 Emu.press(root.controlId, false)
-            } else if (root.kind === "rotary" && root.hasInput) {
+            } else if (root.kind === "rotary") {
+                Emu.touch(root.controlId, false)
                 // Centre tells a relative jog the hand let go (browser encoders ignore it).
-                Emu.rotate(root.controlId, 0)
+                if (root.hasInput) {
+                    Emu.rotate(root.controlId, 0)
+                }
             }
             dragging = false
         }
         onCanceled: {
             if (root.kind === "button" && root.hasInput) {
                 Emu.press(root.controlId, false)
-            } else if (root.kind === "rotary" && root.hasInput) {
-                Emu.rotate(root.controlId, 0)
+            } else if (root.kind === "rotary") {
+                Emu.touch(root.controlId, false)
+                if (root.hasInput) {
+                    Emu.rotate(root.controlId, 0)
+                }
             }
             dragging = false
         }

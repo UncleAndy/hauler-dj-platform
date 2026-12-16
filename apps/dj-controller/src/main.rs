@@ -531,6 +531,15 @@ fn f1_commands(
                 });
             }
         }
+        // The platter's touch sensor stops the motor while the hand rests on the top and lets it
+        // carry on when the hand lifts, even if the platter did not move.
+        dj_controller_core::Action::DeckJogTouch { deck } => {
+            commands.push(dj_domain::DjCommand::Hand {
+                deck: deck_id(deck),
+                speed: 0.0,
+                held: event.value > 0.5,
+            });
+        }
         dj_controller_core::Action::ChannelCue { channel } if event.value > 0.5 => {
             let index = usize::from(channel);
             commands.push(dj_domain::DjCommand::SetChannelCue {

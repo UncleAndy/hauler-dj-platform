@@ -625,6 +625,7 @@ Rectangle {
     }
 
     property var pushActions: devicesBlock.deckActionNames().concat([
+        "deck_a.jog_touch", "deck_b.jog_touch", "deck_c.jog_touch", "deck_d.jog_touch",
         "channel_cue_a", "channel_cue_b", "channel_cue_c", "channel_cue_d",
         "browser_show", "browser_place_step_up", "browser_place_step_down", "browser_place_toggle",
         "load_stopped_left", "load_stopped_right", "record"])
@@ -1176,7 +1177,7 @@ Rectangle {
             const rest = deck[2].replace("hotcue_", "Hotcue ").replace("pad_loop_", "Pad loop ")
                 .replace("beatjump_forward", "Beat jump +").replace("beatjump_back", "Beat jump −")
                 .replace("nudge_forward", "Nudge +").replace("nudge_back", "Nudge −")
-                .replace("jog", "Jog wheel");
+                .replace("jog_touch", "Jog touch").replace("jog", "Jog wheel");
             return deck[1].toUpperCase() + " · " + rest.charAt(0).toUpperCase() + rest.slice(1);
         }
         const channel = /^channel_(fader|cue|gain)_([a-d])$/.exec(action);

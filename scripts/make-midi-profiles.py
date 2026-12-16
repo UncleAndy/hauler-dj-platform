@@ -90,6 +90,8 @@ def script_action(file_stem: str, group: str, key: str, midino: str) -> str | No
                 return f"deck_{deck}.sync"
             if key == "PioneerDDJ400.cycleTempoRange" and number == 0x60:
                 return f"deck_{deck}.sync"
+            if key == "PioneerDDJ400.jogTouch" and number in (0x36, 0x67):
+                return f"deck_{deck}.jog_touch"
         return None
     if file_stem != "Akai-LPD8-RK":
         return None

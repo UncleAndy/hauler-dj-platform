@@ -717,6 +717,7 @@ void EmulatorModel::markShadowedRows(bool notify)
     for (Row &row : m_rows) {
         row.shadowed = false;
         row.longPressId.clear();
+        row.touchId.clear();
     }
     for (int i = 0; i < m_rows.size(); ++i) {
         Row &row = m_rows[i];
@@ -737,6 +738,13 @@ void EmulatorModel::markShadowedRows(bool notify)
                 if (longPress && earlier.hasInput && earlier.kind == QLatin1String("button")
                     && m_rows[j].longPressId.isEmpty()) {
                     m_rows[j].longPressId = row.id;
+                }
+                const bool jogTouch = haystack.contains(QStringLiteral("jog"))
+                                      && haystack.contains(QStringLiteral("touch"));
+                if (jogTouch && earlier.hasInput && earlier.kind == QLatin1String("rotary")
+                    && row.hasInput && row.kind == QLatin1String("button")
+                    && m_rows[j].touchId.isEmpty()) {
+                    m_rows[j].touchId = row.id;
                 }
                 break;
             }
@@ -1084,6 +1092,31 @@ void EmulatorModel::setValue(const QString &id, double value)
     }
 }
 
+void EmulatorModel::touch(const QString &id, bool down)
+{
+    const auto found = m_indexById.constFind(id);
+    if (found == m_indexById.constEnd()) {
+        return;
+    }
+    const Row &row = m_rows.at(found.value());
+    if (row.touchId.isEmpty()) {
+        return;
+    }
+    const auto target = m_indexById.constFind(row.touchId);
+    if (target == m_indexById.constEnd()) {
+        return;
+    }
+    const int touchIndex = target.value();
+    if (touchIndex < 0 || touchIndex >= m_rows.size()) {
+        return;
+    }
+    const Row &touchRow = m_rows.at(touchIndex);
+    if (!touchRow.hasInput || touchRow.kind != QLatin1String("button")) {
+        return;
+    }
+    sendButtonState(touchIndex, down);
+}
+
 void EmulatorModel::rotate(const QString &id, double delta)
 {
     const auto found = m_indexById.constFind(id);
@@ -1351,6 +1384,7 @@ QByteArray EmulatorModel::dumpJson() const
         item.insert(QStringLiteral("shadowed"), row.shadowed);
         item.insert(QStringLiteral("levelMeter"), row.levelMeter);
         item.insert(QStringLiteral("longPress"), row.longPressId);
+        item.insert(QStringLiteral("touch"), row.touchId);
         rows.append(item);
     }
     root.insert(QStringLiteral("elements"), rows);

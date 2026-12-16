@@ -116,6 +116,7 @@ public:
     Q_INVOKABLE void press(const QString &id, bool down);
     Q_INVOKABLE void setValue(const QString &id, double value);
     Q_INVOKABLE void rotate(const QString &id, double delta);
+    Q_INVOKABLE void touch(const QString &id, bool down);
     Q_INVOKABLE void receiveMidi(const QByteArray &message);
 
     // JSON summary for `--dump` and self-checks.
@@ -167,6 +168,7 @@ private:
         bool peakMeter = false;
         bool shadowed = false; // an earlier row draws the same physical hotspot
         QString longPressId;   // alternate MIDI address sent while this button is held
+        QString touchId;       // platter touch sensor note sent on press/release of a rotary
         bool buttonHeld = false;
         bool longPressFired = false;
     };

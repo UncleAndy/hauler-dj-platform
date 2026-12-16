@@ -6,7 +6,7 @@
 //! п. 9, DJP-LIC-003/006). The action vocabulary and organ spelling belong to Hauler DJ. Regenerate with
 //! `python3 scripts/make-midi-profiles.py`.
 
-// 132 controllers, 5972 rows (4740 bindings + 1232 lamp rules); 12 presets carry only script-bound controls; 2 conflicting rows skipped.
+// 132 controllers, 5976 rows (4744 bindings + 1232 lamp rules); 12 presets carry only script-bound controls; 2 conflicting rows skipped.
 
 /// One compiled-in MIDI layout.
 pub struct Builtin {
@@ -4581,10 +4581,12 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.cc.35", "deck_a.jog"),
             ("midi.ch1.cc.4", "channel_gain_a"),
             ("midi.ch1.cc.41", "deck_a.jog"),
+            ("midi.ch1.note.103", "deck_a.jog_touch"),
             ("midi.ch1.note.11", "deck_a.play"),
             ("midi.ch1.note.12", "deck_a.cue"),
             ("midi.ch1.note.16", "deck_a.loop"),
             ("midi.ch1.note.17", "deck_a.loop"),
+            ("midi.ch1.note.54", "deck_a.jog_touch"),
             ("midi.ch1.note.71", "deck_a.reverse"),
             ("midi.ch1.note.72", "deck_a.play"),
             ("midi.ch1.note.77", "deck_a.loop"),
@@ -4616,10 +4618,12 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch2.cc.35", "deck_b.jog"),
             ("midi.ch2.cc.4", "channel_gain_b"),
             ("midi.ch2.cc.41", "deck_b.jog"),
+            ("midi.ch2.note.103", "deck_b.jog_touch"),
             ("midi.ch2.note.11", "deck_b.play"),
             ("midi.ch2.note.12", "deck_b.cue"),
             ("midi.ch2.note.16", "deck_b.loop"),
             ("midi.ch2.note.17", "deck_b.loop"),
+            ("midi.ch2.note.54", "deck_b.jog_touch"),
             ("midi.ch2.note.71", "deck_b.reverse"),
             ("midi.ch2.note.72", "deck_b.play"),
             ("midi.ch2.note.77", "deck_b.loop"),

@@ -140,8 +140,8 @@ pub fn resolve(action: Action, state: &ActionState) -> Vec<DjCommand> {
             amount: if forward { 0.02 } else { -0.02 },
         }],
         // A jog turn is relative and has no key that could supply its speed; the controller service
-        // answers it from the relative step directly.
-        Action::DeckJog { .. } => Vec::new(),
+        // answers it from the relative step directly. The touch sensor is a hold, not a key either.
+        Action::DeckJog { .. } | Action::DeckJogTouch { .. } => Vec::new(),
         Action::DeckPadLoop { deck, slot } => vec![DjCommand::SetPadLoop {
             deck: deck_id(deck),
             slot,

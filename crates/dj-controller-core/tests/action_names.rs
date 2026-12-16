@@ -59,6 +59,7 @@ fn everything() -> Vec<Action> {
             forward: false,
         });
         all.push(Action::DeckJog { deck });
+        all.push(Action::DeckJogTouch { deck });
         for slot in 1..=8u8 {
             all.push(Action::Hotcue { deck, slot });
             all.push(Action::DeckPadLoop { deck, slot });
@@ -112,6 +113,7 @@ fn the_discrete_half_names_every_switch_and_no_level() {
         Action::MasterGain,
         Action::DeckPitch { deck: 0 },
         Action::DeckJog { deck: 0 },
+        Action::DeckJogTouch { deck: 0 },
     ];
     for level in &levels {
         assert!(
