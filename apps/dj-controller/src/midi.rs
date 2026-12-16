@@ -33,8 +33,11 @@ pub struct MidiControl {
     pub event: ControlEvent,
     /// `true` for a continuous level (a fader/knob position the engine only needs the latest of).
     pub coalesce: bool,
-    /// The deck a relative jog event belongs to, so the worker can turn ticks into a rate.
+    /// The deck a relative jog or its touch sensor belongs to, so the worker can turn ticks into
+    /// a rate and keep a touched platter held.
     pub jog_deck: Option<u8>,
+    /// `true` for the platter touch sensor, `false` for relative jog rotation.
+    pub jog_touch: bool,
 }
 
 /// Profile settings that describe controller-local layers (`midi.layers`, `midi.layer_select`).
@@ -197,6 +200,7 @@ pub fn pair14_controls(
                 event: ControlEvent::level(key, f32::from(fourteen) / 16_383.0),
                 coalesce: true,
                 jog_deck: None,
+                jog_touch: false,
             });
         }
     }
@@ -273,6 +277,7 @@ pub fn controls_for(
             event,
             coalesce: false,
             jog_deck: None,
+            jog_touch: false,
         }];
     }
 
@@ -280,6 +285,11 @@ pub fn controls_for(
         return Vec::new();
     };
     let action = Action::parse(&action_text);
+    let (jog_deck, jog_touch) = match action {
+        Some(Action::DeckJog { deck }) => (Some(deck), false),
+        Some(Action::DeckJogTouch { deck }) => (Some(deck), true),
+        _ => (None, false),
+    };
     let is_relative = raw_cc.is_some()
         && matches!(
             action,
@@ -290,17 +300,14 @@ pub fn controls_for(
             return Vec::new();
         };
         let step = relative_delta(value);
-        let jog_deck = match action {
-            Some(Action::DeckJog { deck }) => Some(deck),
-            _ => None,
-        };
         if step == 0 {
             // A relative jog is held while it turns: centre on release tells the deck to let go.
-            if jog_deck.is_some() {
+            if jog_deck.is_some() && !jog_touch {
                 return vec![MidiControl {
                     event: ControlEvent::level(organ, 0.0),
                     coalesce: false,
                     jog_deck,
+                    jog_touch,
                 }];
             }
             return Vec::new();
@@ -309,6 +316,7 @@ pub fn controls_for(
             event: ControlEvent::level(organ, step as f32),
             coalesce: false,
             jog_deck,
+            jog_touch,
         }];
     }
     let is_level = action.is_some_and(|action| !action.discrete());
@@ -317,13 +325,15 @@ pub fn controls_for(
             vec![MidiControl {
                 event: ControlEvent::level(organ, level.clamp(0.0, 1.0)),
                 coalesce: true,
-                jog_deck: None,
+                jog_deck,
+                jog_touch,
             }]
         }
         MidiKind::Note(_) | MidiKind::ProgramChange(_) => vec![MidiControl {
             event: ControlEvent::button(organ, button_level.unwrap_or(false)),
             coalesce: false,
-            jog_deck: None,
+            jog_deck,
+            jog_touch,
         }],
         // A switch on a continuous controller: only the crossing of the middle is a press or a release.
         MidiKind::ControlChange(_) | MidiKind::PitchBend => {
@@ -333,7 +343,8 @@ pub fn controls_for(
             vec![MidiControl {
                 event,
                 coalesce: false,
-                jog_deck: None,
+                jog_deck,
+                jog_touch,
             }]
         }
     }

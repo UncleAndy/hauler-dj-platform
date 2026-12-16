@@ -774,7 +774,39 @@ fn midi_worker(
     // When each deck's jog last spoke: a relative encoder sends distance, and the hand speed is
     // distance over the time between reports. Reset on release (centre) so a new grab starts fresh.
     let mut jog_last: [Option<std::time::Instant>; 4] = [None; 4];
+    // A platter touch sensor is a held state, not an event: the engine gives a silent hand back
+    // after 250 ms, so a touched deck has to be kept alive by a heartbeat until the hand lifts.
+    let mut jog_touched: [bool; 4] = [false; 4];
+    let mut jog_speed: [f64; 4] = [0.0; 4];
+    let mut jog_last_tick: [Option<std::time::Instant>; 4] = [None; 4];
+    let mut jog_last_sent: [Option<std::time::Instant>; 4] = [None; 4];
     loop {
+        for index in 0..4 {
+            if !jog_touched[index] {
+                continue;
+            }
+            let now = std::time::Instant::now();
+            let due = jog_last_sent[index].is_none_or(|at| {
+                now.saturating_duration_since(at) >= std::time::Duration::from_millis(100)
+            });
+            if due {
+                let moving = jog_last_tick[index].is_some_and(|at| {
+                    now.saturating_duration_since(at) <= std::time::Duration::from_millis(60)
+                });
+                let speed = if moving { jog_speed[index] } else { 0.0 };
+                send_named(
+                    &mut link,
+                    &endpoint,
+                    "MIDI",
+                    &[dj_domain::DjCommand::Hand {
+                        deck: deck_id(index as u8),
+                        speed,
+                        held: true,
+                    }],
+                );
+                jog_last_sent[index] = Some(now);
+            }
+        }
         if (!rules.is_empty() || !value_rules.is_empty()) && output.is_some() {
             if refresh_ms > 0
                 && last_refresh.elapsed() >= std::time::Duration::from_millis(refresh_ms)
@@ -856,10 +888,21 @@ fn midi_worker(
             for mut control in controls {
                 if let Some(deck) = control.jog_deck {
                     let index = usize::from(deck.min(3));
-                    if control.event.value == 0.0 {
+                    let now = std::time::Instant::now();
+                    if control.jog_touch {
+                        let touched = control.event.value > 0.5;
+                        jog_touched[index] = touched;
+                        jog_speed[index] = 0.0;
+                        jog_last_tick[index] = None;
                         jog_last[index] = None;
+                        jog_last_sent[index] = if touched { Some(now) } else { None };
+                    } else if control.event.value == 0.0 {
+                        jog_touched[index] = false;
+                        jog_speed[index] = 0.0;
+                        jog_last_tick[index] = None;
+                        jog_last[index] = None;
+                        jog_last_sent[index] = None;
                     } else {
-                        let now = std::time::Instant::now();
                         let elapsed = jog_last[index]
                             .map(|last| now.saturating_duration_since(last).as_secs_f64())
                             .filter(|elapsed| *elapsed > 0.0)
@@ -868,6 +911,11 @@ fn midi_worker(
                         // A pause longer than the engine's hand silence is a new grab, not one giant step.
                         let dt = elapsed.clamp(0.004, 0.25);
                         control.event.value = (f64::from(control.event.value) / dt) as f32;
+                        if jog_touched[index] {
+                            jog_speed[index] = f64::from(control.event.value) * JOG_FRAMES_PER_TICK;
+                            jog_last_tick[index] = Some(now);
+                            jog_last_sent[index] = Some(now);
+                        }
                     }
                 }
                 let commands = f1_commands(&control.event, &mut modifiers, &state, &bindings);
