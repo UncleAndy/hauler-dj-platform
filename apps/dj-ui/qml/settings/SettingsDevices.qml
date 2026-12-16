@@ -347,20 +347,6 @@ Rectangle {
             }
         }
 
-        // The table owns the wheel while the pointer is over it: when its list is at an end, or
-        // when the rows fit without scrolling, the event is consumed here instead of scrolling the
-        // settings page or reaching the deck window behind (owner's report).
-        WheelHandler {
-            objectName: "deviceRowsWheel"
-            onWheel: function (event) {
-                const maxY = Math.max(0, deviceList.contentHeight - deviceList.height);
-                const step = event.pixelDelta.y !== 0 ? event.pixelDelta.y
-                                                      : event.angleDelta.y / 120.0 * 60.0;
-                deviceList.contentY = Math.max(0, Math.min(maxY, deviceList.contentY - step));
-                event.accepted = true;
-            }
-        }
-
         delegate: Rectangle {
             property string modelName: ""
             property string statusText: ""
@@ -448,6 +434,29 @@ Rectangle {
                 // must show the profile it runs, not the one the previous row had (owner's report, 01.12).
                 onClicked: devicesBlock.selectIndex(index)
             }
+        }
+    }
+
+    // The table owns the wheel wherever the pointer is on it — rows, the header or its own scroll bar. A thin
+    // MouseArea above them takes the wheel before the page's Flickable sees it (acceptedButtons: NoButton lets every
+    // click through to the row switch and its MouseArea), scrolls the list itself and clamps it at both ends. An
+    // event that reaches the last controller therefore does nothing instead of scrolling the page behind it.
+    MouseArea {
+        id: deviceRowsWheel
+        objectName: "deviceRowsWheel"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: headerRow.top
+        anchors.bottom: deviceList.bottom
+        z: 2
+        visible: rows.length > 0
+        acceptedButtons: Qt.NoButton
+        onWheel: function (wheel) {
+            const maxY = Math.max(0, deviceList.contentHeight - deviceList.height);
+            const step = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y
+                                                  : wheel.angleDelta.y / 120.0 * 60.0;
+            deviceList.contentY = Math.max(0, Math.min(maxY, deviceList.contentY - step));
+            wheel.accepted = true;
         }
     }
 
