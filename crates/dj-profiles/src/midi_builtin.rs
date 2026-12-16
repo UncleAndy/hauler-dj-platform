@@ -6,7 +6,7 @@
 //! п. 9, DJP-LIC-003/006). The action vocabulary and organ spelling belong to Hauler DJ. Regenerate with
 //! `python3 scripts/make-midi-profiles.py`.
 
-// 132 controllers, 5726 rows (4494 bindings + 1232 lamp rules); 12 presets carry only script-bound controls; 2 conflicting rows skipped.
+// 132 controllers, 5728 rows (4496 bindings + 1232 lamp rules); 12 presets carry only script-bound controls; 2 conflicting rows skipped.
 
 /// One compiled-in MIDI layout.
 pub struct Builtin {
@@ -4476,8 +4476,9 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch1.note.77", "deck_a.loop"),
             ("midi.ch1.note.80", "deck_a.loop"),
             ("midi.ch1.note.84", "channel_cue_a"),
-            ("midi.ch1.note.88", "deck_a.sync"),
-            ("midi.ch1.note.92", "deck_a.sync"),
+            ("midi.ch1.note.88", "deck_a.master"),
+            ("midi.ch1.note.92", "deck_a.master"),
+            ("midi.ch1.note.96", "deck_a.sync"),
             ("midi.ch10.note.0", "deck_b.hotcue_1"),
             ("midi.ch10.note.1", "deck_b.hotcue_2"),
             ("midi.ch10.note.100", "deck_b.loop"),
@@ -4506,8 +4507,9 @@ pub static MIDI_PROFILES: &[Builtin] = &[
             ("midi.ch2.note.77", "deck_b.loop"),
             ("midi.ch2.note.80", "deck_b.loop"),
             ("midi.ch2.note.84", "channel_cue_b"),
-            ("midi.ch2.note.88", "deck_b.sync"),
-            ("midi.ch2.note.92", "deck_b.sync"),
+            ("midi.ch2.note.88", "deck_b.master"),
+            ("midi.ch2.note.92", "deck_b.master"),
+            ("midi.ch2.note.96", "deck_b.sync"),
             ("midi.ch7.cc.13", "cue_gain"),
             ("midi.ch7.cc.31", "crossfader"),
             ("midi.ch7.cc.64", "browser_step"),

@@ -74,6 +74,23 @@ def lp8_lamp_facts(file_stem: str) -> list[tuple[str, str, int, int]]:
 
 def script_action(file_stem: str, group: str, key: str, midino: str) -> str | None:
     """Script-bound control analysed by hand into one of our actions (behaviour only, no JS copied)."""
+    if file_stem == "Pioneer-DDJ-400":
+        # DDJ-400 MASTER / BEAT SYNC button (owner's instruction): plain press (0x58) and its long-press
+        # note (0x5C) set this deck as Master; Shift + press (0x60) enables Sync.
+        group_name = group.strip("[]")
+        deck = {"Channel1": "a", "Channel2": "b"}.get(group_name)
+        if deck:
+            try:
+                number = int(midino, 0)
+            except ValueError:
+                number = -1
+            if key == "PioneerDDJ400.syncPressed" and number == 0x58:
+                return f"deck_{deck}.master"
+            if key == "PioneerDDJ400.syncLongPressed" and number == 0x5C:
+                return f"deck_{deck}.master"
+            if key == "PioneerDDJ400.cycleTempoRange" and number == 0x60:
+                return f"deck_{deck}.sync"
+        return None
     if file_stem != "Akai-LPD8-RK":
         return None
     group_name = group.strip("[]")
