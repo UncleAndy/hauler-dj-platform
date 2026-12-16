@@ -168,6 +168,8 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         preventStealing: true
+        // A lamp with no input is part of the picture, not a handle: a press on it drags the window.
+        acceptedButtons: root.interactive ? Qt.LeftButton : Qt.NoButton
 
         property real startValue: 0
         property real startX: 0

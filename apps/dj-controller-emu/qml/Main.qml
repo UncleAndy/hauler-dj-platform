@@ -9,6 +9,9 @@ ApplicationWindow {
     minimumWidth: 900
     minimumHeight: 620
     visible: true
+    // The controller picture is the window's face: no OS title bar, drag from any inactive place,
+    // resize from the thin edge grips added below. Alt+F4 still closes it; the header has buttons.
+    flags: Qt.Window | Qt.FramelessWindowHint
     title: qsTr("Controller Emulator — %1").arg(Emu.controllerName)
     color: "#0b0b0b"
 
@@ -33,6 +36,13 @@ ApplicationWindow {
             color: "#151515"
             border.color: "#2a2a2a"
             border.width: 1
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.SizeAllCursor
+                onPressed: root.startSystemMove()
+            }
 
             RowLayout {
                 anchors.fill: parent
@@ -69,6 +79,42 @@ ApplicationWindow {
                     font.pixelSize: 10
                     font.bold: true
                 }
+                Rectangle {
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 22
+                    radius: 3
+                    color: minimizeMouse.containsMouse ? "#2a2a2a" : "transparent"
+                    Label {
+                        anchors.centerIn: parent
+                        text: "—"
+                        color: "#c8c8c8"
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        id: minimizeMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: root.showMinimized()
+                    }
+                }
+                Rectangle {
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 22
+                    radius: 3
+                    color: closeMouse.containsMouse ? "#5a2020" : "transparent"
+                    Label {
+                        anchors.centerIn: parent
+                        text: "×"
+                        color: "#d8d8d8"
+                        font.pixelSize: 15
+                    }
+                    MouseArea {
+                        id: closeMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: root.close()
+                    }
+                }
             }
         }
 
@@ -77,6 +123,15 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
+
+            // Empty picture, letterbox or a gap between controls: dragging here moves the window.
+            // Hotspots are later siblings and keep their presses; output-only lamps pass through too.
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.SizeAllCursor
+                onPressed: root.startSystemMove()
+            }
 
             Image {
                 id: picture
@@ -156,6 +211,13 @@ ApplicationWindow {
             border.color: "#2a2a2a"
             border.width: 1
 
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.SizeAllCursor
+                onPressed: root.startSystemMove()
+            }
+
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12
@@ -175,6 +237,80 @@ ApplicationWindow {
                     Layout.maximumWidth: 420
                 }
             }
+        }
+    }
+
+    // Thin edge grips keep the frameless window resizable by every edge and corner. They sit above
+    // the picture but only take the outermost pixels, so the controls beneath stay reachable.
+    Item {
+        id: resizeOverlay
+        anchors.fill: parent
+        z: 1000
+        readonly property int grip: 7
+
+        MouseArea {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: resizeOverlay.grip
+            cursorShape: Qt.SizeVerCursor
+            onPressed: root.startSystemResize(Qt.TopEdge)
+        }
+        MouseArea {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: resizeOverlay.grip
+            cursorShape: Qt.SizeVerCursor
+            onPressed: root.startSystemResize(Qt.BottomEdge)
+        }
+        MouseArea {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: resizeOverlay.grip
+            cursorShape: Qt.SizeHorCursor
+            onPressed: root.startSystemResize(Qt.LeftEdge)
+        }
+        MouseArea {
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: resizeOverlay.grip
+            cursorShape: Qt.SizeHorCursor
+            onPressed: root.startSystemResize(Qt.RightEdge)
+        }
+        MouseArea {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            width: resizeOverlay.grip
+            height: resizeOverlay.grip
+            cursorShape: Qt.SizeFDiagCursor
+            onPressed: root.startSystemResize(Qt.LeftEdge | Qt.TopEdge)
+        }
+        MouseArea {
+            anchors.right: parent.right
+            anchors.top: parent.top
+            width: resizeOverlay.grip
+            height: resizeOverlay.grip
+            cursorShape: Qt.SizeBDiagCursor
+            onPressed: root.startSystemResize(Qt.RightEdge | Qt.TopEdge)
+        }
+        MouseArea {
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            width: resizeOverlay.grip
+            height: resizeOverlay.grip
+            cursorShape: Qt.SizeBDiagCursor
+            onPressed: root.startSystemResize(Qt.LeftEdge | Qt.BottomEdge)
+        }
+        MouseArea {
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            width: resizeOverlay.grip
+            height: resizeOverlay.grip
+            cursorShape: Qt.SizeFDiagCursor
+            onPressed: root.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
         }
     }
 }
