@@ -24,7 +24,6 @@ Item {
 
     readonly property bool round: kind === "knob" || kind === "rotary" || kind === "indicator"
     readonly property bool interactive: root.hasInput || root.localControl
-    readonly property bool showLabel: width >= 54 && height >= 26
 
     Rectangle {
         visible: root.lit > 0
@@ -156,21 +155,6 @@ Item {
         border.width: 1
         border.color: root.lit > 0 ? "#ffffff" : "#9aa4aa"
         opacity: 0.45 + 0.55 * root.lit
-    }
-
-    Text {
-        visible: root.showLabel
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 2
-        text: root.label
-        color: "#f0f3f6"
-        font.pixelSize: 8
-        elide: Text.ElideRight
-        horizontalAlignment: Text.AlignHCenter
-        style: Text.Outline
-        styleColor: "#000000"
     }
 
     MouseArea {
