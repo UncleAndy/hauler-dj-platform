@@ -259,7 +259,7 @@ mod family_tests {
     }
 }
 
-const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --pad-set <pad>:<rrggbb> … | --devices | --midi-ports | --midi-listen [--port <name>] [--seconds N] | --organs [--family <s4mk3|f1|midi>] | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|set-enabled|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>] [--enabled true|false] [--settings <file>]";
+const USAGE: &str = "dj-controller --status [--family <s4mk3|z1|f1>] | --list | --capture <file> [--reports <n>] [--family <s4mk3|z1|f1>] | --replay <file> [--engine <endpoint>] | --screen-preview <file.ppm> [--panel left|right] | --lights-sweep [--from N] [--to M] [--colour C] [--interval MS] [--body-only] [--send] | --lights-map <file> [--from N] [--to M] [--colour C] [--send] | --lights-colours <byte> --colours 4,8,12 [--interval MS] [--send] | --lights-demo [--interval MS] [--send] | --lights-show --engine <endpoint> | --lights-fill <code> [--send] | --lights-night [--rest <code>] [--send] | --lights-bright <byte> [--colour N] [--rounds N] [--send] | --lights-colour-walk [<byte>|left|right|all] [--shift] [--interval MS] [--send] | --lights-pick [<byte>|left|right|all] [--out <file>] [--interval MS] [--send] | --screen-from --engine <endpoint> --out <file.ppm> [--panel left|right] | --screen-send [--engine <endpoint>] [--panel left|right] | --screen-off | --screens-driver [--check] | --farewell | --farewell-preview <file.ppm> | --lights-off | --ring-probe | --serve --engine <endpoint> | --inputs-watch [--seconds N] | --node-rates [--seconds N] | --wheel-init [--seconds N] | --inputs-learn [--out <file>] [--inputs <file>] | --pads-probe | --pads-colour <rrggbb> [--pads-seconds N] | --pads-walk [--pads-seconds N] | --pads-ramp <rrggbb> | --pads-ramp-walk | --pad-set <pad>:<rrggbb> … | --devices | --midi-ports | --midi-listen [--port <name>] [--seconds N] | --midi-send <organ> <value> [--port <name>] | --organs [--family <s4mk3|f1|midi>] | --profile <list|show|copy|remove> --family <name> [--name <profile>] [--new-name <profile>] | --device <add|rename|remove|set-profile|set-enabled|list> [--name <device>] [--new-name <device>] [--family <s4mk3|z1|f1|x1>] [--physical <path>] [--with-profile <profile>] [--enabled true|false] [--settings <file>]";
 
 /// The F1's input worker: a second source of commands, kept apart from the S4's loop on purpose.
 ///
@@ -2548,6 +2548,26 @@ fn run(arguments: &[String]) -> Result<(), String> {
             "--serve" => mode = Mode::Serve,
             "--midi-ports" => mode = Mode::MidiPorts,
             "--midi-listen" => mode = Mode::MidiListen,
+            "--midi-send" => {
+                let Some(organ) = arguments.get(index + 1) else {
+                    return Err(format!("--midi-send wants <organ> <value>. {USAGE}"));
+                };
+                let Some(value) = arguments.get(index + 2) else {
+                    return Err(format!("--midi-send wants <organ> <value>. {USAGE}"));
+                };
+                let value: u8 = value
+                    .parse()
+                    .ok()
+                    .filter(|parsed| *parsed <= 127)
+                    .ok_or_else(|| {
+                        format!("--midi-send wants a value 0…127, not {value:?}. {USAGE}")
+                    })?;
+                mode = Mode::MidiSend {
+                    organ: organ.clone(),
+                    value,
+                };
+                index += 2;
+            }
             "--port" => {
                 let Some(name) = arguments.get(index + 1) else {
                     return Err(format!("--port wants a MIDI input port name. {USAGE}"));
@@ -2864,6 +2884,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             | Mode::Organs
             | Mode::MidiPorts
             | Mode::MidiListen
+            | Mode::MidiSend { .. }
     );
     if !config.controller.enabled && !files_only {
         // The important line: with the setting off, nothing is opened and nothing is started.
@@ -3025,6 +3046,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
         ),
         Mode::MidiPorts => midi_ports(),
         Mode::MidiListen => midi_listen(midi_port.as_deref(), watch_seconds),
+        Mode::MidiSend { organ, value } => midi_send(midi_port.as_deref(), &organ, value),
         Mode::Serve => {
             // The service serves every family the build knows: the S4 MK3 has the deck panel and the lights, and the F1
             // has its pads, its play keys and its resting light. A build asked for a family it does not have says so;
@@ -3187,6 +3209,11 @@ enum Mode {
     Serve,
     MidiPorts,
     MidiListen,
+    /// Send one short MIDI message to an output port: `--midi-send midi.ch1.note.60 127 [--port <input>]`.
+    MidiSend {
+        organ: String,
+        value: u8,
+    },
     InputsWatch,
     NodeRates,
     WheelInit,
@@ -7631,11 +7658,72 @@ fn run_profile(
     }
 }
 
-/// Lists the MIDI input ports this system offers.
+/// Lists MIDI ports in input/output pairs: one controller is one line, an unmatched output is `in=-`.
 fn midi_ports() -> Result<(), String> {
-    for name in dj_midi::input_ports()? {
-        println!("dj-controller: {name}");
+    let inputs = dj_midi::input_ports()?;
+    let outputs = dj_midi::output_ports()?;
+    let mut used: Vec<String> = Vec::new();
+    for input in &inputs {
+        let output = dj_midi::paired_output(input, &outputs);
+        if let Some(output) = &output {
+            used.push(output.clone());
+        }
+        println!(
+            "dj-controller: in={input} out={}",
+            output.as_deref().unwrap_or("-")
+        );
     }
+    for output in outputs {
+        if !used.contains(&output) {
+            println!("dj-controller: in=- out={output}");
+        }
+    }
+    Ok(())
+}
+
+/// Turns `--midi-send`'s organ and value into a short message, refusing anything an LED cannot use.
+fn midi_send_message(organ: &str, value: u8) -> Result<dj_midi::OutMessage, String> {
+    use dj_controller_core::midi::{MidiKind, MidiOrgan};
+    let parsed = MidiOrgan::parse(organ).ok_or_else(|| {
+        format!(
+            "--midi-send wants a MIDI organ like midi.ch1.note.60 or midi.ch1.cc.7, not {organ:?}"
+        )
+    })?;
+    let channel = parsed.channel.ok_or_else(|| {
+        format!("--midi-send needs a concrete channel (ch1..ch16), not any: {organ:?}")
+    })?;
+    match parsed.kind {
+        MidiKind::Note(note) => Ok(dj_midi::OutMessage::NoteOn {
+            channel,
+            note,
+            value,
+        }),
+        MidiKind::ControlChange(controller) => Ok(dj_midi::OutMessage::ControlChange {
+            channel,
+            controller,
+            value,
+        }),
+        MidiKind::PitchBend | MidiKind::ProgramChange(_) => Err(format!(
+            "--midi-send sends a note or CC; {organ:?} is neither"
+        )),
+    }
+}
+
+/// Sends one short MIDI message to an output port, for checking a controller's lights by hand.
+fn midi_send(port: Option<&str>, organ: &str, value: u8) -> Result<(), String> {
+    let message = midi_send_message(organ, value)?;
+    let mut output = match port {
+        Some(name) => dj_midi::open_output_for_input(name).or_else(|first| {
+            dj_midi::open_output(Some(name)).map_err(|second| format!("{first}; {second}"))
+        })?,
+        None => dj_midi::open_output(None)?,
+    };
+    output.send(message)?;
+    println!(
+        "dj-controller: sent {:02x?} to MIDI output {:?}",
+        message.encode(),
+        output.name()
+    );
     Ok(())
 }
 
@@ -8089,12 +8177,12 @@ fn parse_pad_set(text: &str) -> Result<(u8, [u8; 3]), String> {
 
 /// One offer row for a MIDI input the settings have not claimed yet.
 ///
-/// Seven fields, `name|model|family|phys|status|enabled|profile`, with the empty name and the port name as both
-/// model and physical address: the window reads `parts[2]` as the family and `parts[3]` as the port to register. A
-/// doubled leading pipe (eight fields) shifted the family into the model column, and Use/Detect then spoke to a
-/// controller family named after the port.
-fn unclaimed_midi_row(port: &str) -> String {
-    format!("|{port}|midi|{port}|Present|off|")
+/// Eight fields, `name|model|family|phys|status|enabled|profile|out`: the empty name and the port name as both
+/// model and physical address, and the paired output port last (blank when there is none). The window reads
+/// `parts[2]` as the family, `parts[3]` as the port to register and `parts[7]` as the output; older seven-field rows
+/// still mean "no output".
+fn unclaimed_midi_row(port: &str, output: Option<&str>) -> String {
+    format!("|{port}|midi|{port}|Present|off||{}", output.unwrap_or(""))
 }
 
 /// The lamp rules a profile carries: what each lamp does while the program is in one state or another.
@@ -8514,8 +8602,8 @@ fn status(
 
 /// Scans for the settings' window: every configured controller with its status, and every node without one.
 ///
-/// One row per configured device: `name|model|family|phys|Absent|Present|In use|on|off|profile`; then one row per
-/// node that no configured device claims: `|model|family|phys|Present|off|`. The model is the name the system
+/// One row per configured device: `name|model|family|phys|status|enabled|profile|out`; then one row per
+/// node that no configured device claims: `|model|family|phys|Present|off||`. The model is the name the system
 /// reports ("Traktor Kontrol F1"), so the list says what the hardware is beside what the DJ called the row.
 /// The window never peeks at HID itself — this command is its eyes (owner's instruction, 28.11).
 /// The controls of a family, one per line as `organ<TAB>kind`, where `kind` is `push` for a key and `slide` for
@@ -8635,13 +8723,14 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
         let profile = device.profile.as_deref().unwrap_or("default");
         let model = node.map(|node| node.name.as_str()).unwrap_or("");
         println!(
-            "dj-controller: {}|{model}|{}|{physical}|{status}|{enabled}|{profile}",
+            "dj-controller: {}|{model}|{}|{physical}|{status}|{enabled}|{profile}|",
             device.name,
             device.family.name()
         );
     }
     // MIDI inputs: a configured midi instance names its port, and every unclaimed port is offered as a fresh row.
     let midi_ports = dj_midi::input_ports().unwrap_or_default();
+    let midi_outputs = dj_midi::output_ports().unwrap_or_default();
     let mut busy_midi: Vec<&String> = Vec::new();
     for device in configured {
         if device.family.name() != "midi" {
@@ -8667,8 +8756,9 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
         let enabled = if device.enabled { "on" } else { "off" };
         let profile = device.profile.as_deref().unwrap_or("default");
         let model = port.map(String::as_str).unwrap_or("");
+        let output = dj_midi::paired_output(physical, &midi_outputs).unwrap_or_default();
         println!(
-            "dj-controller: {}|{model}|midi|{physical}|{status}|{enabled}|{profile}",
+            "dj-controller: {}|{model}|midi|{physical}|{status}|{enabled}|{profile}|{output}",
             device.name
         );
     }
@@ -8676,7 +8766,11 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
         if busy_midi.contains(&port) {
             continue;
         }
-        println!("dj-controller: {}", unclaimed_midi_row(port));
+        let output = dj_midi::paired_output(port, &midi_outputs);
+        println!(
+            "dj-controller: {}",
+            unclaimed_midi_row(port, output.as_deref())
+        );
     }
     // Nodes nobody claimed: they appear so the DJ can switch them on under a fresh name.
     for node in nodes {
@@ -8691,7 +8785,10 @@ fn devices_scan(nodes: &[DeviceInfo], configured: &[dj_config::Device]) {
             continue;
         }
         let physical = node.physical.as_deref().unwrap_or("-");
-        println!("dj-controller: ||{}|{physical}|Present|off|", family.name());
+        println!(
+            "dj-controller: ||{}|{physical}|Present|off||",
+            family.name()
+        );
     }
 }
 
@@ -10477,13 +10574,16 @@ mod tests {
 
 #[cfg(test)]
 mod midi_row_tests {
-    use super::unclaimed_midi_row;
+    use super::{midi_send_message, unclaimed_midi_row};
 
     #[test]
-    fn an_unclaimed_midi_port_has_the_seven_fields_the_window_reads() {
-        let row = unclaimed_midi_row("Launchpad Mini:Launchpad Mini MIDI 1");
+    fn an_unclaimed_midi_port_has_the_eight_fields_the_window_reads() {
+        let row = unclaimed_midi_row(
+            "Launchpad Mini:Launchpad Mini MIDI 1",
+            Some("Launchpad Mini:Launchpad Mini MIDI 1 Output"),
+        );
         let parts: Vec<&str> = row.split('|').collect();
-        assert_eq!(parts.len(), 7, "{row}");
+        assert_eq!(parts.len(), 8, "{row}");
         assert_eq!(parts[0], "");
         assert_eq!(parts[1], "Launchpad Mini:Launchpad Mini MIDI 1");
         assert_eq!(parts[2], "midi");
@@ -10491,5 +10591,33 @@ mod midi_row_tests {
         assert_eq!(parts[4], "Present");
         assert_eq!(parts[5], "off");
         assert_eq!(parts[6], "");
+        assert_eq!(parts[7], "Launchpad Mini:Launchpad Mini MIDI 1 Output");
+        let without = unclaimed_midi_row("Launchpad Mini:Launchpad Mini MIDI 1", None);
+        assert_eq!(without.split('|').count(), 8);
+        assert_eq!(without.split('|').nth(7), Some(""));
+    }
+
+    #[test]
+    fn midi_send_builds_short_messages_and_refuses_non_output_organs() {
+        use dj_midi::OutMessage;
+        assert_eq!(
+            midi_send_message("midi.ch2.note.60", 127),
+            Ok(OutMessage::NoteOn {
+                channel: 1,
+                note: 60,
+                value: 127
+            })
+        );
+        assert_eq!(
+            midi_send_message("midi.ch1.cc.20", 64),
+            Ok(OutMessage::ControlChange {
+                channel: 0,
+                controller: 20,
+                value: 64
+            })
+        );
+        assert!(midi_send_message("midi.any.note.60", 127).is_err());
+        assert!(midi_send_message("midi.ch1.pb", 64).is_err());
+        assert!(midi_send_message("deck_a.play", 127).is_err());
     }
 }

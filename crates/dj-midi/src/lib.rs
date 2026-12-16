@@ -1,15 +1,19 @@
-//! Generic MIDI input: the transport every MIDI controller shares.
+//! Generic MIDI input and output: the transport every MIDI controller shares.
 //!
-//! Nothing here knows about the engine, actions or profiles. The crate enumerates input ports, opens one (by exact
-//! name, or the only port whose name contains what the caller asked for) and turns the bytes the driver delivers into
-//! [`MidiMessage`] values. The service (`apps/dj-controller`) turns those into `ControlEvent`s through the profile.
+//! Nothing here knows about the engine, actions or profiles. The crate enumerates input and output ports, opens one
+//! (by exact name, or the only port whose name contains what the caller asked for), turns the bytes the driver
+//! delivers into [`MidiMessage`] values and encodes [`OutMessage`] values for the device. The service
+//! (`apps/dj-controller`) turns inputs into `ControlEvent`s through the profile and sends lights to the paired output.
+//!
+//! Input and output of one controller are two ports with the same name on most MIDI backends; [`paired_output`]
+//! joins them into one controller row, never guessing across two candidates.
 //!
 //! - Requirements: DJP-CTRL-002, DJP-CTRL-004 (ADR-0006 п. 7, generic MIDI)
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 use std::sync::mpsc::{self, Receiver};
 
-use midir::{Ignore, MidiInput, MidiInputConnection};
+use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
 /// One MIDI channel message, stripped of its status byte's channel nibble and nothing else.
 ///
@@ -31,6 +35,53 @@ pub enum MidiMessage {
     PitchBend { channel: u8, value: i16 },
     /// A program change (a button on many controllers).
     ProgramChange { channel: u8, program: u8 },
+}
+
+/// One MIDI message sent back to a controller, usually lighting an LED or moving a motor.
+///
+/// The channel is 0-based here (`0..=15`), as it is in the wire byte; a profile spells it `ch1`…`ch16`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutMessage {
+    /// A note went down; `value` is velocity (`1..=127`; 0 is the common dark value).
+    NoteOn { channel: u8, note: u8, value: u8 },
+    /// A note went up.
+    NoteOff { channel: u8, note: u8 },
+    /// A continuous controller changed (the usual way to set an LED level).
+    ControlChange {
+        channel: u8,
+        controller: u8,
+        value: u8,
+    },
+    /// The pitch wheel moved: signed 14-bit value, `-8192..=8191`, centre 0.
+    PitchBend { channel: u8, value: i16 },
+}
+
+impl OutMessage {
+    /// The bytes this message puts on the wire: always three, as short channel messages are.
+    #[must_use]
+    pub fn encode(self) -> [u8; 3] {
+        match self {
+            Self::NoteOn {
+                channel,
+                note,
+                value,
+            } => [0x90 | (channel & 0x0f), note & 0x7f, value & 0x7f],
+            Self::NoteOff { channel, note } => [0x80 | (channel & 0x0f), note & 0x7f, 0],
+            Self::ControlChange {
+                channel,
+                controller,
+                value,
+            } => [0xb0 | (channel & 0x0f), controller & 0x7f, value & 0x7f],
+            Self::PitchBend { channel, value } => {
+                let raw = i32::from(value.clamp(-8192, 8191)) + 8192;
+                [
+                    0xe0 | (channel & 0x0f),
+                    (raw & 0x7f) as u8,
+                    ((raw >> 7) & 0x7f) as u8,
+                ]
+            }
+        }
+    }
 }
 
 /// Parses one MIDI message from the bytes a port delivered.
@@ -109,12 +160,77 @@ pub fn input_ports() -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// The port names this system exposes for MIDI output, in the order the system lists them.
+///
+/// The virtual "Midi Through" port is left out for the same reason as on input: it is not a controller.
+pub fn output_ports() -> Result<Vec<String>, String> {
+    let output =
+        MidiOutput::new("hauler-dj").map_err(|error| format!("MIDI is not available: {error}"))?;
+    let ports = output.ports();
+    Ok(ports
+        .iter()
+        .filter_map(|port| output.port_name(port).ok())
+        .filter(|name| !is_placeholder_port(name))
+        .collect())
+}
+
+/// The spelling of a port name with direction words removed, for pairing input and output of one controller.
+fn port_key(name: &str) -> String {
+    name.split_whitespace()
+        .filter(|word| {
+            !matches!(
+                word.to_lowercase().as_str(),
+                "in" | "out" | "input" | "output"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The output port that belongs to an input port, if the system exposes one for the same controller.
+///
+/// Exact name first (the usual case on ALSA: one port carries both directions), then a unique match after removing
+/// direction words. Two candidates are not a coin toss: the controller then runs without lights and the caller says
+/// why.
+#[must_use]
+pub fn paired_output(input_name: &str, outputs: &[String]) -> Option<String> {
+    if let Some(exact) = outputs.iter().find(|output| output.as_str() == input_name) {
+        return Some(exact.clone());
+    }
+    let wanted = port_key(input_name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let matching: Vec<&String> = outputs
+        .iter()
+        .filter(|output| port_key(output) == wanted)
+        .collect();
+    match matching.as_slice() {
+        [one] => Some((*one).clone()),
+        _ => None,
+    }
+}
+
 /// The name of the port `wanted` picks among `ports`, or an error that says what is available.
 ///
 /// Exact name first; then a unique substring match; ambiguity is an error rather than a coin toss.
 pub fn pick_port(ports: &[String], wanted: Option<&str>) -> Result<String, String> {
+    pick_named_port(ports, wanted, "input")
+}
+
+/// The output-side twin of [`pick_port`], with errors that say "output" rather than "input".
+pub fn pick_output_port(ports: &[String], wanted: Option<&str>) -> Result<String, String> {
+    pick_named_port(ports, wanted, "output")
+}
+
+fn pick_named_port(
+    ports: &[String],
+    wanted: Option<&str>,
+    direction: &str,
+) -> Result<String, String> {
     if ports.is_empty() {
-        return Err("no MIDI input port is available".to_string());
+        return Err(format!("no MIDI {direction} port is available"));
     }
     let Some(wanted) = wanted.filter(|name| !name.trim().is_empty()) else {
         return Ok(ports[0].clone());
@@ -129,11 +245,11 @@ pub fn pick_port(ports: &[String], wanted: Option<&str>) -> Result<String, Strin
     match matching.as_slice() {
         [one] => Ok((*one).clone()),
         [] => Err(format!(
-            "no MIDI input port matches {wanted:?}; available: {}",
+            "no MIDI {direction} port matches {wanted:?}; available: {}",
             ports.join(", ")
         )),
         _ => Err(format!(
-            "{wanted:?} matches several MIDI input ports ({}); name one exactly",
+            "{wanted:?} matches several MIDI {direction} ports ({}); name one exactly",
             matching
                 .iter()
                 .map(|port| port.as_str())
@@ -213,6 +329,69 @@ pub fn open_input(wanted: Option<&str>) -> Result<Input, String> {
         name,
         receiver,
         _connection: connection,
+    })
+}
+
+/// One open MIDI output: the port's name and the connection that must stay alive.
+pub struct Output {
+    name: String,
+    connection: MidiOutputConnection,
+}
+
+impl Output {
+    /// The port this output was opened on.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Sends one short MIDI message to the device.
+    pub fn send(&mut self, message: OutMessage) -> Result<(), String> {
+        self.connection.send(&message.encode()).map_err(|error| {
+            format!(
+                "the MIDI output port {:?} did not take the message: {error}",
+                self.name
+            )
+        })
+    }
+}
+
+/// Opens the MIDI output `wanted` names (see [`pick_port`]); `None` opens the first available output.
+pub fn open_output(wanted: Option<&str>) -> Result<Output, String> {
+    let ports = output_ports()?;
+    let name = pick_output_port(&ports, wanted)?;
+    open_output_named(&name)
+}
+
+/// Opens the output port that belongs to this input port (see [`paired_output`]).
+///
+/// Falls back to the ordinary "exact name, then unique substring" pick only when there is no pair, so `--port
+/// <input>` works on backends where the output is named differently; an ambiguous or missing port is still an error.
+pub fn open_output_for_input(input_name: &str) -> Result<Output, String> {
+    let outputs = output_ports()?;
+    if let Some(paired) = paired_output(input_name, &outputs) {
+        return open_output_named(&paired);
+    }
+    let name = pick_output_port(&outputs, Some(input_name))?;
+    open_output_named(&name)
+}
+
+fn open_output_named(name: &str) -> Result<Output, String> {
+    let output =
+        MidiOutput::new("hauler-dj").map_err(|error| format!("MIDI is not available: {error}"))?;
+    let port = output
+        .ports()
+        .into_iter()
+        .find(|port| output.port_name(port).ok().as_deref() == Some(name))
+        .ok_or_else(|| {
+            format!("the MIDI output port {name:?} disappeared before it could be opened")
+        })?;
+    let connection = output
+        .connect(&port, "hauler-dj-control")
+        .map_err(|error| format!("the MIDI output port {name:?} could not be opened: {error}"))?;
+    Ok(Output {
+        name: name.to_string(),
+        connection,
     })
 }
 
@@ -335,6 +514,95 @@ mod tests {
         );
         assert!(pick_port(&ports, Some("nothing like it")).is_err());
         assert!(pick_port(&[], None).is_err());
+    }
+
+    #[test]
+    fn outgoing_messages_encode_to_the_three_wire_bytes() {
+        assert_eq!(
+            OutMessage::NoteOn {
+                channel: 2,
+                note: 60,
+                value: 127
+            }
+            .encode(),
+            [0x92, 60, 127]
+        );
+        assert_eq!(
+            OutMessage::NoteOff {
+                channel: 15,
+                note: 60
+            }
+            .encode(),
+            [0x8f, 60, 0]
+        );
+        assert_eq!(
+            OutMessage::ControlChange {
+                channel: 1,
+                controller: 7,
+                value: 64
+            }
+            .encode(),
+            [0xb1, 7, 64]
+        );
+        assert_eq!(
+            OutMessage::PitchBend {
+                channel: 0,
+                value: 0
+            }
+            .encode(),
+            [0xe0, 0, 64]
+        );
+        assert_eq!(
+            OutMessage::PitchBend {
+                channel: 0,
+                value: 8191
+            }
+            .encode(),
+            [0xe0, 0x7f, 0x7f]
+        );
+        assert_eq!(
+            OutMessage::PitchBend {
+                channel: 0,
+                value: -8192
+            }
+            .encode(),
+            [0xe0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn an_input_is_paired_with_the_output_of_the_same_controller() {
+        let outputs = vec![
+            "Controller A MIDI 1".to_string(),
+            "Novation Launch Control XL MIDI 1 Output".to_string(),
+            "Midi Through:Midi Through Port-0".to_string(),
+        ];
+        assert_eq!(
+            paired_output("Novation Launch Control XL MIDI 1 Input", &outputs),
+            Some("Novation Launch Control XL MIDI 1 Output".to_string())
+        );
+        assert_eq!(
+            paired_output("Controller A MIDI 1", &outputs),
+            Some("Controller A MIDI 1".to_string())
+        );
+        assert_eq!(paired_output("Unknown Controller MIDI 1", &outputs), None);
+        // Two candidates that normalize to the same key are not guessed.
+        let ambiguous = vec![
+            "Controller A Input".to_string(),
+            "Controller A Output".to_string(),
+        ];
+        assert_eq!(paired_output("Controller A MIDI 1", &ambiguous), None);
+    }
+
+    #[test]
+    fn output_ports_are_picked_with_an_output_word_in_the_error() {
+        let ports = vec!["Controller A MIDI 1 Output".to_string()];
+        assert_eq!(
+            pick_output_port(&ports, Some("Controller A")),
+            Ok("Controller A MIDI 1 Output".to_string())
+        );
+        let error = pick_output_port(&ports, Some("nothing")).unwrap_or_else(|why| why);
+        assert!(error.contains("output"), "{error}");
     }
 
     #[test]

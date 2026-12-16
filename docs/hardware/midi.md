@@ -7,8 +7,9 @@
 
 1. Включить поддержку контроллеров (`Settings → Controller` или `[controller] enabled = true` в `config.toml`).
 2. В окне `Settings → Controller` в списке контроллеров появятся все входные MIDI-порты системы строкой
-   `||<имя порта>|midi|<имя порта>|Present|off|`. Переключатель **Use** регистрирует порт как устройство
-   `[[controller.devices]]` с `family = "midi"` и `physical = "<имя порта>"`.
+   `||<имя порта>|midi|<имя порта>|Present|off||<выходной порт или пусто>`. Вход и парный выход одного
+   контроллера — одна строка; **Use** регистрирует входной порт как устройство `[[controller.devices]]` с
+   `family = "midi"` и `physical = "<имя порта>"`.
 3. Создать профиль (New у выбранного контроллера или `dj-controller --profile new --family midi --name <имя>`) и
    переключить на него устройство.
 4. Для каждого действия выбрать орган: в строке действия нажать **Detect**, подвинуть орган на контроллере — в
@@ -18,7 +19,8 @@
 Из командной строки то же самое:
 
 ```bash
-dj-controller --midi-ports                              # какие MIDI-входы система видит
+dj-controller --midi-ports                              # пары in/out, что видит система
+dj-controller --midi-send midi.ch1.note.60 127 --port "Launchpad"  # отправить короткое сообщение
 dj-controller --midi-listen --port "Launchpad" --seconds 10   # что приходит: midi.ch1.cc.7 = 0.500
 dj-controller --organ-detect --family midi --port "Launchpad"
 dj-controller --device add --name pad1 --family midi --physical "Launchpad Control"
@@ -70,8 +72,9 @@ SCS.3d/3m, Vestax VCI-100 Hile) JS построен на таблицах реж
 
 ## Ограничения
 
-- Только вход (команды в движок). Светодиоды, кольца и экраны MIDI-устройств не адресуются: для них нужен свой
-  профиль вывода, это отдельная задача.
+- Выходной транспорт пока умеет короткие MIDI-сообщения Note/CC/Pitch Bend (`--midi-send`); привязка Lamp rules
+  к лампам и палитра цветов — следующий этап, в этой ревизии они ещё не отправляются. SysEx (в том числе RGB
+  Launchpad MK2/Pro) не поддерживается.
 - Только 7-битные CC и 14-битный pitch bend; пары CC 0…31/32…63 (14-битные контроллеры) не склеиваются.
 - SysEx, system real-time (clock) и triggering наружу не входят (`DJP-SYNC-006` — отдельно).
 - Устройство без `physical` (имени порта): если зарегистрировано одно MIDI-устройство, служба берёт первый доступный

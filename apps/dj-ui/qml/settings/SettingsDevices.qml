@@ -17,8 +17,9 @@ import "../controls"
 // The controller's command line is the one writer of the config and the profile files; this panel only routes its
 // words (`--devices`, `--device set-enabled`, `--profile …`, `--organ-detect`), so a window edit and a command-line
 // edit can never disagree about the same file. Who is plugged in is the command line's knowledge: `--devices` merges
-// the config with the HID nodes and answers in "name|model|family|phys|status|enabled|profile" rows, plus one row per
-// node nobody claimed (name empty, family and model filled — that is how a fresh controller appears).
+// the config with the HID nodes and answers in "name|model|family|phys|status|enabled|profile|out" rows, plus one row per
+// node nobody claimed (name empty, family and model filled — that is how a fresh controller appears; the last field is
+// the paired MIDI output port, blank for families without one or older seven-field rows).
 Rectangle {
     id: devicesBlock
     objectName: "devicesBlock"
@@ -193,7 +194,7 @@ Rectangle {
         return devicesBlock.splitRow(rows[devicesBlock.chosen]);
     }
 
-    // name | model | family | phys | status | enabled | profile
+    // name | model | family | phys | status | enabled | profile | out
     function chosenFamily() {
         const parts = devicesBlock.chosenParts();
         return parts.length > 2 ? parts[2] : "";
@@ -233,7 +234,7 @@ Rectangle {
         if (name !== "") {
             Settings.setDeviceEnabled(name, checked);
         } else if (checked) {
-            // parts: ["", model, family, phys, status, enabled, profile]
+            // parts: ["", model, family, phys, status, enabled, profile, out]
             name = devicesBlock.autoName(parts[2]);
             Settings.addDevice(name, parts[2], "default", parts[3] === "-" ? "" : parts[3]);
         }
@@ -351,6 +352,7 @@ Rectangle {
             property string statusText: ""
             property string enabledText: ""
             property string rowFamily: ""
+            property string outputText: ""
             required property var modelData
             required property int index
             height: 22
@@ -363,11 +365,12 @@ Rectangle {
 
             Component.onCompleted: {
                 const parts = devicesBlock.splitRow(modelData);
-                // name | model | family | phys | status | enabled | profile
+                // name | model | family | phys | status | enabled | profile | out
                 modelName = parts.length > 1 ? parts[1] : "";
                 statusText = parts.length > 4 ? parts[4] : "";
                 enabledText = parts.length > 5 ? parts[5] : "";
                 rowFamily = parts.length > 2 ? parts[2] : "";
+                outputText = parts.length > 7 ? parts[7] : "";
             }
 
             readonly property bool absent: statusText === "Absent"
@@ -380,12 +383,20 @@ Rectangle {
                 verticalAlignment: Text.AlignVCenter
                 text: {
                     // The FULL model the system reports is the title: a row called "f1" tells nothing about the
-                    // hardware (owner's 7d.7 report).
+                    // hardware (owner's 7d.7 report). A MIDI controller's input and paired output share one row; the
+                    // output is named only when it differs from the input, since ALSA often gives the one port both
+                    // directions.
                     const name = devicesBlock.splitRow(modelData)[0];
+                    let shown = "";
                     if (modelName !== "") {
-                        return name !== "" ? name + " · " + modelName : modelName;
+                        shown = name !== "" ? name + " · " + modelName : modelName;
+                    } else {
+                        shown = name !== "" ? name : "(new) " + rowFamily;
                     }
-                    return name !== "" ? name : "(new) " + rowFamily;
+                    if (outputText !== "" && outputText !== modelName) {
+                        shown += " · out: " + outputText;
+                    }
+                    return shown;
                 }
                 color: UiSettings.themeText
                 font.pixelSize: 10
