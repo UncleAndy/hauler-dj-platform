@@ -149,6 +149,12 @@ void parseOutputs(QXmlStreamReader &reader, ControllerMapping *mapping, int *ski
                 if (ok && value >= 0 && value <= 127) {
                     binding.offValue = value;
                 }
+            } else if (name == QLatin1String("minimum")) {
+                bool ok = false;
+                const double value = reader.readElementText().trimmed().toDouble(&ok);
+                if (ok && value >= 0.0 && value <= 1.0) {
+                    binding.minimum = value;
+                }
             } else {
                 reader.skipCurrentElement();
             }

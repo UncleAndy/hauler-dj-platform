@@ -123,6 +123,7 @@ ApplicationWindow {
                     model: Emu
 
                     delegate: ControlHotspot {
+                        visible: !model.shadowed
                         z: model.z
                         x: model.px * content.width
                         y: model.py * content.height

@@ -141,6 +141,8 @@ QByteArray fixtureXml()
         "    <outputs>\n"
         "      <output><group>[Channel1]</group><key>play_indicator</key><status>0x90</status>"
         "<midino>0x0B</midino><on>0x7F</on><off>0x00</off></output>\n"
+        "      <output><group>[Channel1]</group><key>vu_meter</key><status>0x90</status>"
+        "<midino>0x20</midino><on>0x7F</on><off>0x00</off><minimum>0.5</minimum></output>\n"
         "    </outputs>\n"
         "  </controller>\n"
         "</MixxxMIDIPreset>\n");
@@ -187,7 +189,9 @@ bool runCheck()
         if (!check(file.open(QIODevice::WriteOnly), "layout fixture file")) {
             return 1;
         }
-        file.write("{\"positions\":{\"note:0:11\":{\"x\":0.2,\"y\":0.3,\"w\":0.05,\"h\":0.05}}}");
+        file.write("{\"positions\":{\"note:0:11\":{\"x\":0.2,\"y\":0.3,\"w\":0.05,\"h\":0.05},"
+                   "\"cc:0:7\":{\"x\":0.5,\"y\":0.5,\"w\":0.05,\"h\":0.05},"
+                   "\"cc:0:51\":{\"x\":0.5,\"y\":0.5,\"w\":0.05,\"h\":0.05}}}");
     }
     const QString jsPath = temp.filePath(QStringLiteral("check-scripts.js"));
     {
@@ -205,7 +209,7 @@ bool runCheck()
     }
     if (!check(mapping.name == QLatin1String("Check Controller") && mapping.controllerId == QLatin1String("CHECK-1")
                    && mapping.manual == QLatin1String("pioneer_ddj_sb3")
-                   && mapping.inputs.size() == 6 && mapping.outputs.size() == 1
+                   && mapping.inputs.size() == 6 && mapping.outputs.size() == 2
                    && mapping.scriptFiles.contains(QStringLiteral("check-scripts.js")),
                "identify controller and collect controls")) {
         return 1;
@@ -215,7 +219,7 @@ bool runCheck()
     if (!check(model.load(mapping, xmlPath, {xmlPath, jsPath}, QString(), layoutPath, &error), "load model")) {
         return 1;
     }
-    if (!check(model.elementCount() == 5 && model.controllerName() == QLatin1String("Check Controller"),
+    if (!check(model.elementCount() == 6 && model.controllerName() == QLatin1String("Check Controller"),
                "one element per MIDI address")) {
         return 1;
     }
@@ -239,6 +243,14 @@ bool runCheck()
                    && model.data(model.index(layoutRow, 0), EmulatorModel::PosYRole).toDouble() == 0.3
                    && model.layoutSource() == layoutPath,
                "layout file overrides hotspots")) {
+        return 1;
+    }
+    const int primaryStackRow = findRow(model, QStringLiteral("cc:0:7"));
+    const int shadowedStackRow = findRow(model, QStringLiteral("cc:0:51"));
+    if (!check(primaryStackRow >= 0 && shadowedStackRow >= 0
+                   && !model.data(model.index(primaryStackRow, 0), EmulatorModel::ShadowedRole).toBool()
+                   && model.data(model.index(shadowedStackRow, 0), EmulatorModel::ShadowedRole).toBool(),
+               "a second control on the same hotspot is shadowed")) {
         return 1;
     }
 
@@ -305,6 +317,19 @@ bool runCheck()
                "output lights the matching control")) {
         return 1;
     }
+    const int vuRow = findRow(model, QStringLiteral("note:0:32"));
+    model.receiveMidi(QByteArray::fromHex("902020"));
+    if (!check(vuRow >= 0
+                   && model.data(model.index(vuRow, 0), EmulatorModel::LitRole).toDouble() == 0.0,
+               "level meter segment stays dark below its threshold")) {
+        return 1;
+    }
+    model.receiveMidi(QByteArray::fromHex("90207F"));
+    if (!check(model.data(model.index(vuRow, 0), EmulatorModel::LitRole).toDouble() == 1.0,
+               "level meter segment lights at its threshold")) {
+        return 1;
+    }
+
     model.receiveMidi(QByteArray::fromHex("F000202902180B0B102030F7"));
     int padRow = -1;
     for (int row = 0; row < model.rowCount(); ++row) {

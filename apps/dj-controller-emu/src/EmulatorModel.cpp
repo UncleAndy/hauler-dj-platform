@@ -115,6 +115,8 @@ QVariant EmulatorModel::data(const QModelIndex &index, int role) const
         return row.horizontal;
     case LocalRole:
         return row.local;
+    case ShadowedRole:
+        return row.shadowed;
     default:
         return {};
     }
@@ -148,6 +150,7 @@ QHash<int, QByteArray> EmulatorModel::roleNames() const
         {ZRole, "z"},
         {HorizontalRole, "horizontal"},
         {LocalRole, "localControl"},
+        {ShadowedRole, "shadowed"},
     };
 }
 
@@ -454,6 +457,7 @@ bool EmulatorModel::applyLayoutData(const QByteArray &data, const QString &sourc
             endInsertRows();
         }
     }
+    markShadowedRows(true);
     return applied > 0;
 }
 
@@ -545,6 +549,25 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         elements.append(row);
     }
 
+    const auto applyOutputMeta = [](const emu::OutputBinding &binding, Row &row) {
+        if (binding.onValue >= 0) {
+            row.outputOn = binding.onValue;
+        }
+        if (binding.offValue >= 0) {
+            row.outputOff = binding.offValue;
+        }
+        if (binding.minimum >= 0.0) {
+            row.outputMinimum = binding.minimum;
+        }
+        const QString outputKey = binding.key.trimmed().toLower();
+        if (outputKey == QLatin1String("vu_meter") || outputKey == QLatin1String("peak_indicator")) {
+            row.levelMeter = true;
+        }
+        if (outputKey == QLatin1String("peak_indicator")) {
+            row.peakMeter = true;
+        }
+    };
+
     for (const emu::OutputBinding &binding : mapping.outputs) {
         const emu::MidiAddress address = emu::addressOf(binding.status, binding.midino);
         if (!address.valid) {
@@ -559,12 +582,7 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
                 row.outputProfile.append(entry);
             }
             row.hasOutput = true;
-            if (binding.onValue >= 0) {
-                row.outputOn = binding.onValue;
-            }
-            if (binding.offValue >= 0) {
-                row.outputOff = binding.offValue;
-            }
+            applyOutputMeta(binding, row);
             continue;
         }
         if (outputOnlyIndex.contains(key)) {
@@ -572,12 +590,7 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
             if (!entry.isEmpty() && !row.outputProfile.contains(entry)) {
                 row.outputProfile.append(entry);
             }
-            if (binding.onValue >= 0) {
-                row.outputOn = binding.onValue;
-            }
-            if (binding.offValue >= 0) {
-                row.outputOff = binding.offValue;
-            }
+            applyOutputMeta(binding, row);
             continue;
         }
         Row row;
@@ -596,12 +609,7 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
         if (!entry.isEmpty()) {
             row.outputProfile.append(entry);
         }
-        if (binding.onValue >= 0) {
-            row.outputOn = binding.onValue;
-        }
-        if (binding.offValue >= 0) {
-            row.outputOff = binding.offValue;
-        }
+        applyOutputMeta(binding, row);
         outputOnlyIndex.insert(key, static_cast<int>(elements.size()));
         elements.append(row);
     }
@@ -631,6 +639,7 @@ void EmulatorModel::buildRows(const emu::ControllerMapping &mapping)
             m_rowsByAddress[row.id].append(index);
         }
     }
+    markShadowedRows(false);
     endResetModel();
 }
 
@@ -691,6 +700,38 @@ void EmulatorModel::assignLayout(QList<Row> &rows)
             row.posW = w * 0.88;
             row.posH = h * 0.84;
         }
+    }
+}
+
+void EmulatorModel::markShadowedRows(bool notify)
+{
+    const double epsilon = 1e-4;
+    const auto sameBox = [epsilon](const Row &a, const Row &b) {
+        return std::abs(a.posX - b.posX) < epsilon && std::abs(a.posY - b.posY) < epsilon
+               && std::abs(a.posW - b.posW) < epsilon && std::abs(a.posH - b.posH) < epsilon;
+    };
+    const auto paired = [](const Row &a, const Row &b) {
+        return (!a.pairAddress.isEmpty() && (a.pairAddress == b.id || b.pairAddress == a.id));
+    };
+    for (int i = 0; i < m_rows.size(); ++i) {
+        Row &row = m_rows[i];
+        row.shadowed = false;
+        if (row.header) {
+            continue;
+        }
+        for (int j = 0; j < i; ++j) {
+            const Row &earlier = m_rows.at(j);
+            if (earlier.header || paired(row, earlier)) {
+                continue;
+            }
+            if (sameBox(row, earlier)) {
+                row.shadowed = true;
+                break;
+            }
+        }
+    }
+    if (notify && !m_rows.isEmpty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {ShadowedRole});
     }
 }
 
@@ -1032,8 +1073,26 @@ void EmulatorModel::applyOutput(const emu::MidiAddress &address, double lit, con
     }
     for (const int index : indices) {
         Row &row = m_rows[index];
-        row.lit = std::clamp(lit, 0.0, 1.0);
-        row.colour = colour;
+        double shownLit = std::clamp(lit, 0.0, 1.0);
+        QString shownColour = colour;
+        if (row.levelMeter) {
+            // Numeric level lamps (midi.lights...vu_*) send 0..127 on every segment; the XML
+            // <minimum> thresholds turn them back into a bar: each LED is on once its step is reached.
+            const double threshold = row.outputMinimum >= 0.0 ? row.outputMinimum : 0.0;
+            const bool on = shownLit > 0.0 && shownLit + 1e-6 >= threshold;
+            shownLit = on ? 1.0 : 0.0;
+            if (!on) {
+                shownColour = QStringLiteral("#262626");
+            } else if (row.peakMeter || threshold >= 0.85) {
+                shownColour = QStringLiteral("#ff5544");
+            } else if (threshold >= 0.5) {
+                shownColour = QStringLiteral("#ffcc44");
+            } else {
+                shownColour = QStringLiteral("#5fd36b");
+            }
+        }
+        row.lit = shownLit;
+        row.colour = shownColour;
         row.lastOutput = raw;
         if (row.kind == QLatin1String("indicator")) {
             row.value = row.lit;
@@ -1207,6 +1266,8 @@ QByteArray EmulatorModel::dumpJson() const
         item.insert(QStringLiteral("value"), row.value);
         item.insert(QStringLiteral("outputOn"), row.outputOn);
         item.insert(QStringLiteral("outputOff"), row.outputOff);
+        item.insert(QStringLiteral("shadowed"), row.shadowed);
+        item.insert(QStringLiteral("levelMeter"), row.levelMeter);
         rows.append(item);
     }
     root.insert(QStringLiteral("elements"), rows);

@@ -47,6 +47,7 @@ struct OutputBinding {
     quint8 midino = 0;
     int onValue = -1;
     int offValue = -1;
+    double minimum = -1.0; // XML <minimum>: threshold for value outputs such as vu_meter
 };
 
 struct ControllerMapping {

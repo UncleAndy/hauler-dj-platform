@@ -69,6 +69,7 @@ public:
         ZRole,
         HorizontalRole,
         LocalRole,
+        ShadowedRole,
     };
 
     explicit EmulatorModel(QObject *parent = nullptr);
@@ -157,6 +158,10 @@ private:
         bool fourteenBitMsb = false;
         bool fourteenBitLsb = false;
         QString pairAddress; // the other half of a 14-bit CC pair
+        double outputMinimum = -1.0;
+        bool levelMeter = false;
+        bool peakMeter = false;
+        bool shadowed = false; // an earlier row draws the same physical hotspot
     };
 
     static QString cleanGroup(const QString &group);
@@ -170,6 +175,7 @@ private:
 
     void buildRows(const emu::ControllerMapping &mapping);
     void assignLayout(QList<Row> &rows);
+    void markShadowedRows(bool notify);
     bool applyLayoutData(const QByteArray &data, const QString &source);
     void logMidi(const char *direction, const QByteArray &message) const;
     void sendBytes(const QByteArray &message);
