@@ -586,6 +586,59 @@ Pane {
         return Math.round(anchor + Math.round((frame - anchor) / period) * period);
     }
 
+    /// The first line of this deck's grid strictly ahead of `frame`, or the frame itself with no grid.
+    ///
+    /// Loop markers use this rather than the nearest line: pressing Loop just after a beat must not
+    /// put the loop start (or its closing edge) behind the play head that was just heard. The line is
+    /// chosen in the section the position falls in, and a section boundary ahead is itself a line.
+    function onTheGridAhead(frame) {
+        if (!panel.gridReady || !(panel.localBpm > 0)) {
+            return frame;
+        }
+        const segments = panel.grid.segments !== undefined && panel.grid.segments !== null
+                       ? panel.grid.segments : [];
+        if (segments.length === 0 || segments[0].frame === undefined
+            || segments[0].frame === null) {
+            const period = panel.gridRate * 60 / panel.localBpm;
+            const beat = Math.floor(frame / period) + 1;
+            let candidate = Math.round(beat * period);
+            if (candidate <= frame) {
+                candidate = Math.round((beat + 1) * period);
+            }
+            return candidate;
+        }
+        if (frame < segments[0].frame) {
+            return Math.round(segments[0].frame);
+        }
+        let index = 0;
+        for (let i = 0; i < segments.length; ++i) {
+            const section = segments[i];
+            if (section.frame === undefined || section.frame === null || section.frame > frame) {
+                continue;
+            }
+            index = i;
+        }
+        const anchor = segments[index].frame;
+        const bpm = segments[index].bpm !== undefined && segments[index].bpm > 0
+                  ? segments[index].bpm : panel.localBpm;
+        if (!(bpm > 0)) {
+            return frame;
+        }
+        const period = panel.gridRate * 60 / bpm;
+        let beat = Math.floor((frame - anchor) / period) + 1;
+        let candidate = Math.round(anchor + beat * period);
+        if (candidate <= frame) {
+            beat += 1;
+            candidate = Math.round(anchor + beat * period);
+        }
+        const next = segments[index + 1];
+        if (next !== undefined && next.frame !== undefined && next.frame !== null
+            && next.frame > frame && next.frame < candidate) {
+            candidate = Math.round(next.frame);
+        }
+        return candidate;
+    }
+
     /// The nearest whole number of beats from `from` to `frame`, in frames.
     function wholeBeatsBetween(from, frame) {
         if (!panel.gridReady || !(panel.localBpm > 0)) {
@@ -614,8 +667,8 @@ Pane {
         // playhead stands: leaving it hanging because the playhead happened to be inside another loop is
         // how a press ends up doing nothing at all.
         if (panel.loopPending) {
-            const closed = UiSettings.snapGrid ? panel.onTheGrid(frame) : frame;
-            const start = UiSettings.snapGrid ? panel.onTheGrid(panel.loopStartFrame) : panel.loopStartFrame;
+            const closed = UiSettings.snapGrid ? panel.onTheGridAhead(frame) : frame;
+            const start = panel.loopStartFrame;
             const end = UiSettings.quantizeGrid ? panel.wholeBeatsBetween(Math.min(start, closed),
                                                                  Math.max(start, closed))
                                        : Math.max(start, closed);
@@ -654,8 +707,8 @@ Pane {
         }
         panel.loopPending = true;
         // Snap is about where the marker is placed, not only about the closing press: the pending
-        // start marker already lands on the grid line the DJ sees.
-        panel.loopStartFrame = UiSettings.snapGrid ? panel.onTheGrid(frame) : frame;
+        // start marker already lands on the first grid line ahead of the play head the DJ just heard.
+        panel.loopStartFrame = UiSettings.snapGrid ? panel.onTheGridAhead(frame) : frame;
     }
 
     function hotcueColor(slot, fallback) {

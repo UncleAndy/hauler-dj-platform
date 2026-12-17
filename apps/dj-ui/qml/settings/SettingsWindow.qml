@@ -592,7 +592,7 @@ Popup {
                   hint: qsTr("Width of the browser's section rail."), path: "layout:browserRailWidth", kind: "number",
                   from: 40, to: 260 },
                 { label: qsTr("Snap to beats"),
-                  hint: qsTr("Stored cues, Start/Stop points and loop edges land on the nearest beat-grid line."), path: "layout:snapGrid", kind: "switch" },
+                  hint: qsTr("Stored cues and Start/Stop points land on the nearest beat-grid line; loop edges land on the first line ahead of the play head."), path: "layout:snapGrid", kind: "switch" },
                 { label: qsTr("Quantize actions"),
                   hint: qsTr("Cue jumps, loop switches, loop moves and beat jumps happen when playback reaches the next beat-grid line."), path: "layout:quantizeGrid", kind: "switch" },
                 { label: qsTr("Sub-pixel scrolling"),

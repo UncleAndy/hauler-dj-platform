@@ -3185,9 +3185,18 @@ fn a_prepared_loop_repeats_with_its_exact_period() {
     );
     deck.seek(start);
     assert!(deck.play());
-    // The first pass comes from the decoder and enters the prepared copy at its end.
+    // The first pass comes from the decoder, but its last seam frames are the prepared tail, so the
+    // very first wrap joins the loop head without a step.
     let first = render_frames(&mut deck, frames);
     assert_eq!(first.len(), frames * 2);
+    for index in (frames - fade)..frames {
+        let expected = baked[index * 2];
+        assert!(
+            (first[index * 2] - expected).abs() < 1e-2,
+            "first pass tail frame {index}: expected {expected}, got {}",
+            first[index * 2]
+        );
+    }
     assert_eq!(deck.position(), start, "the copy starts at the loop start");
     // Three further passes must be the baked buffer repeated, frame for frame.
     let heard = render_frames(&mut deck, frames * 3);

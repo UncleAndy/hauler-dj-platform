@@ -1949,6 +1949,71 @@ impl Deck {
         buffer.data[from * 2..to * 2].to_vec()
     }
 
+    /// Replace the last seam frames of a decoder read with the prepared buffer's baked tail.
+    ///
+    /// The first pass of a loop comes from the decoder, while the prepared copy covers exactly the
+    /// same source frames; only its last `seam_frames` differ (they fade into the pre-roll before the
+    /// loop start). Copying those frames across lets the first wrap join the prepared head with no
+    /// step and without moving the decoder, so leaving the loop later still drains from the right
+    /// place. Stems are replaced in their scratch lanes before the mask is mixed.
+    fn replace_prepared_tail(
+        &mut self,
+        region: FrameRange,
+        from: u64,
+        read: usize,
+        out: &mut [f32],
+    ) {
+        if read == 0 || out.len() < read * 2 {
+            return;
+        }
+        let Some(prepared) = self
+            .loop_buffer
+            .as_ref()
+            .filter(|buffer| buffer.prepared && buffer.is_complete())
+        else {
+            return;
+        };
+        if prepared.start != region.start.0 {
+            return;
+        }
+        let total = prepared.frames();
+        let frames = usize::try_from(total).unwrap_or(0);
+        if frames == 0 {
+            return;
+        }
+        let rate = self.source_rate_of_current() as u32;
+        let fade = self.loop_config.seam_frames(rate).min(frames / 2);
+        if fade == 0 {
+            return;
+        }
+        let heard_from = self.heard_at(from);
+        let tail_start = region.end.0.saturating_sub(fade as u64);
+        let tail_end = region.end.0;
+        let first = heard_from.max(tail_start);
+        let last = heard_from.saturating_add(read as u64).min(tail_end);
+        if first >= last {
+            return;
+        }
+        for frame in first..last {
+            let index = usize::try_from(frame - heard_from).unwrap_or(usize::MAX);
+            let offset = usize::try_from(frame - region.start.0).unwrap_or(usize::MAX);
+            if index >= read || offset >= frames {
+                continue;
+            }
+            out[index * 2..index * 2 + 2]
+                .copy_from_slice(&prepared.data[offset * 2..offset * 2 + 2]);
+            for lane in 0..4 {
+                let Some(stem) = self.stem_loop_buffers[lane].as_ref().filter(|stem| {
+                    stem.prepared && stem.start == region.start.0 && stem.frames() == total
+                }) else {
+                    continue;
+                };
+                let target = &mut self.stem_scratch[lane][index * 2..index * 2 + 2];
+                target.copy_from_slice(&stem.data[offset * 2..offset * 2 + 2]);
+            }
+        }
+    }
+
     /// Record freshly read source audio into the loop buffer.
     ///
     /// Capture is what makes the seam free: the first pass through the loop records the audio, and
@@ -3312,9 +3377,22 @@ impl Deck {
                 }
                 Ok(read) => {
                     let from = self.position;
-                    self.capture_loop(from, &out[written * 2..written * 2 + read * 2]);
                     let region = self.loop_region;
                     let lead = self.lead();
+                    // The first pass through a freshly prepared loop still comes from the decoder. If
+                    // the prepared copy is ready, its baked tail replaces the last seam frames here, so
+                    // the very first wrap joins the head smoothly instead of stepping from raw audio.
+                    if let Some(active) = active_region
+                        && region == Some(active)
+                    {
+                        self.replace_prepared_tail(
+                            active,
+                            from,
+                            read,
+                            &mut out[written * 2..written * 2 + read * 2],
+                        );
+                    }
+                    self.capture_loop(from, &out[written * 2..written * 2 + read * 2]);
                     for lane in 0..4 {
                         Self::capture_stem_loop(
                             &mut self.stem_loop_buffers[lane],
@@ -3355,12 +3433,9 @@ impl Deck {
                 // pads asks the decoder for its start.
                 let buffered = self.loop_region == Some(region) && self.loop_buffers_complete();
                 if buffered {
-                    // Nothing to ask the decoder: the loop is in memory from here on. The first frame
-                    // of the copy is a step from the last decoded frame, and it is evened out the same
-                    // way every wrap is.
-                    // Entering the copy is not corrected: it happens once, when the loop is made, and a
-                    // DJ expects the cut there — the sound must also stay exactly where it was when a
-                    // loop is saved or activated. The correction belongs to the wrap that repeats.
+                    // Nothing to ask the decoder: the loop is in memory from here on. The prepared
+                    // copy's baked tail has already replaced the decoder's last seam frames when it
+                    // was ready; its first frame therefore follows the predecessor of the loop start.
                     self.reading_loop_buffer = true;
                 } else {
                     // No copy to blend with: the tail fades out and the head fades in over the seam
