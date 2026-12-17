@@ -456,7 +456,8 @@ pub struct Deck {
     /// or repeated since slip was switched on. Fractional, because a tempo that is not 1.0 moves it by
     /// a fraction of a frame per block.
     slip_virtual: f64,
-    /// The loop the Loop button made, if any: it is the one that can be captured into memory.
+    /// The loop the Loop button made, if any. Loop mode also arms saved pad loops, and any armed
+    /// loop can hold a prepared copy in memory.
     loop_region: Option<FrameRange>,
     /// Whether loop mode is on. In loop mode **every** saved loop plays: a track can have many, and a
     /// playhead that crosses any of them repeats that one.
@@ -1587,6 +1588,15 @@ impl Deck {
             .min_by_key(|region| region.end.0)
     }
 
+    /// The region the background preparer should hold a ready copy for: the loop the play head
+    /// repeats next, otherwise an armed loop behind it (ready when the DJ seeks back), otherwise the
+    /// button's own loop. Covers button loops and saved pad loops alike.
+    fn prepared_loop_target(&self) -> Option<FrameRange> {
+        self.armed_loop_at(self.heard_at(self.position))
+            .or_else(|| self.armed.first().copied())
+            .or(self.loop_region)
+    }
+
     /// Activate or clear a loop. The region is in source frames.
     ///
     /// An active loop engages when the playhead reaches its end and then repeats `start..end`. A
@@ -1789,10 +1799,12 @@ impl Deck {
 
     /// Ask for a prepared loop buffer once per active region and seam policy.
     ///
-    /// The engine sends this to the background preparer; the deck is not mutated here beyond remembering
-    /// that the request was sent, so this is safe to call from the audio callback.
+    /// The region is the loop the play head will repeat next: the one it is inside, or the first armed
+    /// loop ahead of it. That includes saved pad loops while loop mode is on, not only the button's
+    /// loop; the deck is not mutated here beyond remembering the request, so this is safe to call from
+    /// the audio callback.
     pub fn loop_preparation_needed(&mut self) -> Option<LoopPreparation> {
-        let region = self.loop_region?;
+        let region = self.prepared_loop_target()?;
         let sample_rate = self.source.as_ref()?.sample_rate();
         let frames = region.end.0.saturating_sub(region.start.0);
         if frames == 0 || frames > self.loop_config.max_frames(sample_rate) {
@@ -1834,11 +1846,14 @@ impl Deck {
         if material.len() != samples {
             return None;
         }
+        let target = self.prepared_loop_target();
+        let matches_buffer = self
+            .loop_buffer
+            .as_ref()
+            .is_some_and(|buffer| buffer.start == region.start.0 && buffer.frames() == frames);
         let active = self.loop_region == Some(region)
-            || (self.armed.contains(&region)
-                && self.loop_buffer.as_ref().is_some_and(|buffer| {
-                    buffer.start == region.start.0 && buffer.frames() == frames
-                }));
+            || target == Some(region)
+            || (self.armed.contains(&region) && matches_buffer);
         if !active {
             return None;
         }
@@ -1973,7 +1988,9 @@ impl Deck {
         else {
             return;
         };
-        if prepared.start != region.start.0 {
+        if prepared.start != region.start.0
+            || prepared.frames() != region.end.0.saturating_sub(region.start.0)
+        {
             return;
         }
         let total = prepared.frames();
@@ -2264,7 +2281,18 @@ impl Deck {
             self.loop_mode = true;
             self.loop_region = None;
             self.rebuild_armed();
-            self.loop_buffer = None;
+            // A prepared copy of this same loop is still valid: keep it so the pad starts with the
+            // baked seam already in memory instead of asking the worker again. A buffer for another
+            // loop is dropped; the next block asks for this one.
+            let frames = region.end.0.saturating_sub(region.start.0);
+            let keep = self
+                .loop_buffer
+                .as_ref()
+                .is_some_and(|buffer| buffer.start == region.start.0 && buffer.frames() == frames);
+            if !keep {
+                self.loop_buffer = None;
+                self.stem_loop_buffers = std::array::from_fn(|_| None);
+            }
             self.loop_prep_asked = None;
             self.reading_loop_buffer = false;
             self.drain_until = None;
@@ -3307,6 +3335,7 @@ impl Deck {
                 self.drain_until = None;
                 self.loop_buffer = None;
                 self.stem_loop_buffers = std::array::from_fn(|_| None);
+                self.loop_prep_asked = None;
             }
             if self.reading_loop_buffer
                 && let Some(filled) = self.read_loop_buffer(&mut out[written * 2..])
@@ -3382,9 +3411,7 @@ impl Deck {
                     // The first pass through a freshly prepared loop still comes from the decoder. If
                     // the prepared copy is ready, its baked tail replaces the last seam frames here, so
                     // the very first wrap joins the head smoothly instead of stepping from raw audio.
-                    if let Some(active) = active_region
-                        && region == Some(active)
-                    {
+                    if let Some(active) = active_region {
                         self.replace_prepared_tail(
                             active,
                             from,
@@ -3429,9 +3456,13 @@ impl Deck {
                 && let Some(region) = active_region
                 && self.heard_at(self.position) >= region.end.0
             {
-                // Only the button's own loop is captured in memory; a saved loop wrapping from the
-                // pads asks the decoder for its start.
-                let buffered = self.loop_region == Some(region) && self.loop_buffers_complete();
+                // Any armed loop can wrap from its prepared copy; without one the decoder fallback
+                // fades the tail and head.
+                let frames_here = region.end.0.saturating_sub(region.start.0);
+                let buffered = self.loop_buffers_complete()
+                    && self.loop_buffer.as_ref().is_some_and(|buffer| {
+                        buffer.start == region.start.0 && buffer.frames() == frames_here
+                    });
                 if buffered {
                     // Nothing to ask the decoder: the loop is in memory from here on. The prepared
                     // copy's baked tail has already replaced the decoder's last seam frames when it

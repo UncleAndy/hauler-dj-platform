@@ -518,8 +518,8 @@ fn loop_mode_repeats_every_saved_loop() {
     deck.render(&mut block);
     let rise = deck.loop_config().seam_frames(44_100);
     assert!((block[rise * 2] - ramp(5_500 + rise as u64)).abs() < 1e-6);
-    // The pad's loop wraps through the decoder (only the button's own loop is held in memory), and the
-    // decoder seam is faded over two milliseconds: the material is there just after the fade.
+    // Without a prepared copy the pad's loop wraps through the decoder here, and the decoder seam is
+    // faded over two milliseconds: the material is there just after the fade.
     assert!(
         block[500 * 2] < ramp(5_000) * 0.2,
         "the second loop must repeat, fading in: expected a small head, got {}",
@@ -3214,6 +3214,183 @@ fn a_prepared_loop_repeats_with_its_exact_period() {
         "three exact periods land on the start"
     );
     assert!(deck.stats().loop_wraps >= 3, "the prepared copy wrapped");
+}
+
+#[test]
+fn a_saved_loop_pad_asks_for_and_plays_its_prepared_copy() {
+    let frames = 2_000usize;
+    let fade = 44usize;
+    let start = 1_000u64;
+    let end = 3_000u64;
+    let source = ramp_material(10_000);
+    let mut deck = Deck::new(DeckId::A);
+    deck.set_output_rate(44_100);
+    deck.set_keylock(false);
+    deck.set_loop_capture(false);
+    deck.attach(
+        Box::new(CachedSource::new(std::sync::Arc::clone(&source), 44_100)),
+        None,
+    );
+    let region = FrameRange::new(start, end).expect("region");
+    assert!(deck.set_pad_loop(2, Some(region)));
+    // With loop mode off the saved loop is not armed yet: nothing to prepare.
+    assert!(deck.loop_preparation_needed().is_none());
+    deck.set_loop_mode(true);
+    let prep = deck
+        .loop_preparation_needed()
+        .expect("activating loop mode asks for the saved pad loop at once");
+    assert_eq!(prep.region, region);
+    assert!(deck.loop_region().is_none(), "the pad owns the loop");
+
+    let material = source[start as usize * 2..end as usize * 2].to_vec();
+    let pre_roll = source[(start as usize - fade) * 2..start as usize * 2].to_vec();
+    let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+    assert!(
+        deck.install_prepared_loop(region, baked.clone(), std::array::from_fn(|_| None))
+            .is_some(),
+        "a prepared response for the armed pad loop is accepted"
+    );
+    assert!(deck.loop_is_prepared());
+    assert!(
+        deck.loop_preparation_needed().is_none(),
+        "the prepared copy already covers the target"
+    );
+
+    assert_eq!(deck.jump_pad(2), Some(start));
+    assert!(
+        deck.loop_is_prepared(),
+        "pressing the pad keeps the prepared copy of its own loop"
+    );
+    deck.play();
+    let first = render_frames(&mut deck, frames);
+    for index in (frames - fade)..frames {
+        let expected = baked[index * 2];
+        assert!(
+            (first[index * 2] - expected).abs() < 1e-2,
+            "pad first pass tail frame {index}: expected {expected}, got {}",
+            first[index * 2]
+        );
+    }
+    assert_eq!(
+        deck.position(),
+        start,
+        "the prepared copy starts at the loop start"
+    );
+    let heard = render_frames(&mut deck, frames);
+    for index in 0..frames {
+        let expected = baked[index * 2];
+        assert!(
+            (heard[index * 2] - expected).abs() < 1e-2,
+            "pad second pass frame {index}: expected {expected}, got {}",
+            heard[index * 2]
+        );
+    }
+    assert!(deck.stats().loop_wraps >= 2, "the pad loop wrapped");
+}
+
+#[test]
+fn playback_reaching_an_armed_loop_uses_its_prepared_copy() {
+    let fade = 44usize;
+    let start = 1_000usize;
+    let end = 2_000usize;
+    let source = ramp_material(10_000);
+    let mut deck = Deck::new(DeckId::A);
+    deck.set_output_rate(44_100);
+    deck.set_keylock(false);
+    deck.set_loop_capture(false);
+    deck.attach(
+        Box::new(CachedSource::new(std::sync::Arc::clone(&source), 44_100)),
+        None,
+    );
+    let region = FrameRange::new(start as u64, end as u64).expect("region");
+    assert!(deck.set_pad_loop(0, Some(region)));
+    deck.set_loop_mode(true);
+    assert_eq!(
+        deck.loop_preparation_needed()
+            .expect("armed loop asks before it is reached")
+            .region,
+        region
+    );
+    let material = source[start * 2..end * 2].to_vec();
+    let pre_roll = source[(start - fade) * 2..start * 2].to_vec();
+    let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+    assert!(
+        deck.install_prepared_loop(region, baked.clone(), std::array::from_fn(|_| None))
+            .is_some()
+    );
+
+    deck.seek(0);
+    deck.play();
+    let heard = render_frames(&mut deck, end + 16);
+    assert_eq!(heard.len(), (end + 16) * 2);
+    // The play head walked into the loop from before it; its last seam frames are already the baked
+    // tail, and the wrap lands on the prepared head.
+    for frame in (end - fade)..end {
+        let expected = baked[(frame - start) * 2];
+        assert!(
+            (heard[frame * 2] - expected).abs() < 1e-2,
+            "tail frame {frame}: expected {expected}, got {}",
+            heard[frame * 2]
+        );
+    }
+    for offset in 0..16 {
+        let expected = baked[offset * 2];
+        assert!(
+            (heard[(end + offset) * 2] - expected).abs() < 1e-2,
+            "after wrap frame {offset}: expected {expected}, got {}",
+            heard[(end + offset) * 2]
+        );
+    }
+    assert_eq!(deck.position(), (start + 16) as u64);
+}
+
+#[test]
+fn the_loop_worker_follows_the_next_armed_loop() {
+    let mut deck = deck_with_ramp(10_000);
+    deck.set_keylock(false);
+    let first = FrameRange::new(1_000, 2_000).expect("first");
+    let second = FrameRange::new(5_000, 6_000).expect("second");
+    assert!(deck.set_pad_loop(1, Some(first)));
+    assert!(deck.set_pad_loop(2, Some(second)));
+
+    // Pressing a pad arms the mode on the spot and asks for the loop it dropped the head into.
+    assert_eq!(deck.jump_pad(2), Some(5_000));
+    let prep = deck
+        .loop_preparation_needed()
+        .expect("pressing a loop pad asks at once");
+    assert_eq!(prep.region, second);
+
+    // Seeks change which loop the deck is about to repeat; the next block asks for that one.
+    deck.seek(500);
+    let prep = deck
+        .loop_preparation_needed()
+        .expect("a loop ahead of the play head is prepared before it is reached");
+    assert_eq!(prep.region, first);
+
+    // A response for a loop that is no longer the target is refused.
+    assert!(
+        deck.install_prepared_loop(second, vec![0.0; 1_000 * 2], std::array::from_fn(|_| None))
+            .is_none(),
+        "a stale prepared response for another armed loop is refused"
+    );
+
+    deck.seek(5_500);
+    let prep = deck
+        .loop_preparation_needed()
+        .expect("seeking into the second loop asks for it");
+    assert_eq!(prep.region, second);
+    assert!(
+        deck.install_prepared_loop(second, vec![0.0; 1_000 * 2], std::array::from_fn(|_| None))
+            .is_some(),
+        "the now-targeted armed loop accepts its prepared copy"
+    );
+
+    // After every armed loop is behind the play head, keep one ready for a seek back.
+    deck.seek(9_000);
+    let prep = deck
+        .loop_preparation_needed()
+        .expect("loop mode with only loops behind still prepares one");
+    assert_eq!(prep.region, first);
 }
 
 #[test]

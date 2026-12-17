@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use dj_deck::{Deck, LoopConfig};
-use dj_domain::{DeckId, DjCommand, FrameRange, ScheduledCommand, SourceFrame};
+use dj_domain::{CueAction, DeckId, DjCommand, FrameRange, ScheduledCommand, SourceFrame};
 use dj_engine::{
     EngineGraph, GraphLoad, KnownMeta, LoopPrepRequest, StateCells, prepare_loop_audio,
     prepare_track_with_key,
@@ -183,5 +183,126 @@ fn the_graph_installs_a_prepared_loop_and_keeps_its_exact_period() {
         graph.decks()[0].stats().loop_wraps,
         wraps_before + 3,
         "the prepared period is exactly the loop length"
+    );
+}
+
+#[test]
+fn the_graph_prepares_a_saved_pad_loop_and_uses_it_when_the_pad_is_pressed() {
+    let path = fixture();
+    let start = 48_000u64;
+    let frames = 24_000u64;
+    let mut prepared =
+        prepare_track_with_key(&path, 48_000, 2.0, 1.0, None, &KnownMeta::default(), false)
+            .unwrap_or_else(|error| panic!("{error}"));
+    prepared.deck = DeckId::A;
+
+    let mut deck = Deck::new(DeckId::A);
+    deck.set_output_rate(48_000);
+    deck.set_blocking(false);
+    let cells = Arc::new(StateCells::new());
+    let (submissions, submission_rx) = std::sync::mpsc::channel();
+    let (loads, load_rx) = std::sync::mpsc::channel::<GraphLoad>();
+    let (loop_requests, loop_work) = std::sync::mpsc::channel::<LoopPrepRequest>();
+    let (notify, notified) = std::sync::mpsc::channel::<()>();
+    {
+        let load_sender = loads.clone();
+        std::thread::spawn(move || {
+            while let Ok(request) = loop_work.recv() {
+                let Ok(audio) = prepare_loop_audio(&request) else {
+                    continue;
+                };
+                let _ = load_sender.send(GraphLoad::PreparedLoop {
+                    deck: request.deck,
+                    path: request.path.clone(),
+                    start: request.start,
+                    frames: request.frames,
+                    sample_rate: request.sample_rate,
+                    config: request.config,
+                    material: audio.material,
+                    stems: Box::new(audio.stems),
+                    stem_paths: Box::new(request.stem_paths.clone()),
+                });
+                let _ = notify.send(());
+            }
+        });
+    }
+    let mut mixer = Mixer::new(1);
+    mixer.prepare(48_000, 256);
+    let mut graph = EngineGraph::new(vec![deck], mixer, submission_rx, cells, 256, load_rx)
+        .with_loop_worker(loop_requests);
+
+    loads
+        .send(GraphLoad::Attach(Box::new(prepared)))
+        .expect("attach");
+    let mut master = vec![0.0f32; 256 * 2];
+    let mut cue = vec![0.0f32; 256 * 2];
+    graph.render_pair(&mut master, &mut cue, 256);
+
+    let region = FrameRange::new(start, start + frames).expect("region");
+    send_command(
+        &submissions,
+        1,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start),
+        },
+    );
+    send_command(
+        &submissions,
+        2,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(region),
+        },
+    );
+    send_command(
+        &submissions,
+        3,
+        DjCommand::SetPadLoop {
+            deck: DeckId::A,
+            slot: 0,
+        },
+    );
+    // Applying the commands moves the loop to the pad; the next block asks the preparer for it.
+    graph.render_pair(&mut master, &mut cue, 256);
+    graph.render_pair(&mut master, &mut cue, 256);
+    notified
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the pad loop was prepared in the background");
+    graph.render_pair(&mut master, &mut cue, 256);
+    assert!(
+        graph.decks()[0].loop_is_prepared(),
+        "a loop saved on a pad must receive and install its prepared copy"
+    );
+
+    send_command(
+        &submissions,
+        4,
+        DjCommand::Cue {
+            deck: DeckId::A,
+            action: CueAction::Jump(0),
+        },
+    );
+    send_command(
+        &submissions,
+        5,
+        DjCommand::Play {
+            deck: DeckId::A,
+            enabled: true,
+        },
+    );
+    graph.render_pair(&mut master, &mut cue, 256);
+    assert!(
+        graph.decks()[0].loop_is_prepared(),
+        "pressing the pad keeps the prepared copy it owns"
+    );
+    let mut guard = 0;
+    while graph.decks()[0].stats().loop_wraps == 0 && guard < 400 {
+        graph.render_pair(&mut master, &mut cue, 256);
+        guard += 1;
+    }
+    assert!(
+        graph.decks()[0].stats().loop_wraps > 0,
+        "the pad loop must repeat from its prepared copy"
     );
 }
