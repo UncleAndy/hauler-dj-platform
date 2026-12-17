@@ -131,11 +131,18 @@ fn run(options: &Options) -> Result<u8, String> {
     }
 
     let lock = InstanceLock::acquire(&folder);
+    // Where the shell asks this launcher to restart only the engine or only the controller. A file rather than a
+    // socket: one short request, written only by the user's button, and it works the same on Unix and Windows without
+    // another protocol to keep in step.
+    let control_path = request_file();
+    let mut engine_owned = false;
     // The controller is optional down to the process: when settings do not ask for it, nothing is started, and the run
     // is the one this program has always had (owner's rule, 22.11: "if the controller is off, everything works as now").
     let mut controller_process: Option<Child> = None;
     let mut engine_process = match &lock {
         InstanceLock::Held(_guard) => {
+            let _ = std::fs::remove_file(&control_path);
+            engine_owned = true;
             say(options, &format!("engine: starting {}", engine.display()));
             let mut process = start_engine(&engine)?;
             // Waiting for the socket alone would spend the whole timeout on an engine that has already stopped: a
@@ -185,29 +192,49 @@ fn run(options: &Options) -> Result<u8, String> {
         .map(|age| format!(", built {} min ago", age.as_secs() / 60))
         .unwrap_or_default();
     say(options, &format!("shell: starting {}{age}", ui.display()));
-    let mut shell = Command::new(&ui)
-        // The shell asks the engine about audio devices before the DJ commits a name to the settings file, and the
-        // engine's own flags answer that. This process started the engine, so it is the one that knows where it is.
-        .arg("--engine")
-        .arg(&engine)
-        // And the shell's controllers page talks to the controller program: this process was started from the folder
-        // that holds it, so it says which one — a copy installed elsewhere on the path used to answer instead, with
-        // an older set of arguments (owner's report: the settings window read nothing from it).
-        .env(
-            "DJ_CONTROLLER",
-            std::path::Path::new(&engine)
-                .parent()
-                .map(|folder| folder.join(program("dj-controller")))
-                .unwrap_or_default(),
-        )
+    let mut shell_command = Command::new(&ui);
+    // The shell asks the engine about audio devices before the DJ commits a name to the settings file, and the
+    // engine's own flags answer that. This process started the engine, so it is the one that knows where it is.
+    shell_command.arg("--engine").arg(&engine);
+    // And the shell's controllers page talks to the controller program: this process was started from the folder
+    // that holds it, so it says which one — a copy installed elsewhere on the path used to answer instead, with
+    // an older set of arguments (owner's report: the settings window read nothing from it).
+    shell_command.env(
+        "DJ_CONTROLLER",
+        std::path::Path::new(&engine)
+            .parent()
+            .map(|folder| folder.join(program("dj-controller")))
+            .unwrap_or_default(),
+    );
+    if engine_owned {
+        shell_command.env("HAULER_LAUNCHER_REQUEST", &control_path);
+    }
+    shell_command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    let mut shell = shell_command
         .spawn()
         .map_err(|error| format!("the shell did not start: {error}"))?;
-    let status = shell
-        .wait()
-        .map_err(|error| format!("the shell could not be waited for: {error}"))?;
+    let status = loop {
+        if let Some(status) = shell
+            .try_wait()
+            .map_err(|error| format!("the shell could not be waited for: {error}"))?
+        {
+            break status;
+        }
+        if engine_owned {
+            handle_control_request(
+                &control_path,
+                &folder,
+                &engine,
+                &mut engine_process,
+                &mut controller_process,
+                options,
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     // The panel must not outlive the program: the buttons would stay lit on a closed application, and nobody could tell
     // whether it is running (owner's report, 24.11). The service goes first, so nothing can repaint the panel after the
     // dark report, and then the dark report goes to the device.
@@ -266,6 +293,126 @@ fn dll_directories() -> Vec<PathBuf> {
     }
     found.sort();
     found
+}
+
+/// The file the shell writes when the DJ asks for an engine or controller restart.
+///
+/// It lives beside the instance lock, in the runtime folder when there is one, so two installations and two
+/// test runs never share a request.
+fn request_file() -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(dj_paths::data_dir)
+        .unwrap_or_else(std::env::temp_dir);
+    let directory = base.join("hauler-dj");
+    let _ = std::fs::create_dir_all(&directory);
+    directory.join("launcher.request")
+}
+
+/// Apply one request from the shell, if there is one. A bad or stale request is removed and logged, never retried
+/// for ever: the next press writes a fresh file.
+fn handle_control_request(
+    path: &Path,
+    folder: &Path,
+    engine: &Path,
+    engine_process: &mut Option<Child>,
+    controller_process: &mut Option<Child>,
+    options: &Options,
+) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let _ = std::fs::remove_file(path);
+    match text.trim() {
+        "restart-engine" => {
+            say(options, "engine: restarting at the shell's request");
+            stop_engine(engine_process);
+            if let Some(mut service) = controller_process.take() {
+                let _ = service.kill();
+                let _ = service.wait();
+            }
+            match start_engine_and_wait(engine, options) {
+                Some(process) => {
+                    *engine_process = Some(process);
+                    *controller_process = start_controller(folder, options);
+                }
+                None => {
+                    append_log(
+                        "dj-launcher",
+                        "engine: the requested restart did not bring the engine up",
+                    );
+                }
+            }
+        }
+        "restart-controller" => {
+            say(options, "controller: restarting at the shell's request");
+            if let Some(mut service) = controller_process.take() {
+                let _ = service.kill();
+                let _ = service.wait();
+            }
+            *controller_process = start_controller(folder, options);
+        }
+        other => {
+            append_log(
+                "dj-launcher",
+                &format!("engine: ignoring an unknown request {other:?}"),
+            );
+        }
+    }
+}
+
+/// Start the engine and wait for its endpoint, logging why when it does not come up.
+fn start_engine_and_wait(engine: &Path, options: &Options) -> Option<Child> {
+    let mut process = match start_engine(engine) {
+        Ok(process) => process,
+        Err(error) => {
+            append_log("dj-launcher", &error);
+            return None;
+        }
+    };
+    match wait_for_endpoint_while_alive(&mut process, options.timeout) {
+        Ok(()) => {
+            say(options, "engine ready");
+            Some(process)
+        }
+        Err(reason) => {
+            append_log(
+                "dj-launcher",
+                &format!("{reason}\n(the log is {})", log_hint()),
+            );
+            let _ = process.kill();
+            let _ = process.wait();
+            None
+        }
+    }
+}
+
+/// Ask the running engine to leave over the bridge and wait for the child, with a hard stop as the last word.
+fn stop_engine(engine_process: &mut Option<Child>) {
+    let Some(mut child) = engine_process.take() else {
+        return;
+    };
+    let endpoint = dj_paths::default_endpoint();
+    if let Ok((mut client, _welcome)) =
+        dj_bridge::connect_with_timeout(&endpoint, Some(Duration::from_secs(2)))
+    {
+        let _ = client.send_client(&dj_bridge::ClientMessage::Quit);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+        }
+    }
 }
 
 /// The engine, with the lifeline that makes it die with this process on Linux.

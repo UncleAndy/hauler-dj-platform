@@ -157,6 +157,51 @@ fn a_second_switch_on_writes_a_second_file() {
 }
 
 #[test]
+fn a_reconfigured_recorder_writes_the_next_file_in_the_new_folder_and_depth() {
+    let first = scratch("first-folder");
+    let second = scratch("second-folder");
+    let recorder = Recorder::start(&first, 24, 48_000).expect("a recorder");
+    let block = vec![0.25f32; 2_048];
+    let record_once = |folder: &Path| -> PathBuf {
+        recorder.set_recording(true);
+        for _ in 0..16 {
+            recorder.push(&block, 1_024);
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(path) = recorder.path()
+                && path.starts_with(folder)
+                && std::fs::metadata(&path).is_ok()
+            {
+                break;
+            }
+            if Instant::now() >= deadline {
+                panic!("the recorder never opened a file in {folder:?}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        recorder.set_recording(false);
+        std::thread::sleep(Duration::from_millis(80));
+        recorder.path().expect("the finished file")
+    };
+    let one = record_once(&first);
+    assert!(one.starts_with(&first), "the first file went to {:?}", one);
+    recorder.set_config(&second, 16).expect("the new target");
+    assert_eq!(recorder.bit_depth(), 16);
+    let two = record_once(&second);
+    assert!(
+        two.starts_with(&second),
+        "the second file went to {:?}",
+        two
+    );
+    recorder.shutdown();
+    assert_eq!(read_header(&one).bits, 24);
+    assert_eq!(read_header(&two).bits, 16);
+    std::fs::remove_dir_all(&first).ok();
+    std::fs::remove_dir_all(&second).ok();
+}
+
+#[test]
 fn a_shut_down_recorder_stays_shut() {
     // The writer is a thread, and a shutdown that happens before the run leaves it dead: the engine logged
     // "recording started" and no file ever appeared (owner's report, 30.11). A recorders that has been shut

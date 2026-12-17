@@ -8,6 +8,8 @@
 
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMetaObject>
@@ -427,9 +429,111 @@ QString SettingsModel::deckFx(const QString &deck) const
     return m_session.deckFx().value(deck).toString();
 }
 
+namespace {
+
+/// Lines the engine reads once, when it opens the device. The launcher's "Restart engine" button exists for these:
+/// restarting the engine alone keeps the shell and its arrangement, at the price of the decks' memory state.
+bool isRestartPath(const QString &path)
+{
+    static const QStringList restart = {
+        QStringLiteral("engine:audio.device"),
+        QStringLiteral("engine:audio.master"),
+        QStringLiteral("engine:audio.sample_rate"),
+        QStringLiteral("engine:audio.block_frames"),
+        QStringLiteral("engine:audio.headphones.mode"),
+        QStringLiteral("engine:audio.headphones.device"),
+        QStringLiteral("engine:audio.headphones.pair"),
+    };
+    return restart.contains(path);
+}
+
+/// Lines the window stores in `config.toml` but the engine does not read at all yet. They are locked and labelled so
+/// a DJ does not take silence for a setting that is in force.
+bool isUnsupportedPath(const QString &path)
+{
+    static const QStringList unsupported = {
+        QStringLiteral("engine:audio.prefetch_seconds"),
+        QStringLiteral("engine:audio.headphones.gain"),
+        QStringLiteral("engine:audio.headphones.mix"),
+        QStringLiteral("engine:pcm_cache.enabled"),
+        QStringLiteral("engine:pcm_cache.max_size_gb"),
+        QStringLiteral("engine:pcm_cache.long_file_minutes"),
+        QStringLiteral("engine:realtime.require"),
+        QStringLiteral("engine:diagnostics.stall_threshold_us"),
+        QStringLiteral("engine:record.sample_rate"),
+    };
+    return unsupported.contains(path);
+}
+
+QString launcherRequestFile()
+{
+    return qEnvironmentVariable("HAULER_LAUNCHER_REQUEST");
+}
+
+bool writeLauncherRequest(const QString &kind)
+{
+    const QString path = launcherRequestFile();
+    if (path.isEmpty()) {
+        return false;
+    }
+    QDir directory = QFileInfo(path).absoluteDir();
+    if (!directory.exists() && !directory.mkpath(QStringLiteral("."))) {
+        return false;
+    }
+    const QString temporary = path + QStringLiteral(".tmp");
+    QFile file(temporary);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        return false;
+    }
+    const QByteArray bytes = kind.toUtf8() + '\n';
+    const bool written = file.write(bytes) == bytes.size();
+    file.close();
+    if (!written) {
+        QFile::remove(temporary);
+        return false;
+    }
+    QFile::remove(path);
+    return QFile::rename(temporary, path);
+}
+
+} // namespace
+
 bool SettingsModel::needsRestart(const QString &path) const
 {
-    return path.startsWith(QStringLiteral("engine:"));
+    if (isUnsupportedPath(path)) {
+        return false;
+    }
+    // Controller settings are read by the controller service when it starts; the service is the process the launcher
+    // restarts for them.
+    if (path.startsWith(QStringLiteral("engine:controller."))) {
+        return true;
+    }
+    return isRestartPath(path);
+}
+
+bool SettingsModel::isUnsupported(const QString &path) const
+{
+    return isUnsupportedPath(path);
+}
+
+bool SettingsModel::canRestartEngine() const
+{
+    return !launcherRequestFile().isEmpty();
+}
+
+bool SettingsModel::canRestartController() const
+{
+    return !launcherRequestFile().isEmpty();
+}
+
+bool SettingsModel::restartEngine()
+{
+    return writeLauncherRequest(QStringLiteral("restart-engine"));
+}
+
+bool SettingsModel::restartController()
+{
+    return writeLauncherRequest(QStringLiteral("restart-controller"));
 }
 
 QString SettingsModel::fileOf(const QString &path) const

@@ -36,6 +36,9 @@ Item {
     property real to: 1
     property int decimals: 2
     property bool restart: Settings ? Settings.needsRestart(path) : false
+    // The value is written to its file, but nothing in this build reads it: it is locked and labelled instead of
+    // looking like a switch that works.
+    property bool unsupported: Settings ? Settings.isUnsupported(path) : false
     // Some values are the hardware's while a controller is in use: the S4 MK3 has its own headphone volume and its own
     // cue/master knob, and a second control for the same job would fight the hand that is already turning it.
     // Settings this build stores but does not yet obey: the row stays visible and locked, and the hint says
@@ -47,7 +50,7 @@ Item {
                                   || barePath === "audio.headphones.mix")
                                  && (Settings ? Settings.hardwareOwnsCue() : false)
     // Every control asks this one question, so a locked row cannot be half locked.
-    property bool locked: hardwareOwned || lockedAlso
+    property bool locked: hardwareOwned || lockedAlso || unsupported
     // A line that only makes sense under one setting of another line: the headphone device is chosen by name only in
     // the "device" mode, and in the other modes the engine picks it. The control stays visible and locked — hiding it
     // would leave the DJ wondering where the device went (owner's report, 21.11).
@@ -291,7 +294,9 @@ Item {
 
             HoverHandler { id: labelHover }
             ToolTip.visible: labelHover.hovered && row.hint !== ""
-            ToolTip.text: row.hint
+            ToolTip.text: row.unsupported
+                         ? row.hint + "\n\n" + qsTr("Not wired yet: the value is stored, but the engine does not use it.")
+                         : row.hint
             ToolTip.delay: 400
             ToolTip.timeout: 12000
         }
@@ -697,11 +702,13 @@ Item {
             // list that silently is not one.
             text: !row.open
                   ? qsTr("chosen by the mode")
-                  : (row.restart
-                     ? qsTr("after restart")
-                     : (row.asField && row.kind !== "text"
-                        ? qsTr("the engine named nothing; type it") : ""))
-            color: UiSettings.themeTextDim
+                  : (row.unsupported
+                     ? qsTr("does nothing yet")
+                     : (row.restart
+                        ? qsTr("after restart")
+                        : (row.asField && row.kind !== "text"
+                           ? qsTr("the engine named nothing; type it") : "")))
+            color: row.unsupported ? UiSettings.themeWarning : UiSettings.themeTextDim
             font.pixelSize: 9
             elide: Text.ElideRight
         }

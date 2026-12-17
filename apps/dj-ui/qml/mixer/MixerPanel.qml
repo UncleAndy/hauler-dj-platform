@@ -130,8 +130,24 @@ Pane {
     }
 
     // The effect each deck was left on is handed back to the engine on the first snapshot: the engine starts from
-    // its own default, and the slot a DJ uses every night must not have to be chosen again every night.
+    // its own default, and the slot a DJ uses every night must not have to be chosen again every night. The same
+    // function is called when Settings changes the remembered effect, so a row in that window reaches the running
+    // deck without a restart.
     property bool fxRestored: false
+    function restoreRememberedFx() {
+        const remembered = Session.deckFx;
+        const decks = Bridge.snapshot.decks !== undefined ? Bridge.snapshot.decks : [];
+        for (let index = 0; index < decks.length; ++index) {
+            const deck = decks[index];
+            const want = remembered[deck.deck];
+            const current = deck.fx !== undefined ? deck.fx : null;
+            if (want === undefined || current === null || want === current.kind) {
+                continue;
+            }
+            Bridge.setDeckFx(deck.deck, want, current.amount, current.enabled);
+            Bridge.note("fx of deck " + deck.deck + " restored: " + want);
+        }
+    }
     Connections {
         target: Bridge
         function onSnapshotChanged() {
@@ -139,18 +155,13 @@ Pane {
                 return;
             }
             mixer.fxRestored = true;
-            const remembered = Session.deckFx;
-            const decks = Bridge.snapshot.decks !== undefined ? Bridge.snapshot.decks : [];
-            for (let index = 0; index < decks.length; ++index) {
-                const deck = decks[index];
-                const want = remembered[deck.deck];
-                const current = deck.fx !== undefined ? deck.fx : null;
-                if (want === undefined || current === null || want === current.kind) {
-                    continue;
-                }
-                Bridge.setDeckFx(deck.deck, want, current.amount, current.enabled);
-                Bridge.note("fx of deck " + deck.deck + " restored: " + want);
-            }
+            mixer.restoreRememberedFx();
+        }
+    }
+    Connections {
+        target: Settings
+        function onChanged() {
+            mixer.restoreRememberedFx();
         }
     }
 

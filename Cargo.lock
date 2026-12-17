@@ -708,6 +708,7 @@ dependencies = [
 name = "dj-launcher"
 version = "0.3.3"
 dependencies = [
+ "dj-bridge",
  "dj-config",
  "dj-paths",
  "rustix",

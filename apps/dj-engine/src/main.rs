@@ -1036,6 +1036,10 @@ fn run(argv: &[String]) -> Result<(), String> {
     if let Some(path) = settings_used.as_ref() {
         eprintln!("dj-engine: settings from {}", path.display());
     }
+    // The watcher also notices a file created after a run that began without one.
+    let watched_settings = settings_used
+        .clone()
+        .or_else(dj_config::Config::default_path);
     // The Detailed pass reads the stem switch once: a settings file can turn the heavy model off
     // without the analysis path knowing about settings.
     dj_engine::stemmodel::set_enabled(defaults.analysis.stem_model != "off");
@@ -1328,6 +1332,25 @@ fn run(argv: &[String]) -> Result<(), String> {
         dj_engine::clap2model::preload();
         return analyze_detailed_collection(jobs, model_jobs);
     }
+
+    // Live-safe settings: the watcher below updates these when the file is edited, and the graph/loader read
+    // them without a lock. The initial values include any command-line override.
+    let initial_master = dj_config::MasterSettings {
+        limiter: master_limiter,
+        boost_db: master_boost_db,
+        ceiling_db: master_ceiling_db,
+        character: master_character,
+        true_peak: master_true_peak,
+        bands: master_bands,
+        auto_gain: master_auto_gain,
+        preset: defaults.master.preset.clone(),
+    };
+    let live = Arc::new(dj_engine::LiveSettings::new(
+        auto_gain_share,
+        history_min_seconds,
+        played_recently_hours,
+        &initial_master,
+    ));
 
     // Look at the device before claiming the socket: a wrong name should not leave a socket behind
     // that a client can connect to and then wait on for ever.
@@ -1640,6 +1663,17 @@ fn run(argv: &[String]) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     register_signals(&stop)?;
     keep_a_signal_receiving_thread(&stop);
+    if let Some(path) = watched_settings {
+        let live = Arc::clone(&live);
+        let cells = Arc::clone(&cells);
+        let preview = Arc::clone(&preview_shared);
+        let journal = Arc::clone(&journal);
+        let stop = Arc::clone(&stop);
+        let initial = defaults.clone();
+        std::thread::spawn(move || {
+            watch_settings(path, live, cells, preview, journal, stop, initial);
+        });
+    }
 
     // The publisher owns snapshot assembly: one allocation, at display rate, off the audio path.
     // The count is kept so a bounded run can report the rate it actually achieved: the setting is
@@ -1672,7 +1706,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         let journal = Arc::clone(&journal);
         let play_records = play_records.clone();
         let stop = Arc::clone(&stop);
-        let recent_window_ms = u64::from(played_recently_hours) * 3_600_000;
+        let live = Arc::clone(&live);
         std::thread::spawn(move || {
             let mut revision: u64 = 0;
             let mut statics = statics;
@@ -1821,7 +1855,8 @@ fn run(argv: &[String]) -> Result<(), String> {
                             frames: it.frames(),
                             overruns: it.overruns(),
                             sample_rate: rate,
-                            bit_depth: record_bits,
+                            bit_depth: dj_engine::recorder()
+                                .map_or(record_bits, |recorder| recorder.bit_depth()),
                         });
                 for deck in &snapshot.decks {
                     if let Some(flag) = playing.get(deck.deck.index()) {
@@ -1858,7 +1893,7 @@ fn run(argv: &[String]) -> Result<(), String> {
                     }
                     snapshot.plays = held.recent();
                 }
-                snapshot.recent_window_ms = recent_window_ms;
+                snapshot.recent_window_ms = live.recent_window_ms();
                 snapshot.frame_hz = frame_hz;
                 let message = ServerMessage::Snapshot(Box::new(snapshot));
 
@@ -2408,6 +2443,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         let prepared = graph_loads.clone();
         let updates = deck_updates.clone();
         let load_cells = Arc::clone(&cells);
+        let live = Arc::clone(&live);
         std::thread::spawn(move || {
             while let Ok(request) = load_requests_rx.recv() {
                 dj_engine::log::info(format!(
@@ -2455,15 +2491,23 @@ fn run(argv: &[String]) -> Result<(), String> {
                 // A load measures nothing the record does not already hold: three full decodes of the file before the
                 // deck can play is the wait the owner called critical on the first beat of a set. What the record
                 // knows arrives with it; the rest is measured by the import or by Analyze, and the next load finds it.
-                match prepare_track_with_key(&path, rate, 2.0, auto_gain_share, None, &known, false)
-                    .map(|mut prepared| {
-                        if let Some(problem) =
-                            dj_engine::meta::restore(&mut prepared, &store, volume(), root())
-                        {
-                            eprintln!("dj-engine: {problem}");
-                        }
-                        prepared
-                    }) {
+                match prepare_track_with_key(
+                    &path,
+                    rate,
+                    2.0,
+                    live.auto_gain_share(),
+                    None,
+                    &known,
+                    false,
+                )
+                .map(|mut prepared| {
+                    if let Some(problem) =
+                        dj_engine::meta::restore(&mut prepared, &store, volume(), root())
+                    {
+                        eprintln!("dj-engine: {problem}");
+                    }
+                    prepared
+                }) {
                     Ok(mut prepared_track) => {
                         // What this load measured, kept for the next one. It is written below, after the
                         // deck already holds the track: the record and the library index are files like
@@ -2722,7 +2766,8 @@ fn run(argv: &[String]) -> Result<(), String> {
     .with_cache_budget(cache_mb.saturating_mul(1024 * 1024))
     .with_recorder(recorder.clone())
     .with_preview_shared(Arc::clone(&preview_shared))
-    .with_automix(Arc::clone(&automix_slot));
+    .with_automix(Arc::clone(&automix_slot))
+    .with_live_settings(Arc::clone(&live));
 
     // One bag of run parameters for both paths.
     let options = RunOptions {
@@ -2821,6 +2866,105 @@ impl Drop for RecorderGuard {
         if let Some(recorder) = dj_engine::recorder() {
             recorder.shutdown();
         }
+    }
+}
+
+/// Watch the settings file and apply the live-safe parts when it settles after an edit.
+///
+/// The file is read on a quiet timer, not in the callback. A short quiet period lets a preset that writes six values
+/// in a row land as one change instead of six intermediate mixes.
+fn watch_settings(
+    path: PathBuf,
+    live: Arc<dj_engine::LiveSettings>,
+    cells: Arc<StateCells>,
+    preview: Arc<dj_engine::PreviewShared>,
+    journal: Arc<Mutex<dj_engine::history::History>>,
+    stop: Arc<AtomicBool>,
+    mut last: dj_config::Config,
+) {
+    let mut applied = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut pending: Option<(String, Instant)> = None;
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(100));
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            pending = None;
+            continue;
+        };
+        if text == applied {
+            pending = None;
+            continue;
+        }
+        match pending.as_ref() {
+            Some((candidate, since)) if *candidate == text => {
+                if since.elapsed() < Duration::from_millis(150) {
+                    continue;
+                }
+                match dj_config::Config::from_toml(&text) {
+                    Ok(config) => {
+                        apply_live_config(&config, &last, &live, &cells, &preview, &journal);
+                        last = config;
+                    }
+                    Err(error) => {
+                        dj_engine::log::warn(format!(
+                            "settings: the file was not applied: {error}"
+                        ));
+                    }
+                }
+                applied = text;
+                pending = None;
+            }
+            _ => pending = Some((text, Instant::now())),
+        }
+    }
+}
+
+/// Apply only the sections that changed, so an unrelated edit does not reset the preview volume or the recording
+/// target the DJ adjusted during the run.
+fn apply_live_config(
+    config: &dj_config::Config,
+    previous: &dj_config::Config,
+    live: &dj_engine::LiveSettings,
+    cells: &StateCells,
+    preview: &dj_engine::PreviewShared,
+    journal: &Mutex<dj_engine::history::History>,
+) {
+    if config.analysis != previous.analysis {
+        live.set_auto_gain_share(config.analysis.share());
+    }
+    if config.library != previous.library {
+        live.set_history_min_seconds(config.library.history_min_seconds);
+        live.set_played_recently_hours(config.library.played_recently_hours);
+        if let Ok(mut held) = journal.lock() {
+            held.set_min_seconds(config.library.history_min_seconds);
+        }
+    }
+    if config.master != previous.master {
+        live.apply_master(&config.master);
+    }
+    if config.display != previous.display {
+        cells.set_end_warning_seconds(config.display.end_warning());
+    }
+    if config.preview != previous.preview {
+        let preview_settings = config.preview.clamped();
+        preview.set_gain_db(preview_settings.gain_db as f32);
+        preview.set_keep_after_stop(!preview_settings.hide_when_stopped);
+    }
+    if config.record != previous.record
+        && let Some(recorder) = dj_engine::recorder()
+    {
+        let record = config.record.clamped();
+        let folder = recording_folder(&record.directory);
+        if let Err(error) = recorder.set_config(&folder, record.bit_depth) {
+            dj_engine::log::warn(format!(
+                "settings: the recording target could not be changed: {error}"
+            ));
+        }
+    }
+    if config.diagnostics != previous.diagnostics {
+        dj_engine::log::apply_settings_level(config.diagnostics.level());
     }
 }
 

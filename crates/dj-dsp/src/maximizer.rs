@@ -525,18 +525,19 @@ impl Maximizer {
         let settings = settings.clamped();
         let lookahead = ((rate * LOOKAHEAD_MS / 1000.0).round() as usize).max(1);
         let block_frames = max_block_frames.max(1);
-        let band_count = usize::from(settings.bands);
+        // Three bands are allocated whatever the settings ask for: the render path may switch between one and three
+        // bands without allocating (DJP-NFR-001), and the one-band path simply uses the first core.
         let mut maximizer = Self {
             sample_rate: rate,
             settings,
             lookahead,
             block_frames,
-            bands: (0..band_count)
+            bands: (0..3)
                 .map(|_| BandCore::new(rate, lookahead, lookahead))
                 .collect(),
             low_split: None,
             high_split: None,
-            scratch: vec![0.0; band_count * block_frames * 2],
+            scratch: vec![0.0; 3 * block_frames * 2],
             attack: coefficient(0.5, rate),
             character_scale: settings.character_scale(),
         };
@@ -548,13 +549,9 @@ impl Maximizer {
     pub fn set_settings(&mut self, settings: MaximizerSettings) {
         let settings = settings.clamped();
         if settings.bands != self.settings.bands {
-            // A change of band count needs buffers of another shape: the engine applies the setting
-            // at start, and this keeps a late caller honest rather than silently ignoring it.
-            let band_count = usize::from(settings.bands);
-            self.bands = (0..band_count)
-                .map(|_| BandCore::new(self.sample_rate, self.lookahead, self.lookahead))
-                .collect();
-            self.scratch = vec![0.0; band_count * self.block_frames * 2];
+            // The buffers for both band counts are already here; only their state has to start again when the shape of
+            // the processing changes.
+            self.reset();
         }
         self.settings = settings;
         self.character_scale = settings.character_scale();
@@ -598,7 +595,7 @@ impl Maximizer {
         }
         let ceiling = self.settings.ceiling();
         let boost = self.settings.boost();
-        if self.bands.len() == 1 {
+        if self.settings.bands == 1 {
             for sample in &mut interleaved[..frames * 2] {
                 *sample *= boost;
             }

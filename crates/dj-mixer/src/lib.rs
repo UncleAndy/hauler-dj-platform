@@ -197,6 +197,9 @@ pub struct Mixer {
     /// The cue bus runs through this to stay level with the master, which the limiter delays: a DJ
     /// mixing by ear must not hear the two buses a few milliseconds apart.
     cue_delay: Vec<f32>,
+    /// How much of the preallocated cue delay line is in force. It follows the active processing's latency, and is
+    /// kept separate from the buffer length so switching processing never resizes the line in the render path.
+    cue_delay_frames: usize,
     cue_delay_pos: usize,
     /// Two global sections, each four slots. The bus is filled by the channels that send here, and the contribution of
     /// each slot is added to the master before the processing.
@@ -251,6 +254,7 @@ impl Mixer {
             slow_level: SlowLevel::new(48_000),
             auto_gain: false,
             cue_delay: Vec::new(),
+            cue_delay_frames: 0,
             cue_delay_pos: 0,
             channel_decay: (0..channels.max(1))
                 .map(|_| PeakDecay::new(48_000, DEFAULT_FALL_SECONDS))
@@ -305,6 +309,22 @@ impl Mixer {
             .collect();
         self.master_decay = PeakDecay::new(self.sample_rate, DEFAULT_FALL_SECONDS);
         self.cue_decay = PeakDecay::new(self.sample_rate, DEFAULT_FALL_SECONDS);
+        // Allocate the worst case for every processing mode once: the adaptive maximizer is always present and the
+        // cue delay line is as long as the longest look-ahead, so a live switch only changes indexes and settings.
+        let adaptive_settings = match self.master_processing {
+            MasterProcessing::Adaptive(settings) => settings,
+            MasterProcessing::Peak | MasterProcessing::Off => MasterMaximizerSettings::default(),
+        };
+        self.maximizer = Some(Maximizer::new(
+            self.sample_rate,
+            self.block_capacity(),
+            adaptive_settings,
+        ));
+        let max_latency = self
+            .limiter
+            .latency_frames()
+            .max(self.maximizer.as_ref().map_or(0, Maximizer::latency_frames));
+        self.cue_delay = vec![0.0; max_latency as usize * 2];
         self.prepared = true;
         self.slow_level = SlowLevel::new(self.sample_rate);
         self.slow_level.set_active(self.auto_gain);
@@ -348,8 +368,9 @@ impl Mixer {
         self.master_processing
     }
 
-    /// Choose the master processing. Set it before `prepare`; a call afterwards re-allocates the
-    /// path, which is a settings-time operation, not a callback one.
+    /// Choose the master processing. Before `prepare` it is stored for `prepare`; afterwards the preallocated
+    /// maximizer and cue delay are reused, so the settings thread can switch processing without allocating or moving
+    /// the buffers into the render path.
     pub fn set_master_processing(&mut self, processing: MasterProcessing) {
         self.master_processing = processing;
         if self.prepared {
@@ -357,17 +378,22 @@ impl Mixer {
         }
     }
 
-    /// Build the processing that is in force and the cue delay that matches its look-ahead.
+    /// Point the active processing at its settings and the cue delay at its look-ahead.
+    ///
+    /// After `prepare` this allocates nothing: the maximizer buffers cover both band counts and the cue delay line
+    /// was allocated for the longest look-ahead.
     fn rebuild_master(&mut self) {
-        self.maximizer = match self.master_processing {
-            MasterProcessing::Adaptive(settings) => Some(Maximizer::new(
-                self.sample_rate,
-                self.block_capacity(),
-                settings,
-            )),
-            _ => None,
-        };
-        self.cue_delay = vec![0.0; self.latency_frames() as usize * 2];
+        if let MasterProcessing::Adaptive(settings) = self.master_processing
+            && let Some(maximizer) = self.maximizer.as_mut()
+        {
+            maximizer.set_settings(settings);
+        }
+        let frames = self.latency_frames() as usize;
+        if self.cue_delay.len() < frames * 2 {
+            self.cue_delay.resize(frames * 2, 0.0);
+        }
+        self.cue_delay_frames = frames;
+        self.cue_delay.fill(0.0);
         self.cue_delay_pos = 0;
         self.limiter.reset();
         if let Some(maximizer) = self.maximizer.as_mut() {
@@ -843,10 +869,10 @@ impl Mixer {
 
     /// Push the cue bus through the delay line that matches the limiter's lookahead.
     fn delay_cue(&mut self, frames: usize) {
-        if self.cue_delay.is_empty() {
+        let line = self.cue_delay_frames * 2;
+        if line == 0 || self.cue_delay.len() < line {
             return;
         }
-        let line = self.cue_delay.len();
         for sample in 0..frames * 2 {
             let slot = self.cue_delay_pos;
             // What comes out of the line is the sample written a lookahead ago; what goes in is now.

@@ -36,6 +36,20 @@ public:
     /// True when the engine has to restart before the value is in force.
     Q_INVOKABLE bool needsRestart(const QString &path) const;
 
+    /// True for a line this build stores but does not apply anywhere yet. Such a line is locked and says so instead
+    /// of looking like a control that works.
+    Q_INVOKABLE bool isUnsupported(const QString &path) const;
+
+    /// Whether the launcher that started this shell can restart only the engine or only the controller. False when
+    /// the shell was started without the launcher (a check, or `dj-ui --connect`).
+    Q_INVOKABLE bool canRestartEngine() const;
+    Q_INVOKABLE bool canRestartController() const;
+
+    /// Ask the launcher to restart one process and keep this window open. True when the request reached the file the
+    /// launcher watches; the engine reconnects by itself.
+    Q_INVOKABLE bool restartEngine();
+    Q_INVOKABLE bool restartController();
+
     /// Which file the value lands in, for the window's hint under a control.
     Q_INVOKABLE QString fileOf(const QString &path) const;
 

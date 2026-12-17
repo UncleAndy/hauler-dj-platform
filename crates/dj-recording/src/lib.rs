@@ -28,6 +28,13 @@ const WRITER_INTERVAL: Duration = Duration::from_millis(4);
 /// Frames the ring holds: four seconds of 48 kHz, far more than a late writer ever needs.
 const RING_FRAMES: usize = 48_000 * 4;
 
+/// What the next file will be: the folder and the accepted bit depth.
+#[derive(Debug, Clone)]
+struct Target {
+    directory: PathBuf,
+    bits: u8,
+}
+
 /// Where the recorder keeps its state between the callback and the writer.
 #[derive(Debug)]
 pub struct Recorder {
@@ -40,6 +47,9 @@ pub struct Recorder {
     overruns: Arc<AtomicU64>,
     /// Set to end the writer when the engine stops.
     stop: Arc<AtomicBool>,
+    /// Where the next recording goes and how deep it is. Read by the writer when it opens a new file, so the
+    /// engine can apply a settings change without restarting or disturbing a recording already in progress.
+    target: Arc<Mutex<Target>>,
     /// The file the writer has open, for the report.
     current: Arc<Mutex<Option<PathBuf>>>,
     /// The last thing that went wrong, for the log.
@@ -61,6 +71,10 @@ impl Recorder {
         let overruns = Arc::new(AtomicU64::new(0));
         let current = Arc::new(Mutex::new(None::<PathBuf>));
         let error = Arc::new(Mutex::new(None::<String>));
+        let target = Arc::new(Mutex::new(Target {
+            directory: directory.to_path_buf(),
+            bits: wav::accepted_bits(bits),
+        }));
 
         let recorder = Arc::new(Self {
             ring: Arc::clone(&ring),
@@ -68,13 +82,12 @@ impl Recorder {
             frames: Arc::clone(&frames),
             overruns: Arc::clone(&overruns),
             stop: Arc::clone(&stop),
+            target: Arc::clone(&target),
             current: Arc::clone(&current),
             error: Arc::clone(&error),
             thread: Mutex::new(None),
         });
 
-        let directory = directory.to_path_buf();
-        let bits = wav::accepted_bits(bits);
         let rate = rate.max(1);
         let wanted_for_thread = Arc::clone(&wanted);
         let handle = std::thread::Builder::new()
@@ -88,8 +101,7 @@ impl Recorder {
                     overruns,
                     current,
                     error,
-                    directory,
-                    bits,
+                    target,
                     rate,
                 );
             })?;
@@ -103,6 +115,28 @@ impl Recorder {
     #[must_use]
     pub fn is_recording(&self) -> bool {
         self.wanted.load(Ordering::Acquire)
+    }
+
+    /// Where the next file goes and how deep it is. Takes effect when a new recording is switched on; a file
+    /// already being written keeps the folder and depth it was opened with.
+    pub fn set_config(&self, directory: &Path, bits: u8) -> io::Result<()> {
+        std::fs::create_dir_all(directory)?;
+        let bits = wav::accepted_bits(bits);
+        let mut target = self
+            .target
+            .lock()
+            .map_err(|_| io::Error::other("the recorder target lock is poisoned"))?;
+        *target = Target {
+            directory: directory.to_path_buf(),
+            bits,
+        };
+        Ok(())
+    }
+
+    /// The depth the next recording will use, accepted by the WAV writer.
+    #[must_use]
+    pub fn bit_depth(&self) -> u8 {
+        self.target.lock().map_or(24, |target| target.bits)
     }
 
     /// Switch the recording on, and return whether it is on now.
@@ -177,8 +211,7 @@ fn writer_loop(
     overruns: Arc<AtomicU64>,
     current: Arc<Mutex<Option<PathBuf>>>,
     error: Arc<Mutex<Option<String>>>,
-    directory: PathBuf,
-    bits: u8,
+    target: Arc<Mutex<Target>>,
     rate: u32,
 ) {
     let mut file: Option<Wav> = None;
@@ -192,6 +225,12 @@ fn writer_loop(
                 .duration_since(UNIX_EPOCH)
                 .map(|since| since.as_secs() as i64)
                 .unwrap_or(0);
+            // The lock is taken for a copy of two values, never while a file is written: the writer thread is not the
+            // audio callback, and a settings change must not hold a recording up.
+            let (directory, bits) = target.lock().map_or_else(
+                |_| (std::env::temp_dir(), 24),
+                |target| (target.directory.clone(), target.bits),
+            );
             let path = unique_path(&directory, &clock::file_stem(seconds));
             match Wav::create(&path, rate, bits) {
                 Ok(opened) => {

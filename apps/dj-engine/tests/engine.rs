@@ -14,8 +14,8 @@ use dj_domain::{
 };
 use dj_engine::Routed;
 use dj_engine::{
-    DeckStatic, EngineGraph, GraphLoad, StateCells, Submission, apply, assign_crossfader_sides,
-    prepare_track, route, snapshot,
+    DeckStatic, EngineGraph, GraphLoad, LiveSettings, StateCells, Submission, apply,
+    assign_crossfader_sides, prepare_track, route, snapshot,
 };
 use dj_mixer::{ChannelSettings, CrossAssign, CrossfaderCurve, Mixer};
 use std::sync::Arc;
@@ -628,6 +628,53 @@ fn a_block_larger_than_prepared_is_played_in_full() {
         512,
         "the whole callback is played, in pieces of the prepared block"
     );
+}
+
+#[test]
+fn a_live_master_change_does_not_allocate_in_the_render_path() {
+    let decks = vec![deck_with_tone(DeckId::A, 48_000)];
+    let cells = Arc::new(StateCells::new());
+    let (submissions, receiver) = std::sync::mpsc::channel::<Submission>();
+    let (_loads, load_receiver) = std::sync::mpsc::channel::<GraphLoad>();
+    let live = Arc::new(LiveSettings::new(
+        1.0,
+        30,
+        4,
+        &dj_config::MasterSettings::default(),
+    ));
+    let mut graph = EngineGraph::new(
+        decks,
+        mixer_for(48_000),
+        receiver,
+        Arc::clone(&cells),
+        256,
+        load_receiver,
+    )
+    .with_live_settings(Arc::clone(&live));
+    let mut master = vec![0.0f32; 256 * 2];
+    let mut cue = vec![0.0f32; 256 * 2];
+    graph.render_pair(&mut master, &mut cue, 256); // warm-up
+
+    let changed = dj_config::MasterSettings {
+        limiter: dj_config::MasterLimiter::Adaptive,
+        boost_db: 6.0,
+        bands: 3,
+        ..dj_config::MasterSettings::default()
+    };
+    live.apply_master(&changed);
+    dj_testkit::rt::reset();
+    {
+        let _scope = dj_testkit::rt::RtScope::enter();
+        for _ in 0..16 {
+            graph.render_pair(&mut master, &mut cue, 256);
+        }
+    }
+    assert_eq!(
+        dj_testkit::rt::allocations_in_rt(),
+        0,
+        "switching the live master processing allocated inside the render path"
+    );
+    drop(submissions);
 }
 
 #[test]

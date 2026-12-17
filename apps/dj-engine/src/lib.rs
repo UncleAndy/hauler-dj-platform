@@ -29,6 +29,7 @@ pub mod duality;
 pub mod fxcheck;
 pub mod history;
 pub mod keymodel;
+pub mod live;
 pub mod log;
 pub mod meta;
 pub mod metronome;
@@ -38,6 +39,7 @@ pub mod playlists;
 pub mod plays;
 pub mod stemmodel;
 pub mod stems;
+pub use live::LiveSettings;
 
 /// What a pad carries besides its frame: a name and a colour, each optional.
 type CuePad = (Option<String>, Option<String>);
@@ -3670,6 +3672,10 @@ pub struct EngineGraph {
     preview_shared: Option<Arc<PreviewShared>>,
     /// The playlist player's slot, when the engine has one: the joint is its business.
     automix: Option<Arc<automix::Slot>>,
+    /// Live-safe settings read from the configuration file by the watcher; `None` in a bare test graph.
+    live: Option<Arc<LiveSettings>>,
+    /// The live master version the mixer already carries.
+    live_master_version: u64,
     /// One block of preview material, so the bus is touched once and the source read once.
     preview_block: Vec<f32>,
 }
@@ -3718,6 +3724,8 @@ impl EngineGraph {
             preview_duration: 0,
             preview_shared: None,
             automix: None,
+            live: None,
+            live_master_version: 0,
             preview_block: vec![0.0f32; block * 2],
         }
     }
@@ -4155,6 +4163,7 @@ impl EngineGraph {
             sync_step(&mut self.decks, &mut self.sync_memory, seconds);
         }
 
+        self.apply_live_master();
         self.automix_step(frames);
         self.mixer.begin_block(frames);
         // Where each deck stood when the block began: the metronome is placed by the beat the deck
@@ -4507,6 +4516,29 @@ impl EngineGraph {
     pub fn with_automix(mut self, slot: std::sync::Arc<automix::Slot>) -> Self {
         self.automix = Some(slot);
         self
+    }
+
+    /// Hand the graph the live settings the file watcher updates.
+    #[must_use]
+    pub fn with_live_settings(mut self, live: Arc<LiveSettings>) -> Self {
+        self.live = Some(live);
+        self
+    }
+
+    /// Take a changed master processing from the atomics at a block boundary. The mixer was prepared for the worst
+    /// case, so this only switches settings and indexing and never allocates.
+    fn apply_live_master(&mut self) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let version = live.master_version();
+        if version == self.live_master_version {
+            return;
+        }
+        let (processing, auto_gain) = live.master_processing();
+        self.mixer.set_master_processing(processing);
+        self.mixer.set_master_auto_gain(auto_gain);
+        self.live_master_version = version;
     }
 
     /// Put the incoming deck at the outgoing one's tempo and its next beat where that deck's beat is.

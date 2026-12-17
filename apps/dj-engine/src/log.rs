@@ -59,19 +59,34 @@ pub fn init() {
 /// The variable wins: a shell that sets `HAULER_LOG` for one run is doing something deliberate, and the file is the
 /// standing choice. Passing the level in rather than writing it into the environment keeps this crate free of
 /// `unsafe`, which the workspace forbids outright.
+fn level_from(text: &str) -> Level {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "error" => Level::Error,
+        "warn" | "warning" => Level::Warn,
+        "debug" => Level::Debug,
+        "trace" => Level::Trace,
+        _ => Level::Info,
+    }
+}
+
 pub fn init_with(fallback: Option<&str>) {
     let requested = std::env::var("HAULER_LOG")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .or_else(|| fallback.map(str::to_string))
         .unwrap_or_default();
-    let level = match requested.trim().to_ascii_lowercase().as_str() {
-        "error" => Level::Error,
-        "warn" | "warning" => Level::Warn,
-        "debug" => Level::Debug,
-        "trace" => Level::Trace,
-        _ => Level::Info,
-    };
+    LEVEL.store(level_from(&requested) as u8, Ordering::Relaxed);
+}
+
+/// Apply the level from a settings file changed while the engine runs. `HAULER_LOG` still wins for the run.
+pub fn apply_settings_level(fallback: Option<&str>) {
+    if std::env::var("HAULER_LOG")
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty())
+    {
+        return;
+    }
+    let level = level_from(fallback.unwrap_or_default());
     LEVEL.store(level as u8, Ordering::Relaxed);
 }
 

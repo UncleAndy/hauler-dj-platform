@@ -7,9 +7,9 @@ import "../controls"
 // The settings window (plan `.hermes/plans/2026-11-21_120622-settings-window.md`).
 //
 // The window is a view over SettingsModel and nothing else: every line names a path, the model says which file owns
-// it, and the control writes through that owner. Lines that only the engine reads are marked "after restart" — that
-// marker is part of the interface, not a footnote, because a switch that changes nothing until the next start has to
-// say so where it stands.
+// it, and the control writes through that owner. Lines that only the engine reads at start are marked "after restart",
+// lines this build stores but does not apply are marked "does nothing yet", and the launcher's button restarts only
+// the engine (or only the controller) when a device or routing change asks for it — the window stays where it is.
 // A modal popup, not an overlay item: modality is what stops the mouse wheel over this window from reaching the
 // waveform behind it and zooming the deck under the DJ's hand (owner's report, 21.11).
 Popup {
@@ -71,6 +71,19 @@ Popup {
         border.width: 1
         radius: 4
 
+        property string restartNotice: ""
+
+        function askRestart(kind) {
+            const ok = kind === "controller" ? Settings.restartController() : Settings.restartEngine();
+            if (ok) {
+                panel.restartNotice = kind === "controller" ? qsTr("restarting controller...")
+                                                            : qsTr("restarting engine...");
+            } else {
+                panel.restartNotice = qsTr("the launcher did not accept the restart");
+            }
+            restartClear.restart();
+        }
+
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 12
@@ -85,6 +98,29 @@ Popup {
                     font.bold: true
                 }
                 Item { Layout.fillWidth: true }
+                Label {
+                    objectName: "settingsRestartNotice"
+                    visible: panel.restartNotice !== ""
+                    text: panel.restartNotice
+                    color: UiSettings.themeAccent
+                    font.pixelSize: 10
+                }
+                HoverButton {
+                    objectName: "settingsRestartEngine"
+                    visible: Settings.canRestartEngine()
+                    text: qsTr("Restart engine")
+                    font.pixelSize: 10
+                    padding: 4
+                    onClicked: panel.askRestart("engine")
+                }
+                HoverButton {
+                    objectName: "settingsRestartController"
+                    visible: Settings.canRestartController()
+                    text: qsTr("Restart controller")
+                    font.pixelSize: 10
+                    padding: 4
+                    onClicked: panel.askRestart("controller")
+                }
                 HoverButton {
                     objectName: "settingsClose"
                     text: qsTr("Close")
@@ -252,6 +288,12 @@ Popup {
                 }
             }
         }
+
+        Timer {
+            id: restartClear
+            interval: 5000
+            onTriggered: panel.restartNotice = ""
+        }
         }
     }
 
@@ -261,7 +303,7 @@ Popup {
         {
             key: "sound",
             title: qsTr("Sound"),
-            about: qsTr("The engine reads these when it starts: the marks say \"after restart\"."),
+            about: qsTr("The device, routing, rate and block are read when the engine starts: those lines say \"after restart\". Restart engine above restarts only the engine; this window stays open."),
             rows: [
                 // The outputs the engine can open, asked for when the window opens. Text only when the engine named
                 // none at all, and then the row says why.
@@ -276,7 +318,7 @@ Popup {
                 { label: qsTr("Main channel R"),
                   hint: qsTr("The right half of the main pair. Both halves are stored together, as one pair of channels."), path: "engine:audio.master", kind: "choice", pairSide: 1 },
                 { label: qsTr("Sample rate"),
-                  hint: qsTr("The rate the engine runs at. Tracks are resampled to it, and both the device and the engine must accept it. Takes effect on the next start."), path: "engine:audio.sample_rate", kind: "choice",
+                  hint: qsTr("The rate the engine runs at. Tracks are resampled to it, and both the device and the engine must accept it. Takes effect after Restart engine."), path: "engine:audio.sample_rate", kind: "choice",
                   values: ["44100", "48000", "96000"], numeric: true },
                 { label: qsTr("Block, frames"),
                   hint: qsTr("Size of one audio callback. Smaller is lower latency and more wake-ups: 256 frames is about 5 ms at 48 kHz."), path: "engine:audio.block_frames", kind: "choice",
@@ -327,18 +369,18 @@ Popup {
             about: qsTr("How a track is measured when it is loaded."),
             rows: [
                 { label: qsTr("Warn before the end"),
-                  hint: qsTr("How long before a track ends the decks start flashing: the deck's frame, the jog's ring and the panel's screen. Nothing plays a loop inside a warning, and 0 is off."),
+                  hint: qsTr("How long before a track ends the decks start flashing: the deck's frame, the jog's ring and the panel's screen. Nothing plays a loop inside a warning, and 0 is off. Takes effect at once."),
                   path: "engine:display.end_warning_seconds", kind: "slider",
                   from: 0, to: 120, decimals: 0 },
                 { label: qsTr("Auto gain share"),
-                  hint: qsTr("How much of the automatic gain is applied to the track itself rather than left to the channel fader."), path: "engine:analysis.auto_gain_share", kind: "slider",
+                  hint: qsTr("How much of the automatic gain is applied to the track itself rather than left to the channel fader. Takes effect on the next track you load."), path: "engine:analysis.auto_gain_share", kind: "slider",
                   from: 0, to: 1, decimals: 2 }
             ]
         },
         {
             key: "master",
             title: qsTr("Master"),
-            about: qsTr("What the master bus runs through before it leaves for the room. The engine reads these when it starts: the marks say \"after restart\"."),
+            about: qsTr("What the master bus runs through before it leaves for the room. Changes reach the running engine at once."),
             rows: [
                 { label: qsTr("Master processing"),
                   hint: qsTr("peak is the look-ahead limiter this platform has always used and the default. adaptive is the platform's own maximizer: a boost into a limiter whose release follows the material, optionally in three bands. off passes the sum through untouched — a bypass for measurements, not a recommendation."),
@@ -372,13 +414,13 @@ Popup {
         {
             key: "record",
             title: qsTr("Recording"),
-            about: qsTr("What the Rec button writes, and where: the master after its processing, on a thread of its own."),
+            about: qsTr("What the Rec button writes, and where: the master after its processing, on a thread of its own. Folder and depth apply to the next recording."),
             rows: [
                 { label: qsTr("Folder"),
-                  hint: qsTr("Where a recording goes. An empty setting is the home folder of this account, and the field shows which one that is; Choose picks another. The file is named for the moment the recording began."),
+                  hint: qsTr("Where a recording goes. An empty setting is the home folder of this account, and the field shows which one that is; Choose picks another. The file is named for the moment the recording began. The next recording uses the chosen folder."),
                   path: "engine:record.directory", kind: "directory" },
                 { label: qsTr("Depth"),
-                  hint: qsTr("Bits per sample of the written file: 16 for mixes meant to be sent on, 24 for a master, 32 only when the next tool insists."),
+                  hint: qsTr("Bits per sample of the written file: 16 for mixes meant to be sent on, 24 for a master, 32 only when the next tool insists. The next recording uses this depth."),
                   path: "engine:record.bit_depth", kind: "choice", values: ["16", "24", "32"],
                   numeric: true },
                 { label: qsTr("Rate"),
@@ -600,7 +642,7 @@ Popup {
             title: qsTr("Controller"),
             about: qsTr("A DJ controller is optional. Controllers appear here as they are plugged in; the Use switch "
                         + "of one turns it on. With every switch off nothing else starts: no service, no device opened, "
-                        + "and the program is the mouse-and-keyboard one you already know."),
+                        + "and the program is the mouse-and-keyboard one you already know. Changes here apply after Restart controller above (or the next start)."),
             rows: [
                 // Everything else of the panel — its lights and its behaviours — is now a table inside the controllers
                 // block, where it belongs to the controller it speaks about (owner's instruction, 29.11).

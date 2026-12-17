@@ -91,6 +91,39 @@ fn every_processing_type_declares_its_own_delay() {
 }
 
 #[test]
+fn master_processing_can_be_switched_after_prepare_without_rebuilding_the_mixer() {
+    let mut mixer = Mixer::new(1);
+    mixer.prepare(48_000, 256);
+    assert_eq!(mixer.latency_frames(), 240);
+
+    mixer.set_master_processing(MasterProcessing::Off);
+    assert_eq!(mixer.latency_frames(), 0, "a bypass costs no latency");
+
+    mixer.set_master_processing(maximizer(6.0));
+    assert_eq!(mixer.latency_frames(), 240);
+
+    let three_bands = MasterProcessing::Adaptive(MasterMaximizerSettings {
+        boost_db: 6.0,
+        ceiling_db: -0.3,
+        character: 5.0,
+        true_peak: false,
+        bands: 3,
+    });
+    mixer.set_master_processing(three_bands);
+    assert_eq!(mixer.latency_frames(), 240);
+
+    mixer.set_channel(0, channel(1.0));
+    let input = sine(0.5, 220.0, 12_000);
+    let (out, _) = render(mixer, &input, 256);
+    let ceiling = 10f32.powf(-0.3 / 20.0);
+    let reached = peak(&out[2 * 4096..]);
+    assert!(
+        reached <= ceiling + 1e-3,
+        "a live switch let {reached} through, ceiling {ceiling}"
+    );
+}
+
+#[test]
 fn the_maximizer_holds_the_ceiling_and_says_so() {
     let mut mixer = Mixer::new(1);
     mixer.set_master_processing(maximizer(6.0));

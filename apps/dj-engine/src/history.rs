@@ -60,6 +60,11 @@ pub struct History {
 }
 
 impl History {
+    /// Change the play length from a settings change; applies to intervals closed afterwards.
+    pub fn set_min_seconds(&mut self, min_seconds: u32) {
+        self.min_seconds = f64::from(min_seconds.clamp(1, 3600));
+    }
+
     /// A journal that records plays of at least `min_seconds`.
     pub fn new(min_seconds: u32) -> Self {
         Self {
