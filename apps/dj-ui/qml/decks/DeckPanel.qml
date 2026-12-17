@@ -653,7 +653,9 @@ Pane {
             Bridge.setLoopMode(panel.deckId, false);
         }
         panel.loopPending = true;
-        panel.loopStartFrame = frame;
+        // Snap is about where the marker is placed, not only about the closing press: the pending
+        // start marker already lands on the grid line the DJ sees.
+        panel.loopStartFrame = UiSettings.snapGrid ? panel.onTheGrid(frame) : frame;
     }
 
     function hotcueColor(slot, fallback) {
