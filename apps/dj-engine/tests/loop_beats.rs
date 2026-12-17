@@ -9,7 +9,8 @@
 
 use dj_deck::Deck;
 use dj_domain::{
-    Ack, AckStatus, CommandId, DeckId, DjCommand, RejectReason, ScheduledCommand, SourceFrame,
+    Ack, AckStatus, CommandId, CueAction, DeckId, DjCommand, RejectReason, ScheduledCommand,
+    SourceFrame,
 };
 use dj_engine::{DeckStatic, EngineGraph, StateCells, Submission};
 use dj_mixer::{ChannelSettings, CrossAssign, Mixer};
@@ -428,4 +429,381 @@ fn the_panel_loop_button_is_counted_where_the_window_reads_it() {
         2,
         "each press is one count"
     );
+}
+
+#[test]
+fn snap_places_a_hotcue_on_the_nearest_grid_line() {
+    // Snap is about where a stored marker lands: off the grid by a quarter beat, it goes to the
+    // nearest line (the second beat after the anchor), not to the frame the hand happened to hit.
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: false,
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Applied { .. }));
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(ANCHOR + 2 * BEAT_FRAMES + 7_000),
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::Cue {
+            deck: DeckId::A,
+            action: CueAction::Set(0),
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Applied { .. }));
+    let stored = deck_state(&cells)
+        .hotcues
+        .first()
+        .copied()
+        .flatten()
+        .expect("the cue was stored")
+        .0;
+    assert_eq!(
+        stored,
+        ANCHOR + 2 * BEAT_FRAMES,
+        "Snap must store the cue on the nearest beat-grid line"
+    );
+
+    // The control hand: with Snap off, the very same press stores the raw frame.
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::SetGridModes {
+            snap: false,
+            quantize: false,
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        5,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(ANCHOR + 2 * BEAT_FRAMES + 7_000),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        6,
+        DjCommand::Cue {
+            deck: DeckId::A,
+            action: CueAction::Set(1),
+        },
+    );
+    let raw = deck_state(&cells)
+        .hotcues
+        .get(1)
+        .copied()
+        .flatten()
+        .expect("the raw cue was stored")
+        .0;
+    assert_eq!(
+        raw,
+        ANCHOR + 2 * BEAT_FRAMES + 7_000,
+        "with Snap off the marker stays where the play head stood"
+    );
+}
+
+#[test]
+fn a_quantized_loop_switch_waits_for_the_next_beat() {
+    // Quantize is about when an action happens: pressed a quarter beat after line 2, the switch
+    // stays dark until the play head reaches line 3, and lights only then.
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: true,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES + BEAT_FRAMES / 4;
+    let target = ANCHOR + 3 * BEAT_FRAMES;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::Play {
+            deck: DeckId::A,
+            enabled: true,
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::SetLoopMode {
+            deck: DeckId::A,
+            enabled: true,
+        },
+    );
+    assert!(
+        matches!(ack.status, AckStatus::Accepted),
+        "a quantized action is queued, got {:?}",
+        ack.status
+    );
+    assert!(
+        !deck_state(&cells).loop_mode,
+        "loop mode must stay off until the next grid line"
+    );
+    let mut lit = false;
+    for _ in 0..500 {
+        render_one(&mut graph);
+        let state = deck_state(&cells);
+        if state.source_frame.0 < target && state.loop_mode {
+            panic!(
+                "loop mode lit at frame {} before the target {target}",
+                state.source_frame.0
+            );
+        }
+        if state.loop_mode {
+            assert!(
+                state.source_frame.0 >= target,
+                "loop mode lit at {} before the target {target}",
+                state.source_frame.0
+            );
+            lit = true;
+            break;
+        }
+    }
+    assert!(lit, "the quantized loop switch never happened");
+}
+
+#[test]
+fn a_quantized_loop_of_four_beats_starts_on_the_beat_it_waited_for() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: true,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES + BEAT_FRAMES / 3;
+    let target = ANCHOR + 3 * BEAT_FRAMES;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::Play {
+            deck: DeckId::A,
+            enabled: true,
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::LoopBeats {
+            deck: DeckId::A,
+            beats: 4,
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Accepted));
+    assert!(
+        deck_state(&cells).loop_region.is_none(),
+        "the loop must not exist before the next beat"
+    );
+    let mut region = None;
+    for _ in 0..500 {
+        render_one(&mut graph);
+        let state = deck_state(&cells);
+        if let Some(found) = state.loop_region {
+            if state.source_frame.0 < target && found.start.0 < target {
+                panic!(
+                    "loop appeared at {} before the target {target}",
+                    state.source_frame.0
+                );
+            }
+            region = Some(found);
+            break;
+        }
+    }
+    let region = region.expect("the quantized loop was made");
+    assert_eq!(
+        region.start.0, target,
+        "the loop starts on the beat it waited for"
+    );
+    assert_eq!(region.len(), 4 * BEAT_FRAMES, "and keeps its length");
+}
+
+#[test]
+fn with_quantize_off_the_loop_is_made_at_once() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: false,
+            quantize: false,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES + BEAT_FRAMES / 4;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start),
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::LoopBeats {
+            deck: DeckId::A,
+            beats: 4,
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Applied { .. }));
+    let region = deck_state(&cells)
+        .loop_region
+        .expect("the loop is immediate when Quantize is off");
+    assert_eq!(region.len(), 4 * BEAT_FRAMES);
+}
+
+#[test]
+fn a_quantized_beat_jump_waits_for_the_next_beat_and_then_lands_on_the_grid() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: true,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES + BEAT_FRAMES / 4;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::Play {
+            deck: DeckId::A,
+            enabled: true,
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::BeatJump {
+            deck: DeckId::A,
+            beats: 1.0,
+            quantize: true,
+        },
+    );
+    assert!(
+        matches!(ack.status, AckStatus::Accepted),
+        "a quantized jump is waiting for the beat, got {:?}",
+        ack.status
+    );
+    let mut previous = deck_state(&cells).source_frame.0;
+    assert!(
+        previous - start < BEAT_FRAMES / 2,
+        "the jump must not happen on the press: {start} -> {previous}"
+    );
+    let mut jumped = None;
+    for _ in 0..500 {
+        render_one(&mut graph);
+        let now = deck_state(&cells).source_frame.0;
+        if now.saturating_sub(previous) > BEAT_FRAMES / 2 {
+            jumped = Some(now);
+            break;
+        }
+        previous = now;
+    }
+    let landed = jumped.expect("the deferred jump never happened");
+    let beat = (landed as f64 - ANCHOR as f64) / BEAT_FRAMES as f64;
+    assert!(
+        (beat - beat.round()).abs() * BEAT_FRAMES as f64 <= BLOCK as f64,
+        "the deferred jump landed off the grid at frame {landed} ({beat} beats)"
+    );
+}
+
+#[test]
+fn snap_places_both_loop_edges_on_the_grid() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: false,
+        },
+    );
+    let from = ANCHOR + 2 * BEAT_FRAMES + 7_000;
+    let to = ANCHOR + 5 * BEAT_FRAMES - 8_000;
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(dj_domain::FrameRange::new(from, to).expect("a loop")),
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Applied { .. }));
+    let region = deck_state(&cells)
+        .loop_region
+        .expect("the loop is in force");
+    assert_eq!(region.start.0, ANCHOR + 2 * BEAT_FRAMES);
+    assert_eq!(region.end.0, ANCHOR + 5 * BEAT_FRAMES);
 }

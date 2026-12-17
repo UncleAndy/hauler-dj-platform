@@ -632,7 +632,11 @@ Pane {
             }
             panel.loopNotice = "";
             Bridge.setLoop(panel.deckId, true, from, to);
-            panel.seekInto({ "start": from, "end": to });
+            // With Quantize on, a playing deck arms the loop on the next beat and the engine moves
+            // the play head there then; seeking at once would land before the loop exists.
+            if (!(UiSettings.quantizeGrid && panel.playing && panel.gridReady)) {
+                panel.seekInto({ "start": from, "end": to });
+            }
             return;
         }
 

@@ -51,7 +51,28 @@ type PadLoop = Option<(u64, u64)>;
 /// One deck's eight loop pads.
 type DeckLoops = [PadLoop; HOTCUE_SLOTS];
 
+/// The two global grid modes a command path obeys.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GridModes {
+    /// Stored markers land on the nearest line of the beat grid.
+    pub snap: bool,
+    /// Performance actions wait for the next line of the beat grid.
+    pub quantize: bool,
+}
+
+/// Apply a command with both grid modes off: the library's standalone entry point.
 pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, clock: u64) -> Ack {
+    apply_with_modes(decks, mixer, command, clock, GridModes::default())
+}
+
+/// Apply a command with the modes the window has set.
+pub fn apply_with_modes(
+    decks: &mut [Deck],
+    mixer: &mut Mixer,
+    command: &ScheduledCommand,
+    clock: u64,
+    modes: GridModes,
+) -> Ack {
     let id = command.id;
     let at = command.effective_sample.max(clock);
 
@@ -150,7 +171,17 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
             }
             DjCommand::Cue { action, .. } => {
                 let done = match *action {
-                    CueAction::Set(slot) => target.store_hotcue(usize::from(slot)),
+                    CueAction::Set(slot) => {
+                        let frame = if modes.snap {
+                            target.snap_to_grid(target.position())
+                        } else {
+                            None
+                        };
+                        match frame {
+                            Some(frame) => target.store_hotcue_at(usize::from(slot), frame),
+                            None => target.store_hotcue(usize::from(slot)),
+                        }
+                    }
                     CueAction::Delete(slot) => {
                         target.delete_hotcue(usize::from(slot));
                         true
@@ -173,10 +204,18 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
                 ..
             } => {
                 let done = match *action {
-                    PointAction::Set => match *frame {
-                        Some(frame) => target.store_range_point_at(*point, frame.0),
-                        None => target.store_range_point(*point),
-                    },
+                    PointAction::Set => {
+                        let mut placed = match *frame {
+                            Some(frame) => frame.0,
+                            None => target.position(),
+                        };
+                        if modes.snap
+                            && let Some(snapped) = target.snap_to_grid(placed)
+                        {
+                            placed = snapped;
+                        }
+                        target.store_range_point_at(*point, placed)
+                    }
                     PointAction::Delete => target.delete_range_point(*point),
                     PointAction::Jump => target.jump_range_point(*point).is_some(),
                 };
@@ -194,9 +233,31 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
                 Ack::applied(id, at)
             }
             DjCommand::SetLoop { region, .. } => {
+                // With Snap on, the loop's two edges are markers too: they land on the nearest grid
+                // line, exactly as a hotcue or a range point does.
+                let requested = *region;
+                let region = match requested {
+                    Some(region) if modes.snap => {
+                        let start = target
+                            .snap_to_grid(region.start.0)
+                            .unwrap_or(region.start.0);
+                        let end = target.snap_to_grid(region.end.0).unwrap_or(region.end.0);
+                        FrameRange::new(start, end).or(Some(region))
+                    }
+                    other => other,
+                };
                 // A loop that would sit on another one is refused here, not drawn and then ignored:
                 // loops never overlap, so the request has no meaning and the DJ has to know.
-                if target.set_loop(*region) {
+                if target.set_loop(region) {
+                    // With Quantize on, the window leaves the seek into the new loop to the engine:
+                    // the loop may be armed on a later beat than the press, so seeking at press time
+                    // would move the head before the loop exists.
+                    if modes.quantize
+                        && let Some(region) = region
+                        && !region.contains(SourceFrame(target.position()))
+                    {
+                        target.seek(region.start.0);
+                    }
                     Ack::applied(id, at)
                 } else {
                     Ack {
@@ -328,6 +389,7 @@ pub fn apply(decks: &mut [Deck], mixer: &mut Mixer, command: &ScheduledCommand, 
     }
 
     match &command.command {
+        DjCommand::SetGridModes { .. } => Ack::applied(id, at),
         // One master at a time: making a deck lead takes the flag off every other deck, so two decks
         // can never both claim to be the beat everything else follows (DJP-SYNC-001).
         DjCommand::MasterOff => {
@@ -3536,6 +3598,25 @@ pub fn recorder() -> Option<&'static Arc<dj_recording::Recorder>> {
     RECORDER.get()
 }
 
+/// How many quantized presses can wait for the next beat before the engine gives up and acts now.
+const PENDING_LIMIT: usize = 16;
+
+/// One performance action waiting for its deck to reach the next beat-grid line.
+struct PendingCommand {
+    /// Command id, so the deferred action keeps the identity its issuer knows.
+    id: CommandId,
+    /// The action itself; none of these variants owns a heap buffer.
+    command: DjCommand,
+    /// Which deck's play head has to reach the target.
+    deck_index: usize,
+    /// Source frame of the next grid line in the direction the deck plays.
+    target_frame: u64,
+    /// Where the play head stood on the previous block, to notice a loop wrapping past its end.
+    last_frame: u64,
+    /// True when the deck plays backwards and the target is behind the play head.
+    reverse: bool,
+}
+
 pub struct EngineGraph {
     decks: Vec<Deck>,
     mixer: Mixer,
@@ -3543,6 +3624,10 @@ pub struct EngineGraph {
     cells: Arc<StateCells>,
     block: usize,
     clock: u64,
+    /// The two global grid modes the window last set.
+    grid_modes: GridModes,
+    /// Quantized actions waiting for the play head to reach their grid line.
+    pending: [Option<PendingCommand>; PENDING_LIMIT],
     scratch: Vec<f32>,
     /// Prepared tracks waiting for a block boundary; drained with `try_recv`, which allocates
     /// nothing.
@@ -3609,6 +3694,8 @@ impl EngineGraph {
             cells,
             block,
             clock: 0,
+            grid_modes: GridModes::default(),
+            pending: [const { None }; PENDING_LIMIT],
             scratch: vec![0.0f32; block * 2],
             loads,
             retired: Vec::with_capacity(16),
@@ -4047,119 +4134,10 @@ impl EngineGraph {
             }
         }
 
+        self.run_due_pending();
         // Commands first: a command due at this sample is applied at this sample.
         while let Ok(submission) = self.submissions.try_recv() {
-            let ack = apply(
-                &mut self.decks,
-                &mut self.mixer,
-                &submission.command,
-                self.clock,
-            );
-            // A cue or a loop is a decision the user made about this file, so it outlives the
-            // session. The callback only hands the edit over; the writing thread does the disk work.
-            self.note_edit(&submission.command);
-            // The panel's Loop button: the count is what travels, and the window answers it with the function its own
-            // button runs — one meaning for one press (owner's request, 25.11).
-            if let DjCommand::LoopPress { deck } = &submission.command.command
-                && let Some(index) = self
-                    .decks
-                    .iter()
-                    .position(|candidate| candidate.id() == *deck)
-            {
-                self.cells.decks[index]
-                    .loop_press_seq
-                    .fetch_add(1, Ordering::Relaxed);
-            }
-            // A pad's name and colour are strings, so they cannot ride in a cell: the publisher gets
-            // them from the cells' own map, written here on the command path.
-            // A delete clears the pad's loop as well, so the published copy has to follow that too.
-            if let DjCommand::Cue {
-                deck,
-                action: CueAction::Delete(slot),
-            } = &submission.command.command
-                && let Some(index) = self
-                    .decks
-                    .iter()
-                    .position(|candidate| candidate.id() == *deck)
-            {
-                let region = self.decks[index]
-                    .pad_loops()
-                    .get(usize::from(*slot))
-                    .copied()
-                    .flatten()
-                    .map(|region| (region.start.0, region.end.0));
-                self.cells.set_pad_loop(index, usize::from(*slot), region);
-                // A deleted pad loses its name and colour too, and the snapshot has to say so.
-                let label = self.decks[index].cue_labels()[usize::from(*slot)].clone();
-                let color = self.decks[index].cue_colors()[usize::from(*slot)].clone();
-                self.cells
-                    .write_cue_meta(index, usize::from(*slot), label, color);
-            }
-            if let DjCommand::SetPadLoop { deck, slot } = &submission.command.command
-                && let Some(index) = self
-                    .decks
-                    .iter()
-                    .position(|candidate| candidate.id() == *deck)
-            {
-                let region = self.decks[index]
-                    .pad_loops()
-                    .get(usize::from(*slot))
-                    .copied()
-                    .flatten()
-                    .map(|region| (region.start.0, region.end.0));
-                self.cells.set_pad_loop(index, usize::from(*slot), region);
-            }
-            // An emptied deck advertises nothing: pads, names and loops all belong to the track that
-            // just left, and a strip that keeps painting them is lying about what is loaded.
-            if let DjCommand::Eject { deck } = &submission.command.command
-                && let Some(index) = self
-                    .decks
-                    .iter()
-                    .position(|candidate| candidate.id() == *deck)
-            {
-                self.cells.clear_pad_loops(index);
-                self.cells.clear_cue_meta(index);
-            }
-            // The armed set moves with the mode, with a pad, and with the button's own loop, and it is
-            // the whole set that the strip paints — not one region.
-            if let Some(deck) = match &submission.command.command {
-                DjCommand::SetLoopMode { deck, .. }
-                | DjCommand::SetPadLoop { deck, .. }
-                | DjCommand::SetLoop { deck, .. }
-                | DjCommand::LoopBeats { deck, .. }
-                | DjCommand::LoopMove { deck, .. }
-                | DjCommand::Cue { deck, .. }
-                | DjCommand::Load { deck, .. }
-                | DjCommand::Eject { deck } => Some(*deck),
-                _ => None,
-            } && let Some(index) = self
-                .decks
-                .iter()
-                .position(|candidate| candidate.id() == deck)
-            {
-                let armed = self.decks[index]
-                    .active_loops()
-                    .iter()
-                    .map(|region| (region.start.0, region.end.0))
-                    .collect();
-                self.cells.set_active_loops(index, armed);
-                self.cells
-                    .set_loop_mode(index, self.decks[index].loop_mode());
-            }
-            if let DjCommand::SetCueMeta {
-                deck,
-                slot,
-                label,
-                color,
-            } = &submission.command.command
-                && let Some(index) = self
-                    .decks
-                    .iter()
-                    .position(|candidate| candidate.id() == *deck)
-            {
-                self.cells
-                    .set_cue_meta(index, usize::from(*slot), label.clone(), color.clone());
-            }
+            let ack = self.dispatch_command(submission.command);
             let _ = submission.reply.send(ack);
         }
 
@@ -4217,6 +4195,314 @@ impl EngineGraph {
 }
 
 impl EngineGraph {
+    /// Apply one command and publish the cells its change implies.
+    ///
+    /// Both ordinary submissions and deferred quantized commands go through here, so a quantized
+    /// loop switch or beat jump reaches the state document exactly as an immediate one does.
+    fn finish_command(&mut self, command: &ScheduledCommand) -> Ack {
+        let ack = apply_with_modes(
+            &mut self.decks,
+            &mut self.mixer,
+            command,
+            self.clock,
+            self.grid_modes,
+        );
+        // A cue or a loop is a decision the user made about this file, so it outlives the
+        // session. The callback only hands the edit over; the writing thread does the disk work.
+        self.note_edit(command);
+        // The panel's Loop button: the count is what travels, and the window answers it with the function its own
+        // button runs — one meaning for one press (owner's request, 25.11).
+        if let DjCommand::LoopPress { deck } = &command.command
+            && let Some(index) = self
+                .decks
+                .iter()
+                .position(|candidate| candidate.id() == *deck)
+        {
+            self.cells.decks[index]
+                .loop_press_seq
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        // A pad's name and colour are strings, so they cannot ride in a cell: the publisher gets
+        // them from the cells' own map, written here on the command path.
+        // A delete clears the pad's loop as well, so the published copy has to follow that too.
+        if let DjCommand::Cue {
+            deck,
+            action: CueAction::Delete(slot),
+        } = &command.command
+            && let Some(index) = self
+                .decks
+                .iter()
+                .position(|candidate| candidate.id() == *deck)
+        {
+            let region = self.decks[index]
+                .pad_loops()
+                .get(usize::from(*slot))
+                .copied()
+                .flatten()
+                .map(|region| (region.start.0, region.end.0));
+            self.cells.set_pad_loop(index, usize::from(*slot), region);
+            // A deleted pad loses its name and colour too, and the snapshot has to say so.
+            let label = self.decks[index].cue_labels()[usize::from(*slot)].clone();
+            let color = self.decks[index].cue_colors()[usize::from(*slot)].clone();
+            self.cells
+                .write_cue_meta(index, usize::from(*slot), label, color);
+        }
+        if let DjCommand::SetPadLoop { deck, slot } = &command.command
+            && let Some(index) = self
+                .decks
+                .iter()
+                .position(|candidate| candidate.id() == *deck)
+        {
+            let region = self.decks[index]
+                .pad_loops()
+                .get(usize::from(*slot))
+                .copied()
+                .flatten()
+                .map(|region| (region.start.0, region.end.0));
+            self.cells.set_pad_loop(index, usize::from(*slot), region);
+        }
+        // An emptied deck advertises nothing: pads, names and loops all belong to the track that
+        // just left, and a strip that keeps painting them is lying about what is loaded.
+        if let DjCommand::Eject { deck } = &command.command
+            && let Some(index) = self
+                .decks
+                .iter()
+                .position(|candidate| candidate.id() == *deck)
+        {
+            self.cells.clear_pad_loops(index);
+            self.cells.clear_cue_meta(index);
+        }
+        // The armed set moves with the mode, with a pad, and with the button's own loop, and it is
+        // the whole set that the strip paints — not one region.
+        if let Some(deck) = match &command.command {
+            DjCommand::SetLoopMode { deck, .. }
+            | DjCommand::SetPadLoop { deck, .. }
+            | DjCommand::SetLoop { deck, .. }
+            | DjCommand::LoopBeats { deck, .. }
+            | DjCommand::LoopMove { deck, .. }
+            | DjCommand::Cue { deck, .. }
+            | DjCommand::Load { deck, .. }
+            | DjCommand::Eject { deck } => Some(*deck),
+            _ => None,
+        } && let Some(index) = self
+            .decks
+            .iter()
+            .position(|candidate| candidate.id() == deck)
+        {
+            let armed = self.decks[index]
+                .active_loops()
+                .iter()
+                .map(|region| (region.start.0, region.end.0))
+                .collect();
+            self.cells.set_active_loops(index, armed);
+            self.cells
+                .set_loop_mode(index, self.decks[index].loop_mode());
+        }
+        if let DjCommand::SetCueMeta {
+            deck,
+            slot,
+            label,
+            color,
+        } = &command.command
+            && let Some(index) = self
+                .decks
+                .iter()
+                .position(|candidate| candidate.id() == *deck)
+        {
+            self.cells
+                .set_cue_meta(index, usize::from(*slot), label.clone(), color.clone());
+        }
+        ack
+    }
+
+    /// Take one incoming command: update the modes, queue a quantized action, or apply it now.
+    fn dispatch_command(&mut self, command: ScheduledCommand) -> Ack {
+        match &command.command {
+            DjCommand::SetGridModes { snap, quantize } => {
+                self.grid_modes = GridModes {
+                    snap: *snap,
+                    quantize: *quantize,
+                };
+                return Ack::applied(command.id, self.clock);
+            }
+            DjCommand::Load { deck, .. } | DjCommand::Eject { deck } => {
+                self.clear_pending_for(*deck);
+            }
+            _ => {}
+        }
+        if let Some((deck_index, target_frame, reverse)) = self.deferred_for(&command.command) {
+            let id = command.id;
+            if let Some(slot) = self.pending.iter_mut().find(|slot| slot.is_none()) {
+                let last_frame = self.decks.get(deck_index).map(Deck::position).unwrap_or(0);
+                *slot = Some(PendingCommand {
+                    id,
+                    command: command.command.clone(),
+                    deck_index,
+                    target_frame,
+                    last_frame,
+                    reverse,
+                });
+                return Ack::accepted(id);
+            }
+            // Sixteen presses waiting for one beat is already more than a hand can do; an honest
+            // immediate application beats dropping the seventeenth press.
+        }
+        self.finish_command(&command)
+    }
+
+    /// Whether this action has to wait for the play head to reach the next beat-grid line.
+    ///
+    /// The target is the next grid line in the direction the deck plays. A deck standing still has
+    /// no future line to reach, so its action is immediate; a deck without a grid cannot quantize.
+    fn deferred_for(&self, command: &DjCommand) -> Option<(usize, u64, bool)> {
+        let wanted = match command {
+            DjCommand::BeatJump { quantize, .. } => self.grid_modes.quantize || *quantize,
+            DjCommand::Cue {
+                action: CueAction::Jump(_),
+                ..
+            }
+            | DjCommand::SetRangePoint {
+                action: PointAction::Jump,
+                ..
+            }
+            | DjCommand::SetLoop { .. }
+            | DjCommand::SetLoopMode { .. }
+            | DjCommand::LoopBeats { .. }
+            | DjCommand::LoopMove { .. } => self.grid_modes.quantize,
+            _ => return None,
+        };
+        if !wanted {
+            return None;
+        }
+        let deck_id = match command {
+            DjCommand::Cue { deck, .. }
+            | DjCommand::SetRangePoint { deck, .. }
+            | DjCommand::SetLoop { deck, .. }
+            | DjCommand::SetLoopMode { deck, .. }
+            | DjCommand::LoopBeats { deck, .. }
+            | DjCommand::LoopMove { deck, .. }
+            | DjCommand::BeatJump { deck, .. } => *deck,
+            _ => return None,
+        };
+        let deck_index = self
+            .decks
+            .iter()
+            .position(|candidate| candidate.id() == deck_id)?;
+        let deck = self.decks.get(deck_index)?;
+        if !deck.is_playing() {
+            return None;
+        }
+        let grid = deck.beat_grid()?;
+        let rate = f64::from(deck.source_rate());
+        if rate <= 0.0 {
+            return None;
+        }
+        let here = deck.position();
+        let beat = grid.beat_at(here, rate);
+        if !beat.is_finite() {
+            return None;
+        }
+        // Already on a line: the action is already on the beat and happens now.
+        let nearest_frame = grid.frame_of_beat(beat.round(), rate);
+        if !nearest_frame.is_finite() {
+            return None;
+        }
+        if (here as f64 - nearest_frame).abs() <= 1.0 {
+            return None;
+        }
+        let reverse = deck.reverse();
+        let target_beat = if reverse {
+            beat.floor()
+        } else {
+            beat.floor() + 1.0
+        };
+        let target = grid.frame_of_beat(target_beat, rate);
+        if !target.is_finite() || target < 0.0 {
+            return None;
+        }
+        let target_frame = target.round() as u64;
+        if reverse {
+            if target_frame >= here {
+                return None;
+            }
+        } else if target_frame <= here {
+            return None;
+        }
+        Some((deck_index, target_frame, reverse))
+    }
+
+    /// Apply every deferred action whose deck has reached its grid line.
+    fn run_due_pending(&mut self) {
+        for index in 0..PENDING_LIMIT {
+            let Some((deck_index, target_frame, reverse, last_frame)) =
+                self.pending[index].as_ref().map(|pending| {
+                    (
+                        pending.deck_index,
+                        pending.target_frame,
+                        pending.reverse,
+                        pending.last_frame,
+                    )
+                })
+            else {
+                continue;
+            };
+            let due = match self.decks.get(deck_index) {
+                Some(deck) => {
+                    let here = deck.position();
+                    let looping = deck.loop_mode()
+                        && (!deck.active_loops().is_empty() || deck.loop_region().is_some());
+                    let wrapped = looping
+                        && if reverse {
+                            here > last_frame
+                        } else {
+                            here < last_frame
+                        };
+                    let reached = if reverse {
+                        here <= target_frame
+                    } else {
+                        here >= target_frame
+                    };
+                    if let Some(pending) = self.pending[index].as_mut() {
+                        pending.last_frame = here;
+                    }
+                    reached || wrapped
+                }
+                None => false,
+            };
+            if !due {
+                continue;
+            }
+            let Some(pending) = self.pending[index].take() else {
+                continue;
+            };
+            let command = ScheduledCommand {
+                id: pending.id,
+                effective_sample: self.clock,
+                command: pending.command,
+            };
+            let _ = self.finish_command(&command);
+        }
+    }
+
+    /// Drop deferred actions aimed at a deck that is being unloaded or ejected.
+    fn clear_pending_for(&mut self, deck: DeckId) {
+        let deck_index = self
+            .decks
+            .iter()
+            .position(|candidate| candidate.id() == deck);
+        let Some(deck_index) = deck_index else {
+            return;
+        };
+        for slot in &mut self.pending {
+            if slot
+                .as_ref()
+                .is_some_and(|pending| pending.deck_index == deck_index)
+            {
+                *slot = None;
+            }
+        }
+    }
+
     /// Give the graph the playlist player's slot: the joint is decided in the callback, from its own clock.
     pub fn with_automix(mut self, slot: std::sync::Arc<automix::Slot>) -> Self {
         self.automix = Some(slot);

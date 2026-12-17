@@ -724,6 +724,8 @@ public:
     Q_INVOKABLE int setPadLoop(const QString &deck, int slot);
     /// Switch loop mode: on repeats every saved loop, off repeats none.
     Q_INVOKABLE int setLoopMode(const QString &deck, bool enabled);
+    /// Forward the global Snap and Quantize modes to the engine, which applies them to every press.
+    Q_INVOKABLE int setGridModes(bool snap, bool quantize);
 
     /// A hotcue's name and colour; an empty string leaves that half alone (DJP-DECK-003).
     Q_INVOKABLE int setCueMeta(const QString &deck, int slot, const QString &label,

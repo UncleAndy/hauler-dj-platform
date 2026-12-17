@@ -171,6 +171,7 @@ public:
         }
         m_snapGrid = on;
         emit changed();
+        emit gridModesChanged();
     }
     bool quantizeGrid() const { return m_quantizeGrid; }
     void setQuantizeGrid(bool on)
@@ -180,6 +181,7 @@ public:
         }
         m_quantizeGrid = on;
         emit changed();
+        emit gridModesChanged();
     }
     bool scrubAudible() const { return m_scrubAudible; }
     void setScrubAudible(bool on)
@@ -268,6 +270,8 @@ public:
 
 signals:
     void changed();
+    /// Snap or Quantize moved: the engine keeps the same two modes for every press.
+    void gridModesChanged();
 
 public:
     // Writes the value and says so once; an invalid colour is refused and the old one kept.

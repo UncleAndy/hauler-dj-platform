@@ -1023,6 +1023,15 @@ int main(int argc, char *argv[])
     }
     // Before the file is read: the shell's colours live in the same document as the arrangement.
     layout.setUiSettings(&settings);
+    // The engine owns the two grid modes while they are in force: a controller press and a deck button
+    // obey the same Snap/Quantize switches. The window pushes them when it connects and whenever one moves.
+    const auto pushGridModes = [&bridge, &settings]() {
+        if (bridge && bridge->isConnected()) {
+            bridge->setGridModes(settings.snapGrid(), settings.quantizeGrid());
+        }
+    };
+    QObject::connect(bridge.get(), &BridgeClient::connectedChanged, &settings, pushGridModes);
+    QObject::connect(&settings, &UiSettings::gridModesChanged, &settings, pushGridModes);
 
     EngineSettings engineSettings(parser.value(settingsFileOption), parser.value(enginePathOption));
     SettingsModel settingsModel(layout, settings, session, engineSettings);

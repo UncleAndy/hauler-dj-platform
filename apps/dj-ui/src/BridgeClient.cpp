@@ -3932,6 +3932,16 @@ int BridgeClient::setLoopMode(const QString &deck, bool enabled)
     return sendCommand(deck, command);
 }
 
+int BridgeClient::setGridModes(bool snap, bool quantize)
+{
+    QJsonObject options;
+    options.insert(QStringLiteral("snap"), snap);
+    options.insert(QStringLiteral("quantize"), quantize);
+    QJsonObject command;
+    command.insert(QStringLiteral("SetGridModes"), options);
+    return sendCommand(QString(), command);
+}
+
 int BridgeClient::setPadLoop(const QString &deck, int slot)
 {
     QJsonObject options;

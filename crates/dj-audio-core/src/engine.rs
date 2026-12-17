@@ -80,6 +80,7 @@ impl Engine {
             | DjCommand::SetCueMeta { .. }
             | DjCommand::SetPadLoop { .. }
             | DjCommand::SetLoopMode { .. }
+            | DjCommand::SetGridModes { .. }
             | DjCommand::SeekFrames { .. }
             | DjCommand::SetLoop { .. }
             | DjCommand::SetStemSelection { .. }
@@ -289,6 +290,7 @@ impl Engine {
             | DjCommand::SetCueMeta { .. }
             | DjCommand::SetPadLoop { .. }
             | DjCommand::SetLoopMode { .. }
+            | DjCommand::SetGridModes { .. }
             | DjCommand::SeekFrames { .. }
             | DjCommand::SetLoop { .. }
             | DjCommand::LoopBeats { .. }

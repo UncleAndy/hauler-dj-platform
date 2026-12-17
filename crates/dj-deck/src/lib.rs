@@ -1851,11 +1851,36 @@ impl Deck {
 
     /// Store the current position in `slot` (0-based).
     pub fn store_hotcue(&mut self, slot: usize) -> bool {
+        self.store_hotcue_at(slot, self.position())
+    }
+
+    /// Store `frame` in `slot` (0-based): the marker a snapping control places on the grid.
+    pub fn store_hotcue_at(&mut self, slot: usize, frame: u64) -> bool {
         if slot >= HOTCUE_SLOTS {
             return false;
         }
-        self.hotcues[slot] = Some(self.position());
+        self.hotcues[slot] = Some(frame);
         true
+    }
+
+    /// The nearest line of this deck's beat grid to `frame`, if the deck has a grid.
+    ///
+    /// Snap uses this for every stored marker — hotcues, Start/Stop points and loop edges. A point
+    /// before the grid's first beat goes to that first beat rather than to frame zero, which is what
+    /// keeps it on a line the grid actually draws.
+    pub fn snap_to_grid(&self, frame: u64) -> Option<u64> {
+        let grid = self.grid.as_ref()?;
+        let rate = self.source_rate_of_current();
+        if rate <= 0.0 {
+            return None;
+        }
+        let beat = grid.beat_at(frame, rate).round().max(0.0);
+        let snapped = grid.frame_of_beat(beat, rate);
+        if !snapped.is_finite() || snapped < 0.0 {
+            return None;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Some(snapped.round() as u64)
     }
 
     /// Store the current position as one of the two range points of the track.

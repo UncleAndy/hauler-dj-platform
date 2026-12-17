@@ -700,6 +700,19 @@ pub enum DjCommand {
         /// Whether loop mode is on.
         enabled: bool,
     },
+    /// Set the two global grid modes the deck's performance controls obey.
+    ///
+    /// `snap` places stored markers (hotcues, Start/Stop points, loop edges) on the nearest
+    /// beat-grid line. `quantize` defers cue jumps, loop switches, loop sizes/moves and beat
+    /// jumps until playback reaches the next beat-grid line, so the action happens on the beat
+    /// instead of between beats. The window owns both switches and forwards them here so a
+    /// controller press and the deck's own buttons obey the same modes.
+    SetGridModes {
+        /// Place stored markers on the nearest line of the grid.
+        snap: bool,
+        /// Run a performance action when playback reaches the next line of the grid.
+        quantize: bool,
+    },
     /// Store the deck's active loop on a pad, so the same four bars come back with one press
     /// (DJP-DECK-003, DJP-DECK-004).
     SetPadLoop {
@@ -1051,6 +1064,7 @@ impl DjCommand {
             | DjCommand::Metronome { .. }
             | DjCommand::SetPadLoop { .. }
             | DjCommand::SetLoopMode { .. }
+            | DjCommand::SetGridModes { .. }
             | DjCommand::SetCueMeta { .. }
             | DjCommand::Cue { .. }
             | DjCommand::SetRangePoint { .. }

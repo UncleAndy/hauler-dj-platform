@@ -4539,7 +4539,12 @@ fn serve_client(
                             // A command the router does not know reaches the renderer, which refuses it with a word
                             // that says nothing about which command it was. The name is written here, so a refusal
                             // in the client's log can be matched to the variant that caused it (owner's report, 03.12).
-                            if let Some(name) = dj_engine::log::command_name(&command.command) {
+                            if let Some(name) = dj_engine::log::command_name(&command.command)
+                                && !matches!(
+                                    command.command,
+                                    dj_domain::DjCommand::SetGridModes { .. }
+                                )
+                            {
                                 // A named command that reaches the renderer is one the router does not handle:
                                 // the renderer answers `NotSupported`, which names nothing at all.
                                 dj_engine::log::warn(format!(

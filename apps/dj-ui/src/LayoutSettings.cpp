@@ -335,6 +335,9 @@ void LayoutSettings::setSnapGrid(bool on)
         return;
     }
     m_snapGrid = on;
+    if (m_ui != nullptr) {
+        m_ui->setSnapGrid(on);
+    }
     emit changed();
     scheduleSave();
 }
@@ -345,6 +348,9 @@ void LayoutSettings::setQuantizeGrid(bool on)
         return;
     }
     m_quantizeGrid = on;
+    if (m_ui != nullptr) {
+        m_ui->setQuantizeGrid(on);
+    }
     emit changed();
     scheduleSave();
 }
