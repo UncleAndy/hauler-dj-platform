@@ -1242,6 +1242,51 @@ int EmulatorModel::ensureIndicator(const emu::MidiAddress &address, const QStrin
     return index;
 }
 
+QString EmulatorModel::hardwareDefaultColour(const emu::MidiAddress &address) const
+{
+    const QString identity = (m_controllerName + QLatin1Char(' ') + m_controllerId + QLatin1Char(' ')
+                              + m_manual)
+                                 .toLower();
+    const bool ddj200 = identity.contains(QStringLiteral("ddj-200"))
+                        || identity.contains(QStringLiteral("ddj 200"))
+                        || identity.contains(QStringLiteral("ddj200"));
+    const bool ddj400 = identity.contains(QStringLiteral("ddj-400"))
+                        || identity.contains(QStringLiteral("ddj 400"))
+                        || identity.contains(QStringLiteral("ddj400"));
+    const bool flx4 = identity.contains(QStringLiteral("flx4"));
+    if (!ddj200 && !ddj400 && !flx4) {
+        return QStringLiteral("#FFCC44");
+    }
+
+    const QString padColour = flx4 ? QStringLiteral("#FFB000") : QStringLiteral("#FF3B30");
+    const QString playColour = QStringLiteral("#3DDC5A");
+    const QString cueColour = QStringLiteral("#FFB000");
+    const auto found = m_rowsByAddress.constFind(address.key());
+    if (found == m_rowsByAddress.constEnd()) {
+        return QStringLiteral("#FFCC44");
+    }
+    for (const int index : found.value()) {
+        if (index < 0 || index >= m_rows.size()) {
+            continue;
+        }
+        const Row &row = m_rows.at(index);
+        const QString label = row.label.trimmed().toLower();
+        if (label.startsWith(QStringLiteral("pad ")) || label.startsWith(QStringLiteral("hotcue "))) {
+            return padColour;
+        }
+        if (label.contains(QStringLiteral("play/pause"))
+            || label.contains(QStringLiteral("play button"))) {
+            return playColour;
+        }
+        if (label.startsWith(QStringLiteral("cue ")) || label.contains(QStringLiteral("cue button"))
+            || label.contains(QStringLiteral("headphone cue"))
+            || label.contains(QStringLiteral("headphone listen"))) {
+            return cueColour;
+        }
+    }
+    return QStringLiteral("#FFCC44");
+}
+
 void EmulatorModel::applyOutput(const emu::MidiAddress &address, double lit, const QString &colour, int raw)
 {
     if (!address.valid) {
@@ -1386,7 +1431,8 @@ void EmulatorModel::receiveMidi(const QByteArray &message)
         address.channel = channel;
         address.number = data1;
         address.valid = true;
-        applyOutput(address, lit, on ? QStringLiteral("#FFCC44") : QStringLiteral("#262626"),
+        applyOutput(address, lit,
+                    on ? hardwareDefaultColour(address) : QStringLiteral("#262626"),
                     on ? static_cast<int>(value) : 0);
     } else if (high == 0xb0) {
         emu::MidiAddress address;
@@ -1396,7 +1442,7 @@ void EmulatorModel::receiveMidi(const QByteArray &message)
         address.valid = true;
         const bool on = value > 0.0;
         applyOutput(address, on ? value / 127.0 : 0.0,
-                    on ? QStringLiteral("#FFCC44") : QStringLiteral("#262626"),
+                    on ? hardwareDefaultColour(address) : QStringLiteral("#262626"),
                     static_cast<int>(value));
     } else if (high == 0xc0) {
         emu::MidiAddress address;

@@ -386,6 +386,69 @@ bool runCheck()
         return 1;
     }
 
+    struct ColourSkin {
+        const char *name;
+        const char *id;
+        const char *manual;
+        const char *playLabel;
+        const char *cueLabel;
+        const char *padLabel;
+        const char *padColour;
+    };
+    const ColourSkin skins[] = {
+        {"Pioneer DDJ-200", "DDJ-200", "pioneer_ddj_200", "Deck 1: Play button", "Deck 1: Cue button",
+         "Hotcue 1, Deck 1: Set, preview, jump to", "#FF3B30"},
+        {"Pioneer DDJ-400", "DDJ-400", "pioneer_ddj_400", "PLAY/PAUSE (DECK1) - press - Play/Pause",
+         "CUE (DECK1) - press - Set/Call Cue, Back Cue",
+         "PAD 1 (DECK1) HOT CUE MODE - press - set hotcue", "#FF3B30"},
+        {"Pioneer DDJ-FLX4", "DDJ-FLX4", "pioneer_ddj_flx4", "PLAY/PAUSE (DECK1) - press - Play/Pause",
+         "CUE (DECK1) - press - Set/Call Cue, Back Cue",
+         "PAD 1 (DECK1) HOT CUE MODE - press - set hotcue", "#FFB000"},
+    };
+    for (const ColourSkin &skin : skins) {
+        emu::ControllerMapping colourMapping;
+        colourMapping.name = QString::fromLatin1(skin.name);
+        colourMapping.controllerId = QString::fromLatin1(skin.id);
+        colourMapping.manual = QString::fromLatin1(skin.manual);
+        const auto addButton = [&colourMapping](const char *key, const char *label, quint8 note) {
+            emu::InputBinding binding;
+            binding.group = QStringLiteral("[Channel1]");
+            binding.key = QString::fromLatin1(key);
+            binding.description = QString::fromLatin1(label);
+            binding.status = 0x90;
+            binding.midino = note;
+            colourMapping.inputs.append(binding);
+        };
+        addButton("CHECK.play", skin.playLabel, 11);
+        addButton("CHECK.cue", skin.cueLabel, 12);
+        addButton("CHECK.pad", skin.padLabel, 0);
+        EmulatorModel colourModel;
+        QString colourError;
+        if (!check(colourModel.load(colourMapping, xmlPath, {xmlPath}, QString(), layoutPath, &colourError),
+                   "colour skin model loads")) {
+            return 1;
+        }
+        const int colourPlay = findRow(colourModel, QStringLiteral("note:0:11"));
+        const int colourCue = findRow(colourModel, QStringLiteral("note:0:12"));
+        const int colourPad = findRow(colourModel, QStringLiteral("note:0:0"));
+        colourModel.receiveMidi(QByteArray::fromHex("900B7F"));
+        colourModel.receiveMidi(QByteArray::fromHex("900C7F"));
+        colourModel.receiveMidi(QByteArray::fromHex("90007F"));
+        if (!check(colourPlay >= 0 && colourCue >= 0 && colourPad >= 0
+                       && colourModel.data(colourModel.index(colourPlay, 0), EmulatorModel::ColourRole)
+                                  .toString()
+                              == QLatin1String("#3DDC5A")
+                       && colourModel.data(colourModel.index(colourCue, 0), EmulatorModel::ColourRole)
+                                  .toString()
+                              == QLatin1String("#FFB000")
+                       && colourModel.data(colourModel.index(colourPad, 0), EmulatorModel::ColourRole)
+                                  .toString()
+                              == QLatin1String(skin.padColour),
+                   "hardware colours for Play/Pause, CUE and pads")) {
+            return 1;
+        }
+    }
+
     if (!check(!model.imageSource().isEmpty()
                    && model.imageSource().contains(QStringLiteral("pioneer_ddj_sb3"))
                    && QFile::exists(QStringLiteral(":/controller-images/pioneer_ddj_sb3.svg")),

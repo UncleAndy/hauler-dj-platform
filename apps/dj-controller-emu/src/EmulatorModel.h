@@ -182,6 +182,10 @@ private:
     static QString hexBytes(const QByteArray &bytes);
     static QString addressLabel(const emu::MidiAddress &address);
 
+    // The colour a host note/CC should light on this controller's real LEDs: the DDJ-200/400 use
+    // red pads, the FLX4 uses amber pads, and all three use green Play/Pause and orange CUE buttons.
+    QString hardwareDefaultColour(const emu::MidiAddress &address) const;
+
     void buildRows(const emu::ControllerMapping &mapping);
     void assignLayout(QList<Row> &rows);
     void markShadowedRows(bool notify);
