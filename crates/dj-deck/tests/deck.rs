@@ -3394,6 +3394,54 @@ fn the_loop_worker_follows_the_next_armed_loop() {
 }
 
 #[test]
+fn a_prepared_loop_under_the_key_lock_has_no_knock_after_the_first_pass() {
+    // The owner listens with the key locked: the prepared loop feeds the stretcher a continuous
+    // periodic stream. A seek handed to the vocoder on every wrap (or an early switch aligned to the
+    // heard head instead of the read head) is heard as an extra knock on the second pass.
+    let mut deck = tone_deck(4_000_000);
+    deck.set_keylock(true);
+    let start = 48_000usize;
+    let frames = 24_000usize;
+    let region = FrameRange::new(start as u64, (start + frames) as u64).expect("region");
+    let fade = deck.loop_config().seam_frames(48_000);
+    let sample =
+        |frame: usize| (std::f64::consts::TAU * 440.0 * frame as f64 / 48_000.0).sin() as f32 * 0.5;
+    let material: Vec<f32> = (start..start + frames)
+        .flat_map(|frame| {
+            let value = sample(frame);
+            [value, value]
+        })
+        .collect();
+    let pre_roll: Vec<f32> = (start - fade..start)
+        .flat_map(|frame| {
+            let value = sample(frame);
+            [value, value]
+        })
+        .collect();
+    let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+    assert!(deck.set_loop(Some(region)));
+    assert!(
+        deck.install_prepared_loop(region, baked, std::array::from_fn(|_| None))
+            .is_some()
+    );
+    deck.seek(start as u64);
+    assert!(deck.play());
+    let mut block = vec![0.0f32; 256 * 2];
+    let mut all = Vec::new();
+    for _ in 0..((frames * 3) / 256) {
+        deck.render(&mut block);
+        all.extend_from_slice(&block);
+    }
+    let measured = &all[1_024 * 2..];
+    let worst = biggest_step(measured);
+    eprintln!("MEASURE keylocked prepared seam: worst {worst:.4}");
+    assert!(
+        worst < 0.05,
+        "the prepared loop knocks under the key lock: step {worst:.3}"
+    );
+}
+
+#[test]
 fn a_prepared_loop_for_another_region_is_refused() {
     let mut deck = deck_with_ramp(10_000);
     deck.set_keylock(false);

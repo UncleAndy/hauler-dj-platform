@@ -1068,6 +1068,31 @@ impl Deck {
         heard.saturating_add(self.lead())
     }
 
+    /// Move the decoder (and stems) to `frame`, so a prepared loop that started ahead of the decoder
+    /// still drains into the source at the loop's end when the loop is switched off.
+    fn park_sources_at(&mut self, frame: u64) {
+        if let Some(source) = self.source.as_mut() {
+            let landed = source
+                .frames()
+                .map_or(frame, |total| frame.min(total.saturating_sub(1)));
+            let _ = if self.blocking {
+                source.seek(landed)
+            } else {
+                source.request_seek(landed)
+            };
+        }
+        for source in self.stems.iter_mut().flatten() {
+            let landed = source
+                .frames()
+                .map_or(frame, |total| frame.min(total.saturating_sub(1)));
+            let _ = if self.blocking {
+                source.seek(landed)
+            } else {
+                source.request_seek(landed)
+            };
+        }
+    }
+
     /// A frame the source was read from, as the frame that is heard.
     fn heard_at(&self, read: u64) -> u64 {
         read.saturating_sub(self.lead())
@@ -3325,6 +3350,34 @@ impl Deck {
                 }
                 continue;
             }
+            // A prepared loop starts on the input stream as soon as the decoder's read head reaches
+            // the loop start (the heard head may still be the key-lock delay behind it). That keeps the
+            // material fed to the stretcher continuous — the loop's baked tail joins its head with no
+            // seek to reset the vocoder — and parks the decoder at the loop end for the eventual drain.
+            if !self.reading_loop_buffer
+                && let Some(region) = self.armed_loop_at(self.heard_at(self.position))
+                && self.position >= region.start.0
+                && self.position.saturating_sub(region.start.0)
+                    < region.end.0.saturating_sub(region.start.0)
+                && self.loop_buffers_complete()
+                && self.loop_buffer.as_ref().is_some_and(|buffer| {
+                    buffer.prepared
+                        && buffer.start == region.start.0
+                        && buffer.frames() == region.end.0.saturating_sub(region.start.0)
+                })
+            {
+                let end_read = self.read_at(region.end.0);
+                // A fresh seek to the loop start has consumed no decoder material yet; start the
+                // input stream at the loop's own head. Mid-pass switching continues the source read
+                // head, so the buffer starts at the frame the decoder would have read next.
+                let fresh_at_start = self.scratch_frames == 0
+                    && self.position == region.start.0.saturating_add(self.lead());
+                self.reading_loop_buffer = true;
+                if !fresh_at_start {
+                    self.position = self.read_at(self.position);
+                }
+                self.park_sources_at(end_read);
+            }
             // Once the loop has been captured, the seam is a copy: no seek, no gap (ADR-0009).
             if self.reading_loop_buffer
                 && let Some(until) = self.drain_until
@@ -3732,16 +3785,11 @@ impl Deck {
         }
         self.position = self.read_at(start + offset as u64);
         if wraps > 0 {
+            // The buffer is already a continuous periodic stream: its baked tail ends on the material
+            // before the loop start and its head follows it. Calling `stretcher.seek` here reset the
+            // vocoder on every wrap and produced an audible knock on the next pass; the raw input
+            // needs no seek because it never jumps.
             self.stats.loop_wraps += wraps;
-            if self.keylock_engaged {
-                let want_tail = self.stretcher.seek_frames().min(frames);
-                if want_tail > 0
-                    && let Some(buffer) = self.loop_buffer.as_ref()
-                {
-                    let from = (frames - want_tail) * 2;
-                    self.stretcher.seek(&buffer.data[from..]);
-                }
-            }
         }
         self.mix_stem_lanes(out, written);
         Some(written)
