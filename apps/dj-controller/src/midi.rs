@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dj_controller_core::lighting::{
-    Blink, Colour, LightSetting, Rule, Setting, ValueEvent, ValueRule,
+    Blink, Colour, Event, LightSetting, Rule, Setting, ValueEvent, ValueRule,
 };
 use dj_controller_core::midi::{
     MidiColour, MidiKind, MidiOrgan, SHIFT_SETTING, parse_lamp_organ, parse_palette_setting,
@@ -483,12 +483,100 @@ fn lamp_message(
     }
 }
 
+/// The same eight hues `DeckPanel.qml` paints an unpainted cue with, in slot order.
+const CUE_SLOT_RGB: [[u8; 3]; 8] = [
+    [0xff, 0x4d, 0x4d],
+    [0xff, 0x9f, 0x1a],
+    [0x7c, 0xf0, 0x3d],
+    [0x00, 0xe0, 0xc6],
+    [0x3d, 0x9b, 0xff],
+    [0xb0, 0x7b, 0xff],
+    [0xff, 0x5c, 0xc8],
+    [0xff, 0xff, 0xff],
+];
+
+/// Whether the profile's palette gives a controller more than an on/off lamp.
+///
+/// A palette with one shared non-off value is a monochrome panel: its pad colour cannot be seen by the controller, so
+/// the rule's own colour is what goes on the wire. A palette that uses SysEx RGB templates, or maps the colours to
+/// different values/controls, is a colour-capable pad and follows the cue's own colour.
+fn palette_supports_colour(palette: &BTreeMap<Colour, MidiColour>) -> bool {
+    let fallback = MidiColour::default();
+    let mut first: Option<&MidiColour> = None;
+    for colour in Colour::all() {
+        if colour == Colour::Off {
+            continue;
+        }
+        let patch = palette.get(&colour).unwrap_or(&fallback);
+        if patch.sysex.is_some() {
+            return true;
+        }
+        match first {
+            None => first = Some(patch),
+            Some(previous) if previous != patch => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The palette colour closest to an RGB value; only colours the profile can actually put on the wire are considered.
+fn nearest_palette_colour(rgb: [u8; 3], palette: &BTreeMap<Colour, MidiColour>) -> Colour {
+    let distance = |colour: Colour| {
+        let [red, green, blue] = colour.rgb();
+        let dr = i64::from(rgb[0]) - i64::from(red);
+        let dg = i64::from(rgb[1]) - i64::from(green);
+        let db = i64::from(rgb[2]) - i64::from(blue);
+        dr * dr + dg * dg + db * db
+    };
+    let mut candidates: Vec<Colour> = palette
+        .keys()
+        .copied()
+        .filter(|colour| *colour != Colour::Off)
+        .collect();
+    if candidates.is_empty() {
+        candidates = Colour::all()
+            .into_iter()
+            .filter(|colour| *colour != Colour::Off)
+            .collect();
+    }
+    candidates
+        .into_iter()
+        .min_by_key(|colour| distance(*colour))
+        .unwrap_or(Colour::White)
+}
+
+/// The colour a hotcue pad should show when the controller can take a colour: the cue's own colour, the loop's amber
+/// over it, or the slot's hue for a cue the file never painted — the same precedence as the window's pads.
+fn hotcue_pad_colour(
+    state: &crate::DeckFactsShared,
+    deck: u8,
+    slot: u8,
+    palette: &BTreeMap<Colour, MidiColour>,
+) -> Option<Colour> {
+    let deck = usize::from(deck).min(3);
+    let slot = usize::from(slot).min(7);
+    if state.loops[deck][slot] {
+        return Some(nearest_palette_colour([0xff, 0xd4, 0x00], palette));
+    }
+    if !state.cues[deck][slot] {
+        return None;
+    }
+    let rgb = state.cue_rgb[deck][slot];
+    let rgb = if rgb == [0, 0, 0] {
+        CUE_SLOT_RGB[slot]
+    } else {
+        rgb
+    };
+    Some(nearest_palette_colour(rgb, palette))
+}
+
 /// The whole MIDI lamp frame from the profile rules and the program's state.
 ///
-/// One lamp shows one event: `lamp_for` picks the heaviest rule that holds. A lamp with no holding rule is dark; a
-/// blinking one is dark in the off half of its 250 ms cycle. Organ keys are the profile's short spelling
-/// (`ch1.note.60`), and every rule's organ appears in the frame even when dark, so the caller can turn off what was
-/// lit before.
+/// One lamp shows one event: the heaviest rule that holds wins. A lamp with no holding rule is dark; a blinking one is
+/// dark in the off half of its 250 ms cycle. Organ keys are the profile's short spelling (`ch1.note.60`), and every
+/// rule's organ appears in the frame even when dark, so the caller can turn off what was lit before. On a colour-capable
+/// palette a hotcue pad follows the cue's own colour, like the window's pads do.
 pub fn lamp_frame(
     rules: &[Rule],
     palette: &BTreeMap<Colour, MidiColour>,
@@ -497,15 +585,31 @@ pub fn lamp_frame(
     blink_on: bool,
 ) -> BTreeMap<String, OutMessage> {
     let organs: BTreeSet<&str> = rules.iter().map(|rule| rule.organ.as_str()).collect();
+    let colourful = palette_supports_colour(palette);
     let mut frame = BTreeMap::new();
     for organ in organs {
         let Some(parsed) = parse_lamp_organ(organ) else {
             continue;
         };
-        let colour = match crate::lamp_for(rules, organ, state, connected) {
-            Some((_colour, Blink::Blink)) if !blink_on => Colour::Off,
-            Some((colour, _)) => colour,
+        let winning = rules
+            .iter()
+            .filter(|rule| rule.organ == organ && crate::rule_holds(rule.event, state, connected))
+            .max_by_key(|rule| rule.event.weight());
+        let colour = match winning {
             None => Colour::Off,
+            Some(rule) => {
+                let base = match rule.event {
+                    Event::Hotcue(deck, slot) if colourful => {
+                        hotcue_pad_colour(state, deck, slot, palette).unwrap_or(rule.colour)
+                    }
+                    _ => rule.colour,
+                };
+                if rule.mode == Blink::Blink && !blink_on {
+                    Colour::Off
+                } else {
+                    base
+                }
+            }
         };
         if let Some(message) = lamp_message(&parsed, colour, palette) {
             frame.insert(organ.to_string(), message);
@@ -1118,6 +1222,73 @@ mod tests {
                 channel: 0,
                 note: 61,
                 value: 127
+            })
+        );
+    }
+
+    #[test]
+    fn a_colour_palette_lights_a_hotcue_pad_in_the_cue_colour() {
+        let mut palette = BTreeMap::new();
+        let sysex = MidiColour::parse("sysex:f0 00 20 29 02 18 0b {control} {r} {g} {b} f7")
+            .unwrap_or_else(|why| panic!("{why}"));
+        for colour in Colour::all() {
+            palette.insert(colour, sysex.clone());
+        }
+        let rules = vec![Rule {
+            organ: "ch1.note.43".to_string(),
+            event: Event::Hotcue(0, 0),
+            colour: Colour::Yellow,
+            mode: Blink::Steady,
+        }];
+        let mut state = DeckFactsShared::default();
+        state.cues[0][0] = true;
+        state.cue_rgb[0][0] = [0x00, 0x00, 0xff];
+        let frame = lamp_frame(&rules, &palette, &state, true, true);
+        assert_eq!(
+            frame.get("ch1.note.43"),
+            Some(&OutMessage::SysEx(vec![
+                0xf0, 0x00, 0x20, 0x29, 0x02, 0x18, 0x0b, 43, 0, 0, 0x7f, 0xf7
+            ]))
+        );
+        state.cue_rgb[0][0] = [0, 0, 0];
+        let fallback = lamp_frame(&rules, &palette, &state, true, true);
+        assert_eq!(
+            fallback.get("ch1.note.43"),
+            Some(&OutMessage::SysEx(vec![
+                0xf0, 0x00, 0x20, 0x29, 0x02, 0x18, 0x0b, 43, 0x7f, 0x33, 0x33, 0xf7
+            ]))
+        );
+    }
+
+    #[test]
+    fn a_monochrome_palette_keeps_the_rule_colour() {
+        let mut palette = BTreeMap::new();
+        for colour in Colour::all() {
+            let value = if colour == Colour::Off { 0 } else { 1 };
+            palette.insert(
+                colour,
+                MidiColour {
+                    value: Some(value),
+                    ..MidiColour::default()
+                },
+            );
+        }
+        let rules = vec![Rule {
+            organ: "ch1.note.43".to_string(),
+            event: Event::Hotcue(0, 0),
+            colour: Colour::Yellow,
+            mode: Blink::Steady,
+        }];
+        let mut state = DeckFactsShared::default();
+        state.cues[0][0] = true;
+        state.cue_rgb[0][0] = [0xff, 0x00, 0x00];
+        let frame = lamp_frame(&rules, &palette, &state, true, true);
+        assert_eq!(
+            frame.get("ch1.note.43"),
+            Some(&OutMessage::NoteOn {
+                channel: 0,
+                note: 43,
+                value: 1
             })
         );
     }

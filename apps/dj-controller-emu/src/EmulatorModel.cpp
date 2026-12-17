@@ -1312,15 +1312,19 @@ void EmulatorModel::applySysex(const QByteArray &message)
         return;
     }
 
+    const auto expand = [](int value) { return (value * 255 + 63) / 127; };
+    const int red = expand(r);
+    const int green = expand(g);
+    const int blue = expand(b);
     const bool on = r != 0 || g != 0 || b != 0;
     const QString colour = on
         ? QStringLiteral("#%1%2%3")
-              .arg(r, 2, 16, QLatin1Char('0'))
-              .arg(g, 2, 16, QLatin1Char('0'))
-              .arg(b, 2, 16, QLatin1Char('0'))
+              .arg(red, 2, 16, QLatin1Char('0'))
+              .arg(green, 2, 16, QLatin1Char('0'))
+              .arg(blue, 2, 16, QLatin1Char('0'))
               .toUpper()
         : QStringLiteral("#262626");
-    const int brightness = std::max({r, g, b});
+    const int brightness = std::max({red, green, blue});
 
     QList<int> indices;
     for (int index = 0; index < m_rows.size(); ++index) {

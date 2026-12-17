@@ -372,7 +372,7 @@ bool runCheck()
     model.receiveMidi(QByteArray::fromHex("F000202902180B0B102030F7"));
     int padRow = -1;
     for (int row = 0; row < model.rowCount(); ++row) {
-        if (model.data(model.index(row, 0), EmulatorModel::ColourRole).toString() == QLatin1String("#102030")) {
+        if (model.data(model.index(row, 0), EmulatorModel::ColourRole).toString() == QLatin1String("#204060")) {
             padRow = row;
             break;
         }
