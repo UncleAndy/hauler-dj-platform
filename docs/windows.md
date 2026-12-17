@@ -54,7 +54,7 @@ bash scripts/windows.sh --msi          # только пакет, если ди�
 
 - `dist/windows/dj-engine.exe` — PE32+, x86-64, около 21 МБ, консольный;
 - `dist/windows/dj-ui.exe` — PE32+, x86-64, около 5 МБ, консольный (`WIN32_EXECUTABLE OFF` не менялся);
-- `dist/windows/hauler-dj-windows.zip` — 124 МБ: оба exe, Qt-библиотеки, плагины (`platforms` с `qwindows.dll`),
+- `dist/windows/hauler-dj-windows-<версия>.zip` — 124 МБ: оба exe, Qt-библиотеки, плагины (`platforms` с `qwindows.dll`),
   дерево `qml`, рантайм mingw (`libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libatomic-1.dll`), `qt.conf`,
   `hauler-dj.bat`, `README.txt`;
 - `dist/windows/hauler-dj-0.1.0-x64.msi` — 37 МБ, установочный пакет, см. ниже.

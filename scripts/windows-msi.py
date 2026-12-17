@@ -38,7 +38,7 @@ FOLDER_NAME = "Hauler DJ"
 SHORTCUT_NAME = "Hauler DJ"
 
 # Упаковка дистрибутива и сам пакет — то, из чего собран msi, а не то, что ставится на машину.
-SKIP_NAMES = {"hauler-dj-windows.zip"}
+SKIP_NAMES: set[str] = set()
 SKIP_SUFFIXES = {".zip", ".msi"}
 
 

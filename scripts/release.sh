@@ -208,20 +208,23 @@ windows_artefacts=()
 # Файлы Windows-выпуска из каталога, где лежит готовое.
 #
 # Каталог выпуска хранит пакеты прошлых версий, и «все msi, что тут лежат» утащило бы в черновик 0.2.1 установщик 0.2.0 —
-# файл с чужим содержимым и знакомым именем. Имя msi несёт версию, поэтому спрашиваем ровно своё; zip называется без
-# версии и перезаписывается сборкой.
+# файл с чужим содержимым и знакомым именем. Имена msi и zip несут версию, поэтому спрашиваем ровно своё.
 windows_msi_found=0
+windows_zip_found=0
 collect_windows_artefacts() {
     local win_dist="$1"
-    local file
+    local file name
     windows_artefacts=()
     windows_msi_found=0
+    windows_zip_found=0
     while IFS= read -r file; do
         windows_artefacts+=("$file")
-        case "$file" in
-            *"-$version-x64.msi") windows_msi_found=1 ;;
+        name="$(basename "$file")"
+        case "$name" in
+            "hauler-dj-windows-$version.zip") windows_zip_found=1 ;;
+            "hauler-dj-$version-x64.msi") windows_msi_found=1 ;;
         esac
-    done < <(find "$win_dist" -maxdepth 1 -type f \( -name '*.zip' -o -name "*-$version-x64.msi" \) | sort)
+    done < <(find "$win_dist" -maxdepth 1 -type f \( -name "hauler-dj-windows-$version.zip" -o -name "*-$version-x64.msi" \) | sort)
 }
 
 # Что уже собрано прошлым запуском.

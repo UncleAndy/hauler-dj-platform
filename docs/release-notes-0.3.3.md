@@ -96,7 +96,7 @@ This refreshed 0.3.3 build also carries the work since the first 0.3.3 draft: pr
 
 - `dist/release` — the Linux tar.gz, and the files uploaded with the release.
 - `dist/packages` — deb, rpm, AppImage.
-- `dist/windows` — the zip and the MSI.
+- `dist/windows` — the versioned zip and the MSI.
 
 Sizes and checksums are the assets themselves and `SHA256SUMS`, not a table here that goes stale.
 

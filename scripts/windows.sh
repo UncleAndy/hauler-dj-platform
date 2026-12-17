@@ -16,6 +16,8 @@ dist="${DJ_WIN_DIST:-$repo/dist/windows}"
 target=x86_64-pc-windows-gnu
 qt_version="${HAULER_QT_VERSION:-6.8.1}"
 qt_root="${HAULER_QT_ROOT:-$repo/.cache/qt-windows}"
+version="$(grep -m1 '^version' "$repo/Cargo.toml" | cut -d'"' -f2)"
+zip_name="hauler-dj-windows-$version.zip"
 
 usage() {
     cat <<'USAGE'
@@ -498,8 +500,8 @@ TXT
         cd "$REPO"
         python3 scripts/windows-deps-check.py --dist "$DIST"
     '
-    ( cd "$dist" && rm -f hauler-dj-windows.zip && zip -q -r hauler-dj-windows.zip . -x '*.zip' -x '*.msi' )
-    echo "готово: $dist/hauler-dj-windows.zip"
+    ( cd "$dist" && rm -f "$zip_name" && zip -q -r "$zip_name" . -x '*.zip' -x '*.msi' )
+    echo "готово: $dist/$zip_name"
 }
 
 msi_tools() {
