@@ -1433,8 +1433,8 @@ fn run(argv: &[String]) -> Result<(), String> {
         deck.set_blocking(false);
         // The loop seam is a setting in the deck; until it reaches the settings file (A08/A10) the ear
         // that matters can choose it here: DJ_LOOP_SEAM_MS=0 plays the seam as a cut, 5 as a longer
-        // crossfade. Measured on the reference tracks, two milliseconds is the best of the tested values
-        // on three of four, and a longer fade blurs the attack of whatever the loop starts with.
+        // crossfade. The default one millisecond is the best of the measured values on three of four,
+        // and a longer fade blurs the attack of whatever the loop starts with.
         if let Ok(value) = std::env::var("DJ_LOOP_SEAM_MS")
             && let Ok(milliseconds) = value.trim().parse::<f64>()
             && milliseconds.is_finite()
@@ -2753,6 +2753,35 @@ fn run(argv: &[String]) -> Result<(), String> {
         });
     }
 
+    // Loop buffers for the active loop: the worker decodes the region and its pre-roll, bakes the
+    // seam once, and answers through the same load channel as every other prepared material.
+    let (loop_requests, loop_work) = std::sync::mpsc::channel::<dj_engine::LoopPrepRequest>();
+    {
+        let prepared = graph_loads.clone();
+        std::thread::spawn(move || {
+            while let Ok(request) = loop_work.recv() {
+                match dj_engine::prepare_loop_audio(&request) {
+                    Ok(loop_audio) => {
+                        let _ = prepared.send(dj_engine::GraphLoad::PreparedLoop {
+                            deck: request.deck,
+                            path: request.path.clone(),
+                            start: request.start,
+                            frames: request.frames,
+                            sample_rate: request.sample_rate,
+                            config: request.config,
+                            material: loop_audio.material,
+                            stems: Box::new(loop_audio.stems),
+                            stem_paths: Box::new(request.stem_paths.clone()),
+                        });
+                    }
+                    Err(error) => {
+                        eprintln!("dj-engine: loop preparation: {error}");
+                    }
+                }
+            }
+        });
+    }
+
     let graph = EngineGraph::new(
         decks,
         mixer,
@@ -2763,6 +2792,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     )
     .with_meta_sink(meta_edits)
     .with_reverse_worker(reverse_requests)
+    .with_loop_worker(loop_requests)
     .with_cache_budget(cache_mb.saturating_mul(1024 * 1024))
     .with_recorder(recorder.clone())
     .with_preview_shared(Arc::clone(&preview_shared))

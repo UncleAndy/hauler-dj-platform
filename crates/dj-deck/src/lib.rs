@@ -263,6 +263,99 @@ pub enum SeamShape {
     EqualPower,
 }
 
+/// A request for the engine to prepare a loop buffer off the audio thread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoopPreparation {
+    /// The active loop region in source frames.
+    pub region: FrameRange,
+    /// The source rate the region is measured in.
+    pub sample_rate: u32,
+    /// The capture policy the seam was requested with.
+    pub config: LoopConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LoopPrepKey {
+    start: u64,
+    end: u64,
+    sample_rate: u32,
+    seam_ms_bits: u64,
+    seam_shape: SeamShape,
+}
+
+impl LoopPrepKey {
+    fn of(region: FrameRange, sample_rate: u32, config: LoopConfig) -> Self {
+        Self {
+            start: region.start.0,
+            end: region.end.0,
+            sample_rate,
+            seam_ms_bits: config.seam_ms.to_bits(),
+            seam_shape: config.seam_shape,
+        }
+    }
+}
+
+/// Bake the seam into a copy of `material` while keeping its length exactly `frames` stereo samples.
+///
+/// With a full `pre_roll` the last `F` frames fade from the loop tail into the material immediately
+/// before the loop start, so the next pass begins with the loop's own first frame. Without a full
+/// pre-roll (a loop that starts inside the first `F` frames of the file) the tail fades to silence and
+/// the head fades in from silence, keeping the same length and avoiding a step. `seam_frames` is
+/// clamped to half the loop so a very short loop keeps a middle.
+#[must_use]
+pub fn bake_loop_seam(
+    material: &[f32],
+    pre_roll: &[f32],
+    seam_frames: usize,
+    shape: SeamShape,
+) -> Vec<f32> {
+    let mut out = material.to_vec();
+    let frames = material.len() / 2;
+    if frames < 2 || seam_frames == 0 || !material.len().is_multiple_of(2) {
+        return out;
+    }
+    let fade = seam_frames.min(frames / 2);
+    if fade == 0 {
+        return out;
+    }
+    let pre_frames = pre_roll.len() / 2;
+    let pre_offset = pre_frames.saturating_sub(fade);
+    let use_pre_roll = pre_frames >= fade && pre_roll.len().is_multiple_of(2);
+    let share_at = |index: usize| (index + 1) as f32 / fade as f32;
+    let gains = |share: f32| match shape {
+        SeamShape::EqualGain => {
+            let shaped = 0.5 - 0.5 * (share * std::f32::consts::PI).cos();
+            (1.0 - shaped, shaped)
+        }
+        SeamShape::EqualPower => {
+            let angle = share * std::f32::consts::FRAC_PI_2;
+            (angle.cos(), angle.sin())
+        }
+    };
+    if use_pre_roll {
+        for index in 0..fade {
+            let (out_gain, in_gain) = gains(share_at(index));
+            let tail = frames - fade + index;
+            let pre = pre_offset + index;
+            for channel in 0..2 {
+                out[tail * 2 + channel] =
+                    material[tail * 2 + channel] * out_gain + pre_roll[pre * 2 + channel] * in_gain;
+            }
+        }
+    } else {
+        for index in 0..fade {
+            let (out_gain, in_gain) = gains(share_at(index));
+            let tail = frames - fade + index;
+            let head = index;
+            for channel in 0..2 {
+                out[tail * 2 + channel] = material[tail * 2 + channel] * out_gain;
+                out[head * 2 + channel] = material[head * 2 + channel] * in_gain;
+            }
+        }
+    }
+    out
+}
+
 impl LoopConfig {
     /// Length of the seam crossfade in frames at `sample_rate`, capped so a short loop keeps a middle.
     pub fn seam_frames(&self, sample_rate: u32) -> usize {
@@ -292,6 +385,17 @@ struct LoopBuffer {
     /// Length of the captured **prefix**, from the start of the loop. A capture that begins past this
     /// point leaves a hole, and a hole played back as a buffer is silence inside the loop.
     captured: u64,
+    /// True when the seam was baked into `data` by the background preparer; the render path then
+    /// reads the buffer modulo its length without an online crossfade or a position shift.
+    prepared: bool,
+}
+
+/// Old loop buffers returned by [`Deck::install_prepared_loop`] for parking outside the audio callback.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub struct RetiredLoopBuffers {
+    original: Option<LoopBuffer>,
+    stems: [Option<LoopBuffer>; 4],
 }
 
 impl LoopBuffer {
@@ -390,8 +494,14 @@ pub struct Deck {
     blocking: bool,
     /// Loop capture policy (ADR-0009).
     loop_config: LoopConfig,
+    /// Whether the deck allocates and fills the online capture buffer itself. The engine turns this off
+    /// when a background loop preparer exists: the callback then only swaps in the ready buffer.
+    capture_loops: bool,
     /// Captured loop, when one is being played back from memory.
     loop_buffer: Option<LoopBuffer>,
+    /// The last background-prepared loop request sent for the active region, so a render block does
+    /// not send the same request every block.
+    loop_prep_asked: Option<LoopPrepKey>,
     /// Captured audio for each stem lane, kept separate so selection can change inside a loop.
     stem_loop_buffers: [Option<LoopBuffer>; 4],
     /// True while the playhead reads the captured loop instead of the source.
@@ -402,8 +512,8 @@ pub struct Deck {
     ///
     /// The copy smooths its seam with a crossfade, but the first pass — and every loop longer than the
     /// capture budget — wraps by asking the decoder for the loop's start. That path has no material from
-    /// the far side to blend with, so it fades the tail out and the head in over the same two
-    /// milliseconds: a dip instead of a click.
+    /// the far side to blend with, so it fades the tail out and the head in over the seam length: a dip
+    /// instead of a click.
     seam_fade_in: usize,
     /// Frames left of the ramp that hides the edge when sound appears after a jump or a start.
     ///
@@ -586,7 +696,9 @@ impl Deck {
             stats: DeckStats::default(),
             blocking: true,
             loop_config: LoopConfig::default(),
+            capture_loops: true,
             loop_buffer: None,
+            loop_prep_asked: None,
             stem_loop_buffers: std::array::from_fn(|_| None),
             reading_loop_buffer: false,
             seam_faded: 0,
@@ -1016,6 +1128,7 @@ impl Deck {
         self.stem_ramp_left = 0;
         self.stem_ramp_total = 0;
         self.stem_loop_buffers = std::array::from_fn(|_| None);
+        self.loop_prep_asked = None;
         // The grid travels with the track: the engine measures it before the deck sees the file, and a
         // deck that dropped it here had none — the button lit, the click did not sound, and only an
         // explicit re-measure put a grid on the deck. A track that brings no grid must also clear the
@@ -1132,6 +1245,7 @@ impl Deck {
         self.stem_ramp_left = 0;
         self.stem_ramp_total = 0;
         self.stem_loop_buffers = std::array::from_fn(|_| None);
+        self.loop_prep_asked = None;
         Some(DeckSourceBundle {
             original,
             stems: std::mem::replace(&mut self.stems, std::array::from_fn(|_| None)),
@@ -1159,6 +1273,7 @@ impl Deck {
         self.armed.clear();
         self.loop_mode = false;
         self.loop_buffer = None;
+        self.loop_prep_asked = None;
         self.stem_loop_buffers = std::array::from_fn(|_| None);
         self.reading_loop_buffer = false;
         self.drain_until = None;
@@ -1527,6 +1642,7 @@ impl Deck {
             return true;
         }
         self.loop_region = region;
+        self.loop_prep_asked = None;
         // Switching a loop on is also switching loop mode on: the point of the button.
         if region.is_some() {
             self.loop_mode = true;
@@ -1553,12 +1669,18 @@ impl Deck {
                 self.stretcher.seek(&pre_roll);
             }
         }
-        self.loop_buffer = region.and_then(|region| self.buffer_for(region));
-        self.stem_loop_buffers = std::array::from_fn(|index| {
-            self.stems[index]
-                .as_ref()
-                .and_then(|_| region.and_then(|region| self.buffer_for(region)))
-        });
+        if self.capture_loops {
+            self.loop_buffer = region.and_then(|region| self.buffer_for(region));
+            self.stem_loop_buffers = std::array::from_fn(|index| {
+                self.stems[index]
+                    .as_ref()
+                    .and_then(|_| region.and_then(|region| self.buffer_for(region)))
+            });
+        } else {
+            self.loop_buffer = None;
+            self.stem_loop_buffers = std::array::from_fn(|_| None);
+        }
+        self.reading_loop_buffer = false;
         true
     }
 
@@ -1640,22 +1762,128 @@ impl Deck {
         self.loop_config
     }
 
+    /// Tell the deck whether it should allocate its own online capture buffer. With a background
+    /// preparer the answer is no: the worker owns the allocation and the callback only installs it.
+    pub fn set_loop_capture(&mut self, enabled: bool) {
+        self.capture_loops = enabled;
+    }
+
     /// Change the capture policy. An active loop is re-evaluated against the new limit.
     pub fn set_loop_config(&mut self, config: LoopConfig) {
         self.loop_config = config;
+        self.loop_prep_asked = None;
         let region = self.loop_region;
-        self.loop_buffer = region.and_then(|region| self.buffer_for(region));
-        self.stem_loop_buffers = std::array::from_fn(|index| {
-            self.stems[index]
-                .as_ref()
-                .and_then(|_| region.and_then(|region| self.buffer_for(region)))
-        });
+        if self.capture_loops {
+            self.loop_buffer = region.and_then(|region| self.buffer_for(region));
+            self.stem_loop_buffers = std::array::from_fn(|index| {
+                self.stems[index]
+                    .as_ref()
+                    .and_then(|_| region.and_then(|region| self.buffer_for(region)))
+            });
+        } else {
+            self.loop_buffer = None;
+            self.stem_loop_buffers = std::array::from_fn(|_| None);
+        }
         self.reading_loop_buffer = false;
+    }
+
+    /// Ask for a prepared loop buffer once per active region and seam policy.
+    ///
+    /// The engine sends this to the background preparer; the deck is not mutated here beyond remembering
+    /// that the request was sent, so this is safe to call from the audio callback.
+    pub fn loop_preparation_needed(&mut self) -> Option<LoopPreparation> {
+        let region = self.loop_region?;
+        let sample_rate = self.source.as_ref()?.sample_rate();
+        let frames = region.end.0.saturating_sub(region.start.0);
+        if frames == 0 || frames > self.loop_config.max_frames(sample_rate) {
+            return None;
+        }
+        if self.loop_buffer.as_ref().is_some_and(|buffer| {
+            buffer.prepared && buffer.start == region.start.0 && buffer.frames() == frames
+        }) {
+            return None;
+        }
+        let key = LoopPrepKey::of(region, sample_rate, self.loop_config);
+        if self.loop_prep_asked == Some(key) {
+            return None;
+        }
+        self.loop_prep_asked = Some(key);
+        Some(LoopPreparation {
+            region,
+            sample_rate,
+            config: self.loop_config,
+        })
+    }
+
+    /// Install a loop buffer prepared off the audio thread. The material already has its seam baked in
+    /// and is exactly the region's length; the old buffers are returned for the graph to park.
+    ///
+    /// The prepared copy is accepted only for the active loop (or for its saved-pad continuation while
+    /// the old copy is still being played); stems present on the deck must be supplied completely.
+    pub fn install_prepared_loop(
+        &mut self,
+        region: FrameRange,
+        material: Vec<f32>,
+        stems: [Option<Vec<f32>>; 4],
+    ) -> Option<RetiredLoopBuffers> {
+        let frames = region.end.0.checked_sub(region.start.0)?;
+        if frames == 0 {
+            return None;
+        }
+        let samples = usize::try_from(frames).ok()?.checked_mul(2)?;
+        if material.len() != samples {
+            return None;
+        }
+        let active = self.loop_region == Some(region)
+            || (self.armed.contains(&region)
+                && self.loop_buffer.as_ref().is_some_and(|buffer| {
+                    buffer.start == region.start.0 && buffer.frames() == frames
+                }));
+        if !active {
+            return None;
+        }
+        let mut provided = stems;
+        let mut prepared_stems: [Option<LoopBuffer>; 4] = std::array::from_fn(|_| None);
+        for (index, slot) in prepared_stems.iter_mut().enumerate() {
+            if self.stems[index].is_none() {
+                continue;
+            }
+            let data = provided[index].take()?;
+            if data.len() != samples {
+                return None;
+            }
+            *slot = Some(LoopBuffer {
+                start: region.start.0,
+                data,
+                captured: frames,
+                prepared: true,
+            });
+        }
+        let old_original = self.loop_buffer.replace(LoopBuffer {
+            start: region.start.0,
+            data: material,
+            captured: frames,
+            prepared: true,
+        });
+        let old_stems = std::mem::replace(&mut self.stem_loop_buffers, prepared_stems);
+        self.seam_fade_in = 0;
+        self.seam_faded = 0;
+        Some(RetiredLoopBuffers {
+            original: old_original,
+            stems: old_stems,
+        })
     }
 
     /// Whether the active loop is played from memory (no seam).
     pub fn loop_is_buffered(&self) -> bool {
         self.loop_buffers_complete()
+    }
+
+    /// Whether the active loop is the background-prepared copy with its seam already baked in.
+    pub fn loop_is_prepared(&self) -> bool {
+        self.loop_buffer
+            .as_ref()
+            .is_some_and(|buffer| buffer.prepared && buffer.is_complete())
     }
 
     fn loop_buffers_complete(&self) -> bool {
@@ -1690,6 +1918,7 @@ impl Deck {
             start: region.start.0,
             data: vec![0.0; samples],
             captured: 0,
+            prepared: false,
         })
     }
 
@@ -1733,6 +1962,9 @@ impl Deck {
         let Some(buffer) = self.loop_buffer.as_mut() else {
             return;
         };
+        if buffer.prepared {
+            return;
+        }
         let heard = from_frame.saturating_sub(lead);
         if heard < region.start.0 {
             return;
@@ -1770,6 +2002,9 @@ impl Deck {
         let Some(buffer) = buffer.as_mut() else {
             return;
         };
+        if buffer.prepared {
+            return;
+        }
         let offset = heard - region.start.0;
         let frames_here = (samples.len() / 2) as u64;
         if offset > buffer.captured || offset.saturating_add(frames_here) > buffer.frames() {
@@ -1965,6 +2200,7 @@ impl Deck {
             self.loop_region = None;
             self.rebuild_armed();
             self.loop_buffer = None;
+            self.loop_prep_asked = None;
             self.reading_loop_buffer = false;
             self.drain_until = None;
             // Arming the loop and moving the playhead are one gesture, so the decoder moves with it:
@@ -3127,8 +3363,8 @@ impl Deck {
                     // loop is saved or activated. The correction belongs to the wrap that repeats.
                     self.reading_loop_buffer = true;
                 } else {
-                    // No copy to blend with: the tail fades out and the head fades in over two
-                    // milliseconds, so the seam is a dip and not a step (DJP-DECK-005).
+                    // No copy to blend with: the tail fades out and the head fades in over the seam
+                    // length, so the seam is a dip and not a step (DJP-DECK-005).
                     let tail = written.min(
                         self.loop_config
                             .seam_frames(self.source_rate_of_current() as u32),
@@ -3174,6 +3410,14 @@ impl Deck {
 
     /// Fill `out` from the captured loop, wrapping at its end. `None` when there is nothing to read.
     fn read_loop_buffer(&mut self, out: &mut [f32]) -> Option<usize> {
+        if self.loop_buffers_complete()
+            && self
+                .loop_buffer
+                .as_ref()
+                .is_some_and(|buffer| buffer.prepared)
+        {
+            return self.read_prepared_loop_buffer(out);
+        }
         let buffer = self.loop_buffer.as_ref()?;
         if !self.loop_buffers_complete() {
             return None;
@@ -3228,8 +3472,9 @@ impl Deck {
         if !wrapping {
             self.seam_faded = 0;
         }
-        // The seam, crossfaded: over the last two milliseconds of the loop the copy's tail fades out
-        // while its head fades in, so the wrap is a continuation and not a step.
+        // The seam, crossfaded: over the last seam_frames of the loop the copy's tail fades out
+        // while its head fades in, so the wrap is a continuation and not a step. A prepared buffer has
+        // its seam baked already and takes the periodic reader instead.
         if wrapping {
             let fade_from = frames.saturating_sub(
                 self.loop_config
@@ -3305,6 +3550,95 @@ impl Deck {
         }
         self.mix_stem_lanes(out, take);
         Some(take)
+    }
+
+    /// Read a prepared loop buffer as a periodic buffer: no online crossfade and no position skip.
+    ///
+    /// The seam was baked into the buffer when the background preparer built it, so the period is
+    /// exactly the buffer's `frames` and the next pass starts at the loop's own first frame.
+    fn read_prepared_loop_buffer(&mut self, out: &mut [f32]) -> Option<usize> {
+        let want = out.len() / 2;
+        if want == 0 {
+            return Some(0);
+        }
+        let buffer = self.loop_buffer.as_ref()?;
+        let start = buffer.start;
+        let frames_u64 = buffer.frames();
+        let frames = usize::try_from(frames_u64).ok()?;
+        if frames == 0 {
+            return Some(0);
+        }
+        let end = start.saturating_add(frames_u64);
+        let wrapping = self.loop_mode
+            && self
+                .armed
+                .iter()
+                .any(|armed| armed.start.0 == start && armed.end.0 == end);
+        let heard = self.heard_at(self.position);
+        let mut offset = if heard >= end {
+            if !wrapping {
+                return Some(0);
+            }
+            0
+        } else if heard < start {
+            return Some(0);
+        } else {
+            usize::try_from(heard - start).ok()?
+        };
+        if offset >= frames {
+            if !wrapping {
+                return Some(0);
+            }
+            offset = 0;
+        }
+        let mut written = 0usize;
+        let mut wraps = 0u64;
+        while written < want {
+            let take = (frames - offset).min(want - written);
+            out[written * 2..(written + take) * 2]
+                .copy_from_slice(&buffer.data[offset * 2..(offset + take) * 2]);
+            for lane in 0..4 {
+                let target = &mut self.stem_scratch[lane][written * 2..(written + take) * 2];
+                let ready = self.stem_loop_buffers[lane].as_ref().is_some_and(|stem| {
+                    stem.prepared
+                        && stem.start == start
+                        && stem.frames() == frames_u64
+                        && stem.data.len() >= buffer.data.len()
+                });
+                if ready {
+                    if let Some(stem) = self.stem_loop_buffers[lane].as_ref() {
+                        target.copy_from_slice(&stem.data[offset * 2..(offset + take) * 2]);
+                    }
+                } else {
+                    target.fill(0.0);
+                }
+            }
+            written += take;
+            offset += take;
+            if offset == frames {
+                if wrapping {
+                    offset = 0;
+                    wraps += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        self.position = self.read_at(start + offset as u64);
+        if wraps > 0 {
+            self.stats.loop_wraps += wraps;
+            if self.keylock_engaged {
+                let want_tail = self.stretcher.seek_frames().min(frames);
+                if want_tail > 0
+                    && let Some(buffer) = self.loop_buffer.as_ref()
+                {
+                    let from = (frames - want_tail) * 2;
+                    self.stretcher.seek(&buffer.data[from..]);
+                }
+            }
+        }
+        self.mix_stem_lanes(out, written);
+        Some(written)
     }
 
     /// Read-only state for displays and the UI (fields ordered by display priority, ADR-0006).

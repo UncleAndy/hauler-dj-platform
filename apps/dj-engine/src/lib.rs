@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use dj_audio_io::Renderer;
 use dj_codec::{PcmCache, PrefetchConfig, Prefetcher};
-use dj_deck::{Deck, DeckSource, DeckSourceBundle};
+use dj_deck::{Deck, DeckSource, DeckSourceBundle, RetiredLoopBuffers};
 use dj_domain::CommandId;
 use dj_domain::{
     Ack, AckStatus, BeatGrid, BeatSegment, CueAction, DeckId, DeckLoad, DeckSnapshot, DjCommand,
@@ -31,6 +31,7 @@ pub mod history;
 pub mod keymodel;
 pub mod live;
 pub mod log;
+pub mod loop_prep;
 pub mod meta;
 pub mod metronome;
 pub mod model_files;
@@ -40,6 +41,7 @@ pub mod plays;
 pub mod stemmodel;
 pub mod stems;
 pub use live::LiveSettings;
+pub use loop_prep::{LoopPrepRequest, PreparedLoopAudio, prepare_loop_audio};
 
 /// What a pad carries besides its frame: a name and a colour, each optional.
 type CuePad = (Option<String>, Option<String>);
@@ -2598,6 +2600,27 @@ pub enum GraphLoad {
         /// Sidecars that were summed into each lane of that material.
         stem_paths: Box<StemPaths>,
     },
+    /// A background-prepared loop buffer, with its seam already baked in.
+    PreparedLoop {
+        /// Target deck.
+        deck: DeckId,
+        /// File the loop was read from: a deck that moved on keeps its own material.
+        path: std::path::PathBuf,
+        /// Loop start in source frames.
+        start: u64,
+        /// Loop length in source frames.
+        frames: u64,
+        /// Source rate the region was measured in.
+        sample_rate: u32,
+        /// Capture policy the seam was baked with.
+        config: dj_deck::LoopConfig,
+        /// Original material, exactly `frames` stereo frames.
+        material: Vec<f32>,
+        /// Synchronized stem material for the lanes present in the request.
+        stems: Box<[Option<Vec<f32>>; 4]>,
+        /// Sidecars the stems were read from.
+        stem_paths: Box<StemPaths>,
+    },
     /// The cache finished building this track after the deck had already started streaming it.
     ///
     /// The loader attaches the stream first and builds the cache behind it, so a long file starts playing
@@ -3650,6 +3673,10 @@ pub struct EngineGraph {
     /// Where a request for reversed material goes. `None` in a renderer with no worker (the A01
     /// tone engine, most tests): a deck then simply has to wait for material it will never get.
     reverse_worker: Option<std::sync::mpsc::Sender<ReverseRequest>>,
+    /// Where a request for a prepared loop buffer goes; `None` keeps the online capture path.
+    loop_worker: Option<std::sync::mpsc::Sender<LoopPrepRequest>>,
+    /// Old loop buffers taken off a deck by a prepared install, parked until the engine stops.
+    retired_loops: Vec<RetiredLoopBuffers>,
     /// Bytes the whole-track cache may hold, as configured. Zero when the cache is off.
     cache_budget: u64,
     /// The metronome's click generator: four voices mixed into the master bus and the headphones.
@@ -3709,6 +3736,8 @@ impl EngineGraph {
             cache_swaps: 0,
             meta: None,
             reverse_worker: None,
+            loop_worker: None,
+            retired_loops: Vec::with_capacity(16),
             cache_budget: 0,
             paths: vec![None; decks_len],
             stem_paths: (0..decks_len)
@@ -3788,6 +3817,18 @@ impl EngineGraph {
     /// Give the graph the worker that fills reversed windows for streamed tracks.
     pub fn with_reverse_worker(mut self, worker: std::sync::mpsc::Sender<ReverseRequest>) -> Self {
         self.reverse_worker = Some(worker);
+        self
+    }
+
+    /// Give the graph the worker that prepares loop buffers off the audio thread.
+    ///
+    /// A deck with that worker no longer allocates its own capture buffer in the callback; it waits for
+    /// the prepared copy and falls back to the decoder path if the worker is late.
+    pub fn with_loop_worker(mut self, worker: std::sync::mpsc::Sender<LoopPrepRequest>) -> Self {
+        self.loop_worker = Some(worker);
+        for deck in &mut self.decks {
+            deck.set_loop_capture(false);
+        }
         self
     }
 
@@ -4057,6 +4098,30 @@ impl EngineGraph {
                             .fill_reverse_window_with_stems(start, &material, stem_refs);
                     }
                 }
+                GraphLoad::PreparedLoop {
+                    deck,
+                    path,
+                    start,
+                    frames,
+                    sample_rate,
+                    config,
+                    material,
+                    stems,
+                    stem_paths,
+                } => {
+                    if let Some(index) = self.decks.iter().position(|held| held.id() == deck)
+                        && self.paths[index].as_ref() == Some(&path)
+                        && self.stem_paths[index] == *stem_paths
+                        && self.decks[index].source_rate() == sample_rate
+                        && self.decks[index].loop_config() == config
+                        && let Some(end) = start.checked_add(frames)
+                        && let Some(region) = FrameRange::new(start, end)
+                        && let Some(old) =
+                            self.decks[index].install_prepared_loop(region, material, *stems)
+                    {
+                        self.retired_loops.push(old);
+                    }
+                }
                 GraphLoad::CacheReady { deck, path, source } => {
                     // Only the track that is still loaded: a DJ who skipped on must not hear the previous
                     // track's memory under the new one.
@@ -4118,6 +4183,29 @@ impl EngineGraph {
                         self.cells.note_applied(deck);
                     }
                 }
+            }
+        }
+
+        // The active loop asks the loop preparer for a baked buffer at a block boundary, the same way
+        // reversed material asks its worker; the callback never decodes or allocates the loop itself.
+        if let Some(worker) = self.loop_worker.clone() {
+            for index in 0..self.decks.len() {
+                let Some(prep) = self.decks[index].loop_preparation_needed() else {
+                    continue;
+                };
+                let Some(path) = self.paths.get(index).cloned().flatten() else {
+                    continue;
+                };
+                let frames = prep.region.end.0.saturating_sub(prep.region.start.0);
+                let _ = worker.send(LoopPrepRequest {
+                    deck: self.decks[index].id(),
+                    path,
+                    start: prep.region.start.0,
+                    frames,
+                    sample_rate: prep.sample_rate,
+                    config: prep.config,
+                    stem_paths: self.stem_paths[index].clone(),
+                });
             }
         }
 

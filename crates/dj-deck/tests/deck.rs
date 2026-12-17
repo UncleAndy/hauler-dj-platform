@@ -4,7 +4,7 @@
 #![allow(clippy::expect_used)]
 
 use dj_codec::{PrefetchConfig, Prefetcher};
-use dj_deck::{CachedReaderSource, CachedSource, Deck, DeckSource};
+use dj_deck::{CachedReaderSource, CachedSource, Deck, DeckSource, SeamShape, bake_loop_seam};
 use dj_domain::{BeatGrid, DeckId, DeckLoad, FrameRange, SourceFrame, TrackMeta};
 
 /// A source whose sample value encodes its own frame number, so any position is verifiable.
@@ -3103,4 +3103,120 @@ fn a_seek_on_an_emptied_deck_does_not_follow_the_next_track() {
         0,
         "a seek from an older, empty deck moved the new track"
     );
+}
+
+fn render_frames(deck: &mut Deck, frames: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(frames * 2);
+    let mut block = vec![0.0f32; 256 * 2];
+    let mut done = 0usize;
+    while done < frames {
+        let take = (frames - done).min(256);
+        deck.render(&mut block[..take * 2]);
+        out.extend_from_slice(&block[..take * 2]);
+        done += take;
+    }
+    out
+}
+
+#[test]
+fn baking_a_loop_seam_keeps_the_length_and_joins_the_pre_roll() {
+    let frames = 2_000usize;
+    let fade = 44usize;
+    let material: Vec<f32> = (0..frames)
+        .flat_map(|index| {
+            let value = index as f32 * 0.001;
+            [value, value]
+        })
+        .collect();
+    let pre_roll: Vec<f32> = (0..fade)
+        .flat_map(|index| {
+            let value = (index as f32 - fade as f32) * 0.001;
+            [value, value]
+        })
+        .collect();
+    let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+    assert_eq!(baked.len(), material.len(), "the period stays frames");
+    assert!(
+        (baked[(frames - 1) * 2] - pre_roll[(fade - 1) * 2]).abs() < 1e-6,
+        "the last frame is the pre-roll predecessor of the loop start"
+    );
+    let seam_step = (baked[0] - baked[(frames - 1) * 2]).abs();
+    let material_step = (material[2] - material[0]).abs();
+    assert!(
+        seam_step <= material_step * 1.5 + 1e-6,
+        "the seam must not step more than the material itself: {seam_step} against {material_step}"
+    );
+
+    let fallback = bake_loop_seam(&material, &[], fade, SeamShape::EqualGain);
+    assert_eq!(fallback.len(), material.len());
+    assert!(
+        fallback[(frames - 1) * 2].abs() < 1e-6,
+        "without pre-roll the tail fades to silence"
+    );
+    assert!(
+        fallback[0].abs() <= material_step * fade as f32 + 1e-6,
+        "without pre-roll the head fades in from silence"
+    );
+}
+
+#[test]
+fn a_prepared_loop_repeats_with_its_exact_period() {
+    let frames = 2_000usize;
+    let fade = 44usize;
+    let start = 1_000u64;
+    let end = 3_000u64;
+    let source = ramp_material(10_000);
+    let mut deck = Deck::new(DeckId::A);
+    deck.set_output_rate(44_100);
+    deck.set_keylock(false);
+    deck.attach(
+        Box::new(CachedSource::new(std::sync::Arc::clone(&source), 44_100)),
+        None,
+    );
+    let region = FrameRange::new(start, end).expect("region");
+    assert!(deck.set_loop(Some(region)));
+    let material = source[start as usize * 2..end as usize * 2].to_vec();
+    let pre_roll = source[(start as usize - fade) * 2..start as usize * 2].to_vec();
+    let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+    assert!(
+        deck.install_prepared_loop(region, baked.clone(), std::array::from_fn(|_| None))
+            .is_some(),
+        "the prepared buffer replaces the capture"
+    );
+    deck.seek(start);
+    assert!(deck.play());
+    // The first pass comes from the decoder and enters the prepared copy at its end.
+    let first = render_frames(&mut deck, frames);
+    assert_eq!(first.len(), frames * 2);
+    assert_eq!(deck.position(), start, "the copy starts at the loop start");
+    // Three further passes must be the baked buffer repeated, frame for frame.
+    let heard = render_frames(&mut deck, frames * 3);
+    for index in 0..frames * 3 {
+        let expected = baked[(index % frames) * 2];
+        assert!(
+            (heard[index * 2] - expected).abs() < 1e-2,
+            "frame {index}: expected {expected}, got {}",
+            heard[index * 2]
+        );
+    }
+    assert_eq!(
+        deck.position(),
+        start,
+        "three exact periods land on the start"
+    );
+    assert!(deck.stats().loop_wraps >= 3, "the prepared copy wrapped");
+}
+
+#[test]
+fn a_prepared_loop_for_another_region_is_refused() {
+    let mut deck = deck_with_ramp(10_000);
+    deck.set_keylock(false);
+    let region = FrameRange::new(1_000, 3_000).expect("region");
+    assert!(deck.set_loop(Some(region)));
+    let stale = FrameRange::new(4_000, 6_000).expect("stale region");
+    assert!(
+        deck.install_prepared_loop(stale, vec![0.0; 2_000 * 2], std::array::from_fn(|_| None))
+            .is_none()
+    );
+    assert!(!deck.loop_is_prepared());
 }

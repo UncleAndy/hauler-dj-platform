@@ -176,6 +176,41 @@ fn rapid_stem_toggles_use_latest_mask() {
 }
 
 #[test]
+fn prepared_loop_uses_baked_stem_selection() {
+    let mut deck = deck_with_stems([Some(2.0), None, None, None]);
+    let start = 2_000u64;
+    let end = 3_000u64;
+    let range = FrameRange {
+        start: SourceFrame(start),
+        end: SourceFrame(end),
+    };
+    assert!(deck.set_loop(Some(range)));
+    let material = vec![1.0f32; (end - start) as usize * 2];
+    let vocal = vec![2.0f32; (end - start) as usize * 2];
+    assert!(
+        deck.install_prepared_loop(range, material.clone(), [Some(vocal), None, None, None])
+            .is_some()
+    );
+    assert!(deck.loop_is_prepared());
+    let missing = vec![1.0f32; (end - start) as usize * 2];
+    assert!(
+        deck.install_prepared_loop(range, missing, std::array::from_fn(|_| None))
+            .is_none(),
+        "a present lane must be supplied"
+    );
+
+    assert!(deck.set_stem_selection([true, false, false, false]));
+    deck.seek(start);
+    assert!(deck.play());
+    let _ = render(&mut deck, (end - start) as usize + 8);
+    let output = render(&mut deck, 32);
+    assert!(
+        output.iter().all(|sample| (*sample - 2.0).abs() < 1e-5),
+        "the prepared copy must play the baked stem lane"
+    );
+}
+
+#[test]
 fn captured_loop_uses_current_stem_selection() {
     let mut deck = deck_with_stems([Some(2.0), None, None, None]);
     let start = 2_000;
