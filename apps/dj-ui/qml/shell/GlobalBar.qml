@@ -183,41 +183,46 @@ Pane {
                     ToolTip.visible: hovered
                     onClicked: bar.settingsAsked()
                 }
-                HoverButton {
-                    objectName: "windowMinimize"
-                    Layout.preferredWidth: 26
-                    text: "—"
-                    font.pixelSize: 12
-                    padding: 4
-                    ToolTip.text: qsTr("Minimize")
-                    ToolTip.visible: hovered
-                    onClicked: Window.window.showMinimized()
-                }
-                HoverButton {
-                    objectName: "windowMaximize"
-                    Layout.preferredWidth: 26
-                    text: "□"
-                    font.pixelSize: 12
-                    padding: 4
-                    ToolTip.text: qsTr("Maximize / restore")
-                    ToolTip.visible: hovered
-                    onClicked: {
-                        if (Window.window.visibility === Window.Maximized) {
-                            Window.window.showNormal()
-                        } else {
-                            Window.window.showMaximized()
+                RowLayout {
+                    // The window buttons sit together as one group; the outer spacing still keeps
+                    // the gap between Settings and this group.
+                    spacing: 4
+                    HoverButton {
+                        objectName: "windowMinimize"
+                        Layout.preferredWidth: 26
+                        text: "—"
+                        font.pixelSize: 12
+                        padding: 4
+                        ToolTip.text: qsTr("Minimize")
+                        ToolTip.visible: hovered
+                        onClicked: Window.window.showMinimized()
+                    }
+                    HoverButton {
+                        objectName: "windowMaximize"
+                        Layout.preferredWidth: 26
+                        text: "□"
+                        font.pixelSize: 12
+                        padding: 4
+                        ToolTip.text: qsTr("Maximize / restore")
+                        ToolTip.visible: hovered
+                        onClicked: {
+                            if (Window.window.visibility === Window.Maximized) {
+                                Window.window.showNormal()
+                            } else {
+                                Window.window.showMaximized()
+                            }
                         }
                     }
-                }
-                HoverButton {
-                    objectName: "windowClose"
-                    Layout.preferredWidth: 26
-                    text: "×"
-                    font.pixelSize: 13
-                    padding: 4
-                    ToolTip.text: qsTr("Close")
-                    ToolTip.visible: hovered
-                    onClicked: Window.window.close()
+                    HoverButton {
+                        objectName: "windowClose"
+                        Layout.preferredWidth: 26
+                        text: "×"
+                        font.pixelSize: 13
+                        padding: 4
+                        ToolTip.text: qsTr("Close")
+                        ToolTip.visible: hovered
+                        onClicked: Window.window.close()
+                    }
                 }
                 // The beat model is not a thing of the top bar: its button and its dialog live in
                 // Settings → AI, where a model is a setting and not a transport control (owner's request,
