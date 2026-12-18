@@ -106,8 +106,229 @@ assets/, benchmarks/  own graphics/audio only; measurement scripts and results
 ## Requirements
 
 - Linux x86_64; the supported build host is NixOS 26.05 with flakes enabled.
+- The priority controls below also cover Windows and macOS; this only describes the runtime permissions,
+  not the currently supported build-host matrix.
 - No network needed at runtime (DJP-ENV-004); Nix needs it for the first environment build.
 - Wayland and X11 are separate test targets; the shell is verified with the offscreen platform in CI.
+
+## Real-time priority (audio, engine workers, UI)
+
+The engine and the UI apply their own scheduling priorities from `~/.config/hauler-dj/config.toml`
+(`%APPDATA%\hauler-dj\config.toml` on Windows). The settings are:
+
+| Setting | Default | Values / recommended value | What it controls |
+|---|---|---|---|
+| `realtime.priority` | 20 | 1–95; recommended 20–30 | Real-time class/priority of the audio callback thread |
+| `realtime.engine_priority` | `below_normal` | `idle`, `below_normal`, `normal`, `above_normal`, `high`; recommended `below_normal` (`idle` on a busy machine) | Every engine thread except the audio callback: decoding, analysis, prefetch, I/O |
+| `realtime.ui_priority` | `normal` | Same values; recommended `normal` (`below_normal` on a busy machine) | The UI process; passed by the launcher |
+| `realtime.require` | false | `true` / `false` | `true`: refuse to start if the **audio thread** does not get the requested real-time policy; `false`: warn and continue |
+
+Example:
+
+```toml
+[realtime]
+priority = 20
+require = false
+engine_priority = "below_normal"
+ui_priority = "normal"
+```
+
+`realtime.priority` and `realtime.engine_priority` take effect after **Restart engine**;
+`realtime.ui_priority` takes effect after the UI is restarted. The non-audio engine threads never
+need real-time privileges at the default `below_normal`; the UI at `normal` needs none either.
+`above_normal`/`high` on Unix require an additional nice/`CAP_SYS_NICE` privilege and are optional.
+
+### Linux
+
+The kernel grants real-time scheduling to a user process only through `RLIMIT_RTPRIO`
+(`ulimit -r`) or `CAP_SYS_NICE`. The application requests `SCHED_FIFO` itself on the audio thread;
+you only need to grant the limit once. Check the current session after logging in:
+
+```bash
+ulimit -r        # must be at least realtime.priority (20 by default), not 0
+id -nG           # the user must be in the group named below (audio)
+```
+
+If `ulimit -r` is 0, use the instructions for your distribution below, then **log out and log in
+again** (PAM limits are applied at login, not to the already running session). `realtime.require =
+true` turns a missing limit into a refusal to start; the engine log then says `permission denied`.
+
+#### NixOS (flake, recommended)
+
+The repository exports the NixOS module `nixosModules.dj-audio-rt`. It is not part of nixpkgs and is
+not active until it is imported into the **system** configuration (`/etc/nixos`, which may be a
+symlink to your NixOS configuration directory). In the system `flake.nix`:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+
+    hauler-dj = {
+      url = "path:/path/to/Hauler-DJ-Platform";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { self, nixpkgs, hauler-dj, ... }: {
+    nixosConfigurations.<hostname> = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        hauler-dj.nixosModules.dj-audio-rt
+      ];
+    };
+  };
+}
+```
+
+In `configuration.nix` (or any module of that host):
+
+```nix
+{
+  services.dj-audio-rt = {
+    enable = true;
+    realtimePriority = 20;      # must be >= realtime.priority in config.toml
+    memlockUnlimited = true;
+  };
+
+  users.users.<username>.extraGroups = [ "audio" ];
+}
+```
+
+Rebuild and log in again:
+
+```bash
+sudo nixos-rebuild switch --flake /etc/nixos#<hostname>
+# log out completely, log in again, open a new terminal:
+ulimit -r        # should now be at least 20
+```
+
+If your NixOS configuration does not use flakes, do not add the `hauler-dj` input; put the same
+settings directly in `/etc/nixos/configuration.nix`:
+
+```nix
+{
+  security.rtkit.enable = true;
+  security.pam.loginLimits = [
+    { domain = "@audio"; item = "rtprio"; value = "20"; type = "-"; }
+    { domain = "@audio"; item = "memlock"; value = "unlimited"; type = "-"; }
+  ];
+  users.users.<username>.extraGroups = [ "audio" ];
+}
+```
+
+and run `sudo nixos-rebuild switch`, then log in again.
+
+#### Debian, Ubuntu, Linux Mint, Pop!_OS
+
+Create the limit file, add the user to the `audio` group, and log in again:
+
+```bash
+sudo groupadd -f audio
+sudo usermod -aG audio "$USER"
+sudo tee /etc/security/limits.d/95-hauler-dj.conf >/dev/null <<'EOF'
+@audio - rtprio 20
+@audio - memlock unlimited
+EOF
+# log out and log in again
+ulimit -r
+```
+
+If you do not want to use a group, use `$USER - rtprio 20` instead of `@audio - rtprio 20`.
+Make sure PAM limits are enabled in the login stack (the default on these distributions includes
+`pam_limits.so`; if `ulimit -r` stays 0 after a fresh login, check `/etc/pam.d/common-session` and
+`/etc/pam.d/login`).
+
+#### Fedora, RHEL, Rocky Linux, AlmaLinux, openSUSE/SLES
+
+The `audio` group may not exist on a minimal installation; create it if needed:
+
+```bash
+sudo groupadd -f audio
+sudo usermod -aG audio "$USER"
+sudo tee /etc/security/limits.d/95-hauler-dj.conf >/dev/null <<'EOF'
+@audio - rtprio 20
+@audio - memlock unlimited
+EOF
+# log out and log in again
+ulimit -r
+```
+
+On systems with SELinux or a minimal login manager, verify after re-login that `id -nG` contains
+`audio` and `ulimit -r` is at least 20. The `pam_limits.so` module is part of the default PAM stack.
+
+#### Arch Linux, Manjaro, EndeavourOS, CachyOS
+
+```bash
+sudo usermod -aG audio "$USER"
+sudo tee /etc/security/limits.d/95-hauler-dj.conf >/dev/null <<'EOF'
+@audio - rtprio 20
+@audio - memlock unlimited
+EOF
+# log out and log in again
+ulimit -r
+```
+
+The `audio` group and `pam_limits.so` are supplied by the default Arch installation. Only the group
+membership and the limits file are needed.
+
+#### Other Linux distributions
+
+Any distribution with PAM `pam_limits` works the same way: create a group containing the user (or
+name the user directly), add `- rtprio 20` and optionally `- memlock unlimited` for that group/user
+in `/etc/security/limits.d/` (or `/etc/security/limits.conf`), and log in again. Confirm with
+`ulimit -r` in a new session. If your session is started without PAM limits, the fallback is to
+start the process with an already granted capability (for example a systemd service with
+`AmbientCapabilities=CAP_SYS_NICE`), not to run the whole application under `chrt -f`: a
+process-wide `chrt` would give FIFO priority to all engine threads and the UI, defeating the
+separation between the three priority levels.
+
+### Windows
+
+No administrator rights or system-wide configuration are normally required:
+
+- The audio callback requests the MMCSS `Pro Audio` class through
+  `AvSetMmThreadCharacteristicsW`. `realtime.priority` maps to `AvSetMmThreadPriority`: 1–19 =
+  normal, 20–49 = high, 50+ = critical. Recommended is 20–30.
+- The rest of the engine and the UI use Windows process priority classes from
+  `realtime.engine_priority` / `realtime.ui_priority` (`Idle`, `Below normal`, `Normal`, `Above
+  normal`, `High`).
+- Keep the **Windows Audio** service (`Audiosrv`) running. `realtime.require = true` makes the
+  engine refuse to start when MMCSS cannot be registered; with `false` it logs a warning and runs
+  without real-time audio.
+- No registry edits or `setcap`-like tools are needed. Changes to `realtime.*` take effect after
+  restarting the engine / UI as noted above.
+
+### macOS
+
+No system-wide priority configuration is normally required:
+
+- The audio callback requests Mach `THREAD_TIME_CONSTRAINT_POLICY` through `thread_policy_set`.
+  The numeric `realtime.priority` is validated (1–95), but Mach has no FIFO priority scale; the
+  policy is real-time time-constraint scheduling. Recommended is 20.
+- `realtime.engine_priority` and `realtime.ui_priority` map to nice values 19/10/0/-5/-10.
+  `above_normal` and `high` need administrator/root privileges for negative nice; the defaults
+  (`below_normal`, `normal`) work without any changes.
+- If `realtime.require = true` and the OS refuses the time-constraint policy, the engine refuses to
+  start and logs the error; with `false` it warns and keeps running. Check the engine log for
+  `audio thread real-time priority ... applied` vs `was not granted`.
+
+### Verifying the result
+
+After starting the launcher/engine, look at the engine log (stderr or
+`~/.local/share/hauler-dj/logs/dj-engine.log`, `%LOCALAPPDATA%\hauler-dj\logs\dj-engine.log` on
+Windows):
+
+```text
+audio thread real-time priority 20 applied
+```
+
+If instead it says `was not granted: permission denied` (Linux) or `was not granted: OS error ...`,
+the system limit/policy above is missing; `realtime.require = false` is the warning-only fallback.
+On Linux `ulimit -r` in the same terminal that launches `cargo run` must be at least
+`realtime.priority`; launching from the project directory through `cargo run` works exactly like
+launching the built binary because child processes inherit the session limit.
 
 ## Quickstart
 
