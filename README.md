@@ -317,7 +317,7 @@ No system-wide priority configuration is normally required:
 ### Verifying the result
 
 After starting the launcher/engine, look at the engine log (stderr or
-`~/.local/share/hauler-dj/logs/dj-engine.log`, `%LOCALAPPDATA%\hauler-dj\logs\dj-engine.log` on
+`~/.local/share/hauler-dj/logs/dj-engine.log`, `%APPDATA%\hauler-dj\logs\dj-engine.log` on
 Windows):
 
 ```text
