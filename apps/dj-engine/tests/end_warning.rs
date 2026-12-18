@@ -203,7 +203,7 @@ fn a_deck_standing_in_a_loop_is_not_warned() {
         3,
         DjCommand::LoopBeats {
             deck: DeckId::A,
-            beats: 1,
+            beats: 1.0,
         },
     );
     assert!(

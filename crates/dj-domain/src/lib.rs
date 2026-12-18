@@ -985,8 +985,8 @@ pub enum DjCommand {
     LoopBeats {
         /// Target deck.
         deck: DeckId,
-        /// Length in beats: one, two, four, eight.
-        beats: u32,
+        /// Length in beats: fractions (1/4, 1/2) and multiples (1, 2, 4, 8, 16, 32, 64).
+        beats: f64,
     },
     /// Move the active loop by whole beats, keeping its length (DJP-DECK-005).
     ///

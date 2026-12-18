@@ -694,7 +694,7 @@ public:
     Q_INVOKABLE int seek(const QString &deck, qulonglong frame);
     Q_INVOKABLE int setLoop(const QString &deck, bool enabled, qulonglong start, qulonglong end);
     /// A loop of `beats` beats on the deck's grid (DJP-DECK-005).
-    Q_INVOKABLE int loopBeats(const QString &deck, int beats);
+    Q_INVOKABLE int loopBeats(const QString &deck, double beats);
     /// Move the active loop by whole beats, keeping its length.
     Q_INVOKABLE int moveLoop(const QString &deck, int beats);
     /// Beatjump: move the play head by `beats` beats of the deck's grid; with `quantize` it lands on a

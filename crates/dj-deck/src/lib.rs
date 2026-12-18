@@ -1988,8 +1988,8 @@ impl Deck {
     /// was on the beat. This one is made of the music: the start goes to the nearest beat of the grid and
     /// the end is that many beats later, so the seam falls where the bar does. Returns the region put in
     /// force, or `None` when the deck has no grid, the length is zero, or another loop is in the way.
-    pub fn loop_by_beats(&mut self, at: u64, beats: u32) -> Option<FrameRange> {
-        if beats == 0 {
+    pub fn loop_by_beats(&mut self, at: u64, beats: f64) -> Option<FrameRange> {
+        if !beats.is_finite() || beats <= 0.0 {
             return None;
         }
         // A loop already playing is resized at its own start, not replaced by a new loop around the
@@ -2009,7 +2009,7 @@ impl Deck {
             beat = 0.0;
         }
         let start = grid.frame_of_beat(beat, rate);
-        let end = grid.frame_of_beat(beat + f64::from(beats), rate);
+        let end = grid.frame_of_beat(beat + beats, rate);
         if !(start >= 0.0 && end.is_finite()) {
             return None;
         }
@@ -2029,13 +2029,13 @@ impl Deck {
         &mut self,
         current: FrameRange,
         pad: Option<usize>,
-        beats: u32,
+        beats: f64,
     ) -> Option<FrameRange> {
         let grid = self.grid.clone()?;
         let rate = self.source_rate_of_current();
         let beat = grid.beat_at(current.start.0, rate);
         let anchor = grid.frame_of_beat(beat, rate);
-        let next = grid.frame_of_beat(beat + f64::from(beats), rate);
+        let next = grid.frame_of_beat(beat + beats, rate);
         if !anchor.is_finite() || !next.is_finite() || next <= anchor {
             return None;
         }

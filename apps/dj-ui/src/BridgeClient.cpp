@@ -3743,7 +3743,7 @@ int BridgeClient::setLoop(const QString &deck, bool enabled, qulonglong start, q
     return sendCommand(deck, command);
 }
 
-int BridgeClient::loopBeats(const QString &deck, int beats)
+int BridgeClient::loopBeats(const QString &deck, double beats)
 {
     QJsonObject options;
     options.insert(QStringLiteral("deck"), deck);

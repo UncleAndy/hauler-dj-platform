@@ -5175,7 +5175,7 @@ fn deck_knob_command(
         _ if shift => Some(dj_domain::DjCommand::LoopPress { deck }),
         _ => Some(dj_domain::DjCommand::LoopBeats {
             deck,
-            beats: playing.lock().ok()?.loop_beats[index],
+            beats: f64::from(playing.lock().ok()?.loop_beats[index]),
         }),
     }
 }
@@ -10727,7 +10727,7 @@ mod tests {
             ),
             Some(dj_domain::DjCommand::LoopBeats {
                 deck: dj_domain::DeckId::C,
-                beats: 4,
+                beats: 4.0,
             }),
             "the left LOOP press lays its loop on that deck"
         );
@@ -10861,7 +10861,7 @@ mod tests {
             ),
             Some(dj_domain::DjCommand::LoopBeats {
                 deck: dj_domain::DeckId::B,
-                beats: 4,
+                beats: 4.0,
             })
         );
         // The release is not a press.

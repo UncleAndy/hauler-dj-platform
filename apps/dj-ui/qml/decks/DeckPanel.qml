@@ -1471,18 +1471,29 @@ Pane {
                 color: UiSettings.themeTextDim
             }
             Repeater {
-                model: [1, 2, 4, 8, 16, 32, 64]
+                model: [
+                    { label: "1/4", beats: 0.25 },
+                    { label: "1/2", beats: 0.5 },
+                    { label: "1", beats: 1 },
+                    { label: "2", beats: 2 },
+                    { label: "4", beats: 4 },
+                    { label: "8", beats: 8 },
+                    { label: "16", beats: 16 },
+                    { label: "32", beats: 32 },
+                    { label: "64", beats: 64 }
+                ]
                 HoverButton {
-                    objectName: "loopSize_" + panel.deckId + "_" + modelData
-                    text: qsTr("%1").arg(modelData)
+                    required property var modelData
+                    objectName: "loopSize_" + panel.deckId + "_" + modelData.label.replace("/", "_")
+                    text: modelData.label
                     font.pixelSize: 10
                     Layout.preferredWidth: 26
                     Layout.preferredHeight: 20
                     enabled: panel.live
                     focusPolicy: Qt.NoFocus
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Loop %1 beat(s) from the nearest beat").arg(modelData)
-                    onClicked: Bridge.loopBeats(panel.deckId, modelData)
+                    ToolTip.text: qsTr("Loop %1 beat(s) from the nearest beat").arg(modelData.label)
+                    onClicked: Bridge.loopBeats(panel.deckId, modelData.beats)
                 }
             }
             HoverButton {

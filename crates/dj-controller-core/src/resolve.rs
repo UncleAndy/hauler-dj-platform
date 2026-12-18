@@ -128,7 +128,7 @@ pub fn resolve(action: Action, state: &ActionState) -> Vec<DjCommand> {
         }
         Action::DeckLoop { deck } => vec![DjCommand::LoopBeats {
             deck: deck_id(deck),
-            beats: 4,
+            beats: 4.0,
         }],
         Action::DeckBeatJump { deck, forward } => vec![DjCommand::BeatJump {
             deck: deck_id(deck),

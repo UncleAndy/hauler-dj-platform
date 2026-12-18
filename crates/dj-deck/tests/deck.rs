@@ -1012,7 +1012,9 @@ fn a_loop_of_four_beats_lands_on_the_grid_and_ends_four_beats_later() {
     let mut deck = deck_on_a_grid(4_000_000);
     // 30 000 is 5 000 frames (a fifth of a beat) past the second beat: the loop must start on the beat,
     // not where the play head stood.
-    let region = deck.loop_by_beats(30_000, 4).expect("a loop of four beats");
+    let region = deck
+        .loop_by_beats(30_000, 4.0)
+        .expect("a loop of four beats");
     assert_eq!(region.start.0, 25_000, "the loop must start on a beat");
     assert_eq!(
         region.end.0, 121_000,
@@ -1032,14 +1034,36 @@ fn a_loop_of_four_beats_lands_on_the_grid_and_ends_four_beats_later() {
 }
 
 #[test]
+fn a_fractional_loop_size_is_measured_in_beats() {
+    // A half-beat or quarter-beat loop is a real length: the start still snaps to the nearest beat
+    // and the end is that fraction of a beat later on the grid.
+    let mut deck = deck_on_a_grid(4_000_000);
+    let half = deck
+        .loop_by_beats(30_000, 0.5)
+        .expect("a loop of half a beat");
+    assert_eq!(half.start.0, 25_000, "the start snaps to the beat");
+    assert_eq!(half.len(), 12_000, "half of a 24 000-frame beat");
+    let quarter = deck
+        .loop_by_beats(30_000, 0.25)
+        .expect("a loop of a quarter beat");
+    assert_eq!(quarter.start.0, 25_000, "the same beat for the start");
+    assert_eq!(quarter.len(), 6_000, "a quarter of a 24 000-frame beat");
+    assert_eq!(
+        deck.loop_region(),
+        Some(quarter),
+        "the quarter loop is in force"
+    );
+}
+
+#[test]
 fn a_loop_asked_for_by_length_is_refused_without_a_grid() {
     // A grid is the only thing that knows where the beats are: without one a "four beat loop" has no
     // meaning, and inventing frames for it would be a loop of nothing in particular.
     let mut deck = tone_deck(4_000_000);
     assert!(deck.beat_grid().is_none());
-    assert_eq!(deck.loop_by_beats(30_000, 4), None);
+    assert_eq!(deck.loop_by_beats(30_000, 4.0), None);
     assert_eq!(deck.loop_region(), None);
-    assert_eq!(deck.loop_by_beats(30_000, 0), None);
+    assert_eq!(deck.loop_by_beats(30_000, 0.0), None);
 }
 
 #[test]
@@ -1047,7 +1071,9 @@ fn moving_a_loop_keeps_its_length_and_stays_on_the_beats() {
     // Ten moves of a loop must be the same loop, not one frame shorter each time: the length is kept in
     // frames while the start travels by whole beats.
     let mut deck = deck_on_a_grid(4_000_000);
-    let first = deck.loop_by_beats(30_000, 2).expect("a loop of two beats");
+    let first = deck
+        .loop_by_beats(30_000, 2.0)
+        .expect("a loop of two beats");
     let length = first.len();
     let mut start = first.start.0;
     for _ in 0..10 {
@@ -1077,7 +1103,7 @@ fn a_length_loop_replaces_the_unsaved_one_but_not_a_saved_one() {
     deck.set_loop(Some(
         dj_domain::FrameRange::new(200_000, 250_000).expect("a region"),
     ));
-    let replaced = deck.loop_by_beats(180_000, 4);
+    let replaced = deck.loop_by_beats(180_000, 4.0);
     assert!(
         replaced.is_some(),
         "a length loop replaces the loop that is not saved"
@@ -1088,7 +1114,7 @@ fn a_length_loop_replaces_the_unsaved_one_but_not_a_saved_one() {
     // Saved, that loop stands in the way again.
     let saved = dj_domain::FrameRange::new(200_000, 250_000).expect("a region");
     assert!(deck.set_pad_loop(1, Some(saved)));
-    let refused = deck.loop_by_beats(180_000, 4);
+    let refused = deck.loop_by_beats(180_000, 4.0);
     assert_eq!(refused, None, "a loop over a saved one must be refused");
     assert_eq!(
         deck.loop_region().map(|region| region.start.0),
@@ -1374,7 +1400,7 @@ fn a_moved_loop_plays_only_the_material_it_says() {
     deck.seek(44_100);
     deck.play();
     let mut block = vec![0.0f32; 256 * 2];
-    let Some(region) = deck.loop_by_beats(44_100, 2) else {
+    let Some(region) = deck.loop_by_beats(44_100, 2.0) else {
         panic!("a two-beat loop on the grid");
     };
     // A handful of frames at the wrap boundary are the resampler's own blend of the two sides; they are
@@ -3775,11 +3801,13 @@ fn leaving_loop_mode_discards_the_unsaved_loop_but_keeps_saved_pads() {
 #[test]
 fn a_size_button_resizes_an_unsaved_playing_loop_at_its_start() {
     let mut deck = deck_on_a_grid(4_000_000);
-    let initial = deck.loop_by_beats(30_000, 4).expect("a loop of four beats");
+    let initial = deck
+        .loop_by_beats(30_000, 4.0)
+        .expect("a loop of four beats");
     let inside = initial.start.0 + 3 * 24_000;
     deck.seek(inside);
     let resized = deck
-        .loop_by_beats(inside, 2)
+        .loop_by_beats(inside, 2.0)
         .expect("the playing loop is resized");
     assert_eq!(
         resized.start, initial.start,
@@ -3800,7 +3828,7 @@ fn resizing_a_saved_pad_loop_keeps_the_pad_and_only_overrides_playback() {
     let inside = saved.start.0 + 3 * 24_000;
     deck.seek(inside);
     let resized = deck
-        .loop_by_beats(inside, 2)
+        .loop_by_beats(inside, 2.0)
         .expect("the saved playing loop is resized");
     assert_eq!(resized.start, saved.start);
     assert_eq!(resized.len(), 2 * 24_000);
@@ -3886,7 +3914,7 @@ fn measure_loop_resize(
     let before = render_frames(&mut deck, advance);
     let position = deck.position();
     let resized = deck
-        .loop_by_beats(position, beats)
+        .loop_by_beats(position, f64::from(beats))
         .expect("the loop resizes");
     let after_position = deck.position();
     let after = render_frames(&mut deck, 30_000);
@@ -4014,7 +4042,7 @@ fn leaving_a_resized_loop_does_not_click() {
             deck.play();
             let _ = render_frames(&mut deck, old_frames);
             let _ = render_frames(&mut deck, 20_000);
-            let resized = deck.loop_by_beats(deck.position(), 2).expect("resize");
+            let resized = deck.loop_by_beats(deck.position(), 2.0).expect("resize");
             if install_new {
                 let material_new: Vec<f32> = (start..start + new_frames as u64)
                     .flat_map(|f| {

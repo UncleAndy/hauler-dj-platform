@@ -306,7 +306,7 @@ fn four_beats_is_four_beats_of_this_track() {
         1,
         DjCommand::LoopBeats {
             deck: DeckId::A,
-            beats: 4,
+            beats: 4.0,
         },
     );
     assert!(
@@ -336,7 +336,7 @@ fn moving_the_loop_takes_the_play_head_with_it() {
         1,
         DjCommand::LoopBeats {
             deck: DeckId::A,
-            beats: 2,
+            beats: 2.0,
         },
     );
     let first = deck_state(&cells).loop_region.expect("a loop");
@@ -384,7 +384,7 @@ fn a_deck_without_a_grid_refuses_a_loop_of_beats() {
         1,
         DjCommand::LoopBeats {
             deck: DeckId::A,
-            beats: 4,
+            beats: 4.0,
         },
     );
     assert_eq!(
@@ -636,7 +636,7 @@ fn a_quantized_loop_of_four_beats_starts_on_the_beat_it_waited_for() {
         4,
         DjCommand::LoopBeats {
             deck: DeckId::A,
-            beats: 4,
+            beats: 4.0,
         },
     );
     assert!(matches!(ack.status, AckStatus::Accepted));
@@ -696,7 +696,7 @@ fn with_quantize_off_the_loop_is_made_at_once() {
         3,
         DjCommand::LoopBeats {
             deck: DeckId::A,
-            beats: 4,
+            beats: 4.0,
         },
     );
     assert!(matches!(ack.status, AckStatus::Applied { .. }));
@@ -912,7 +912,7 @@ fn a_size_button_resizes_the_playing_loop_and_returns_to_its_start() {
         3,
         DjCommand::LoopBeats {
             deck: DeckId::A,
-            beats: 2,
+            beats: 2.0,
         },
     );
     assert!(matches!(ack.status, AckStatus::Applied { .. }));
@@ -1220,7 +1220,7 @@ fn resizing_a_playing_loop_is_immediate_even_with_quantize_on() {
         4,
         DjCommand::LoopBeats {
             deck: DeckId::A,
-            beats: 2,
+            beats: 2.0,
         },
     );
     assert!(
@@ -1373,4 +1373,36 @@ fn a_quantized_beat_jump_lands_on_the_beat_not_at_the_next_block() {
         landing + remaining,
         "the jump must take effect at the beat frame, not at the next block start"
     );
+}
+
+#[test]
+fn a_half_beat_loop_size_is_built_on_the_grid() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(ANCHOR + 2 * BEAT_FRAMES + BEAT_FRAMES / 4),
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::LoopBeats {
+            deck: DeckId::A,
+            beats: 0.5,
+        },
+    );
+    assert!(
+        matches!(ack.status, AckStatus::Applied { .. }),
+        "a half-beat loop must be accepted, got {:?}",
+        ack.status
+    );
+    let region = deck_state(&cells).loop_region.expect("the loop");
+    assert_eq!(region.start.0, ANCHOR + 2 * BEAT_FRAMES);
+    assert_eq!(region.len(), BEAT_FRAMES / 2);
 }
