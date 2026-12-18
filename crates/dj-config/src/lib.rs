@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use dj_priority::Level as PriorityLevel;
+
 /// Version of the settings layout, so a migration can recognise old files.
 pub const CONFIG_VERSION: u32 = 1;
 
@@ -1170,14 +1172,24 @@ impl DiagnosticsSettings {
     }
 }
 
-/// What the application expects of the scheduler, and what it should do when it does not get it.
+/// Priority settings for the three parts of the application (ADR-0010).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RealtimeSettings {
-    /// Priority the packaging is expected to grant.
+    /// Real-time priority (1..=95) requested by the engine's audio callback thread.
+    ///
+    /// Recommended: 20–30. Linux uses it as the `SCHED_FIFO` priority; Windows maps
+    /// it to MMCSS `Pro Audio` (1–19 normal, 20–49 high, 50+ critical); macOS uses
+    /// a time-constraint policy (the numeric value is checked, not a FIFO priority).
     pub priority: u8,
-    /// Fail loudly instead of warning when the thread is not real-time.
+    /// Fail loudly instead of warning when the audio thread is not real-time.
     pub require: bool,
+    /// Priority class for every engine thread except the audio callback: decoding,
+    /// analysis, prefetch and I/O. Recommended: `below_normal` (`idle` on a busy machine).
+    pub engine_priority: PriorityLevel,
+    /// Priority class for the UI process. Recommended: `normal`
+    /// (`below_normal` on a busy machine). Applied when the shell starts.
+    pub ui_priority: PriorityLevel,
 }
 
 impl Default for RealtimeSettings {
@@ -1185,6 +1197,8 @@ impl Default for RealtimeSettings {
         Self {
             priority: 20,
             require: false,
+            engine_priority: PriorityLevel::BelowNormal,
+            ui_priority: PriorityLevel::Normal,
         }
     }
 }
@@ -1906,6 +1920,29 @@ mod automix_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn realtime_levels_parse_and_default() {
+        let defaults = super::Config::default();
+        assert_eq!(
+            defaults.realtime.engine_priority,
+            super::PriorityLevel::BelowNormal
+        );
+        assert_eq!(defaults.realtime.ui_priority, super::PriorityLevel::Normal);
+        let Ok(parsed) = toml::from_str::<super::Config>(
+            "[realtime]\npriority = 30\nengine_priority = \"idle\"\nui_priority = \"above_normal\"\n",
+        ) else {
+            panic!("valid realtime priority settings did not parse");
+        };
+        assert_eq!(parsed.realtime.priority, 30);
+        assert_eq!(parsed.realtime.engine_priority, super::PriorityLevel::Idle);
+        assert_eq!(
+            parsed.realtime.ui_priority,
+            super::PriorityLevel::AboveNormal
+        );
+        let invalid = toml::from_str::<super::Config>("[realtime]\nengine_priority = \"urgent\"\n");
+        assert!(invalid.is_err());
+    }
+
     /// A controller that switches itself on would change the program for every existing user.
     #[test]
     fn a_controller_is_off_until_the_file_says_otherwise() {
@@ -2148,9 +2185,11 @@ mod tests {
         assert_eq!(config.audio.sample_rate, 48_000);
         assert_eq!(config.audio.block_frames, 256);
         assert_eq!(config.audio.device, None);
-        // ADR-0010: packaging grants priority 20 and the application only warns.
+        // ADR-0010: audio priority 20 by default; the application applies the three levels from settings.
         assert_eq!(config.realtime.priority, 20);
         assert!(!config.realtime.require);
+        assert_eq!(config.realtime.engine_priority, PriorityLevel::BelowNormal);
+        assert_eq!(config.realtime.ui_priority, PriorityLevel::Normal);
         // Thresholds the verdict is read against.
         assert_eq!(config.diagnostics.late_threshold_periods, 1.5);
         assert_eq!(config.diagnostics.early_threshold_periods, 0.5);

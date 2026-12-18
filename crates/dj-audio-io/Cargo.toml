@@ -8,6 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+dj-priority = { path = "../dj-priority" }
 # Same backend decision as ADR-0002: CPAL with the native PipeWire host on Linux, WASAPI/CoreAudio
 # elsewhere.
 

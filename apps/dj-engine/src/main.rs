@@ -1036,6 +1036,14 @@ fn run(argv: &[String]) -> Result<(), String> {
     if let Some(path) = settings_used.as_ref() {
         eprintln!("dj-engine: settings from {}", path.display());
     }
+    // Give every engine thread except the audio callback the configured class. The
+    // main thread is still alone here; worker threads created later inherit the level.
+    if let Err(error) = dj_priority::apply_current_thread(defaults.realtime.engine_priority) {
+        eprintln!(
+            "dj-engine: engine priority {:?} was not applied: {error}; keeping the inherited level",
+            defaults.realtime.engine_priority
+        );
+    }
     // The watcher also notices a file created after a run that began without one.
     let watched_settings = settings_used
         .clone()
@@ -2806,6 +2814,8 @@ fn run(argv: &[String]) -> Result<(), String> {
         seconds,
         state_hz,
         published: Arc::clone(&published),
+        realtime_priority: defaults.realtime.priority,
+        require_realtime: defaults.realtime.require,
     };
 
     let outcome = match (device, device_channels) {
@@ -2870,6 +2880,8 @@ struct RunOptions {
     seconds: Option<f64>,
     state_hz: u32,
     published: Arc<std::sync::atomic::AtomicU64>,
+    realtime_priority: u8,
+    require_realtime: bool,
 }
 
 /// The sockets the settings file named: the main output's pair and the headphones' pair.
@@ -3029,6 +3041,8 @@ fn run_device(
         seconds,
         state_hz,
         published,
+        realtime_priority,
+        require_realtime,
     } = options;
     let (block, rate, seconds, state_hz) = (*block, *rate, *seconds, *state_hz);
     // The DJ's own channels, where they fit: `audio.master` for the main output and `audio.headphones.pair` for the
@@ -3071,6 +3085,7 @@ fn run_device(
                     pair,
                     dj_audio_io::cue::CuePull::new(std::sync::Arc::clone(&ring), rate, cue_rate)
                         .with_telemetry(std::sync::Arc::clone(&telemetry)),
+                    *realtime_priority,
                 ) {
                     Ok(output) => {
                         dj_engine::log::info(format!(
@@ -3113,6 +3128,7 @@ fn run_device(
         block_frames: block,
         seconds: f64::INFINITY,
         thresholds: dj_audio_io::Thresholds::default(),
+        realtime_priority: *realtime_priority,
     };
 
     let output =
@@ -3139,6 +3155,11 @@ fn run_device(
         dj_engine::log::error(
             "the device opened but no audio callback arrived in 2 s: the deck will be silent",
         );
+        if *require_realtime {
+            return Err(format!(
+                "realtime.require is set, but the audio callback on {requested:?} did not start"
+            ));
+        }
     } else {
         dj_engine::log::info(format!(
             "device running: {} callbacks, {} frames per callback, {} Hz, late {}, errors {}",
@@ -3148,6 +3169,34 @@ fn run_device(
             settled.late_callbacks,
             settled.errors
         ));
+        match output.audio_priority_result() {
+            Some(Ok(())) => dj_engine::log::info(format!(
+                "audio thread real-time priority {} applied",
+                realtime_priority
+            )),
+            Some(Err(error)) => {
+                let message = format!(
+                    "audio thread real-time priority {} was not granted: {error}",
+                    realtime_priority
+                );
+                if *require_realtime {
+                    return Err(message);
+                }
+                eprintln!("dj-engine: {message}");
+                dj_engine::log::warn(message);
+            }
+            None => {
+                let message = format!(
+                    "audio thread real-time priority {} was not confirmed",
+                    realtime_priority
+                );
+                if *require_realtime {
+                    return Err(message);
+                }
+                eprintln!("dj-engine: {message}");
+                dj_engine::log::warn(message);
+            }
+        }
     }
     eprintln!(
         "dj-engine: playing on {:?} — {} channel(s), master {}/{} cue {}",
@@ -3256,6 +3305,7 @@ fn run_null(mut graph: EngineGraph, options: &RunOptions, stop: &Arc<AtomicBool>
         seconds,
         state_hz,
         published,
+        ..
     } = options;
     let (block, rate, seconds, state_hz) = (*block, *rate, *seconds, *state_hz);
     let period = Duration::from_secs_f64(f64::from(block as u32) / f64::from(rate));

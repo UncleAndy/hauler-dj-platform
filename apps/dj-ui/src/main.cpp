@@ -45,11 +45,68 @@
 #include <QSharedPointer>
 #include <QTimer>
 
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
+#include <QByteArray>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/resource.h>
+#endif
 
 namespace {
+
+/// Priority class the launcher passed for the interface process. Applied before
+/// QGuiApplication exists, while the process is still single-threaded on Linux:
+/// nice is inherited by every thread Qt creates afterwards. Recommended: normal
+/// (below_normal on a loaded machine); above_normal/high need privileges on Unix.
+void applyUiPriority()
+{
+    const QByteArray raw = qgetenv("HAULER_UI_PRIORITY_LEVEL").trimmed().toLower();
+    const QByteArray level = raw.isEmpty() ? QByteArrayLiteral("normal") : raw;
+#if defined(_WIN32)
+    DWORD priorityClass = NORMAL_PRIORITY_CLASS;
+    if (level == "idle") {
+        priorityClass = IDLE_PRIORITY_CLASS;
+    } else if (level == "below_normal") {
+        priorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+    } else if (level == "above_normal") {
+        priorityClass = ABOVE_NORMAL_PRIORITY_CLASS;
+    } else if (level == "high") {
+        priorityClass = HIGH_PRIORITY_CLASS;
+    } else if (level != "normal") {
+        std::fprintf(stderr, "dj-ui: unknown UI priority level '%s', using normal\n", level.constData());
+    }
+    if (!SetPriorityClass(GetCurrentProcess(), priorityClass)) {
+        std::fprintf(stderr, "dj-ui: UI priority '%s' was not applied: Windows error %lu\n",
+                     level.constData(), static_cast<unsigned long>(GetLastError()));
+    }
+#else
+    int nice = 0;
+    if (level == "idle") {
+        nice = 19;
+    } else if (level == "below_normal") {
+        nice = 10;
+    } else if (level == "above_normal") {
+        nice = -5;
+    } else if (level == "high") {
+        nice = -10;
+    } else if (level != "normal") {
+        std::fprintf(stderr, "dj-ui: unknown UI priority level '%s', using normal\n", level.constData());
+    }
+    if (setpriority(PRIO_PROCESS, 0, nice) != 0) {
+        std::fprintf(stderr, "dj-ui: UI priority '%s' (nice %d) was not applied: %s\n",
+                     level.constData(), nice, std::strerror(errno));
+    }
+#endif
+}
 
 int g_warningCount = 0;
 
@@ -97,6 +154,9 @@ int main(int argc, char *argv[])
     qInstallMessageHandler(collectMessages);
     // Before anything else can fall over: a fault on a machine we cannot see has to leave a note that names it.
     installCrashLog();
+
+    // The launcher passes realtime.ui_priority. Apply it before QGuiApplication creates Qt threads.
+    applyUiPriority();
 
     QGuiApplication app(argc, argv);
     // The window icon, for the taskbar and the window list: the asset is inside the binary, so the shell does not

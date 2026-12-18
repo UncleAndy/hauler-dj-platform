@@ -134,8 +134,10 @@ GRID/JOG/TT, View/List/Rating/Prelisten обеих сторон, выбор де
 
 | Ключ | По умолчанию | Диапазон | Смысл |
 |---|---|---|---|
-| `realtime.priority` | 20 | 1–95 | приоритет, который должна выдать упаковка |
-| `realtime.require` | false | — | `true` — считать отсутствие RT ошибкой, а не предупреждением |
+| `realtime.priority` | 20 | 1–95 | приоритет RT аудиопотока (рекомендуется 20–30): Linux — `SCHED_FIFO`, Windows — MMCSS `Pro Audio` (1–19 normal, 20–49 high, 50+ critical), macOS — time-constraint; меняется после Restart engine |
+| `realtime.engine_priority` | `below_normal` | `idle`/`below_normal`/`normal`/`above_normal`/`high` | приоритет остальных потоков движка — декодирование, анализ, префетч, I/O (рекомендуется `below_normal`; `idle` на загруженной машине); Linux/macOS — nice 19/10/0/-5/-10, Windows — класс процесса; меняется после Restart engine |
+| `realtime.ui_priority` | `normal` | те же уровни | приоритет процесса UI (рекомендуется `normal`; `below_normal` на загруженной машине); меняется после перезапуска программы |
+| `realtime.require` | false | — | `true` — отказ запуска, если аудиопоток не получил запрошенный RT (остальные потоки не проверяются) |
 
 ## Частота вывода (display)
 

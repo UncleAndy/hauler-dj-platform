@@ -9,7 +9,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -119,6 +119,10 @@ struct Counters {
     stalled: AtomicU64,
     /// Longest stretch off the CPU, microseconds.
     off_cpu_max_us: AtomicU32,
+    /// Audio callback priority attempt: 0 pending, 1 in progress, 2 applied, 3 failed.
+    priority_state: AtomicU8,
+    /// Encoded `dj_priority::RealtimeError` when `priority_state` is 3.
+    priority_error: AtomicI32,
     /// Shortest and longest callback interval, microseconds.
     min_us: AtomicU32,
     max_us: AtomicU32,
@@ -879,6 +883,8 @@ pub struct LiveConfig {
     pub seconds: f64,
     /// Thresholds to judge the run by.
     pub thresholds: Thresholds,
+    /// Real-time priority (1..=95) requested for the audio callback thread.
+    pub realtime_priority: u8,
 }
 
 impl Default for LiveConfig {
@@ -889,6 +895,7 @@ impl Default for LiveConfig {
             block_frames: 256,
             seconds: 10.0,
             thresholds: Thresholds::default(),
+            realtime_priority: 20,
         }
     }
 }
@@ -930,6 +937,7 @@ impl CueOutput {
         block_frames: usize,
         pair: (usize, usize),
         pull: cue::CuePull,
+        realtime_priority: u8,
     ) -> Result<Self, IoError> {
         let host = cpal::default_host();
         let needle = device.trim().to_ascii_lowercase();
@@ -957,7 +965,15 @@ impl CueOutput {
         let mut pull = pull;
         let (cue_l, cue_r) = pair;
         let channels = usize::from(wanted);
+        let priority_state = std::sync::Arc::new(AtomicU8::new(0));
+        let callback_priority_state = std::sync::Arc::clone(&priority_state);
         let data_fn = move |buffer: &mut [f32], _: &cpal::OutputCallbackInfo| {
+            if callback_priority_state.swap(1, Ordering::AcqRel) == 0 {
+                if dj_priority::apply_realtime(realtime_priority).is_err() {
+                    let _ = dj_priority::apply_audio_fallback();
+                }
+                callback_priority_state.store(2, Ordering::Release);
+            }
             let frames = buffer.len() / channels;
             for frame in 0..frames {
                 let (left, right) = pull.next_frame();
@@ -1125,7 +1141,22 @@ impl LiveOutput {
             config.block_frames.max(1) as f64 / f64::from(config.sample_rate) * 1_000_000.0;
         let thresholds = config.thresholds;
 
+        let realtime_priority = config.realtime_priority;
         let data_fn = move |buffer: &mut [f32], _: &cpal::OutputCallbackInfo| {
+            // Ask for the audio thread's real-time class on the first block, once. The
+            // fallback keeps the callback at normal priority if the privilege is missing.
+            if callback_counters.priority_state.swap(1, Ordering::AcqRel) == 0 {
+                match dj_priority::apply_realtime(realtime_priority) {
+                    Ok(()) => callback_counters.priority_state.store(2, Ordering::Release),
+                    Err(error) => {
+                        let _ = dj_priority::apply_audio_fallback();
+                        callback_counters
+                            .priority_error
+                            .store(error.code(), Ordering::Relaxed);
+                        callback_counters.priority_state.store(3, Ordering::Release);
+                    }
+                }
+            }
             // The thread's identity is unambiguous only from inside it, and only worth reading once.
             if callback_tid.load(Ordering::Relaxed) == 0 {
                 callback_tid.store(current_thread_id(), Ordering::Relaxed);
@@ -1286,6 +1317,20 @@ impl LiveOutput {
     /// Scheduling policy the audio thread ended up with.
     pub fn audio_thread_scheduling(&self) -> Option<ThreadScheduling> {
         thread_scheduling(self.audio_thread_id())
+    }
+
+    /// Outcome of the audio callback's one-time real-time priority request.
+    ///
+    /// `None` means the first callback has not run yet. The callback records the
+    /// result without allocating; callers format the error outside the RT path.
+    pub fn audio_priority_result(&self) -> Option<Result<(), dj_priority::RealtimeError>> {
+        match self.counters.priority_state.load(Ordering::Acquire) {
+            0 | 1 => None,
+            2 => Some(Ok(())),
+            _ => Some(Err(dj_priority::RealtimeError::from_code(
+                self.counters.priority_error.load(Ordering::Relaxed),
+            ))),
+        }
     }
 
     /// Report on the run so far, without stopping it.

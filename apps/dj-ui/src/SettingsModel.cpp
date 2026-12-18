@@ -443,6 +443,10 @@ bool isRestartPath(const QString &path)
         QStringLiteral("engine:audio.headphones.mode"),
         QStringLiteral("engine:audio.headphones.device"),
         QStringLiteral("engine:audio.headphones.pair"),
+        QStringLiteral("engine:realtime.priority"),
+        QStringLiteral("engine:realtime.require"),
+        QStringLiteral("engine:realtime.engine_priority"),
+        QStringLiteral("engine:realtime.ui_priority"),
     };
     return restart.contains(path);
 }
@@ -458,7 +462,6 @@ bool isUnsupportedPath(const QString &path)
         QStringLiteral("engine:pcm_cache.enabled"),
         QStringLiteral("engine:pcm_cache.max_size_gb"),
         QStringLiteral("engine:pcm_cache.long_file_minutes"),
-        QStringLiteral("engine:realtime.require"),
         QStringLiteral("engine:diagnostics.stall_threshold_us"),
         QStringLiteral("engine:record.sample_rate"),
     };

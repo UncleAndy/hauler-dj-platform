@@ -316,6 +316,7 @@ fn run(argv: &[String]) -> Result<String, Error> {
         block_frames,
         seconds: options.seconds,
         thresholds,
+        realtime_priority: settings.realtime.priority,
     };
     let output =
         LiveOutput::start(&config, plan, renderer).map_err(|err| Error::Device(err.to_string()))?;

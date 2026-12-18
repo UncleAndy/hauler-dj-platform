@@ -475,6 +475,7 @@ name = "dj-audio-io"
 version = "0.3.3"
 dependencies = [
  "cpal",
+ "dj-priority",
  "rustix",
  "windows-sys 0.59.0",
 ]
@@ -532,6 +533,7 @@ version = "0.3.3"
 dependencies = [
  "dj-domain",
  "dj-paths",
+ "dj-priority",
  "serde",
  "toml 0.9.12+spec-1.1.0",
  "toml_edit",
@@ -635,6 +637,7 @@ dependencies = [
  "dj-models",
  "dj-ort",
  "dj-paths",
+ "dj-priority",
  "dj-recording",
  "dj-stemmodel",
  "dj-sync",
@@ -791,6 +794,16 @@ dependencies = [
 [[package]]
 name = "dj-paths"
 version = "0.3.3"
+
+[[package]]
+name = "dj-priority"
+version = "0.3.3"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "windows-sys 0.59.0",
+]
 
 [[package]]
 name = "dj-profiles"

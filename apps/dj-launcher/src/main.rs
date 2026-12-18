@@ -209,6 +209,13 @@ fn run(options: &Options) -> Result<u8, String> {
     if engine_owned {
         shell_command.env("HAULER_LAUNCHER_REQUEST", &control_path);
     }
+    // The shell applies its own priority early in main(), before Qt creates its threads.
+    // Passing the setting through the environment keeps the UI independent of the
+    // engine's process scheduling; the engine reads the same setting for itself.
+    let ui_priority = dj_config::Config::load_or_default(None)
+        .map(|(config, _)| config.realtime.ui_priority.as_str().to_string())
+        .unwrap_or_else(|_| "normal".to_string());
+    shell_command.env("HAULER_UI_PRIORITY_LEVEL", ui_priority);
     shell_command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

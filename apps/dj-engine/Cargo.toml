@@ -18,6 +18,7 @@ dj-audio-io = { path = "../../crates/dj-audio-io" }
 dj-bridge = { path = "../../crates/dj-bridge" }
 dj-codec = { path = "../../crates/dj-codec" }
 dj-config = { path = "../../crates/dj-config" }
+dj-priority = { path = "../../crates/dj-priority" }
 dj-deck = { path = "../../crates/dj-deck" }
 dj-domain = { path = "../../crates/dj-domain" }
 dj-library = { path = "../../crates/dj-library" }
