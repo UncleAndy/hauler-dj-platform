@@ -558,7 +558,7 @@ int runScenarios(BridgeClient &bridge, QQuickWindow &window, const QString &deck
                      }});
 
     // ---- the button as a mode switch ---------------------------------------------------------
-    cases.push_back({"shift switches the mode off and leaves the sound alone",
+    cases.push_back({"shift switches the mode off, leaves the sound alone and discards the unsaved loop",
                      [](Runner &run, Reason &why) {
                          double a = 0.0;
                          double b = 0.0;
@@ -584,8 +584,8 @@ int runScenarios(BridgeClient &bridge, QQuickWindow &window, const QString &deck
                              why = QStringLiteral("the playhead moved: %1 -> %2").arg(before).arg(run.frames());
                              return false;
                          }
-                         if (!run.stripHasLoop() || run.stripLoopActive()) {
-                             why = QStringLiteral("the loop lost its edges or kept its fill");
+                         if (run.hasLoopRegion() || run.stripHasLoop() || run.stripLoopActive()) {
+                             why = QStringLiteral("the unsaved loop did not disappear");
                              return false;
                          }
                          return true;
@@ -601,11 +601,13 @@ int runScenarios(BridgeClient &bridge, QQuickWindow &window, const QString &deck
                          if (!run.makeLoop(a, b, why)) {
                              return false;
                          }
+                         run.save(0);
+                         pump(30);
                          run.pressLoop(Qt::ShiftModifier);
                          const double before = run.frames();
                          run.pressLoop(Qt::ShiftModifier);
                          if (run.armed() == 0) {
-                             why = QStringLiteral("the mode did not come back on");
+                             why = QStringLiteral("the saved loop did not come back with the mode");
                              return false;
                          }
                          if (std::abs(run.frames() - before) > 64.0) {
@@ -656,6 +658,8 @@ int runScenarios(BridgeClient &bridge, QQuickWindow &window, const QString &deck
                          if (!run.makeLoop(a, b, why)) {
                              return false;
                          }
+                         run.save(0);
+                         pump(30);
                          run.pressLoop(Qt::ShiftModifier);
                          const double inside = (a + b) / 2.0;
                          run.seek(inside);
@@ -720,7 +724,9 @@ int runScenarios(BridgeClient &bridge, QQuickWindow &window, const QString &deck
                          if (!run.makeLoop(b, c, why)) {
                              return false;
                          }
-                         const QVariantMap before = run.loopRegion();
+                         run.save(0);
+                         pump(30);
+                         const QVariant before = run.padLoop(0);
                          run.pressLoop(Qt::ShiftModifier);
                          run.cancelPending();
                          run.seek(a);
@@ -733,7 +739,7 @@ int runScenarios(BridgeClient &bridge, QQuickWindow &window, const QString &deck
                              why = QStringLiteral("the refused pair is still waiting");
                              return false;
                          }
-                         if (run.loopRegion() != before) {
+                         if (run.padLoop(0) != before || run.hasLoopRegion()) {
                              why = QStringLiteral("the refused pair rewrote the existing loop");
                              return false;
                          }

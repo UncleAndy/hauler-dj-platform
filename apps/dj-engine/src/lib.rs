@@ -4378,6 +4378,7 @@ impl EngineGraph {
             | DjCommand::SetLoop { deck, .. }
             | DjCommand::LoopBeats { deck, .. }
             | DjCommand::LoopMove { deck, .. }
+            | DjCommand::BeatJump { deck, .. }
             | DjCommand::Cue { deck, .. }
             | DjCommand::Load { deck, .. }
             | DjCommand::Eject { deck } => Some(*deck),

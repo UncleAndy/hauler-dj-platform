@@ -81,3 +81,22 @@ fn a_writer_with_nothing_to_do_stops_at_once() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_unsaved_loop_region_is_not_written_to_the_track() {
+    let dir = scratch("unsaved-loop");
+    let track = dir.join("song.wav");
+    std::fs::write(&track, vec![3u8; 4096]).expect("track");
+    let store = dj_library::Store::new(dir.join("mirror"));
+    let mut edit = edit(&track);
+    edit.pad_loops.clear();
+    edit.cues.clear();
+    edit.loop_region = Some((24_000, 72_000));
+    dj_engine::meta::write_edit(&store, "vol", &dir, &edit).expect("write the edit");
+    let loaded = store.load("vol", &dir, &track).expect("read the record");
+    assert!(
+        loaded.meta.loops.is_empty(),
+        "an unsaved loop must not be stored in the track"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

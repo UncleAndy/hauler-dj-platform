@@ -880,3 +880,302 @@ fn a_quantized_loop_closed_around_the_head_wraps_at_the_loop_end() {
         "the first wrap must land at the loop start, not at a deferred beat"
     );
 }
+
+#[test]
+fn a_size_button_resizes_the_playing_loop_and_returns_to_its_start() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let start = ANCHOR + 2 * BEAT_FRAMES;
+    let end = start + 4 * BEAT_FRAMES;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(dj_domain::FrameRange::new(start, end).expect("a loop")),
+        },
+    );
+    let inside = start + 3 * BEAT_FRAMES;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(inside),
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::LoopBeats {
+            deck: DeckId::A,
+            beats: 2,
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Applied { .. }));
+    render_one(&mut graph);
+    let state = deck_state(&cells);
+    let region = state.loop_region.expect("the resized loop");
+    assert_eq!(region.start.0, start, "the loop keeps its start");
+    assert_eq!(region.len(), 2 * BEAT_FRAMES, "the loop takes the new size");
+    assert!(
+        state.source_frame.0 >= start && state.source_frame.0 < region.end.0,
+        "the head outside the shorter loop returns to its start, got {}",
+        state.source_frame.0
+    );
+    assert!(state.loop_mode);
+}
+
+#[test]
+fn a_beat_jump_outside_the_playing_loop_switches_the_mode_off() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let start = ANCHOR + 2 * BEAT_FRAMES;
+    let end = start + 4 * BEAT_FRAMES;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(dj_domain::FrameRange::new(start, end).expect("a loop")),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start + 3 * BEAT_FRAMES),
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::BeatJump {
+            deck: DeckId::A,
+            beats: 4.0,
+            quantize: false,
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Applied { .. }));
+    render_one(&mut graph);
+    let state = deck_state(&cells);
+    assert!(!state.loop_mode, "the loop mode must switch off");
+    assert!(
+        state.loop_region.is_none(),
+        "the unsaved loop must disappear"
+    );
+    assert!(state.active_loops.is_empty());
+    assert!(
+        state.source_frame.0 >= end || state.source_frame.0 < start,
+        "the jump must land outside the loop, got {}",
+        state.source_frame.0
+    );
+
+    // The control: a jump that lands inside the loop keeps the mode on.
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(dj_domain::FrameRange::new(start, end).expect("a loop")),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start + BEAT_FRAMES),
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::BeatJump {
+            deck: DeckId::A,
+            beats: 1.0,
+            quantize: false,
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Applied { .. }));
+    render_one(&mut graph);
+    let state = deck_state(&cells);
+    assert!(state.loop_mode, "an inside jump keeps the loop mode");
+    assert_eq!(
+        state
+            .loop_region
+            .map(|region| (region.start.0, region.end.0)),
+        Some((start, end))
+    );
+}
+
+#[test]
+fn leaving_loop_mode_discards_the_unsaved_loop_in_the_state() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let region = dj_domain::FrameRange::new(ANCHOR + 2 * BEAT_FRAMES, ANCHOR + 6 * BEAT_FRAMES)
+        .expect("a loop");
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(region),
+        },
+    );
+    render_one(&mut graph);
+    assert!(deck_state(&cells).loop_region.is_some());
+
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SetLoopMode {
+            deck: DeckId::A,
+            enabled: false,
+        },
+    );
+    assert!(matches!(ack.status, AckStatus::Applied { .. }));
+    render_one(&mut graph);
+    let state = deck_state(&cells);
+    assert!(!state.loop_mode);
+    assert!(
+        state.loop_region.is_none(),
+        "the unsaved loop must disappear"
+    );
+    assert!(state.active_loops.is_empty());
+
+    // The control: a loop saved on a pad survives leaving the mode.
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(region),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SetPadLoop {
+            deck: DeckId::A,
+            slot: 0,
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::SetLoopMode {
+            deck: DeckId::A,
+            enabled: false,
+        },
+    );
+    render_one(&mut graph);
+    let state = deck_state(&cells);
+    assert!(!state.loop_mode);
+    assert!(state.loop_region.is_none());
+    assert!(state.active_loops.is_empty());
+    assert_eq!(
+        state
+            .pad_loops
+            .first()
+            .and_then(|slot| slot.as_ref())
+            .map(|region| (region.start.0, region.end.0)),
+        Some((region.start.0, region.end.0)),
+        "the saved pad loop stays in the track"
+    );
+}
+
+#[test]
+fn a_quantized_beat_jump_outside_the_playing_loop_switches_the_mode_off() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: true,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES;
+    let end = start + 4 * BEAT_FRAMES;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(dj_domain::FrameRange::new(start, end).expect("a loop")),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start + BEAT_FRAMES / 2),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::Play {
+            deck: DeckId::A,
+            enabled: true,
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        5,
+        DjCommand::BeatJump {
+            deck: DeckId::A,
+            beats: 4.0,
+            quantize: true,
+        },
+    );
+    assert!(
+        matches!(ack.status, AckStatus::Accepted),
+        "the quantized jump waits for the next beat, got {:?}",
+        ack.status
+    );
+    let mut landed = false;
+    for _ in 0..2000 {
+        render_one(&mut graph);
+        let state = deck_state(&cells);
+        if !state.loop_mode {
+            assert!(state.loop_region.is_none());
+            assert!(state.active_loops.is_empty());
+            assert!(
+                state.source_frame.0 < start || state.source_frame.0 >= end,
+                "the quantized jump landed at {} inside the old loop",
+                state.source_frame.0
+            );
+            landed = true;
+            break;
+        }
+    }
+    assert!(landed, "the quantized jump never left the loop");
+}

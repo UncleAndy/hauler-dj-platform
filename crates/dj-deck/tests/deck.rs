@@ -3729,3 +3729,88 @@ fn a_prepared_loop_for_another_region_is_refused() {
     );
     assert!(!deck.loop_is_prepared());
 }
+
+#[test]
+fn leaving_loop_mode_discards_the_unsaved_loop_but_keeps_saved_pads() {
+    let mut deck = deck_with_ramp(44_100);
+    let saved = FrameRange::new(1_000, 2_000).unwrap_or_else(|| panic!("saved"));
+    let temporary = FrameRange::new(5_000, 6_000).unwrap_or_else(|| panic!("temporary"));
+    assert!(deck.set_pad_loop(1, Some(saved)));
+    assert!(deck.set_loop(Some(temporary)));
+    assert!(deck.loop_mode());
+    assert_eq!(deck.loop_region(), Some(temporary));
+
+    deck.set_loop_mode(false);
+    assert_eq!(deck.loop_region(), None, "the button's loop must disappear");
+    assert!(deck.active_loops().is_empty());
+    assert_eq!(deck.pad_loops()[1], Some(saved), "the saved pad stays");
+
+    deck.set_loop_mode(true);
+    assert_eq!(deck.loop_region(), None);
+    assert_eq!(deck.active_loops(), &[saved], "only the saved loop returns");
+}
+
+#[test]
+fn a_size_button_resizes_an_unsaved_playing_loop_at_its_start() {
+    let mut deck = deck_on_a_grid(4_000_000);
+    let initial = deck.loop_by_beats(30_000, 4).expect("a loop of four beats");
+    let inside = initial.start.0 + 3 * 24_000;
+    deck.seek(inside);
+    let resized = deck
+        .loop_by_beats(inside, 2)
+        .expect("the playing loop is resized");
+    assert_eq!(
+        resized.start, initial.start,
+        "the resized loop keeps its start"
+    );
+    assert_eq!(resized.len(), 2 * 24_000, "two beats, not four");
+    assert_eq!(deck.loop_region(), Some(resized));
+    assert!(deck.loop_mode());
+    assert_eq!(deck.active_loops(), &[resized]);
+}
+
+#[test]
+fn resizing_a_saved_pad_loop_keeps_the_pad_and_only_overrides_playback() {
+    let mut deck = deck_on_a_grid(4_000_000);
+    let saved = FrameRange::new(25_000, 121_000).unwrap_or_else(|| panic!("saved"));
+    assert!(deck.set_pad_loop(2, Some(saved)));
+    deck.set_loop_mode(true);
+    let inside = saved.start.0 + 3 * 24_000;
+    deck.seek(inside);
+    let resized = deck
+        .loop_by_beats(inside, 2)
+        .expect("the saved playing loop is resized");
+    assert_eq!(resized.start, saved.start);
+    assert_eq!(resized.len(), 2 * 24_000);
+    assert_eq!(
+        deck.pad_loops()[2],
+        Some(saved),
+        "the pad keeps its own loop"
+    );
+    assert_eq!(deck.loop_region(), Some(resized));
+    assert_eq!(deck.active_loops(), &[resized]);
+
+    deck.set_loop_mode(false);
+    assert_eq!(deck.loop_region(), None);
+    assert_eq!(deck.pad_loops()[2], Some(saved));
+    assert!(deck.active_loops().is_empty());
+    deck.set_loop_mode(true);
+    assert_eq!(deck.active_loops(), &[saved]);
+}
+
+#[test]
+fn a_beat_jump_outside_the_loop_leaves_loop_mode_and_lands_there() {
+    let mut deck = deck_on_a_grid(4_000_000);
+    deck.set_keylock(false);
+    let region = FrameRange::new(25_000, 121_000).unwrap_or_else(|| panic!("loop"));
+    assert!(deck.set_loop(Some(region)));
+    deck.seek(region.start.0 + 24_000);
+    let landed = deck.beat_jump(4.0, false).expect("a jump outside");
+    assert!(
+        landed >= region.end.0,
+        "the jump must land outside the loop"
+    );
+    assert!(!deck.loop_mode(), "the loop mode turns off");
+    assert_eq!(deck.loop_region(), None, "the unsaved loop disappears");
+    assert!(deck.active_loops().is_empty());
+}

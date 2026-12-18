@@ -459,6 +459,9 @@ pub struct Deck {
     /// The loop the Loop button made, if any. Loop mode also arms saved pad loops, and any armed
     /// loop can hold a prepared copy in memory.
     loop_region: Option<FrameRange>,
+    /// The saved pad whose loop is being played at a resized length, when a size button resizes a
+    /// playing pad loop. The pad keeps its original region; this only overrides playback.
+    loop_override_pad: Option<usize>,
     /// Whether loop mode is on. In loop mode **every** saved loop plays: a track can have many, and a
     /// playhead that crosses any of them repeats that one.
     loop_mode: bool,
@@ -675,6 +678,7 @@ impl Deck {
             slip: false,
             slip_virtual: 0.0,
             loop_region: None,
+            loop_override_pad: None,
             loop_mode: false,
             sync: SyncMode::Off,
             master: false,
@@ -1174,6 +1178,7 @@ impl Deck {
         }
         self.playing = false;
         self.loop_region = None;
+        self.loop_override_pad = None;
         self.levels = Levels::SILENT;
         self.drop_pending();
         // The file's own rate against the device's: a 44.1 kHz file on a 48 kHz device must come out
@@ -1296,6 +1301,7 @@ impl Deck {
         self.playing = false;
         self.position = 0;
         self.loop_region = None;
+        self.loop_override_pad = None;
         self.armed.clear();
         self.loop_mode = false;
         self.loop_buffer = None;
@@ -1432,6 +1438,11 @@ impl Deck {
             return None;
         }
         let here = self.position();
+        let active_loop = if self.loop_mode {
+            self.active_loop_at(here).map(|(region, _)| region)
+        } else {
+            None
+        };
         let target = match &self.grid {
             Some(grid) => {
                 let wanted = grid.beat_at(here, rate) + beats;
@@ -1461,7 +1472,13 @@ impl Deck {
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let frame = target.round() as u64;
-        Some(self.seek(frame))
+        let landed = self.seek(frame);
+        if let Some(region) = active_loop
+            && !region.contains(SourceFrame(landed))
+        {
+            self.set_loop_mode(false);
+        }
+        Some(landed)
     }
 
     /// Replace the reader without touching the sound: the track-cache handover.
@@ -1499,6 +1516,10 @@ impl Deck {
     }
 
     /// Turn loop mode on or off. With it off no region repeats; with it on every saved loop repeats.
+    ///
+    /// Leaving loop mode discards the unsaved loop as well: a loop made by the Loop button or a
+    /// size button lives only while loop mode is on, unless it was saved onto a CUE pad. Saved pad
+    /// loops stay in the track and are armed again when the mode returns.
     pub fn set_loop_mode(&mut self, enabled: bool) {
         // Whether the sound is inside a repeat right now: leaving a mode nobody was looping under is not
         // a reason to move the play head.
@@ -1508,6 +1529,17 @@ impl Deck {
                 .iter()
                 .any(|region| region.contains(SourceFrame(self.position())));
         self.loop_mode = enabled;
+        let had_unsaved = if !enabled {
+            let had = self.loop_region.is_some() || self.loop_override_pad.is_some();
+            self.loop_region = None;
+            self.loop_override_pad = None;
+            if had {
+                self.loop_prep_asked = None;
+            }
+            had
+        } else {
+            false
+        };
         self.rebuild_armed();
         // A playhead inside the captured copy must finish it rather than be yanked back to the source:
         // switching a mode off is not a reason to make a sound.
@@ -1517,6 +1549,10 @@ impl Deck {
                 .as_ref()
                 .map(|buffer| self.buffer_exit_frame(buffer));
             self.drain_until = drain;
+        }
+        if !enabled && had_unsaved && !self.reading_loop_buffer && self.drain_until.is_none() {
+            self.loop_buffer = None;
+            self.stem_loop_buffers = std::array::from_fn(|_| None);
         }
         if !enabled && was_repeating {
             self.leave_repeat_for_the_virtual_head();
@@ -1559,8 +1595,13 @@ impl Deck {
         if !self.loop_mode {
             return;
         }
-        for region in self.pad_loops.iter().flatten() {
-            self.armed.push(*region);
+        for (slot, region) in self.pad_loops.iter().enumerate() {
+            if self.loop_override_pad == Some(slot) {
+                continue;
+            }
+            if let Some(region) = region {
+                self.armed.push(*region);
+            }
         }
         if let Some(region) = self.loop_region {
             self.armed.push(region);
@@ -1697,6 +1738,26 @@ impl Deck {
         }
     }
 
+    /// The loop in force under `frame`, with the saved pad it came from when it is a pad loop.
+    fn active_loop_at(&self, frame: u64) -> Option<(FrameRange, Option<usize>)> {
+        if let Some(region) = self.loop_region
+            && region.contains(SourceFrame(frame))
+        {
+            return Some((region, self.loop_override_pad));
+        }
+        for (slot, pad) in self.pad_loops.iter().enumerate() {
+            if self.loop_override_pad == Some(slot) {
+                continue;
+            }
+            if let Some(region) = pad
+                && region.contains(SourceFrame(frame))
+            {
+                return Some((*region, Some(slot)));
+            }
+        }
+        None
+    }
+
     /// Activate or clear a loop. The region is in source frames.
     ///
     /// An active loop engages when the playhead reaches its end and then repeats `start..end`. A
@@ -1716,8 +1777,18 @@ impl Deck {
     ///
     /// Moving a loop puts the new region on top of the old one — that is what moving is — so the check
     /// for a clash skips the active loop when the caller is the mover. Saved pads are still checked: a
-    /// moved loop must not land on one.
+    /// moved loop must not land on one. `override_pad` names the saved pad whose loop is being
+    /// resized for playback only; its saved region is left untouched.
     fn set_loop_with(&mut self, region: Option<FrameRange>, replacing_active: bool) -> bool {
+        self.set_loop_with_override(region, replacing_active, None)
+    }
+
+    fn set_loop_with_override(
+        &mut self,
+        region: Option<FrameRange>,
+        replacing_active: bool,
+        override_pad: Option<usize>,
+    ) -> bool {
         if region.is_none() {
             let was_repeating = self
                 .armed
@@ -1729,9 +1800,9 @@ impl Deck {
         }
         if let Some(region) = region {
             let clash = if replacing_active {
-                self.pad_clash(region, None)
+                self.pad_clash(region, override_pad)
             } else {
-                self.loop_clash(region, None)
+                self.loop_clash(region, override_pad)
             };
             if clash.is_some() {
                 return false;
@@ -1743,6 +1814,8 @@ impl Deck {
         // to its end and the decoder takes over there, sample for sample.
         if self.reading_loop_buffer && region.is_none() {
             self.loop_region = None;
+            self.loop_override_pad = None;
+            self.loop_prep_asked = None;
             // The region is gone, so the copy must stop repeating: the drain below runs it out once.
             // A prepared buffer is drained only through its unchanged prefix; its baked tail is not
             // the material the main track continues with.
@@ -1755,6 +1828,7 @@ impl Deck {
             return true;
         }
         self.loop_region = region;
+        self.loop_override_pad = if region.is_some() { override_pad } else { None };
         self.loop_prep_asked = None;
         // Switching a loop on is also switching loop mode on: the point of the button.
         if region.is_some() {
@@ -1807,6 +1881,13 @@ impl Deck {
         if beats == 0 {
             return None;
         }
+        // A loop already playing is resized at its own start, not replaced by a new loop around the
+        // play head: the button asks for a different length of the loop the DJ is hearing.
+        if self.loop_mode
+            && let Some((current, pad)) = self.active_loop_at(at)
+        {
+            return self.resize_playing_loop(current, pad, beats);
+        }
         let grid = self.grid.clone()?;
         let rate = self.source_rate_of_current();
         // A play head before the first beat asks for a beat that sits before the file. Rounding that to
@@ -1827,6 +1908,37 @@ impl Deck {
         } else {
             None
         }
+    }
+
+    /// Change the length of the loop in force, keeping its start.
+    ///
+    /// A saved pad loop is resized for playback only: the pad keeps its own region, and leaving
+    /// loop mode leaves that saved loop untouched.
+    fn resize_playing_loop(
+        &mut self,
+        current: FrameRange,
+        pad: Option<usize>,
+        beats: u32,
+    ) -> Option<FrameRange> {
+        let grid = self.grid.clone()?;
+        let rate = self.source_rate_of_current();
+        let beat = grid.beat_at(current.start.0, rate);
+        let anchor = grid.frame_of_beat(beat, rate);
+        let next = grid.frame_of_beat(beat + f64::from(beats), rate);
+        if !anchor.is_finite() || !next.is_finite() || next <= anchor {
+            return None;
+        }
+        let length = (next - anchor).round();
+        if length <= 0.0 {
+            return None;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let end = current.start.0.saturating_add(length as u64);
+        let region = FrameRange::new(current.start.0, end)?;
+        if !self.set_loop_with_override(Some(region), true, pad) {
+            return None;
+        }
+        Some(region)
     }
 
     /// Move the active loop by `beats` beats, keeping its length (DJP-DECK-005).
@@ -1860,7 +1972,8 @@ impl Deck {
             .checked_sub(current.start.0)
             .filter(|offset| *offset < current.len())
             .unwrap_or(0);
-        if !self.set_loop_with(Some(region), true) {
+        let override_pad = self.loop_override_pad;
+        if !self.set_loop_with_override(Some(region), true, override_pad) {
             return None;
         }
         if !region.contains(SourceFrame(self.position())) {
@@ -2362,6 +2475,7 @@ impl Deck {
             // The loop lives on the pad from now on; the copy in memory keeps playing exactly where it
             // is, because its region is still armed.
             self.loop_region = None;
+            self.loop_override_pad = None;
         }
         self.rebuild_armed();
         true
@@ -2383,6 +2497,7 @@ impl Deck {
             // button's slot: one loop, one region on the strip.
             self.loop_mode = true;
             self.loop_region = None;
+            self.loop_override_pad = None;
             self.rebuild_armed();
             // A prepared copy of this same loop is still valid: keep it so the pad starts with the
             // baked seam already in memory instead of asking the worker again. A buffer for another
@@ -2470,6 +2585,9 @@ impl Deck {
         let had_label = self.cue_labels[slot].take().is_some();
         let had_color = self.cue_colors[slot].take().is_some();
         if had_loop {
+            if self.loop_override_pad == Some(slot) {
+                self.loop_override_pad = None;
+            }
             self.rebuild_armed();
         }
         had_point || had_loop || had_label || had_color
