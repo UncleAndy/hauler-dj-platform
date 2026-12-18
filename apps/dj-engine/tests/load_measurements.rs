@@ -215,6 +215,10 @@ fn a_load_that_is_told_not_to_measure_measures_nothing()
         "an unmeasured track plays at unity"
     );
     assert!(
+        prepared.static_info.auto_gain_db.is_none() && prepared.auto_gain_correction_db.is_none(),
+        "an unmeasured track must publish no correction instead of zero decibels"
+    );
+    assert!(
         prepared.static_info.total_frames.unwrap_or(0) > 0,
         "the file is open and its length known: a load that measures nothing still loads"
     );
@@ -278,5 +282,62 @@ fn a_load_that_measures_costs_what_the_rule_saves()
             .is_some()
     );
     assert!(without.grid.is_none() && with.grid.is_some());
+    Ok(())
+}
+
+#[test]
+fn a_normal_analysis_measures_and_stores_the_level_correction()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let _alone = alone();
+    let temp = std::env::temp_dir().join(format!("dj-analyze-gain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    let music = temp.join("music");
+    let mirror = temp.join("mirror");
+    std::fs::create_dir_all(&music)?;
+    std::fs::create_dir_all(&mirror)?;
+    let path = track(&music)?;
+    let store = Store::new(&mirror);
+    let (volume, root) = ("vol", music.clone());
+
+    let before = dj_analysis::loudness::measurements();
+    assert!(
+        dj_engine::meta::analyze_file(&store, volume, &root, &path, false),
+        "a normal analysis must measure the fresh track"
+    );
+    let after = dj_analysis::loudness::measurements();
+    assert_eq!(
+        after,
+        before + 1,
+        "a normal analysis must decode the loudness once"
+    );
+    let stored = store.load(volume, &root, &path)?;
+    let correction = stored
+        .meta
+        .auto_gain_db
+        .ok_or("the normal analysis left the record without an auto-gain correction")?;
+    assert!(correction.is_finite(), "the correction must be a number");
+    assert!(
+        (correction - 7.67).abs() < 0.1,
+        "the drum fixture asks for about +7.7 dB, got {correction}"
+    );
+
+    let loaded = prepare(
+        &path,
+        &dj_engine::KnownMeta {
+            key: stored.meta.key.clone(),
+            auto_gain_db: Some(correction as f32),
+            grid: stored.meta.beatgrid.is_some(),
+        },
+    )?;
+    let published = loaded
+        .static_info
+        .auto_gain_correction_db
+        .ok_or("the next load did not take the stored correction")?;
+    assert!(
+        (published - correction as f32).abs() < 1e-3,
+        "the next load shows {published} dB for a stored {correction} dB"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp);
     Ok(())
 }

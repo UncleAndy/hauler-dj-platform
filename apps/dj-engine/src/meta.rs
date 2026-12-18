@@ -389,38 +389,92 @@ pub fn set_analysis_lock(
         .map_err(|error| error.to_string())
 }
 
-/// Measure a file's tempo and key and keep them beside it (DJP-MEDIA-004).
+/// Measure the file's gated level and store its auto-gain correction.
 ///
-/// Both measurements are full decodes, so this never runs on a client thread: the import worker calls
+/// The correction is a property of the master: once the record carries it, measuring again only costs a
+/// full decode for the same number. `force` is the DJ asking for the measurement again.
+pub fn measure_auto_gain(
+    store: &Store,
+    volume: &str,
+    root: &Path,
+    path: &Path,
+    force: bool,
+) -> bool {
+    let known = store
+        .load(volume, root, path)
+        .ok()
+        .map(|loaded| loaded.meta);
+    if !force
+        && known
+            .as_ref()
+            .is_some_and(|meta| meta.auto_gain_db.is_some())
+    {
+        return false;
+    }
+    match dj_analysis::loudness::analyse(path, 1.0) {
+        Ok(loudness) => {
+            match write_auto_gain(store, volume, root, path, loudness.correction_db, force) {
+                Ok(wrote) => {
+                    if wrote {
+                        crate::log::info(format!(
+                            "{}: loudness correction {:.2} dB",
+                            path.display(),
+                            loudness.correction_db
+                        ));
+                    }
+                    wrote
+                }
+                Err(error) => {
+                    crate::log::error(format!("{}: loudness record: {error}", path.display()));
+                    false
+                }
+            }
+        }
+        Err(error) => {
+            crate::log::error(format!("{}: loudness: {error}", path.display()));
+            false
+        }
+    }
+}
+
+/// Measure a file's tempo, key and level and keep them beside it (DJP-MEDIA-004).
+///
+/// All three measurements are full decodes, so this never runs on a client thread: the import worker calls
 /// it for a file that arrived without metadata, and the analysis worker calls it when the DJ asks.
-/// Without `force` only the missing half is measured — a stored grid or a key is a decision, and
+/// Without `force` only the missing fields are measured — a stored grid or a key is a decision, and
 /// measuring it again would cost a decode and could answer differently.
 pub fn analyze_file(store: &Store, volume: &str, root: &Path, path: &Path, force: bool) -> bool {
     let grid = measure_grid(store, volume, root, path, force);
     let key = measure_key(store, volume, root, path, force);
+    let gain = measure_auto_gain(store, volume, root, path, force);
     let kept = store
         .load(volume, root, path)
         .ok()
         .map(|loaded| loaded.meta);
     crate::log::info(format!(
-        "analysis of {}: measured {}, grid {}, key {}",
+        "analysis of {}: measured {}, grid {}, key {}, gain {}",
         path.display(),
-        grid || key,
+        grid || key || gain,
         kept.as_ref()
             .and_then(|meta| meta.beatgrid.as_ref())
             .map(|grid| format!("{:.2}", grid.bpm))
             .unwrap_or_else(|| "none".to_string()),
         kept.as_ref()
             .and_then(|meta| meta.key.clone())
+            .unwrap_or_else(|| "none".to_string()),
+        kept.as_ref()
+            .and_then(|meta| meta.auto_gain_db)
+            .map(|db| format!("{db:.2}"))
             .unwrap_or_else(|| "none".to_string())
     ));
-    grid || key
+    grid || key || gain
 }
 
 /// Measure missing Base fields from audio already decoded by the caller.
 ///
 /// The batch Detailed pass needs the same mono signal for Base and for deep analysis, so decoding once here
-/// removes the duplicate full-file decode of an unanalysed track.
+/// removes the duplicate full-file decode of an unanalysed track. The loudness correction is the one Base
+/// field that still reads stereo, so it decodes the file only when the record has no correction yet.
 pub fn analyze_decoded_file(
     store: &Store,
     volume: &str,
@@ -432,7 +486,8 @@ pub fn analyze_decoded_file(
 ) -> bool {
     let grid = measure_grid_with(store, volume, root, path, force, Some((mono, rate)));
     let key = measure_key_with(store, volume, root, path, force, Some((mono, rate)));
-    grid || key
+    let gain = measure_auto_gain(store, volume, root, path, force);
+    grid || key || gain
 }
 
 /// Сетка и запись о ней: единственная половина измерения, которая берёт сессию модели.

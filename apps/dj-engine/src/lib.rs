@@ -3481,8 +3481,9 @@ pub fn prepare_track_with_key(
     });
     // The published number is the gain in force, not the correction the file asked for: the correction is
     // applied whole and the matched level is then taken down by the configured factor, so a snapshot that
-    // showed only the correction would describe a gain the deck does not run at.
-    let auto_gain_db = Some(20.0 * auto_gain.max(1e-6).log10());
+    // showed only the correction would describe a gain the deck does not run at. A deck whose level was
+    // not measured publishes no number; unity gain is not a correction of zero decibels.
+    let auto_gain_db = correction_db.map(|_| 20.0 * auto_gain.max(1e-6).log10());
     // Tempo is measured here too: another full decode, on the thread that already owns one, and the
     // audio callback never sees it. A file whose tempo cannot be measured plays without a grid.
     // The measurement is expressed in the file's own frames — the decoder reads at the file's rate and
@@ -5344,9 +5345,9 @@ pub struct AnalysisTarget {
     pub root: std::path::PathBuf,
 }
 
-/// Measure files that are not on a deck: tempo and key, written beside them (DJP-MEDIA-004).
+/// Measure files that are not on a deck: tempo, key and loudness, written beside them (DJP-MEDIA-004).
 ///
-/// A measurement is two full decodes per file, so the batch runs on a worker and publishes its progress
+/// A measurement is full decodes per file, so the batch runs on a worker and publishes its progress
 /// the way an import does: a collection row that changes with no explanation is a row the DJ does not
 /// trust. The files are independent — nothing is compared and nothing is asked — so `parallel` spreads
 /// them over threads.
@@ -5472,13 +5473,21 @@ pub fn run_analysis(
                         let started = std::time::Instant::now();
                         let file = std::path::PathBuf::from(&path);
                         let measured = guarded(|| {
-                            crate::meta::measure_grid(
+                            let grid = crate::meta::measure_grid(
                                 &target.store,
                                 &target.volume,
                                 &target.root,
                                 &file,
                                 true,
-                            )
+                            );
+                            let gain = crate::meta::measure_auto_gain(
+                                &target.store,
+                                &target.volume,
+                                &target.root,
+                                &file,
+                                true,
+                            );
+                            grid || gain
                         });
                         crate::log::info(format!(
                             "grid of {} took {} ms",
