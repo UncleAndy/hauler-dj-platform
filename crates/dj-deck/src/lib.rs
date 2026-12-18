@@ -3473,17 +3473,9 @@ impl Deck {
                 if excess > 0 {
                     self.skip_sources(excess);
                 }
-                let prepared = self
-                    .loop_buffer
-                    .as_ref()
-                    .is_some_and(|buffer| buffer.prepared);
-                if prepared {
-                    // The prepared buffer's raw stream is indexed by the heard frame, not by the
-                    // key-lock read-ahead. Once the decoder takes it over, its own read head is the
-                    // raw frame just reached, so the deck's head moves back to it; the stretcher's
-                    // pipeline still holds the frames that carry the sound across without a step.
-                    self.position = until.saturating_add(excess);
-                }
+                // Keep `self.position` where the prepared copy's heard clock left it: the decoder
+                // stands at the raw exit frame, and moving the deck's head back to it would make the
+                // published source frame step backwards by the key-lock delay at the handover.
                 self.reading_loop_buffer = false;
                 self.drain_until = None;
                 self.loop_buffer = None;

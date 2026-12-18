@@ -3256,8 +3256,28 @@ fn switching_a_prepared_loop_off_under_the_key_lock_does_not_click() {
         let last_before = *before.last().expect("the loop sounded before the switch");
         let from = start as u64 + advance as u64;
         let latency = deck.keylock_latency() as u64;
+        let position_before_off = deck.position();
         deck.set_loop_mode(false);
-        let after = render_frames(&mut deck, frames);
+        let mut after = Vec::with_capacity(frames * 2);
+        let mut block = vec![0.0f32; 256 * 2];
+        let mut done = 0usize;
+        let mut previous = position_before_off;
+        while done < frames {
+            let take = (frames - done).min(256);
+            deck.render(&mut block[..take * 2]);
+            after.extend_from_slice(&block[..take * 2]);
+            let now = deck.position();
+            assert!(
+                now >= previous,
+                "tail {in_baked_tail}: the published position stepped back from {previous} to {now} at frame {done}"
+            );
+            previous = now;
+            done += take;
+        }
+        assert!(
+            previous > position_before_off,
+            "the published position must keep moving after the loop exit"
+        );
         let mut stream = Vec::with_capacity(after.len() + 1);
         stream.push(last_before);
         stream.extend_from_slice(&after);
