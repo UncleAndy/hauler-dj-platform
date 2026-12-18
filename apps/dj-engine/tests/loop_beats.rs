@@ -1238,3 +1238,66 @@ fn resizing_a_playing_loop_is_immediate_even_with_quantize_on() {
     );
     assert!(state.loop_mode);
 }
+
+#[test]
+fn moving_a_playing_loop_is_immediate_even_with_quantize_on() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: true,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES;
+    let end = start + 4 * BEAT_FRAMES;
+    let inside = start + BEAT_FRAMES / 2;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(inside),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(dj_domain::FrameRange::new(start, end).expect("a loop")),
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::LoopMove {
+            deck: DeckId::A,
+            beats: 1,
+        },
+    );
+    assert!(
+        matches!(ack.status, AckStatus::Applied { .. }),
+        "moving a playing loop must not wait for the next beat, got {:?}",
+        ack.status
+    );
+    let state = deck_state(&cells);
+    let moved = state.loop_region.expect("the moved loop");
+    assert_eq!(
+        moved.start.0,
+        start + BEAT_FRAMES,
+        "the loop moved by one beat at once"
+    );
+    assert_eq!(moved.len(), 4 * BEAT_FRAMES, "and kept its length");
+    assert!(
+        moved.contains(SourceFrame(state.source_frame.0)),
+        "the head stays inside the moved loop"
+    );
+    assert!(state.loop_mode);
+}

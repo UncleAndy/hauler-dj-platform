@@ -4497,11 +4497,13 @@ impl EngineGraph {
             return None;
         }
         let here = deck.position();
-        // Resizing a loop that is already playing is immediate even with Quantize on: the loop
-        // keeps its start and only changes its length, so waiting for the next beat would read as
-        // a lagging control. Creating a loop from a standing play head still quantizes.
-        if let DjCommand::LoopBeats { .. } = command
-            && deck.loop_mode()
+        // Resizing or moving a loop that is already playing is immediate even with Quantize on:
+        // the loop stays in force, so waiting for the next beat would read as a lagging control.
+        // Creating a loop from a standing play head still quantizes.
+        if matches!(
+            command,
+            DjCommand::LoopBeats { .. } | DjCommand::LoopMove { .. }
+        ) && deck.loop_mode()
             && deck
                 .active_loops()
                 .iter()
