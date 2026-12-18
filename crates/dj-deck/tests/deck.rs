@@ -2281,6 +2281,28 @@ fn a_jump_backwards_stays_on_the_grid() {
 }
 
 #[test]
+fn a_jump_of_eight_beats_moves_eight_beats_from_any_beat_line() {
+    // Quantize used to snap the target to a multiple of the jump length, so -8 from the twelfth beat
+    // aimed at the fourth but rounded to the eighth. Every beat line must move by the full amount.
+    for start_beat in 8..16 {
+        for beats in [-8.0f64, 8.0] {
+            let mut deck = grid_deck();
+            let from = 10_000 + start_beat * 22_050;
+            deck.seek(from);
+            let landed = deck.beat_jump(beats, true).expect("a jump");
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let expected = 10_000 + ((start_beat as f64 + beats) * 22_050.0).round() as u64;
+            assert_eq!(
+                landed,
+                expected,
+                "{beats:+} from beat {start_beat} must land on beat {}",
+                start_beat as f64 + beats
+            );
+        }
+    }
+}
+
+#[test]
 fn a_jump_without_quantize_moves_by_exactly_the_distance_asked() {
     // Quantize off means a plain step of time: the playhead keeps whatever offset it had inside the
     // beat, which is what a DJ nudging a mix by ear relies on.

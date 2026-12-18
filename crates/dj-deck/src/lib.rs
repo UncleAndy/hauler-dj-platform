@@ -1549,10 +1549,13 @@ impl Deck {
         let target = match &self.grid {
             Some(grid) => {
                 let wanted = grid.beat_at(here, rate) + beats;
-                // The line the jump aims at is a multiple of its own length: a bar landed on a bar, a
-                // quarter on a quarter. Rounding every jump to whole beats would make 1/4 impossible.
+                // Quantize lands on the grid line nearest where the jump aimed: an integer jump
+                // snaps to a beat line, whatever beat number it is; a fractional jump (1/4, 1/2)
+                // snaps to its own sub-beat lines. It must not snap to a multiple of the jump
+                // length, or a jump of eight beats would only ever land every second bar.
+                let step = if beats.abs() < 1.0 { beats.abs() } else { 1.0 };
                 let landed = if quantize {
-                    (wanted / beats).round() * beats
+                    (wanted / step).round() * step
                 } else {
                     wanted
                 };
