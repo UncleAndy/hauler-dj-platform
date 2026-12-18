@@ -4497,6 +4497,18 @@ impl EngineGraph {
             return None;
         }
         let here = deck.position();
+        // Resizing a loop that is already playing is immediate even with Quantize on: the loop
+        // keeps its start and only changes its length, so waiting for the next beat would read as
+        // a lagging control. Creating a loop from a standing play head still quantizes.
+        if let DjCommand::LoopBeats { .. } = command
+            && deck.loop_mode()
+            && deck
+                .active_loops()
+                .iter()
+                .any(|region| region.contains(SourceFrame(here)))
+        {
+            return None;
+        }
         // A loop whose region already holds the play head (or whose end the head has just passed)
         // must be armed at once: the first wrap then belongs to the deck at region.end, on the
         // original decoder, and does not wait for a later beat or for the prepared copy.

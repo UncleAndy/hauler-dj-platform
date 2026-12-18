@@ -1179,3 +1179,62 @@ fn a_quantized_beat_jump_outside_the_playing_loop_switches_the_mode_off() {
     }
     assert!(landed, "the quantized jump never left the loop");
 }
+
+#[test]
+fn resizing_a_playing_loop_is_immediate_even_with_quantize_on() {
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: true,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES;
+    let end = start + 4 * BEAT_FRAMES;
+    let inside = start + BEAT_FRAMES / 2;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(inside),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(dj_domain::FrameRange::new(start, end).expect("a loop")),
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::LoopBeats {
+            deck: DeckId::A,
+            beats: 2,
+        },
+    );
+    assert!(
+        matches!(ack.status, AckStatus::Applied { .. }),
+        "resizing a playing loop must not wait for the next beat, got {:?}",
+        ack.status
+    );
+    let state = deck_state(&cells);
+    let region = state.loop_region.expect("the resized loop");
+    assert_eq!(region.start.0, start, "the start is kept");
+    assert_eq!(
+        region.len(),
+        2 * BEAT_FRAMES,
+        "the new size is in force at once"
+    );
+    assert!(state.loop_mode);
+}
