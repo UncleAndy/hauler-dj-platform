@@ -408,6 +408,23 @@ impl LoopBuffer {
     }
 }
 
+/// Copy `frames` frames from a loop buffer at `offset`, wrapping inside its length. The target
+/// keeps its reserved capacity, so a request made from the render path does not allocate.
+fn fill_ring_frames(buffer: &LoopBuffer, offset: u64, frames: usize, out: &mut Vec<f32>) {
+    let total = usize::try_from(buffer.frames()).unwrap_or(0);
+    if total == 0 || frames == 0 {
+        return;
+    }
+    for index in 0..frames {
+        let frame = (usize::try_from(offset).unwrap_or(0) + index) % total;
+        out.push(buffer.data[frame * 2]);
+        out.push(buffer.data[frame * 2 + 1]);
+    }
+}
+
+/// Capacity of one loop-restart crossfade (`seam_frames`, 2 ms, at high sample rates included).
+const LOOP_JUMP_FADE_CAPACITY: usize = 4096;
+
 pub struct Deck {
     id: DeckId,
     source: Option<Box<dyn DeckSource>>,
@@ -462,6 +479,13 @@ pub struct Deck {
     /// The saved pad whose loop is being played at a resized length, when a size button resizes a
     /// playing pad loop. The pad keeps its original region; this only overrides playback.
     loop_override_pad: Option<usize>,
+    /// Outgoing copy material of a loop restart that jumped to the loop start: it fades out while
+    /// the new loop head fades in over the same few milliseconds, so the jump has no click.
+    loop_jump_out: Vec<f32>,
+    loop_jump_stems: [Vec<f32>; 4],
+    loop_jump_left: usize,
+    loop_jump_total: usize,
+    loop_jump_pos: usize,
     /// Whether loop mode is on. In loop mode **every** saved loop plays: a track can have many, and a
     /// playhead that crosses any of them repeats that one.
     loop_mode: bool,
@@ -679,6 +703,11 @@ impl Deck {
             slip_virtual: 0.0,
             loop_region: None,
             loop_override_pad: None,
+            loop_jump_out: Vec::with_capacity(LOOP_JUMP_FADE_CAPACITY),
+            loop_jump_stems: std::array::from_fn(|_| Vec::with_capacity(LOOP_JUMP_FADE_CAPACITY)),
+            loop_jump_left: 0,
+            loop_jump_total: 0,
+            loop_jump_pos: 0,
             loop_mode: false,
             sync: SyncMode::Off,
             master: false,
@@ -1179,6 +1208,7 @@ impl Deck {
         self.playing = false;
         self.loop_region = None;
         self.loop_override_pad = None;
+        self.clear_loop_jump();
         self.levels = Levels::SILENT;
         self.drop_pending();
         // The file's own rate against the device's: a 44.1 kHz file on a 48 kHz device must come out
@@ -1302,6 +1332,7 @@ impl Deck {
         self.position = 0;
         self.loop_region = None;
         self.loop_override_pad = None;
+        self.clear_loop_jump();
         self.armed.clear();
         self.loop_mode = false;
         self.loop_buffer = None;
@@ -1789,6 +1820,7 @@ impl Deck {
         replacing_active: bool,
         override_pad: Option<usize>,
     ) -> bool {
+        self.clear_loop_jump();
         if region.is_none() {
             let was_repeating = self
                 .armed
@@ -1840,21 +1872,25 @@ impl Deck {
         // when he moves a loop that is already playing. The sound is at `heard`, so the decoder goes there.
         let was_in_copy = self.reading_loop_buffer;
         let heard = self.position();
-        // The copy itself holds the material just behind the sound, so the jump gets the same pre-roll the
-        // loop's wrap gets: without it the stretcher keeps the phases of the place it came from and the
-        // seam of the change is heard as a jump of a loop.
-        let pre_roll = if was_in_copy {
-            self.copy_before(heard)
-        } else {
-            Vec::new()
-        };
         self.reading_loop_buffer = false;
         self.drain_until = None;
         if was_in_copy && region.is_some_and(|region| region.contains(SourceFrame(heard))) {
-            self.seek(heard);
-            if !pre_roll.is_empty() {
-                self.stretcher.seek(&pre_roll);
-            }
+            // Continue the input stream where the copy left it. A seek() here resets the scratch and
+            // the stretcher and ramps from silence, which is heard as a click at the switch: the copy
+            // is already feeding the pipeline, so moving the decoder to the next source frame and
+            // keeping the pipeline alive continues the waveform sample for sample. A prepared copy is
+            // indexed by heard frames; a captured copy records the raw reads, which already include
+            // the key-lock lead.
+            let prepared_copy = self
+                .loop_buffer
+                .as_ref()
+                .is_some_and(|buffer| buffer.prepared);
+            let target = if prepared_copy {
+                self.heard_at(self.position)
+            } else {
+                self.position
+            };
+            self.park_sources_at(target);
         }
         if self.capture_loops {
             self.loop_buffer = region.and_then(|region| self.buffer_for(region));
@@ -1935,8 +1971,126 @@ impl Deck {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let end = current.start.0.saturating_add(length as u64);
         let region = FrameRange::new(current.start.0, end)?;
+        let current_len = current.end.0.saturating_sub(current.start.0);
+        let new_len = region.end.0.saturating_sub(region.start.0);
+        let rate = self.source_rate_of_current() as u32;
+        let fade = self.loop_config.seam_frames(rate);
+        let outside = !region.contains(SourceFrame(self.position()));
+        let buffer_matches = self.loop_buffer.as_ref().is_some_and(|buffer| {
+            buffer.start == region.start.0
+                && buffer.frames() == current_len
+                && (new_len >= current_len
+                    || !buffer.prepared
+                    || new_len + fade as u64 <= current_len)
+        });
+        let prepared_ready = self
+            .loop_buffer
+            .as_ref()
+            .is_some_and(|buffer| buffer.prepared);
+        let copy_resize = self.loop_mode
+            && self.loop_buffers_complete()
+            && current.start == region.start
+            && buffer_matches
+            && (self.reading_loop_buffer || (outside && prepared_ready && new_len <= current_len));
+        if copy_resize {
+            let was_reading = self.reading_loop_buffer;
+            let resized = self.resize_buffered_loop(current, region, pad, fade);
+            if resized.is_some() && !was_reading {
+                self.park_sources_at(self.loop_exit_frame(region.start.0, region.end.0));
+            }
+            return resized;
+        }
+        self.clear_loop_jump();
         if !self.set_loop_with_override(Some(region), true, pad) {
             return None;
+        }
+        Some(region)
+    }
+
+    /// Resize a loop that is playing from its copy without leaving the copy or the audio pipeline.
+    ///
+    /// A shorter loop is served from the same buffer truncated to the new length; the background
+    /// preparer then replaces it with a freshly baked one. If the head is already past the new end,
+    /// playback restarts at the loop head through a short fade from the outgoing material, so the
+    /// jump has no click. A longer loop keeps playing the old copy until its unchanged prefix ends
+    /// (or the freshly prepared copy arrives), then continues on the decoder parked there.
+    fn resize_buffered_loop(
+        &mut self,
+        current: FrameRange,
+        region: FrameRange,
+        pad: Option<usize>,
+        fade: usize,
+    ) -> Option<FrameRange> {
+        let old_len = current.end.0.saturating_sub(current.start.0);
+        let new_len = region.end.0.saturating_sub(region.start.0);
+        if old_len == 0 || new_len == 0 {
+            return None;
+        }
+        let inside = region.contains(SourceFrame(self.position()));
+        let jump = !inside;
+        self.clear_loop_jump();
+        self.drain_until = None;
+        if jump {
+            let fade = fade
+                .min(usize::try_from(old_len / 2).unwrap_or(0))
+                .min(LOOP_JUMP_FADE_CAPACITY / 2);
+            if fade > 0 {
+                let old_offset = if self.reading_loop_buffer {
+                    self.position().saturating_sub(current.start.0)
+                } else {
+                    self.read_at(self.position())
+                        .saturating_sub(current.start.0)
+                }
+                .min(old_len.saturating_sub(1));
+                self.fill_loop_jump(old_offset, fade);
+                self.loop_jump_left = fade;
+                self.loop_jump_total = fade;
+                self.loop_jump_pos = 0;
+            }
+        }
+        if new_len < old_len {
+            let keep = usize::try_from(new_len).ok()?.checked_mul(2)?;
+            if let Some(buffer) = self.loop_buffer.as_mut() {
+                buffer.data.truncate(keep);
+                buffer.captured = buffer.captured.min(new_len);
+                buffer.prepared = false;
+            }
+            for lane in self.stem_loop_buffers.iter_mut().flatten() {
+                lane.data.truncate(keep);
+                lane.captured = lane.captured.min(new_len);
+                lane.prepared = false;
+            }
+            // The copy now ends at the new shorter end, so any later loop exit hands over there
+            // instead of at the old exit the decoder was parked at.
+            if let Some(exit) = self
+                .loop_buffer
+                .as_ref()
+                .map(|buffer| self.buffer_exit_frame(buffer))
+            {
+                self.park_sources_at(exit);
+            }
+        } else if new_len > old_len {
+            // Keep playing the old copy while it still holds original audio. If the new prepared
+            // buffer has not arrived by the unchanged prefix's end, hand over there to the decoder
+            // parked for exactly that point.
+            self.drain_until = self
+                .loop_buffer
+                .as_ref()
+                .map(|buffer| self.buffer_exit_frame(buffer));
+        } else {
+            self.drain_until = None;
+        }
+        self.loop_region = Some(region);
+        self.loop_override_pad = pad;
+        self.loop_mode = true;
+        self.reading_loop_buffer = true;
+        self.loop_prep_asked = None;
+        self.rebuild_armed();
+        if jump {
+            // Reader offsets are heard frames; clear the read-ahead backlog so the new loop head
+            // starts at offset zero and the published clock stands at the loop start.
+            self.position = self.read_at(region.start.0);
+            self.scratch_frames = 0;
         }
         Some(region)
     }
@@ -2097,6 +2251,12 @@ impl Deck {
             prepared: true,
         });
         let old_stems = std::mem::replace(&mut self.stem_loop_buffers, prepared_stems);
+        if self.loop_mode && self.reading_loop_buffer {
+            // A resized loop waiting at its old copy can now use the new full-length copy; its
+            // baked tail also moves where a later loop exit hands back to the decoder.
+            self.drain_until = None;
+            self.park_sources_at(self.loop_exit_frame(region.start.0, region.end.0));
+        }
         self.seam_fade_in = 0;
         self.seam_faded = 0;
         Some(RetiredLoopBuffers {
@@ -2153,31 +2313,78 @@ impl Deck {
         })
     }
 
-    /// The material of the copy just before `frame`, for the stretcher's pre-roll after a jump.
-    ///
-    /// The copy is the one place where the frames behind the play head are certainly in memory: the decoder
-    /// is ahead, and reading backwards from it is not something the audio callback may do.
-    fn copy_before(&self, frame: u64) -> Vec<f32> {
-        let Some(buffer) = self.loop_buffer.as_ref() else {
-            return Vec::new();
-        };
-        let want = self.stretcher.seek_frames();
-        let end = frame.min(buffer.start.saturating_add(buffer.frames()));
-        let start = end.saturating_sub(want as u64).max(buffer.start);
-        let Some(from) =
-            (start.checked_sub(buffer.start)).and_then(|offset| usize::try_from(offset).ok())
-        else {
-            return Vec::new();
-        };
-        let Some(to) =
-            (end.checked_sub(buffer.start)).and_then(|offset| usize::try_from(offset).ok())
-        else {
-            return Vec::new();
-        };
-        if to <= from || to * 2 > buffer.data.len() {
-            return Vec::new();
+    fn clear_loop_jump(&mut self) {
+        self.loop_jump_out.clear();
+        for lane in &mut self.loop_jump_stems {
+            lane.clear();
         }
-        buffer.data[from * 2..to * 2].to_vec()
+        self.loop_jump_left = 0;
+        self.loop_jump_total = 0;
+        self.loop_jump_pos = 0;
+    }
+
+    /// Capture the outgoing copy material a restart fades away from, without allocating.
+    fn fill_loop_jump(&mut self, old_offset: u64, fade: usize) {
+        let Self {
+            loop_buffer,
+            stem_loop_buffers,
+            loop_jump_out,
+            loop_jump_stems,
+            ..
+        } = self;
+        loop_jump_out.clear();
+        if let Some(buffer) = loop_buffer.as_ref() {
+            fill_ring_frames(buffer, old_offset, fade, loop_jump_out);
+        }
+        for lane in 0..4 {
+            let out = &mut loop_jump_stems[lane];
+            out.clear();
+            if let Some(buffer) = stem_loop_buffers[lane].as_ref() {
+                fill_ring_frames(buffer, old_offset, fade, out);
+            } else {
+                out.resize(fade * 2, 0.0);
+            }
+        }
+    }
+
+    /// Fade a loop restart from the outgoing copy into the loop head, sample for sample.
+    fn apply_loop_jump_fade(&mut self, out: &mut [f32], frames: usize) {
+        if self.loop_jump_left == 0 || self.loop_jump_total == 0 || frames == 0 {
+            return;
+        }
+        let available = self.loop_jump_out.len() / 2;
+        let take = frames
+            .min(self.loop_jump_left)
+            .min(available.saturating_sub(self.loop_jump_pos));
+        if take == 0 {
+            self.clear_loop_jump();
+            return;
+        }
+        let total = self.loop_jump_total as f32;
+        let start = self.loop_jump_pos;
+        for index in 0..take {
+            let share = ((start + index + 1) as f32 / total).clamp(0.0, 1.0);
+            let angle = share * std::f32::consts::FRAC_PI_2;
+            let (out_gain, in_gain) = (angle.cos(), angle.sin());
+            let into = (start + index) * 2;
+            for channel in 0..2 {
+                out[index * 2 + channel] = out[index * 2 + channel] * in_gain
+                    + self.loop_jump_out[into + channel] * out_gain;
+            }
+            for lane in 0..4 {
+                let old = &self.loop_jump_stems[lane];
+                for channel in 0..2 {
+                    let old_sample = old.get(into + channel).copied().unwrap_or(0.0);
+                    let target = &mut self.stem_scratch[lane][index * 2 + channel];
+                    *target = *target * in_gain + old_sample * out_gain;
+                }
+            }
+        }
+        self.loop_jump_pos += take;
+        self.loop_jump_left -= take;
+        if self.loop_jump_left == 0 {
+            self.clear_loop_jump();
+        }
     }
 
     /// Replace the last seam frames of a decoder read with the prepared buffer's baked tail.
@@ -2495,6 +2702,7 @@ impl Deck {
         if let Some(region) = self.pad_loops[slot] {
             // The pad's loop is already saved, so it is armed by the mode rather than copied into the
             // button's slot: one loop, one region on the strip.
+            self.clear_loop_jump();
             self.loop_mode = true;
             self.loop_region = None;
             self.loop_override_pad = None;
@@ -3564,8 +3772,11 @@ impl Deck {
                 self.reading_loop_buffer = false;
                 self.drain_until = None;
                 self.loop_buffer = None;
+                self.clear_loop_jump();
                 self.stem_loop_buffers = std::array::from_fn(|_| None);
-                self.loop_prep_asked = None;
+                if self.loop_region.is_none() {
+                    self.loop_prep_asked = None;
+                }
             }
             if self.reading_loop_buffer
                 && let Some(filled) = self.read_loop_buffer(&mut out[written * 2..])
@@ -3894,6 +4105,7 @@ impl Deck {
                 }
             }
         }
+        self.apply_loop_jump_fade(out, take);
         self.mix_stem_lanes(out, take);
         Some(take)
     }
@@ -3993,6 +4205,7 @@ impl Deck {
             // needs no seek because it never jumps.
             self.stats.loop_wraps += wraps;
         }
+        self.apply_loop_jump_fade(out, written);
         self.mix_stem_lanes(out, written);
         Some(written)
     }

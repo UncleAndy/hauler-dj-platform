@@ -3814,3 +3814,234 @@ fn a_beat_jump_outside_the_loop_leaves_loop_mode_and_lands_there() {
     assert_eq!(deck.loop_region(), None, "the unsaved loop disappears");
     assert!(deck.active_loops().is_empty());
 }
+
+/// Resize a prepared or captured loop while its copy is playing, and return the largest sample
+/// step around the switch. A click is a step far above the tone's own slope (about 0.0288).
+fn measure_loop_resize(
+    prepared: bool,
+    keylock: bool,
+    old_frames: usize,
+    advance: usize,
+    beats: u32,
+    first_pass: bool,
+) -> (f32, FrameRange, u64, u64) {
+    let rate = 48_000u32;
+    let start = 24_000u64;
+    let mut deck = tone_deck(4_000_000);
+    deck.set_keylock(keylock);
+    deck.set_beat_grid(BeatGrid::single(120.0, start).expect("grid"));
+    let sample = |frame: u64| {
+        (std::f64::consts::TAU * 440.0 * frame as f64 / f64::from(rate)).sin() as f32 * 0.5
+    };
+    let old_region = FrameRange::new(start, start + old_frames as u64).expect("old");
+    let fade = deck.loop_config().seam_frames(rate) as u64;
+    let material: Vec<f32> = (start..start + old_frames as u64)
+        .flat_map(|f| {
+            let v = sample(f);
+            [v, v]
+        })
+        .collect();
+    let pre_roll: Vec<f32> = (start - fade..start)
+        .flat_map(|f| {
+            let v = sample(f);
+            [v, v]
+        })
+        .collect();
+    let baked = bake_loop_seam(&material, &pre_roll, fade as usize, SeamShape::EqualGain);
+    assert!(deck.set_loop(Some(old_region)));
+    if prepared {
+        deck.set_loop_capture(false);
+        assert!(
+            deck.install_prepared_loop(old_region, baked, std::array::from_fn(|_| None))
+                .is_some()
+        );
+    }
+    deck.seek(start);
+    deck.play();
+    if !first_pass {
+        let _ = render_frames(&mut deck, old_frames);
+    }
+    let before = render_frames(&mut deck, advance);
+    let position = deck.position();
+    let resized = deck
+        .loop_by_beats(position, beats)
+        .expect("the loop resizes");
+    let after_position = deck.position();
+    let after = render_frames(&mut deck, 30_000);
+    let mut stream = Vec::with_capacity(2000 + after.len());
+    stream.extend_from_slice(&before[before.len().saturating_sub(2000)..]);
+    stream.extend_from_slice(&after);
+    let mono: Vec<f32> = stream.chunks_exact(2).map(|f| f[0]).collect();
+    let mut worst = 0.0f32;
+    for i in 1..mono.len() {
+        worst = worst.max((mono[i] - mono[i - 1]).abs());
+    }
+    (worst, resized, position, after_position)
+}
+
+#[test]
+fn shrinking_a_playing_loop_inside_its_new_length_does_not_click() {
+    for prepared in [true, false] {
+        for keylock in [true, false] {
+            let (worst, resized, position, _) =
+                measure_loop_resize(prepared, keylock, 96_000, 20_000, 2, false);
+            assert_eq!(resized.len(), 2 * 24_000);
+            assert!(
+                resized.contains(dj_domain::SourceFrame(position)),
+                "the head stays inside the shorter loop"
+            );
+            assert!(
+                worst < 0.05,
+                "prepared {prepared}, keylock {keylock}: resize step {worst:.4} is a click"
+            );
+        }
+    }
+}
+
+#[test]
+fn restarting_a_shorter_loop_past_its_end_does_not_click() {
+    for prepared in [true, false] {
+        for keylock in [true, false] {
+            let (worst, resized, _, _) =
+                measure_loop_resize(prepared, keylock, 96_000, 70_000, 2, false);
+            assert_eq!(resized.len(), 2 * 24_000);
+            assert_eq!(resized.start.0, 24_000, "the resized loop keeps its start");
+            assert!(
+                worst < 0.05,
+                "prepared {prepared}, keylock {keylock}: restart step {worst:.4} is a click"
+            );
+        }
+    }
+}
+
+#[test]
+fn growing_a_playing_loop_does_not_click() {
+    for prepared in [true, false] {
+        for keylock in [true, false] {
+            let (worst, resized, position, _) =
+                measure_loop_resize(prepared, keylock, 48_000, 20_000, 4, false);
+            assert_eq!(resized.len(), 4 * 24_000);
+            assert_eq!(resized.start.0, 24_000);
+            assert!(resized.contains(dj_domain::SourceFrame(position)));
+            assert!(
+                worst < 0.05,
+                "prepared {prepared}, keylock {keylock}: growing step {worst:.4} is a click"
+            );
+        }
+    }
+}
+
+#[test]
+fn restarting_a_prepared_loop_before_its_first_wrap_does_not_click() {
+    for keylock in [true, false] {
+        let (worst, resized, _, after_position) =
+            measure_loop_resize(true, keylock, 96_000, 70_000, 2, true);
+        assert_eq!(resized.len(), 2 * 24_000);
+        assert_eq!(resized.start.0, 24_000);
+        assert_eq!(
+            after_position, resized.start.0,
+            "the head is put back on the loop start"
+        );
+        assert!(
+            resized.contains(dj_domain::SourceFrame(after_position)),
+            "the head stands inside the shorter loop"
+        );
+        assert!(
+            worst < 0.05,
+            "keylock {keylock}: first-pass restart step {worst:.4} is a click"
+        );
+    }
+}
+
+#[test]
+fn leaving_a_resized_loop_does_not_click() {
+    let rate = 48_000u32;
+    let start = 24_000u64;
+    let old_frames = 96_000usize;
+    let new_frames = 48_000usize;
+    for install_new in [false, true] {
+        for keylock in [true, false] {
+            let mut deck = tone_deck(4_000_000);
+            deck.set_keylock(keylock);
+            deck.set_loop_capture(false);
+            deck.set_beat_grid(BeatGrid::single(120.0, start).expect("grid"));
+            let sample = |frame: u64| {
+                (std::f64::consts::TAU * 440.0 * frame as f64 / f64::from(rate)).sin() as f32 * 0.5
+            };
+            let old_region = FrameRange::new(start, start + old_frames as u64).expect("old");
+            let fade = deck.loop_config().seam_frames(rate) as u64;
+            let material: Vec<f32> = (start..start + old_frames as u64)
+                .flat_map(|f| {
+                    let v = sample(f);
+                    [v, v]
+                })
+                .collect();
+            let pre_roll: Vec<f32> = (start - fade..start)
+                .flat_map(|f| {
+                    let v = sample(f);
+                    [v, v]
+                })
+                .collect();
+            let baked = bake_loop_seam(&material, &pre_roll, fade as usize, SeamShape::EqualGain);
+            assert!(deck.set_loop(Some(old_region)));
+            assert!(
+                deck.install_prepared_loop(old_region, baked, std::array::from_fn(|_| None))
+                    .is_some()
+            );
+            deck.seek(start);
+            deck.play();
+            let _ = render_frames(&mut deck, old_frames);
+            let _ = render_frames(&mut deck, 20_000);
+            let resized = deck.loop_by_beats(deck.position(), 2).expect("resize");
+            if install_new {
+                let material_new: Vec<f32> = (start..start + new_frames as u64)
+                    .flat_map(|f| {
+                        let v = sample(f);
+                        [v, v]
+                    })
+                    .collect();
+                let baked_new = bake_loop_seam(
+                    &material_new,
+                    &pre_roll,
+                    fade as usize,
+                    SeamShape::EqualGain,
+                );
+                assert!(
+                    deck.install_prepared_loop(resized, baked_new, std::array::from_fn(|_| None))
+                        .is_some()
+                );
+            }
+            let _ = render_frames(&mut deck, 5_000);
+            let before = render_frames(&mut deck, 2_000);
+            let pos_before_off = deck.position();
+            deck.set_loop_mode(false);
+            let after = render_frames(&mut deck, 40_000);
+            let mut stream = Vec::new();
+            stream.extend_from_slice(&before[before.len().saturating_sub(2000)..]);
+            stream.extend_from_slice(&after);
+            let mono: Vec<f32> = stream.chunks_exact(2).map(|f| f[0]).collect();
+            let mut worst = 0.0f32;
+            let mut at = 0usize;
+            for i in 1..mono.len() {
+                let step = (mono[i] - mono[i - 1]).abs();
+                if step > worst {
+                    worst = step;
+                    at = i;
+                }
+            }
+            assert!(!deck.loop_mode(), "loop mode must be off");
+            assert!(
+                deck.loop_region().is_none(),
+                "the unsaved resized loop must disappear"
+            );
+            assert!(
+                deck.position() > pos_before_off,
+                "the track continues after the loop exit"
+            );
+            assert!(
+                worst < 0.05,
+                "install_new {install_new}, keylock {keylock}: exit step {worst:.4} at {at} is a click"
+            );
+        }
+    }
+}
