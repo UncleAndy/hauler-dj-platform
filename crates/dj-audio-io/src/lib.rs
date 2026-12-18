@@ -968,7 +968,10 @@ impl CueOutput {
         let priority_state = std::sync::Arc::new(AtomicU8::new(0));
         let callback_priority_state = std::sync::Arc::clone(&priority_state);
         let data_fn = move |buffer: &mut [f32], _: &cpal::OutputCallbackInfo| {
-            if callback_priority_state.swap(1, Ordering::AcqRel) == 0 {
+            if callback_priority_state
+                .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
                 if dj_priority::apply_realtime(realtime_priority).is_err() {
                     let _ = dj_priority::apply_audio_fallback();
                 }
@@ -1145,7 +1148,11 @@ impl LiveOutput {
         let data_fn = move |buffer: &mut [f32], _: &cpal::OutputCallbackInfo| {
             // Ask for the audio thread's real-time class on the first block, once. The
             // fallback keeps the callback at normal priority if the privilege is missing.
-            if callback_counters.priority_state.swap(1, Ordering::AcqRel) == 0 {
+            if callback_counters
+                .priority_state
+                .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
                 match dj_priority::apply_realtime(realtime_priority) {
                     Ok(()) => callback_counters.priority_state.store(2, Ordering::Release),
                     Err(error) => {
