@@ -1,6 +1,6 @@
 # Hauler DJ 0.3.4
 
-**Loops enter and leave cleanly, the audio and UI can be given separate priorities, and ordinary Analyze now measures loudness correction.** 0.3.3 brought stems, the Detailed analyzer, playlist planning and ready MIDI layouts. This release tightens the behaviour around live loop transitions, real-time scheduling, level matching and the window chrome.
+**Loops enter and leave cleanly, loop sizes include 1/4 and 1/2, beat jumps land on time, the audio and UI can be given separate priorities, and ordinary Analyze now measures loudness correction.** 0.3.3 brought stems, the Detailed analyzer, playlist planning and ready MIDI layouts. This release tightens the behaviour around live loop transitions, beat jumps, real-time scheduling, level matching and the window chrome.
 
 ## Loops in the deck
 
@@ -60,4 +60,4 @@ Sizes and checksums are the assets themselves and `SHA256SUMS`, not a table here
 
 - `cargo test --workspace --no-fail-fast` — 232 test sets, 1555 tests, all passed.
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` — clean.
-- QML shell build and `scripts/ui.sh --smoke` — passed on the final UI change (`c33e3245`).
+- QML shell build and `scripts/ui.sh --smoke` — passed on the final UI change (`952b6d8c`).
