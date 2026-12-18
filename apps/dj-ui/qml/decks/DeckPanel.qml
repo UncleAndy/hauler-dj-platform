@@ -1225,13 +1225,9 @@ Pane {
                     // a pending or an active loop, and dots that arrive under the hand widen the button.
                     text: qsTr("Loop")
                     font.pixelSize: 11
-                    // The text follows the face: a loop that is only remembered has edges on the strip,
-                    // not a lit button, and text meant for the accent reads as a smudge on the raised one.
-                    // On the raised face the accent reads as "the loop will land on the grid": the mode is
-                    // global now, and its switch is in the mixer, so the deck says what it is doing.
-                    color: panel.loopPending || active
-                           ? UiSettings.themeTextOnAccent
-                           : (UiSettings.snapGrid ? UiSettings.themeAccent : UiSettings.themeText)
+                    // The caption uses the same theme text as the neighbouring transport buttons,
+                    // whether the face is raised or lit by an active loop.
+                    color: UiSettings.themeText
                 }
 
                 MouseArea {
