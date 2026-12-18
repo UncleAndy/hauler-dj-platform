@@ -1512,10 +1512,11 @@ impl Deck {
         // A playhead inside the captured copy must finish it rather than be yanked back to the source:
         // switching a mode off is not a reason to make a sound.
         if !enabled && self.reading_loop_buffer && self.drain_until.is_none() {
-            self.drain_until = self
+            let drain = self
                 .loop_buffer
                 .as_ref()
-                .map(|buffer| buffer.start.saturating_add(buffer.frames()));
+                .map(|buffer| self.buffer_exit_frame(buffer));
+            self.drain_until = drain;
         }
         if !enabled && was_repeating {
             self.leave_repeat_for_the_virtual_head();
@@ -1622,6 +1623,80 @@ impl Deck {
             .or(self.loop_region)
     }
 
+    /// The source frame where a prepared loop hands playback back to the ordinary track.
+    ///
+    /// The last `seam_frames` of a prepared buffer are baked toward the loop's pre-roll, so they
+    /// are not the original continuation of the track. The unchanged prefix ends here; switching to
+    /// the decoder at this frame joins the two original sample streams without a step.
+    fn loop_exit_frame(&self, start: u64, end: u64) -> u64 {
+        let frames = end.saturating_sub(start);
+        let source_rate = self
+            .source
+            .as_ref()
+            .map_or(self.output_rate, |source| source.sample_rate());
+        let frames_usize = usize::try_from(frames).unwrap_or(usize::MAX);
+        let fade = self
+            .loop_config
+            .seam_frames(source_rate)
+            .min(frames_usize / 2) as u64;
+        end.saturating_sub(fade)
+    }
+
+    /// The frame where draining a captured buffer hands over to the decoder.
+    fn buffer_exit_frame(&self, buffer: &LoopBuffer) -> u64 {
+        let end = buffer.start.saturating_add(buffer.frames());
+        if buffer.prepared {
+            self.loop_exit_frame(buffer.start, end)
+        } else {
+            end
+        }
+    }
+
+    /// Consume `frames` from the parked decoder and stems without producing sound.
+    ///
+    /// This is only used when a prepared loop is switched off while its already-baked tail is
+    /// sounding: the decoder was parked at the start of that tail, and must move to the current
+    /// heard frame before the original track resumes.
+    fn skip_sources(&mut self, mut frames: u64) {
+        let capacity = self.stem_scratch[0].len() / 2;
+        if capacity == 0 {
+            return;
+        }
+        while frames > 0 {
+            let take = usize::try_from(frames.min(capacity as u64)).unwrap_or(capacity);
+            if take == 0 {
+                break;
+            }
+            let scratch = &mut self.stem_scratch[0][..take * 2];
+            let mut got = 0usize;
+            if let Some(source) = self.source.as_mut() {
+                while got < take {
+                    let slice = &mut scratch[..(take - got) * 2];
+                    match source.read(slice) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => got += read.min(take - got),
+                    }
+                }
+            } else {
+                break;
+            }
+            for source in self.stems.iter_mut().flatten() {
+                let mut lane_got = 0usize;
+                while lane_got < got {
+                    let slice = &mut scratch[..(got - lane_got) * 2];
+                    match source.read(slice) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => lane_got += read.min(got - lane_got),
+                    }
+                }
+            }
+            if got == 0 {
+                break;
+            }
+            frames -= got as u64;
+        }
+    }
+
     /// Activate or clear a loop. The region is in source frames.
     ///
     /// An active loop engages when the playhead reaches its end and then repeats `start..end`. A
@@ -1669,11 +1744,14 @@ impl Deck {
         if self.reading_loop_buffer && region.is_none() {
             self.loop_region = None;
             // The region is gone, so the copy must stop repeating: the drain below runs it out once.
+            // A prepared buffer is drained only through its unchanged prefix; its baked tail is not
+            // the material the main track continues with.
             self.rebuild_armed();
-            self.drain_until = self
+            let drain = self
                 .loop_buffer
                 .as_ref()
-                .map(|buffer| buffer.start.saturating_add(buffer.frames()));
+                .map(|buffer| self.buffer_exit_frame(buffer));
+            self.drain_until = drain;
             return true;
         }
         self.loop_region = region;
@@ -3353,7 +3431,8 @@ impl Deck {
             // A prepared loop starts on the input stream as soon as the decoder's read head reaches
             // the loop start (the heard head may still be the key-lock delay behind it). That keeps the
             // material fed to the stretcher continuous — the loop's baked tail joins its head with no
-            // seek to reset the vocoder — and parks the decoder at the loop end for the eventual drain.
+            // seek to reset the vocoder — and parks the decoder where the unchanged prefix ends, so
+            // switching the loop off can return to the main track without a step.
             if !self.reading_loop_buffer
                 && let Some(region) = self.armed_loop_at(self.heard_at(self.position))
                 && self.position >= region.start.0
@@ -3366,7 +3445,7 @@ impl Deck {
                         && buffer.frames() == region.end.0.saturating_sub(region.start.0)
                 })
             {
-                let end_read = self.read_at(region.end.0);
+                let exit_read = self.read_at(self.loop_exit_frame(region.start.0, region.end.0));
                 // A fresh seek to the loop start has consumed no decoder material yet; start the
                 // input stream at the loop's own head. Mid-pass switching continues the source read
                 // head, so the buffer starts at the frame the decoder would have read next.
@@ -3376,7 +3455,7 @@ impl Deck {
                 if !fresh_at_start {
                     self.position = self.read_at(self.position);
                 }
-                self.park_sources_at(end_read);
+                self.park_sources_at(exit_read);
             }
             // Once the loop has been captured, the seam is a copy: no seek, no gap (ADR-0009).
             if self.reading_loop_buffer
@@ -3384,6 +3463,12 @@ impl Deck {
                 && self.heard_at(self.position) >= until
             {
                 // The copy is played out; the decoder is exactly here, so nothing is repeated or lost.
+                // If the loop was switched off inside the last baked frames, the decoder still stands
+                // at the start of the unchanged prefix: move it to the current heard frame first.
+                let excess = self.heard_at(self.position).saturating_sub(until);
+                if excess > 0 {
+                    self.skip_sources(excess);
+                }
                 self.reading_loop_buffer = false;
                 self.drain_until = None;
                 self.loop_buffer = None;
@@ -3750,10 +3835,25 @@ impl Deck {
             }
             offset = 0;
         }
+        let limit = if wrapping {
+            frames
+        } else if let Some(until) = self.drain_until {
+            usize::try_from(until.saturating_sub(start))
+                .unwrap_or(frames)
+                .min(frames)
+        } else {
+            frames
+        };
+        if offset >= limit {
+            return Some(0);
+        }
         let mut written = 0usize;
         let mut wraps = 0u64;
         while written < want {
-            let take = (frames - offset).min(want - written);
+            if offset >= limit {
+                break;
+            }
+            let take = (limit - offset).min(want - written);
             out[written * 2..(written + take) * 2]
                 .copy_from_slice(&buffer.data[offset * 2..(offset + take) * 2]);
             for lane in 0..4 {

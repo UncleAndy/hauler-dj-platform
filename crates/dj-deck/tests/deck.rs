@@ -3160,6 +3160,119 @@ fn baking_a_loop_seam_keeps_the_length_and_joins_the_pre_roll() {
 }
 
 #[test]
+fn switching_a_prepared_loop_off_returns_to_the_main_track_without_a_step() {
+    // The prepared buffer is only seamless while it repeats. Its last baked frames lead back to the
+    // loop's pre-roll, not forward into the track: switching loop mode off mid-loop must leave that
+    // tail and hand the original track back at the unchanged prefix's end, with no seek.
+    for in_baked_tail in [false, true] {
+        let frames = 2_000usize;
+        let fade = 44usize;
+        let start = 1_000u64;
+        let end = 3_000u64;
+        let source = ramp_material(10_000);
+        let mut deck = Deck::new(DeckId::A);
+        deck.set_output_rate(44_100);
+        deck.set_keylock(false);
+        deck.attach(
+            Box::new(CachedSource::new(std::sync::Arc::clone(&source), 44_100)),
+            None,
+        );
+        let region = FrameRange::new(start, end).expect("region");
+        assert!(deck.set_loop(Some(region)));
+        let material = source[start as usize * 2..end as usize * 2].to_vec();
+        let pre_roll = source[(start as usize - fade) * 2..start as usize * 2].to_vec();
+        let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+        assert!(
+            deck.install_prepared_loop(region, baked, std::array::from_fn(|_| None))
+                .is_some()
+        );
+        deck.seek(start);
+        assert!(deck.play());
+        let _ = render_frames(&mut deck, frames);
+        assert_eq!(deck.position(), start);
+
+        let advance = if in_baked_tail { frames - 10 } else { 600 };
+        let _ = render_frames(&mut deck, advance);
+        let from = start + advance as u64;
+        assert_eq!(deck.position(), from);
+        let seeks_before = deck.stats().seeks;
+        deck.set_loop_mode(false);
+        let after = render_frames(&mut deck, 2 * frames);
+        for frame in 0..2 * frames {
+            let expected = (from + frame as u64) as f32;
+            assert!(
+                (after[frame * 2] - expected).abs() < 1e-2,
+                "in_baked_tail={in_baked_tail} frame {frame}: expected {expected}, got {}",
+                after[frame * 2]
+            );
+        }
+        assert_eq!(
+            deck.stats().seeks,
+            seeks_before,
+            "switching loop mode off must not seek"
+        );
+        assert_eq!(deck.position(), from + 2 * frames as u64);
+        assert!(!deck.loop_is_buffered());
+    }
+}
+
+#[test]
+fn switching_a_prepared_loop_off_under_the_key_lock_does_not_click() {
+    // The same handover with the stretcher in the path must not knock when the parked decoder takes
+    // over from the prepared buffer's unchanged prefix, or inside its already-baked tail.
+    for in_baked_tail in [false, true] {
+        let mut deck = tone_deck(4_000_000);
+        deck.set_keylock(true);
+        let start = 48_000usize;
+        let frames = 24_000usize;
+        let region = FrameRange::new(start as u64, (start + frames) as u64).expect("region");
+        let fade = deck.loop_config().seam_frames(48_000);
+        let sample = |frame: usize| {
+            (std::f64::consts::TAU * 440.0 * frame as f64 / 48_000.0).sin() as f32 * 0.5
+        };
+        let material: Vec<f32> = (start..start + frames)
+            .flat_map(|frame| {
+                let value = sample(frame);
+                [value, value]
+            })
+            .collect();
+        let pre_roll: Vec<f32> = (start - fade..start)
+            .flat_map(|frame| {
+                let value = sample(frame);
+                [value, value]
+            })
+            .collect();
+        let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+        assert!(deck.set_loop(Some(region)));
+        assert!(
+            deck.install_prepared_loop(region, baked, std::array::from_fn(|_| None))
+                .is_some()
+        );
+        deck.seek(start as u64);
+        assert!(deck.play());
+        let _ = render_frames(&mut deck, frames);
+        let advance = if in_baked_tail { frames - 10 } else { 6_000 };
+        let before = render_frames(&mut deck, advance);
+        let last_before = *before.last().expect("the loop sounded before the switch");
+        deck.set_loop_mode(false);
+        let after = render_frames(&mut deck, frames);
+        let mut stream = Vec::with_capacity(after.len() + 1);
+        stream.push(last_before);
+        stream.extend_from_slice(&after);
+        let worst = biggest_step(&stream);
+        eprintln!("MEASURE keylocked prepared loop exit (tail {in_baked_tail}): worst {worst:.4}");
+        assert!(
+            worst < 0.05,
+            "the prepared loop exit knocks under the key lock (tail {in_baked_tail}): step {worst:.3}"
+        );
+        assert!(
+            after.chunks_exact(2).any(|frame| frame[0].abs() > 0.1),
+            "the main track must sound after the exit"
+        );
+    }
+}
+
+#[test]
 fn a_prepared_loop_repeats_with_its_exact_period() {
     let frames = 2_000usize;
     let fade = 44usize;
