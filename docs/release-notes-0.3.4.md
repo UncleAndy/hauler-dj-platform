@@ -18,6 +18,7 @@
 
 ## Analysis and library
 
+- **Ordinary analysis has its own collection command.** `dj-engine --analyze-collection [--jobs N] [--model-jobs N] [--force]` walks indexed tracks and runs Base analysis (tempo, key and loudness correction) with parallel workers and a bounded number of tempo/key model sessions. Without `--force` it resumes with tracks that have no Base analysis yet; with `--force` it re-measures every track except locked ones. Detailed features already stored beside a track are left untouched.
 - **Normal Analyze measures and stores the loudness correction.** A normal Analyze pass now runs gated loudness beside tempo and key and writes `auto_gain_db`; Detailed analysis fills the same field through the common Base path. Re-analysis reuses a stored correction unless forced.
 - **Unmeasured tracks show no invented gain.** A track loaded without analysis publishes no correction and plays at unity instead of displaying 0 dB as if it had been measured; the next load uses the stored correction once analysis has run.
 
@@ -50,6 +51,6 @@ Sizes and checksums are the assets themselves and `SHA256SUMS`, not a table here
 
 ## Verified
 
-- `cargo test --workspace --no-fail-fast` — 231 test sets, 1532 tests, all passed.
+- `cargo test --workspace --no-fail-fast` — 232 test sets, 1534 tests, all passed.
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` — clean.
 - QML shell build and `scripts/ui.sh --smoke` — passed on the final UI change (`c33e3245`).

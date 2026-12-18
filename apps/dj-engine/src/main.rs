@@ -79,6 +79,8 @@ Usage:
   dj-engine --rebuild-index ROOT...     make the index out of the .djmeta records and exit
   dj-engine --analyze-detailed-collection [--jobs N] [--model-jobs N]
                                           analyze tracks not yet at Detailed level and exit
+  dj-engine --analyze-collection [--jobs N] [--model-jobs N] [--force]
+                                          analyze tracks not yet at Base level and exit
 
 Defaults: socket $XDG_RUNTIME_DIR/hauler-dj-engine.sock on Linux, named pipe hauler-dj-engine-<user> on
           Windows; null sink, 48 kHz, block 256.
@@ -100,6 +102,9 @@ one gigabyte, which holds four ten-minute tracks at 48 kHz); zero turns it off.
 blocked by the audio backend, so a stop must also be possible without one.
 --analyze-detailed-collection runs Detailed analysis over indexed tracks. Existing detailed/deep
 levels and locked tracks are skipped; rerunning resumes the remaining tracks.
+--analyze-collection runs ordinary Base analysis (tempo, key and loudness correction) over indexed
+tracks. Existing Base/Detailed records and locked tracks are skipped; --force re-measures every
+unlocked track even when it was analysed before, and keeps any Detailed features already stored.
 --jobs N sets the number of parallel workers for that command (default 1).
 --model-jobs N sets the number of independent ONNX sessions per model for that command
 (default 1; extra sessions multiply model VRAM use, so raise it only with GPU headroom).
@@ -998,6 +1003,192 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
     }
 }
 
+/// Run ordinary Base analysis over indexed tracks.
+///
+/// Without `force` only tracks with no Base analysis yet are selected; `force` re-measures every
+/// unlocked track. Locked tracks are skipped in both modes. Detailed features already stored in a
+/// record are kept: each Base write starts from the record on disk and changes only Base fields.
+fn analyze_collection(jobs: usize, model_jobs: usize, force: bool) -> Result<(), String> {
+    use dj_library::index::{Index, PageQuery};
+
+    const PAGE_SIZE: usize = 512;
+    let index = Index::open_default().map_err(|error| format!("index: {error}"))?;
+    let store = dj_library::Store::with_default_mirror();
+    let mut offset = 0usize;
+    let mut already_done = 0usize;
+    let mut locked = 0usize;
+    let mut pending = Vec::new();
+    let mut page = index
+        .page(&PageQuery {
+            offset,
+            limit: PAGE_SIZE,
+            ..PageQuery::default()
+        })
+        .map_err(|error| format!("collection page at {offset}: {error}"))?;
+    let total = page.total;
+
+    loop {
+        for row in &page.rows {
+            match base_collection_choice(&row.analysis_level, row.analysis_lock, force) {
+                Some(BaseCollectionChoice::Analyze) => pending.push(row.path.clone()),
+                Some(BaseCollectionChoice::AlreadyDone) => already_done += 1,
+                Some(BaseCollectionChoice::Locked) => locked += 1,
+                None => {
+                    return Err(format!(
+                        "unknown analysis level {:?} for {}",
+                        row.analysis_level, row.path
+                    ));
+                }
+            }
+        }
+        offset += page.rows.len();
+        if page.rows.is_empty() || offset >= total {
+            break;
+        }
+        page = index
+            .page(&PageQuery {
+                offset,
+                limit: PAGE_SIZE,
+                ..PageQuery::default()
+            })
+            .map_err(|error| format!("collection page at {offset}: {error}"))?;
+    }
+
+    println!(
+        "dj-engine: Base collection run: {total} indexed, {already_done} already analyzed, {locked} locked, {} pending",
+        pending.len()
+    );
+    if pending.is_empty() {
+        println!("dj-engine: no pending tracks");
+        return Ok(());
+    }
+
+    let pending_total = pending.len();
+    let workers = jobs.min(pending_total).max(1);
+    println!(
+        "dj-engine: using {workers} worker(s) (requested --jobs {jobs}, model sessions {model_jobs})"
+    );
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let skipped = std::sync::atomic::AtomicUsize::new(0);
+    let completed = std::sync::atomic::AtomicUsize::new(0);
+    let failed = Mutex::new(Vec::<String>::new());
+    let started = Instant::now();
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let pending = &pending;
+            let store = &store;
+            let next = &next;
+            let skipped = &skipped;
+            let completed = &completed;
+            let failed = &failed;
+            scope.spawn(move || {
+                loop {
+                    let position = next.fetch_add(1, Ordering::Relaxed);
+                    if position >= pending_total {
+                        break;
+                    }
+                    let path = &pending[position];
+                    let music = std::path::Path::new(path);
+                    if dj_engine::meta::analysis_locked(store, volume(), root(), music) {
+                        println!(
+                            "dj-engine: [{}/{}] skipped locked: {path}",
+                            position + 1,
+                            pending_total
+                        );
+                        skipped.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    if !force
+                        && store
+                            .load(volume(), root(), music)
+                            .ok()
+                            .is_some_and(|loaded| {
+                                dj_library::index::analysis_level::of_record(&loaded.meta)
+                                    != dj_library::index::analysis_level::NONE
+                            })
+                    {
+                        println!(
+                            "dj-engine: [{}/{}] already analyzed: {path}",
+                            position + 1,
+                            pending_total
+                        );
+                        skipped.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    println!(
+                        "dj-engine: [{}/{}] analyzing: {path}",
+                        position + 1,
+                        pending_total
+                    );
+                    let measured = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        dj_engine::meta::analyze_file(store, volume(), root(), music, force)
+                    }))
+                    .unwrap_or_else(|_| {
+                        eprintln!("dj-engine: Base analysis panicked for {path}");
+                        false
+                    });
+                    if measured {
+                        completed.fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        eprintln!("dj-engine: Base analysis did not produce a record: {path}");
+                        failed
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .push(path.clone());
+                    }
+                }
+            });
+        }
+    });
+
+    let failed = failed
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    println!(
+        "dj-engine: Base collection run finished: {} completed, {} skipped, {} failed in {:.1}s; rerunning will retry unfinished tracks",
+        completed.load(Ordering::Relaxed),
+        skipped.load(Ordering::Relaxed),
+        failed.len(),
+        started.elapsed().as_secs_f64()
+    );
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} track(s) remain unfinished; see failed paths above",
+            failed.len()
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BaseCollectionChoice {
+    Analyze,
+    AlreadyDone,
+    Locked,
+}
+
+fn needs_base(level: &str) -> Option<bool> {
+    match level {
+        "none" => Some(true),
+        "base" | "detailed" | "deep" => Some(false),
+        _ => None,
+    }
+}
+
+fn base_collection_choice(level: &str, locked: bool, force: bool) -> Option<BaseCollectionChoice> {
+    let needed = needs_base(level)?;
+    if locked {
+        Some(BaseCollectionChoice::Locked)
+    } else if force || needed {
+        Some(BaseCollectionChoice::Analyze)
+    } else {
+        Some(BaseCollectionChoice::AlreadyDone)
+    }
+}
+
 fn needs_detailed(level: &str) -> Option<bool> {
     match level {
         "none" | "base" => Some(true),
@@ -1021,6 +1212,8 @@ fn run(argv: &[String]) -> Result<(), String> {
     let mut autoplay = false;
     let mut request_stop = false;
     let mut analyze_detailed_requested = false;
+    let mut analyze_collection_requested = false;
+    let mut force = false;
     let mut jobs = 1usize;
     let mut model_jobs: Option<usize> = None;
     // Settings first, so the flags default to them rather than to numbers scattered in the code. The file
@@ -1117,6 +1310,14 @@ fn run(argv: &[String]) -> Result<(), String> {
             }
             "--analyze-detailed-collection" => {
                 analyze_detailed_requested = true;
+                index += 1;
+            }
+            "--analyze-collection" => {
+                analyze_collection_requested = true;
+                index += 1;
+            }
+            "--force" => {
+                force = true;
                 index += 1;
             }
             "--jobs" => {
@@ -1322,6 +1523,11 @@ fn run(argv: &[String]) -> Result<(), String> {
 
     // The terminal batch has no device, socket or audio engine to open. It uses the same Detailed worker and
     // settings as the interactive command, but builds its work list from the complete index and reports progress.
+    if analyze_detailed_requested && analyze_collection_requested {
+        return Err(
+            "--analyze-detailed-collection and --analyze-collection cannot be combined".to_string(),
+        );
+    }
     let model_jobs = model_jobs.unwrap_or(1);
     dj_engine::beatmodel::set_jobs(model_jobs);
     dj_engine::keymodel::set_jobs(model_jobs);
@@ -1339,6 +1545,14 @@ fn run(argv: &[String]) -> Result<(), String> {
         dj_engine::duality::preload();
         dj_engine::clap2model::preload();
         return analyze_detailed_collection(jobs, model_jobs);
+    }
+    if analyze_collection_requested {
+        println!(
+            "dj-engine: preloading {model_jobs} model session(s) per model before the analysis batch"
+        );
+        dj_engine::beatmodel::preload();
+        dj_engine::keymodel::preload();
+        return analyze_collection(jobs, model_jobs, force);
     }
 
     // Live-safe settings: the watcher below updates these when the file is edited, and the graph/loader read
@@ -4840,7 +5054,7 @@ fn serve_client(
 
 #[cfg(test)]
 mod detailed_collection_tests {
-    use super::needs_detailed;
+    use super::{BaseCollectionChoice, base_collection_choice, needs_base, needs_detailed};
 
     #[test]
     fn resume_only_selects_tracks_below_detailed_level() {
@@ -4849,5 +5063,35 @@ mod detailed_collection_tests {
         assert_eq!(needs_detailed("detailed"), Some(false));
         assert_eq!(needs_detailed("deep"), Some(false));
         assert_eq!(needs_detailed("unexpected"), None);
+    }
+
+    #[test]
+    fn base_resume_selects_unmeasured_tracks_and_force_takes_every_unlocked_one() {
+        assert_eq!(needs_base("none"), Some(true));
+        assert_eq!(needs_base("base"), Some(false));
+        assert_eq!(needs_base("detailed"), Some(false));
+        assert_eq!(needs_base("deep"), Some(false));
+        assert_eq!(needs_base("unexpected"), None);
+        assert_eq!(
+            base_collection_choice("none", false, false),
+            Some(BaseCollectionChoice::Analyze)
+        );
+        assert_eq!(
+            base_collection_choice("deep", false, false),
+            Some(BaseCollectionChoice::AlreadyDone)
+        );
+        assert_eq!(
+            base_collection_choice("deep", false, true),
+            Some(BaseCollectionChoice::Analyze)
+        );
+        assert_eq!(
+            base_collection_choice("none", true, true),
+            Some(BaseCollectionChoice::Locked)
+        );
+        assert_eq!(
+            base_collection_choice("deep", true, false),
+            Some(BaseCollectionChoice::Locked)
+        );
+        assert_eq!(base_collection_choice("unexpected", false, true), None);
     }
 }
