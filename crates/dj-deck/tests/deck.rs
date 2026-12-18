@@ -3254,6 +3254,8 @@ fn switching_a_prepared_loop_off_under_the_key_lock_does_not_click() {
         let advance = if in_baked_tail { frames - 10 } else { 6_000 };
         let before = render_frames(&mut deck, advance);
         let last_before = *before.last().expect("the loop sounded before the switch");
+        let from = start as u64 + advance as u64;
+        let latency = deck.keylock_latency() as u64;
         deck.set_loop_mode(false);
         let after = render_frames(&mut deck, frames);
         let mut stream = Vec::with_capacity(after.len() + 1);
@@ -3265,11 +3267,86 @@ fn switching_a_prepared_loop_off_under_the_key_lock_does_not_click() {
             worst < 0.05,
             "the prepared loop exit knocks under the key lock (tail {in_baked_tail}): step {worst:.3}"
         );
+        // The stretcher's pipeline holds a fixed delay: switching the loop off must continue the
+        // waveform on that same phase instead of jumping a latency window forward into the track.
+        for frame in 0..frames {
+            let expected = sample((from + frame as u64 - latency) as usize);
+            assert!(
+                (after[frame * 2] - expected).abs() < 0.05,
+                "tail {in_baked_tail} frame {frame}: the loop exit jumped in phase: expected {expected}, got {}",
+                after[frame * 2]
+            );
+        }
         assert!(
             after.chunks_exact(2).any(|frame| frame[0].abs() > 0.1),
             "the main track must sound after the exit"
         );
     }
+}
+
+#[test]
+fn switching_a_prepared_loop_off_under_the_key_lock_keeps_phase_at_a_foreign_rate() {
+    // A 44,1 kHz file on a 48 kHz device puts the rate conversion in front of the stretcher: the
+    // handover must keep the same audible phase there too, scaled by the rate ratio rather than
+    // jumping a whole delay window into the track.
+    let source_frames = 4_000_000u64;
+    let rate = 44_100u32;
+    let mut deck = Deck::new(DeckId::A);
+    deck.set_output_rate(48_000);
+    deck.attach(
+        Box::new(ToneAtRate {
+            frames: source_frames,
+            position: 0,
+            rate,
+            hertz: 440.0,
+        }),
+        None,
+    );
+    let start = 48_000u64;
+    let frames = 48_000u64;
+    let region = FrameRange::new(start, start + frames).expect("region");
+    let fade = deck.loop_config().seam_frames(rate);
+    let sample = |frame: u64| {
+        (std::f64::consts::TAU * 440.0 * frame as f64 / f64::from(rate)).sin() as f32 * 0.5
+    };
+    let material: Vec<f32> = (start..start + frames)
+        .flat_map(|frame| {
+            let value = sample(frame);
+            [value, value]
+        })
+        .collect();
+    let pre_roll: Vec<f32> = (start - fade as u64..start)
+        .flat_map(|frame| {
+            let value = sample(frame);
+            [value, value]
+        })
+        .collect();
+    let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+    assert!(deck.set_loop(Some(region)));
+    assert!(
+        deck.install_prepared_loop(region, baked, std::array::from_fn(|_| None))
+            .is_some()
+    );
+    deck.seek(start);
+    assert!(deck.play());
+    let ratio = deck.rate_ratio();
+    let loop_out = ((frames as f64) / ratio).round() as usize;
+    let _ = render_frames(&mut deck, loop_out + 10_000);
+    let heard = deck.position();
+    let shift = (deck.keylock_latency() as f64 * ratio).round() as u64;
+    deck.set_loop_mode(false);
+    let after = render_frames(&mut deck, 20_000);
+    let mut worst = 0.0f32;
+    for frame in 0..20_000usize {
+        let source_frame = (heard as f64 + frame as f64 * ratio).round() as u64;
+        let expected = sample(source_frame.saturating_sub(shift));
+        worst = worst.max((after[frame * 2] - expected).abs());
+    }
+    eprintln!("MEASURE resampled keylocked loop exit phase error: worst {worst:.4}");
+    assert!(
+        worst < 0.05,
+        "resampled keylocked loop exit jumped in phase: worst error {worst:.4}"
+    );
 }
 
 #[test]

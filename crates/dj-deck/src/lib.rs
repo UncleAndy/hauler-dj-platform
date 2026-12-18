@@ -3445,7 +3445,7 @@ impl Deck {
                         && buffer.frames() == region.end.0.saturating_sub(region.start.0)
                 })
             {
-                let exit_read = self.read_at(self.loop_exit_frame(region.start.0, region.end.0));
+                let exit_frame = self.loop_exit_frame(region.start.0, region.end.0);
                 // A fresh seek to the loop start has consumed no decoder material yet; start the
                 // input stream at the loop's own head. Mid-pass switching continues the source read
                 // head, so the buffer starts at the frame the decoder would have read next.
@@ -3455,7 +3455,11 @@ impl Deck {
                 if !fresh_at_start {
                     self.position = self.read_at(self.position);
                 }
-                self.park_sources_at(exit_read);
+                // The prepared buffer is fed by heard position, while the decoder reads ahead by the
+                // key-lock delay. Parking it at the written prefix's end keeps the raw stream
+                // continuous through the handover: the delay in the stretcher carries the buffer's
+                // last frames into the source's first ones.
+                self.park_sources_at(exit_frame);
             }
             // Once the loop has been captured, the seam is a copy: no seek, no gap (ADR-0009).
             if self.reading_loop_buffer
@@ -3468,6 +3472,17 @@ impl Deck {
                 let excess = self.heard_at(self.position).saturating_sub(until);
                 if excess > 0 {
                     self.skip_sources(excess);
+                }
+                let prepared = self
+                    .loop_buffer
+                    .as_ref()
+                    .is_some_and(|buffer| buffer.prepared);
+                if prepared {
+                    // The prepared buffer's raw stream is indexed by the heard frame, not by the
+                    // key-lock read-ahead. Once the decoder takes it over, its own read head is the
+                    // raw frame just reached, so the deck's head moves back to it; the stretcher's
+                    // pipeline still holds the frames that carry the sound across without a step.
+                    self.position = until.saturating_add(excess);
                 }
                 self.reading_loop_buffer = false;
                 self.drain_until = None;
