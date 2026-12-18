@@ -446,14 +446,14 @@ dependencies = [
 
 [[package]]
 name = "dj-airwindows-sys"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "dj-analysis"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-audio-core",
  "dj-beatmodel",
@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "dj-audio-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-domain",
  "dj-testkit",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "dj-audio-io"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "cpal",
  "dj-priority",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "dj-audio-probe"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "cpal",
  "serde_json",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "dj-beatmodel"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-ort",
  "ort",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "dj-bridge"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-domain",
  "serde",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "dj-clap2"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-ort",
  "ort",
@@ -517,11 +517,11 @@ dependencies = [
 
 [[package]]
 name = "dj-cli"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "dj-codec"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-signalsmith-sys",
  "symphonia",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "dj-config"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-domain",
  "dj-paths",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "dj-controller"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-bridge",
  "dj-config",
@@ -557,21 +557,21 @@ dependencies = [
 
 [[package]]
 name = "dj-controller-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-domain",
 ]
 
 [[package]]
 name = "dj-controller-f1"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-controller-core",
 ]
 
 [[package]]
 name = "dj-controller-s4mk3"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-controller-core",
  "dj-domain",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "dj-deck"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-codec",
  "dj-domain",
@@ -592,7 +592,7 @@ dependencies = [
 
 [[package]]
 name = "dj-domain"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "dj-dsp"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-domain",
  "dj-signalsmith-sys",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "dj-duality"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-ort",
  "ort",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "dj-engine"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-analysis",
  "dj-audio-core",
@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "dj-fingerprint"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "chromaprint-next",
  "dj-codec",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "dj-fx"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-airwindows-sys",
  "dj-domain",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "dj-genres"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-library",
  "dj-paths",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "dj-headless"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-analysis",
  "dj-audio-core",
@@ -693,14 +693,14 @@ dependencies = [
 
 [[package]]
 name = "dj-hid"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "hidapi",
 ]
 
 [[package]]
 name = "dj-keymodel"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-analysis",
  "dj-ort",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "dj-launcher"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-bridge",
  "dj-config",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "dj-library"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-codec",
  "dj-fingerprint",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "dj-live-probe"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-audio-io",
  "dj-codec",
@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "dj-media-bench"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-codec",
  "serde_json",
@@ -754,14 +754,14 @@ dependencies = [
 
 [[package]]
 name = "dj-midi"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "midir",
 ]
 
 [[package]]
 name = "dj-mixer"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-domain",
  "dj-dsp",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "dj-models"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-paths",
  "flate2",
@@ -786,18 +786,18 @@ dependencies = [
 
 [[package]]
 name = "dj-ort"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "ort",
 ]
 
 [[package]]
 name = "dj-paths"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "dj-priority"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "libc",
  "serde",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "dj-profiles"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-controller-core",
  "dj-paths",
@@ -817,11 +817,11 @@ dependencies = [
 
 [[package]]
 name = "dj-recording"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "dj-session"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-paths",
  "serde",
@@ -830,11 +830,11 @@ dependencies = [
 
 [[package]]
 name = "dj-signalsmith-sys"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "dj-stemmodel"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-ort",
  "ort",
@@ -844,18 +844,18 @@ dependencies = [
 
 [[package]]
 name = "dj-stretch-sys"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "dj-sync"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "dj-domain",
 ]
 
 [[package]]
 name = "dj-testkit"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "either"
