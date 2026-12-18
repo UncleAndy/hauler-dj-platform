@@ -4045,3 +4045,53 @@ fn leaving_a_resized_loop_does_not_click() {
         }
     }
 }
+
+#[test]
+fn a_key_locked_beat_jump_comes_back_at_once_at_a_foreign_rate() {
+    // A seek under key lock used to refill the stretcher's windows before any sound returned (about
+    // 60 ms of silence, and the destination playing from its 60 ms mark). The output seek pre-rolls
+    // the target's own first frames, so the destination starts at the frame asked for, with no hole,
+    // including a 44.1 kHz file on a 48 kHz device.
+    for out_rate in [44_100u32, 48_000u32] {
+        let build = |keylock: bool| {
+            let mut deck = Deck::new(DeckId::A);
+            deck.set_output_rate(out_rate);
+            deck.attach(
+                Box::new(CodeSource {
+                    frames: 4_000_000,
+                    position: 0,
+                }),
+                None,
+            );
+            deck.set_keylock(keylock);
+            deck.set_beat_grid(BeatGrid::single(120.0, 10_000).expect("grid"));
+            let start = 10_000 + 8 * 22_050 + 1_000;
+            deck.seek(start);
+            deck.play();
+            let _ = render_frames(&mut deck, 8_000);
+            deck
+        };
+        let mut locked = build(true);
+        let mut plain = build(false);
+        let landed = locked.beat_jump(-4.0, true).expect("a jump");
+        let plain_landed = plain.beat_jump(-4.0, true).expect("a jump");
+        assert_eq!(landed, plain_landed, "the landing frame is the same");
+        let frames = (out_rate as usize * 8_000) / 44_100;
+        let locked_out = render_frames(&mut locked, frames);
+        let plain_out = render_frames(&mut plain, frames);
+        let first = (0..frames)
+            .find(|&index| locked_out[index * 2].abs() > 1e-6)
+            .expect("the jump must sound");
+        assert!(
+            first < 8,
+            "out {out_rate}: key-locked jump waited {first} frames before sound (a 60 ms refill is back)"
+        );
+        for index in 500..frames.min(4_000) {
+            let difference = (locked_out[index * 2] - plain_out[index * 2]).abs();
+            assert!(
+                difference < 0.005,
+                "out {out_rate} frame {index}: key-locked destination differs from the direct seek by {difference:.4}"
+            );
+        }
+    }
+}

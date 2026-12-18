@@ -55,6 +55,16 @@ impl Stretcher {
         self.stretch.seek_frames()
     }
 
+    /// Reset and pre-calculate output from the destination material, so the next process starts on it.
+    pub(crate) fn output_seek(&mut self, input: &[f32]) {
+        self.stretch.output_seek(input);
+    }
+
+    /// Input frames the next process needs to cover a seek at this playback rate.
+    pub(crate) fn output_seek_frames(&self, playback_rate: f64) -> usize {
+        self.stretch.output_seek_frames(playback_rate)
+    }
+
     /// Forget the history: the playhead jumped, and the material before it is not part of the sound.
     pub(crate) fn reset(&mut self) {
         self.stretch.reset();

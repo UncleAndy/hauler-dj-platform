@@ -3959,6 +3959,10 @@ impl EngineGraph {
             if to > master.len() || to > cue.len() {
                 break;
             }
+            // A quantized pending action is due on a grid frame, not on a block boundary: stop this
+            // piece where the target is reached so the jump happens on the beat instead of after it.
+            let chunk = self.pending_split(chunk).unwrap_or(chunk);
+            let to = from + chunk * 2;
             self.render_chunk(&mut master[from..to], &mut cue[from..to]);
             done += chunk;
         }
@@ -4553,6 +4557,46 @@ impl EngineGraph {
             return None;
         }
         Some((deck_index, target_frame, reverse))
+    }
+
+    /// Output frames until the first pending action's grid line, when it falls inside this chunk.
+    ///
+    /// Pending commands are otherwise checked only at block boundaries, which puts a quantized
+    /// beat jump up to a block late. Splitting the chunk at the crossing lets `run_due_pending`
+    /// apply it on the target frame.
+    fn pending_split(&self, limit: usize) -> Option<usize> {
+        let mut earliest: Option<usize> = None;
+        for pending in self.pending.iter().flatten() {
+            let Some(deck) = self.decks.get(pending.deck_index) else {
+                continue;
+            };
+            if !deck.is_playing() {
+                continue;
+            }
+            let here = deck.position();
+            let distance = if pending.reverse {
+                here.saturating_sub(pending.target_frame)
+            } else {
+                pending.target_frame.saturating_sub(here)
+            };
+            if distance == 0 {
+                continue;
+            }
+            let step = deck.playback_step();
+            if step == 0.0 || !step.is_finite() {
+                continue;
+            }
+            #[allow(
+                clippy::cast_precision_loss,
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss
+            )]
+            let frames = ((distance as f64) / step).ceil().max(1.0) as usize;
+            if frames < limit && earliest.is_none_or(|current| frames < current) {
+                earliest = Some(frames);
+            }
+        }
+        earliest
     }
 
     /// Apply every deferred action whose deck has reached its grid line.

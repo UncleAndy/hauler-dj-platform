@@ -39,6 +39,7 @@ mod ffi {
             input_frames: i32,
             playback_rate: f64,
         );
+        pub fn dj_stretch_output_seek(handle: *mut c_void, input: *const f32, input_frames: i32);
         pub fn dj_stretch_process(
             handle: *mut c_void,
             input: *const f32,
@@ -145,6 +146,26 @@ impl Stretch {
     /// Frames of pre-roll a seek wants, at this block: the library's own window plus one interval.
     pub fn seek_frames(&self) -> usize {
         self.block + self.block / 4
+    }
+
+    /// Reset and pre-calculate the output so the next [`Stretch::process`] call starts at the
+    /// beginning of `input`. The caller hands `output_seek_frames(rate)` frames starting at the
+    /// target position; the library fills its latency and history from them.
+    pub fn output_seek(&mut self, input: &[f32]) {
+        let frames = i32::try_from(input.len() / 2).unwrap_or(0);
+        if frames <= 0 {
+            return;
+        }
+        // SAFETY: the slice is long enough, the handle is live, and the library only reads the input.
+        unsafe {
+            ffi::dj_stretch_output_seek(self.handle, input.as_ptr(), frames);
+        }
+    }
+
+    /// Frames [`Stretch::output_seek`] wants for a playback rate: input latency plus the output
+    /// latency scaled by the rate.
+    pub fn output_seek_frames(&self, playback_rate: f64) -> usize {
+        self.input_latency() + (playback_rate * self.latency as f64).ceil() as usize
     }
 
     /// Forget the history: the playhead jumped, and material from before it is not part of the sound.

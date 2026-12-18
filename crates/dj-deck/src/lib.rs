@@ -1030,6 +1030,16 @@ impl Deck {
         self.reversal_click
     }
 
+    /// Source frames the deck advances per output frame at its current speed: the tempo under key
+    /// lock, the hand's own speed while it holds the record, otherwise the motor.
+    pub fn playback_step(&self) -> f64 {
+        if self.hand_engaged {
+            self.hand_rate.abs()
+        } else {
+            self.tempo_ratio * self.rate_ratio
+        }
+    }
+
     /// The rate this deck renders at: output frames per second, the unit a hand's speed is measured
     /// against when a caller has frames per second of the file.
     pub fn output_rate(&self) -> u32 {
@@ -1090,7 +1100,9 @@ impl Deck {
     /// or hands out is in heard frames, and the source is read that much further on.
     fn lead(&self) -> u64 {
         if self.keylock_engaged {
-            self.stretcher.delay() as u64
+            // The stretcher's latency is counted in device frames; the deck's clock is in source
+            // frames, so a 44.1 kHz file on a 48 kHz device leads by rate_ratio of that latency.
+            (self.stretcher.delay() as f64 * self.rate_ratio).round() as u64
         } else {
             0
         }
@@ -1141,7 +1153,11 @@ impl Deck {
 
     /// Frames the key-lock stage delays its output by, zero when it is not in the path.
     pub fn keylock_latency(&self) -> usize {
-        self.lead() as usize
+        if self.keylock_engaged {
+            self.stretcher.delay()
+        } else {
+            0
+        }
     }
 
     /// Preparation state.
@@ -1388,12 +1404,11 @@ impl Deck {
         // deck that was walking backwards is now walking forwards from wherever it was put.
         self.reverse = false;
         self.drop_pending();
-        let lead = self.lead();
-        let Some(source) = self.source.as_mut() else {
+        let Some(total) = self.source.as_ref().map(|source| source.frames()) else {
             self.pending_seek = Some(frame);
             return frame;
         };
-        let clamped = match source.frames() {
+        let clamped = match total {
             Some(total) => frame.min(total.saturating_sub(1)),
             None => frame,
         };
@@ -1401,12 +1416,69 @@ impl Deck {
         // window cannot stall the callback for however long the file needs to be re-read.
         self.reading_loop_buffer = false;
         self.drain_until = None;
+        // A command seek under key lock can ask the library to pre-calculate its output from the
+        // destination's own first frames, so the next block starts on the target instead of after a
+        // sixty-millisecond hole while the windows refill. Only do this when the source answers a
+        // seek and the needed reads synchronously (cache or offline test): a streamed decoder must
+        // not be waited on from the audio callback.
+        let keylocked_seam = self.keylock_engaged
+            && self.playing
+            && (self.blocking || self.all_sources_seek_immediate())
+            && self.armed_loop_at(clamped).is_none();
+        if keylocked_seam {
+            let seek_len = self.stretcher.output_seek_frames(self.tempo_ratio);
+            let available = total.map_or(u64::MAX, |total| total.saturating_sub(clamped));
+            let source_needed = (seek_len as f64 * self.rate_ratio).ceil() as u64;
+            if seek_len > 0
+                && seek_len <= self.stretch_in.len() / 2
+                && source_needed <= available
+                && let Some(source) = self.source.as_mut()
+            {
+                let result = if self.blocking {
+                    source.seek(clamped)
+                } else {
+                    source.request_seek(clamped)
+                };
+                if let Ok(landed) = result {
+                    for stem in self.stems.iter_mut().flatten() {
+                        let _ = if self.blocking {
+                            stem.seek(landed)
+                        } else {
+                            stem.request_seek(landed)
+                        };
+                    }
+                    self.stats.seeks += 1;
+                    self.position = landed;
+                    self.stretch_carry = 0.0;
+                    let mut staging = std::mem::take(&mut self.stretch_in);
+                    self.render_at_tempo_chunk(&mut staging[..seek_len * 2], self.rate_ratio);
+                    self.stretcher.output_seek(&staging[..seek_len * 2]);
+                    self.stretch_in = staging;
+                    // The pre-roll has already filled the stretcher's latency; a short fade keeps
+                    // the new material from standing against the old waveform as a corner.
+                    self.resume_fade = self.loop_config.seam_frames(self.output_rate);
+                    // Rounding the resampler carry can leave the published frame one behind the
+                    // destination the output seek just aligned; keep the clock on the exact frame.
+                    let reported = self.position();
+                    if reported < landed {
+                        self.position = self.position.saturating_add(landed - reported);
+                    } else if reported > landed {
+                        self.position = self.position.saturating_sub(reported - landed);
+                    }
+                    return self.position();
+                }
+                return self.position;
+            }
+        }
+        let lead = self.lead();
         // The caller means the frame that will be heard next; the source is read that much further on.
-        let clamped = clamped.saturating_add(lead).min(
-            source
-                .frames()
-                .map_or(u64::MAX, |total| total.saturating_sub(1)),
-        );
+        let clamped = clamped
+            .saturating_add(lead)
+            .min(total.map_or(u64::MAX, |total| total.saturating_sub(1)));
+        let Some(source) = self.source.as_mut() else {
+            self.pending_seek = Some(clamped);
+            return clamped;
+        };
         let result = if self.blocking {
             source.seek(clamped)
         } else {

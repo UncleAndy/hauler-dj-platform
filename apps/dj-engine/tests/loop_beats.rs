@@ -1301,3 +1301,76 @@ fn moving_a_playing_loop_is_immediate_even_with_quantize_on() {
     );
     assert!(state.loop_mode);
 }
+
+#[test]
+fn a_quantized_beat_jump_lands_on_the_beat_not_at_the_next_block() {
+    // The pending action used to be checked only at block starts, so a beat inside a block made the
+    // jump happen up to a block (5.3 ms at 48 kHz) after the line. The render is now split at the
+    // target frame, so the block containing the beat carries the destination for exactly the frames
+    // after it.
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: true,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES + BEAT_FRAMES / 4;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(start),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::Play {
+            deck: DeckId::A,
+            enabled: true,
+        },
+    );
+    let ack = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::BeatJump {
+            deck: DeckId::A,
+            beats: -1.0,
+            quantize: true,
+        },
+    );
+    assert_eq!(ack.status, AckStatus::Accepted);
+    let next_beat = ANCHOR + 3 * BEAT_FRAMES;
+    let landing = ANCHOR + 2 * BEAT_FRAMES;
+    let mut previous = deck_state(&cells).source_frame.0;
+    let mut jumped = None;
+    for _ in 0..120 {
+        render_one(&mut graph);
+        let now = deck_state(&cells).source_frame.0;
+        if now < previous {
+            jumped = Some((previous, now));
+            break;
+        }
+        previous = now;
+    }
+    let (block_start, after) = jumped.expect("the deferred jump happened");
+    assert!(
+        block_start < next_beat && block_start + BLOCK as u64 >= next_beat,
+        "the block must straddle the target beat: start {block_start}, beat {next_beat}"
+    );
+    let remaining = block_start + BLOCK as u64 - next_beat;
+    assert_eq!(
+        after,
+        landing + remaining,
+        "the jump must take effect at the beat frame, not at the next block start"
+    );
+}
