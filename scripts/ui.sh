@@ -1111,13 +1111,6 @@ case "${1:-}" in
         own_music "$tempo_file" 1100
     run_check --connect "$socket" \
         --tempo-check --load "$tempo_file"
-    # The same measurement, asked for by hand: the button must put a question between the click and the
-    # work, the deck must say it is working, and the answer must replace the grid the load wrote — both
-    # in the file and on the strip. To see the strip change, it first has to be wrong: the stored grid is
-    # what the deck shows, so the file is given a number the measurement cannot return.
-    sed -i -E 's/"bpm": [0-9.eE+-]+/"bpm": 100.0/' "$run_dir/.djmeta/grid-track.wav.json"
-    run_check --connect "$socket" \
-        --tempo-recheck --load "$tempo_file"
     # The grid editor: the DJ's ear outranks the detector. Each edit must reach the deck *and* the file,
     # and the file must come back locked against the next automatic measurement.
     grid_file="$run_dir/grid-edit.wav"

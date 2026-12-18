@@ -221,9 +221,6 @@ int runScratchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSetti
                     const QCommandLineOption& connectOption);
 ;
 
-int runTempoRecheckCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
-                         QCommandLineParser& parser, const QCommandLineOption& loadOption,
-                         const QCommandLineOption& connectOption);
 ;
 
 int runGridHereCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,

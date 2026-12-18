@@ -311,10 +311,6 @@ int main(int argc, char *argv[])
         QStringLiteral("grid-here-check"),
         QStringLiteral("With --connect and --load: seek off the grid, press the button between the arrows, "
                        "and require a beat of the grid to land on the play head — and to survive a reload."));
-    const QCommandLineOption tempoRecheckOption(
-        QStringLiteral("tempo-recheck"),
-        QStringLiteral("With --connect and --load: require the deck's re-measure button to ask before "
-                       "it runs, then confirm it and require the new grid on disk."));
     const QCommandLineOption cueWriteOption(
         QStringLiteral("cue-write-check"),
         QStringLiteral("With --connect and --load: seek, store hotcue 2 and set a loop, then require the "
@@ -793,7 +789,6 @@ int main(int argc, char *argv[])
     parser.addOption(transportExtrasOption);
     parser.addOption(stemCheckOption);
     parser.addOption(gridHereOption);
-    parser.addOption(tempoRecheckOption);
     parser.addOption(cueWriteOption);
     parser.addOption(cueReadOption);
     parser.addOption(exitAfterOption);
@@ -2097,10 +2092,6 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(gridHereOption)) {
         return runGridHereCheck(engine, bridge.get(), parser, loadOption, connectOption);
-    }
-
-    if (parser.isSet(tempoRecheckOption)) {
-        return runTempoRecheckCheck(engine, bridge.get(), parser, loadOption, connectOption);
     }
 
     if (parser.isSet(gridReconnectOption)) {

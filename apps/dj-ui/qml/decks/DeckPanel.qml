@@ -1797,36 +1797,6 @@ Pane {
                     ToolTip.text: qsTr("Tap the tempo: the grid is put on your taps, from the fourth one")
                     onClicked: panel.tap()
                 }
-                // The tempo the deck shows was measured once, at load. When the answer is wrong the DJ
-                // asks again — a full decode, so it is asked for, never done behind their back, and a
-                // confirmation stands between the click and the new grid (B02).
-                GridTool {
-                    objectName: "tempo_" + panel.deckId
-                    text: qsTr("Analyze")
-                    font.pixelSize: 10
-                    // A second question while the first is being answered would queue another decode of
-                    // the same file for the same answer; a locked grid is the DJ's decision, and a
-                    // measurement would rewrite it. The face goes with the state: a tool that only refuses
-                    // clicks is a tool the hand keeps trying.
-                    enabled: panel.live && !panel.analyzing && !panel.analysisLock
-                    focusPolicy: Qt.NoFocus
-                    ToolTip.visible: hovered
-                    ToolTip.text: panel.analysisLock
-                                  ? qsTr("The grid is locked: unlock it to measure this track again")
-                                  : qsTr("Analyse this track again: measure its tempo and rebuild the grid")
-                    onClicked: tempoConfirm.open()
-                }
-                GridTool {
-                    objectName: "detailed_" + panel.deckId
-                    text: qsTr("Detailed")
-                    font.pixelSize: 10
-                    enabled: panel.live && !panel.analyzing && !panel.analysisLock
-                             && panel.deck.path !== undefined
-                    focusPolicy: Qt.NoFocus
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Measure the detailed features of this track: energy, balance, onsets, mood proxy")
-                    onClicked: Bridge.analyzeDetailed([String(panel.deck.path)])
-                }
             }
             Item { Layout.fillWidth: true }
         }
@@ -1925,60 +1895,6 @@ Pane {
         MenuEntry {
             text: qsTr("Clear")
             onTriggered: Bridge.cue(panel.deckId, "Delete", cueMenu.slot)
-        }
-    }
-
-    // The second answer to the same question: measure this track again and replace its grid.
-    Popup {
-        id: tempoConfirm
-        objectName: "tempoConfirm_" + panel.deckId
-        anchors.centerIn: Overlay.overlay
-        modal: true
-        focus: true
-        padding: 10
-        // A question, not a paragraph: the width is fixed and the sentence wraps inside it, instead of
-        // the window growing to the length of the text.
-        width: Math.min(300, Overlay.overlay !== null ? Overlay.overlay.width - 40 : 300)
-        contentWidth: width - 2 * padding
-
-        ColumnLayout {
-            spacing: 6
-            Layout.fillWidth: true
-            Label {
-                objectName: "tempoText_" + panel.deckId
-                Layout.fillWidth: true
-                Layout.preferredWidth: tempoConfirm.contentWidth
-                wrapMode: Text.WordWrap
-                text: panel.track !== null && panel.track.bpm
-                      ? qsTr("Measure the tempo again? Deck %1 now says %2 BPM; the new measurement "
-                             + "replaces it and is written into the track's metadata.")
-                            .arg(panel.deckId).arg(panel.track.bpm.toFixed(1))
-                      : qsTr("Measure the tempo again? Deck %1 has no tempo yet; the measurement "
-                             + "will be written into the track's metadata.").arg(panel.deckId)
-                color: UiSettings.themeText
-                font.pixelSize: 11
-            }
-            RowLayout {
-                spacing: 6
-                Item { Layout.fillWidth: true }
-                HoverButton {
-                    objectName: "tempoCancel_" + panel.deckId
-                    text: qsTr("Cancel")
-                    font.pixelSize: 11
-                    focusPolicy: Qt.NoFocus
-                    onClicked: tempoConfirm.close()
-                }
-                HoverButton {
-                    objectName: "tempoGo_" + panel.deckId
-                    text: qsTr("Measure")
-                    font.pixelSize: 11
-                    focusPolicy: Qt.NoFocus
-                    onClicked: {
-                        Bridge.analyzeTempo(panel.deckId);
-                        tempoConfirm.close();
-                    }
-                }
-            }
         }
     }
 

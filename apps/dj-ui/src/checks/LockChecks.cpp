@@ -407,26 +407,6 @@ int runLockCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClie
         return 1;
     }
     std::fprintf(stdout, "dj-ui: every tool that moves the grid is grey, and the lock answers\n");
-    // The button that asks for a measurement says what it does.
-    auto* measure = findItem(window->contentItem(), QStringLiteral("tempo_A"));
-    const QString label = measure != nullptr ? measure->property("text").toString() : QString();
-    if (label != QStringLiteral("Analyze")) {
-        std::fprintf(stderr, "dj-ui: the measure button reads \"%s\", not \"Analyze\"\n",
-                     qPrintable(label));
-        return 1;
-    }
-    if (measure->isVisible()) {
-        std::fprintf(stderr, "dj-ui: the measure button is still drawn with the grid locked\n");
-        return 1;
-    }
-    std::fprintf(stdout, "dj-ui: the measure button reads \"Analyze\" and is off the panel while "
-                         "the grid is locked\n");
-
-    // A locked grid means no measurement, and the button says so before the hand finds out: it is
-    // off, and its face is the flat pale one every deck tool wears when it cannot act.
-    const auto deckAnalyze = [&]() {
-        return findItem(window->contentItem(), QStringLiteral("tempo_A"));
-    };
     // The deck's own idea of the lock, the collection's, and the third answer this check used to be
     // blind to: "the deck is carrying nothing right now". A frame without a track is not a deck
     // that lost its lock, and reading it as one pointed the whole diagnosis the wrong way. The
@@ -442,38 +422,6 @@ int runLockCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClie
         }
         return QVariant(deck->property("analysisLock").toBool());
     };
-    const auto analyzeStandsDown = [&]() -> QString {
-        if (deckLock().toBool() != true) {
-            // Nothing on the deck side to refuse: it does not think it is locked, or it carries
-            // nothing to think about. Either way the line above says why, and the button is not the
-            // one to blame.
-            return QString();
-        }
-        QQuickItem* button = deckAnalyze();
-        if (button == nullptr) {
-            return QStringLiteral("the deck has no Analyze button");
-        }
-        if (button->property("text").toString() != QStringLiteral("Analyze")) {
-            return QStringLiteral("the deck's measure button reads \"") +
-                   button->property("text").toString() + QStringLiteral("\"");
-        }
-        if (button->isVisible()) {
-            return QStringLiteral("Analyze is still drawn on the deck with the grid locked");
-        }
-        return QString();
-    };
-    const QVariant deckLockHere = deckLock();
-    if (deckLockHere.isValid() && !deckLockHere.toBool()) {
-        std::fprintf(
-            stdout,
-            "dj-ui: the deck lost its lock while the measurement ran (the collection still says "
-            "locked): a defect of the engine, reported\n");
-    }
-    if (const QString complaint = analyzeStandsDown(); !complaint.isEmpty()) {
-        std::fprintf(stderr, "dj-ui: %s\n", qPrintable(complaint));
-        return 1;
-    }
-    std::fprintf(stdout, "dj-ui: Analyze stands down under the lock, and looks stood down\n");
 
     // The collection's own door to the same measurement: a right click on the locked row, and the
     // entry that would measure it again is dead in the menu.
@@ -754,15 +702,6 @@ int runLockCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClie
         return 1;
     }
     std::fprintf(stdout, "dj-ui: the grid row is back on the panel with the lock off\n");
-    if (!waitFor(
-            [&]() {
-                QQuickItem* button = deckAnalyze();
-                return button != nullptr && button->isEnabled();
-            },
-            5000)) {
-        std::fprintf(stderr, "dj-ui: Analyze stayed grey after the lock came off\n");
-        return 1;
-    }
     QQuickItem* freed = openMenu();
     if (freed == nullptr || !freed->isEnabled()) {
         std::fprintf(stderr, "dj-ui: the menu's Analyze... stayed dead after the lock came off\n");
@@ -773,8 +712,7 @@ int runLockCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClie
                      qPrintable(entryColour(freed).name()), qPrintable(liveColour.name()));
         return 1;
     }
-    std::fprintf(
-        stdout, "dj-ui: Analyze answers again once the lock is off, in the deck and in the menu\n");
+    std::fprintf(stdout, "dj-ui: Analyze answers again once the lock is off, in the menu\n");
     QKeyEvent leave(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
     QCoreApplication::sendEvent(window, &leave);
     QCoreApplication::processEvents();
