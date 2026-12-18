@@ -3428,39 +3428,6 @@ impl Deck {
                 }
                 continue;
             }
-            // A prepared loop starts on the input stream as soon as the decoder's read head reaches
-            // the loop start (the heard head may still be the key-lock delay behind it). That keeps the
-            // material fed to the stretcher continuous — the loop's baked tail joins its head with no
-            // seek to reset the vocoder — and parks the decoder where the unchanged prefix ends, so
-            // switching the loop off can return to the main track without a step.
-            if !self.reading_loop_buffer
-                && let Some(region) = self.armed_loop_at(self.heard_at(self.position))
-                && self.position >= region.start.0
-                && self.position.saturating_sub(region.start.0)
-                    < region.end.0.saturating_sub(region.start.0)
-                && self.loop_buffers_complete()
-                && self.loop_buffer.as_ref().is_some_and(|buffer| {
-                    buffer.prepared
-                        && buffer.start == region.start.0
-                        && buffer.frames() == region.end.0.saturating_sub(region.start.0)
-                })
-            {
-                let exit_frame = self.loop_exit_frame(region.start.0, region.end.0);
-                // A fresh seek to the loop start has consumed no decoder material yet; start the
-                // input stream at the loop's own head. Mid-pass switching continues the source read
-                // head, so the buffer starts at the frame the decoder would have read next.
-                let fresh_at_start = self.scratch_frames == 0
-                    && self.position == region.start.0.saturating_add(self.lead());
-                self.reading_loop_buffer = true;
-                if !fresh_at_start {
-                    self.position = self.read_at(self.position);
-                }
-                // The prepared buffer is fed by heard position, while the decoder reads ahead by the
-                // key-lock delay. Parking it at the written prefix's end keeps the raw stream
-                // continuous through the handover: the delay in the stretcher carries the buffer's
-                // last frames into the source's first ones.
-                self.park_sources_at(exit_frame);
-            }
             // Once the loop has been captured, the seam is a copy: no seek, no gap (ADR-0009).
             if self.reading_loop_buffer
                 && let Some(until) = self.drain_until
@@ -3613,6 +3580,16 @@ impl Deck {
                     // copy's baked tail has already replaced the decoder's last seam frames when it
                     // was ready; its first frame therefore follows the predecessor of the loop start.
                     self.reading_loop_buffer = true;
+                    // A prepared copy is fed by heard position, so park the decoder where the loop
+                    // exit will hand the track back; a captured copy plays the decoder's own frames,
+                    // and the decoder already stands where its drain resumes.
+                    if self
+                        .loop_buffer
+                        .as_ref()
+                        .is_some_and(|buffer| buffer.prepared)
+                    {
+                        self.park_sources_at(self.loop_exit_frame(region.start.0, region.end.0));
+                    }
                 } else {
                     // No copy to blend with: the tail fades out and the head fades in over the seam
                     // length, so the seam is a dip and not a step (DJP-DECK-005).

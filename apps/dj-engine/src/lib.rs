@@ -4496,6 +4496,17 @@ impl EngineGraph {
             return None;
         }
         let here = deck.position();
+        // A loop whose region already holds the play head (or whose end the head has just passed)
+        // must be armed at once: the first wrap then belongs to the deck at region.end, on the
+        // original decoder, and does not wait for a later beat or for the prepared copy.
+        if let DjCommand::SetLoop {
+            region: Some(region),
+            ..
+        } = command
+            && (region.contains(SourceFrame(here)) || here >= region.end.0)
+        {
+            return None;
+        }
         let beat = grid.beat_at(here, rate);
         if !beat.is_finite() {
             return None;

@@ -807,3 +807,76 @@ fn snap_places_both_loop_edges_on_the_grid() {
     assert_eq!(region.start.0, ANCHOR + 2 * BEAT_FRAMES);
     assert_eq!(region.end.0, ANCHOR + 5 * BEAT_FRAMES);
 }
+
+#[test]
+fn a_quantized_loop_closed_around_the_head_wraps_at_the_loop_end() {
+    // The closing press of a two-press loop happens during playback with Snap and Quantize on. The
+    // loop already holds the play head, so the engine arms it at once; the first wrap is the deck's
+    // own wrap at region.end on the decoder, not a deferred seek on the following beat.
+    let (mut graph, cells, submissions) = graph_for(deck_on_grid(true));
+    render_one(&mut graph);
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        1,
+        DjCommand::SetGridModes {
+            snap: true,
+            quantize: true,
+        },
+    );
+    let start = ANCHOR + 2 * BEAT_FRAMES;
+    let end = start + 4 * BEAT_FRAMES;
+    let press = end - 2_000;
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        2,
+        DjCommand::SeekFrames {
+            deck: DeckId::A,
+            frame: SourceFrame(press),
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        3,
+        DjCommand::Play {
+            deck: DeckId::A,
+            enabled: true,
+        },
+    );
+    let _ = apply(
+        &mut graph,
+        &submissions,
+        4,
+        DjCommand::SetLoop {
+            deck: DeckId::A,
+            region: Some(dj_domain::FrameRange::new(start, end).expect("a loop")),
+        },
+    );
+    assert!(
+        deck_state(&cells).loop_region.is_some(),
+        "the loop must be armed at once while the head is inside it"
+    );
+    let mut previous = deck_state(&cells).source_frame.0;
+    let mut first_wrap = None;
+    for block in 0..1000 {
+        render_one(&mut graph);
+        let now = deck_state(&cells).source_frame.0;
+        if now + 1_000 < previous {
+            first_wrap = Some((block, previous, now));
+            break;
+        }
+        previous = now;
+    }
+    let (_, before_wrap, after_wrap) = first_wrap.expect("the loop must wrap");
+    assert!(
+        before_wrap <= end && end <= before_wrap + BLOCK as u64,
+        "the first wrap {before_wrap} missed the loop end {end}"
+    );
+    assert_eq!(
+        after_wrap,
+        start + (before_wrap + BLOCK as u64 - end),
+        "the first wrap must land at the loop start, not at a deferred beat"
+    );
+}

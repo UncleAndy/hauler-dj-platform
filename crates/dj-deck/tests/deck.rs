@@ -3370,6 +3370,71 @@ fn switching_a_prepared_loop_off_under_the_key_lock_keeps_phase_at_a_foreign_rat
 }
 
 #[test]
+fn a_prepared_loop_arriving_mid_pass_does_not_move_the_first_wrap() {
+    // Closing a loop during playback starts the first pass on the decoder and the background copy
+    // arrives while that pass is already running. Entering the copy must not advance the head (the
+    // old lead() step stole a key-lock delay from the first pass and wrapped it early); the first
+    // wrap belongs to the decoder at region.end, and the prepared copy only serves the next pass.
+    let mut deck = tone_deck(4_000_000);
+    deck.set_keylock(true);
+    deck.set_loop_capture(false);
+    let start = 48_000usize;
+    let frames = 24_000usize;
+    let region = FrameRange::new(start as u64, (start + frames) as u64).expect("region");
+    let fade = deck.loop_config().seam_frames(48_000);
+    let sample =
+        |frame: usize| (std::f64::consts::TAU * 440.0 * frame as f64 / 48_000.0).sin() as f32 * 0.5;
+    let material: Vec<f32> = (start..start + frames)
+        .flat_map(|frame| {
+            let value = sample(frame);
+            [value, value]
+        })
+        .collect();
+    let pre_roll: Vec<f32> = (start - fade..start)
+        .flat_map(|frame| {
+            let value = sample(frame);
+            [value, value]
+        })
+        .collect();
+    let baked = bake_loop_seam(&material, &pre_roll, fade, SeamShape::EqualGain);
+    assert!(deck.set_loop(Some(region)));
+    deck.seek(start as u64);
+    assert!(deck.play());
+    let _ = render_frames(&mut deck, 5_000);
+    let before_install = deck.position();
+    assert!(
+        deck.install_prepared_loop(region, baked, std::array::from_fn(|_| None))
+            .is_some()
+    );
+    let _ = render_frames(&mut deck, 256);
+    let after_install = deck.position();
+    assert!(
+        after_install <= before_install + 260,
+        "installing the prepared copy mid-pass moved the head by {} frames",
+        after_install as i64 - before_install as i64
+    );
+
+    let mut block = vec![0.0f32; 256 * 2];
+    let mut previous = after_install;
+    let mut first_wrap = None;
+    for index in 0..200 {
+        deck.render(&mut block);
+        let now = deck.position();
+        if now + 1_000 < previous {
+            first_wrap = Some((index, previous, now));
+            break;
+        }
+        previous = now;
+    }
+    let (_, before_wrap, _) = first_wrap.expect("the loop must wrap");
+    let end = (start + frames) as u64;
+    assert!(
+        before_wrap <= end && end <= before_wrap + 256,
+        "the first wrap {before_wrap} missed the loop end {end}"
+    );
+}
+
+#[test]
 fn a_prepared_loop_repeats_with_its_exact_period() {
     let frames = 2_000usize;
     let fade = 44usize;

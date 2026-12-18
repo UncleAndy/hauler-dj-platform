@@ -652,7 +652,7 @@ Pane {
     /// starts marking another loop. Shift only switches the mode, and never moves anything.
     function pressLoop(cancel) {
         const frame = panel.deck !== null && panel.deck.source_frame !== undefined
-                      ? panel.deck.source_frame : 0;
+                      ? Math.round(panel.frameAtTap(Date.now())) : 0;
 
         if (cancel) {
             if (panel.loopPending) {
