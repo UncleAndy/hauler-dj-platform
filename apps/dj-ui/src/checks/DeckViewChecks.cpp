@@ -5783,9 +5783,25 @@ int runScratchCheck(QQmlApplicationEngine& engine, BridgeClient* bridge, UiSetti
     };
     const QPointF at = strip->mapToScene(QPointF(strip->width() * 0.5, strip->height() * 0.5));
 
-    // A hand on the record stops the motor: the record's speed is the hand's from here on. The hand
-    // is taken by the first move, not by the press — a click on the wave is only a click.
+    // The mouse press is the touch of the record, like a hand on the jog's top: the motor stops at
+    // once, and the shell's heartbeat keeps the hand there until the mouse button is released — even
+    // when the cursor never moves.
     send(QEvent::MouseButtonPress, at);
+    if (!waitFor([&]() { return !playing(); }, 3000)) {
+        std::fprintf(stderr,
+                     "dj-ui: pressing the waveform did not stop the transport\n");
+        return 1;
+    }
+    (void)waitFor([&]() { return false; }, 500);
+    const qint64 heldAt = frame();
+    (void)waitFor([&]() { return false; }, 350);
+    if (playing() || frame() != heldAt) {
+        std::fprintf(stderr,
+                     "dj-ui: a held mouse button let the record move (%lld -> %lld, playing %d)\n",
+                     static_cast<long long>(heldAt), static_cast<long long>(frame()),
+                     int(playing()));
+        return 1;
+    }
     send(QEvent::MouseMove, at - QPointF(2.0, 0.0));
     if (!waitFor([&]() { return !playing(); }, 3000)) {
         std::fprintf(stderr, "dj-ui: taking the record in hand did not stop the transport\n");

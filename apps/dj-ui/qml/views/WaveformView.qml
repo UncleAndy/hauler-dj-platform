@@ -221,8 +221,9 @@ Item {
     /// Whether a hand on the strip is heard (a scratch) or only moves the playhead.
     property bool scrubAudio: false
 
-    /// True while the button is down on the strip: the sound of a silent deck comes from the movement
-    /// alone, so when the hand stops the deck has to be quiet again.
+    /// True while the mouse button is down on the strip in audible-scrub mode: the press itself is the
+    /// touch (like a jog platter's sensor), so the hand beats while the button is held and a still hand
+    /// stays silent until release.
     property bool scrubHeld: false
     /// The deck was playing before the hand touched the strip.
     property bool scrubWasPlaying: false
@@ -521,8 +522,9 @@ Item {
                 property bool wasPlaying: false
                 // Where the hand has carried the record, for the silent scrub: the seek target, in source frames.
                 property real scrubFrame: 0
-                /// The hand takes the record only when it moves: a click is a click, and stopping the
-                /// transport for one would be a sound nobody asked for.
+                /// True while the audible-scrub hand holds the record. The mouse press is the touch, as
+                /// on a jog platter's top: the motor stops at once and stays held until the button is
+                /// released, even if the cursor never moves or stops moving.
                 property bool holding: false
 
                 onWheel: function (wheel) {
@@ -538,9 +540,16 @@ Item {
                     hand.lastMs = Date.now();
                     hand.wasPlaying = view.playing;
                     hand.scrubFrame = view.sourceFrame;
-                    view.scrubHeld = true;
                     view.scrubWasPlaying = view.playing;
-                    scrubIdle.restart();
+                    hand.holding = false;
+                    view.scrubHeld = view.scrubAudio;
+                    if (view.scrubAudio) {
+                        // The press is the touch of the record, the same rule as a hand on the jog's top:
+                        // the motor stops now and the hand keeps saying it is there until the button is
+                        // released, so holding still is silence rather than the deck playing on.
+                        hand.holding = true;
+                        Bridge.putHandOn(view.deckId, true);
+                    }
                 }
                 onPositionChanged: function (mouse) {
                     if (!hand.scrubbing) {
