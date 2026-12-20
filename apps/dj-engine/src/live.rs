@@ -20,6 +20,7 @@ pub struct LiveSettings {
     master_true_peak: AtomicBool,
     master_bands: AtomicU8,
     master_auto_gain: AtomicBool,
+    master_mono: AtomicBool,
     master_version: AtomicU64,
 }
 
@@ -62,6 +63,7 @@ impl LiveSettings {
             master_true_peak: AtomicBool::new(master.true_peak),
             master_bands: AtomicU8::new(master.bands),
             master_auto_gain: AtomicBool::new(matches!(master.auto_gain, MasterAutoGain::SlowRms)),
+            master_mono: AtomicBool::new(master.output_mono),
             master_version: AtomicU64::new(1),
         }
     }
@@ -128,6 +130,12 @@ impl LiveSettings {
         (processing, self.master_auto_gain.load(Ordering::Relaxed))
     }
 
+    /// Whether the main output is folded to mono at the final stage before the device.
+    #[must_use]
+    pub fn master_mono(&self) -> bool {
+        self.master_mono.load(Ordering::Relaxed)
+    }
+
     /// Store the master settings from the file and wake the graph when a behaviour value really moved.
     pub fn apply_master(&self, settings: &MasterSettings) {
         let settings = settings.clamped();
@@ -138,13 +146,15 @@ impl LiveSettings {
         let true_peak = settings.true_peak;
         let bands = settings.bands;
         let auto_gain = matches!(settings.auto_gain, MasterAutoGain::SlowRms);
+        let mono = settings.output_mono;
         let changed = self.master_limiter.load(Ordering::Relaxed) != limiter
             || self.master_boost_db.load(Ordering::Relaxed) != boost
             || self.master_ceiling_db.load(Ordering::Relaxed) != ceiling
             || self.master_character.load(Ordering::Relaxed) != character
             || self.master_true_peak.load(Ordering::Relaxed) != true_peak
             || self.master_bands.load(Ordering::Relaxed) != bands
-            || self.master_auto_gain.load(Ordering::Relaxed) != auto_gain;
+            || self.master_auto_gain.load(Ordering::Relaxed) != auto_gain
+            || self.master_mono.load(Ordering::Relaxed) != mono;
         if !changed {
             return;
         }
@@ -155,6 +165,7 @@ impl LiveSettings {
         self.master_true_peak.store(true_peak, Ordering::Relaxed);
         self.master_bands.store(bands, Ordering::Relaxed);
         self.master_auto_gain.store(auto_gain, Ordering::Relaxed);
+        self.master_mono.store(mono, Ordering::Relaxed);
         self.master_version.fetch_add(1, Ordering::Release);
     }
 

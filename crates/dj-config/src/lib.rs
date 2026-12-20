@@ -705,6 +705,8 @@ pub struct MasterSettings {
     pub bands: u8,
     /// The slow automatic level of the master.
     pub auto_gain: MasterAutoGain,
+    /// Fold the main output to mono on both channels at the final stage before it leaves for the room.
+    pub output_mono: bool,
     /// The name of the preset the values came from, if any: a label the shell shows, never a behaviour.
     ///
     /// The engine reads it only so that a file written by the window is not an unknown key to it; the
@@ -726,6 +728,7 @@ impl MasterSettings {
             true_peak: self.true_peak,
             bands: if self.bands == 3 { 3 } else { 1 },
             auto_gain: self.auto_gain,
+            output_mono: self.output_mono,
             preset: self.preset.clone(),
         }
     }
@@ -741,6 +744,7 @@ impl Default for MasterSettings {
             true_peak: false,
             bands: 1,
             auto_gain: MasterAutoGain::Off,
+            output_mono: false,
             preset: String::new(),
         }
     }
@@ -1944,6 +1948,19 @@ mod tests {
     }
 
     /// A controller that switches itself on would change the program for every existing user.
+    #[test]
+    fn output_to_mono_defaults_off_and_round_trips_through_the_file() {
+        let defaults = Config::default();
+        assert!(!defaults.master.output_mono, "stereo stays the default");
+        let parsed = toml::from_str::<Config>("[master]\noutput_mono = true\n")
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert!(parsed.master.output_mono);
+        let written = toml::to_string(&parsed).unwrap_or_default();
+        let back: Config = toml::from_str(&written).unwrap_or_default();
+        assert!(back.master.output_mono);
+        assert!(parsed.master.clamped().output_mono);
+    }
+
     #[test]
     fn a_controller_is_off_until_the_file_says_otherwise() {
         let config = Config::default();

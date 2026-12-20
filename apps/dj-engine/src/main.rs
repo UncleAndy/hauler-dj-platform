@@ -1831,6 +1831,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         true_peak: master_true_peak,
         bands: master_bands,
         auto_gain: master_auto_gain,
+        output_mono: defaults.master.output_mono,
         preset: defaults.master.preset.clone(),
     };
     let live = Arc::new(dj_engine::LiveSettings::new(

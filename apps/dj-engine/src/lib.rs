@@ -3600,6 +3600,20 @@ pub fn prepare_track_with_key(
     })
 }
 
+/// Fold a stereo master block to mono on both main output channels.
+///
+/// This is the coherent mid sum made in the float domain: `(L + R) / 2`. The half gain is the standard
+/// mono downmix coefficient — it keeps everything that is mixed to the centre and cannot push a legal
+/// stereo pair (already held by the master limiter) over full scale. It runs on the preallocated master
+/// buffer inside the callback, so it allocates nothing.
+fn downmix_master_to_mono(master: &mut [f32]) {
+    for frame in master.chunks_exact_mut(2) {
+        let mono = 0.5 * (frame[0] + frame[1]);
+        frame[0] = mono;
+        frame[1] = mono;
+    }
+}
+
 /// Decks → channel strips → master and cue, driven either by a device callback or by a null sink.
 ///
 /// One implementation for both: the null sink paces itself and the device paces the callback, but
@@ -3704,6 +3718,8 @@ pub struct EngineGraph {
     live: Option<Arc<LiveSettings>>,
     /// The live master version the mixer already carries.
     live_master_version: u64,
+    /// Fold the main output to mono on both channels at the final stage before the device.
+    output_mono: bool,
     /// One block of preview material, so the bus is touched once and the source read once.
     preview_block: Vec<f32>,
 }
@@ -3756,6 +3772,7 @@ impl EngineGraph {
             automix: None,
             live: None,
             live_master_version: 0,
+            output_mono: false,
             preview_block: vec![0.0f32; block * 2],
         }
     }
@@ -3965,6 +3982,11 @@ impl EngineGraph {
             let to = from + chunk * 2;
             self.render_chunk(&mut master[from..to], &mut cue[from..to]);
             done += chunk;
+        }
+        // The very last stage before the device: the main output as the room hears it. The mono sum keeps
+        // both sides of the mix and sends the same signal on both main channels; the cue bus stays stereo.
+        if self.output_mono {
+            downmix_master_to_mono(&mut master[..frames * 2]);
         }
         // The recorded master is the one the room hears: after the master gain, the slow level and the
         // processing, and after the last frame has been rendered.
@@ -4697,6 +4719,7 @@ impl EngineGraph {
         let (processing, auto_gain) = live.master_processing();
         self.mixer.set_master_processing(processing);
         self.mixer.set_master_auto_gain(auto_gain);
+        self.output_mono = live.master_mono();
         self.live_master_version = version;
     }
 

@@ -23,6 +23,17 @@ fn the_master_defaults_are_the_current_mechanism() {
     assert_eq!(config.master.boost_db, 0.0);
     assert_eq!(config.master.bands, 1);
     assert!(!config.master.true_peak);
+    assert!(
+        !config.master.output_mono,
+        "stereo output remains the default"
+    );
+}
+
+#[test]
+fn a_file_can_ask_for_mono_output() {
+    let config = load("[master]\noutput_mono = true\n", "mono").expect("the file parses");
+    assert!(config.master.output_mono);
+    assert!(config.master.clamped().output_mono);
 }
 
 #[test]

@@ -309,9 +309,44 @@ int runMasterPageCheck(QQmlApplicationEngine &engine, const QString &presetsFile
                  qPrintable(presetsFile));
     std::fprintf(stdout, "dj-ui: choosing \"club\" wrote boost 3 dB and three bands into %s\n",
                  qPrintable(settingsFile));
+    QQuickItem *monoRow = named(content, QStringLiteral("settingRow_engine_master_output_mono"));
+    if (monoRow == nullptr) {
+        std::fprintf(stderr, "dj-ui: the master page has no Output to mono row\n");
+        return 1;
+    }
+    if (monoRow->property("label").toString() != QStringLiteral("Output to mono")) {
+        std::fprintf(stderr, "dj-ui: the mono row is labelled \"%s\"\n",
+                     qPrintable(monoRow->property("label").toString()));
+        return 1;
+    }
+    if (monoRow->property("hint").toString().trimmed().isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the Output to mono row has no hint\n");
+        return 1;
+    }
+    if (!QMetaObject::invokeMethod(monoRow, "write", Q_ARG(QVariant, true))) {
+        std::fprintf(stderr, "dj-ui: the Output to mono row did not take a switch\n");
+        return 1;
+    }
+    settle(80);
+    QFile monoDocument(settingsFile);
+    if (!monoDocument.open(QIODevice::ReadOnly)) {
+        std::fprintf(stderr, "dj-ui: the engine settings file was not readable after mono\n");
+        return 1;
+    }
+    if (!QString::fromUtf8(monoDocument.readAll()).contains(QStringLiteral("output_mono = true"))) {
+        std::fprintf(stderr, "dj-ui: switching Output to mono did not reach %s\n",
+                     qPrintable(settingsFile));
+        return 1;
+    }
+    if (!monoRow->property("current").toBool()) {
+        std::fprintf(stderr, "dj-ui: the Output to mono row does not show the stored switch\n");
+        return 1;
+    }
     std::fprintf(stdout,
                  "dj-ui: the processing row follows a preset (club → adaptive, peak → peak), the "
                  "maximizer's rows appear with it and hide again, and a hand on the row says custom\n");
+    std::fprintf(stdout,
+                 "dj-ui: Output to mono is on the master page and writes output_mono = true\n");
     return 0;
 }
 

@@ -630,6 +630,135 @@ fn a_block_larger_than_prepared_is_played_in_full() {
     );
 }
 
+/// A deck whose two channels differ, so a fold to mono is visible in the output.
+fn deck_with_stereo_tone(left: f32, right: f32) -> Deck {
+    struct Stereo(f32, f32);
+    impl dj_deck::DeckSource for Stereo {
+        fn sample_rate(&self) -> u32 {
+            48_000
+        }
+        fn frames(&self) -> Option<u64> {
+            Some(480_000)
+        }
+        fn read(&mut self, out: &mut [f32]) -> Result<usize, String> {
+            let take = out.len() / 2;
+            for frame in 0..take {
+                out[frame * 2] = self.0;
+                out[frame * 2 + 1] = self.1;
+            }
+            Ok(take)
+        }
+        fn seek(&mut self, frame: u64) -> Result<u64, String> {
+            Ok(frame)
+        }
+    }
+    let mut deck = Deck::new(DeckId::A);
+    deck.attach(Box::new(Stereo(left, right)), None);
+    deck.set_blocking(false);
+    deck.set_gain(1.0);
+    deck
+}
+
+#[test]
+fn output_to_mono_sums_the_master_and_leaves_the_cue_stereo() {
+    let decks = vec![
+        deck_with_stereo_tone(0.2, 0.6),
+        deck_with_tone(DeckId::B, 48_000),
+    ];
+    let mut mixer = mixer_for(48_000);
+    mixer.set_channel(
+        0,
+        ChannelSettings {
+            trim_db: 0.0,
+            fader: 1.0,
+            assign: CrossAssign::Thru,
+            cue: true,
+        },
+    );
+    let cells = Arc::new(StateCells::new());
+    let (submissions, receiver) = std::sync::mpsc::channel();
+    let (_loads, load_receiver) = std::sync::mpsc::channel();
+    let live = Arc::new(LiveSettings::new(
+        1.0,
+        30,
+        4,
+        &dj_config::MasterSettings::default(),
+    ));
+    let mut graph = EngineGraph::new(
+        decks,
+        mixer,
+        receiver,
+        Arc::clone(&cells),
+        256,
+        load_receiver,
+    )
+    .with_live_settings(Arc::clone(&live));
+    let (reply, _answers) = std::sync::mpsc::channel();
+    submissions
+        .send(Submission {
+            command: command(
+                1,
+                DjCommand::Play {
+                    deck: DeckId::A,
+                    enabled: true,
+                },
+            ),
+            reply,
+        })
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut master = vec![0.0f32; 256 * 2];
+    let mut cue = vec![0.0f32; 256 * 2];
+    // The peak limiter looks 240 frames ahead (five blocks): let the constant tone settle.
+    for _ in 0..24 {
+        graph.render_pair(&mut master, &mut cue, 256);
+    }
+    let last_master = &master[256 * 2 - 16..];
+    let left = last_master[0];
+    let right = last_master[1];
+    assert!(
+        (left - 0.2).abs() < 0.02 && (right - 0.6).abs() < 0.02,
+        "stereo output before the switch: {left} / {right}"
+    );
+    let last_cue = &cue[256 * 2 - 16..];
+    assert!(
+        (last_cue[0] - 0.2).abs() < 0.02 && (last_cue[1] - 0.6).abs() < 0.02,
+        "headphones are stereo before the switch: {} / {}",
+        last_cue[0],
+        last_cue[1]
+    );
+
+    live.apply_master(&dj_config::MasterSettings {
+        output_mono: true,
+        ..dj_config::MasterSettings::default()
+    });
+    graph.render_pair(&mut master, &mut cue, 256);
+    let last_master = &master[256 * 2 - 16..];
+    let mono = last_master[0];
+    assert!(
+        (mono - 0.4).abs() < 0.02,
+        "mono sum should be (0.2 + 0.6) / 2 = 0.4, got {mono}"
+    );
+    assert!(
+        (last_master[1] - mono).abs() < 1e-6,
+        "both main output channels carry the same mono signal"
+    );
+    let last_cue = &cue[256 * 2 - 16..];
+    assert!(
+        (last_cue[0] - 0.2).abs() < 0.02 && (last_cue[1] - 0.6).abs() < 0.02,
+        "headphones stay stereo with output to mono: {} / {}",
+        last_cue[0],
+        last_cue[1]
+    );
+
+    live.apply_master(&dj_config::MasterSettings::default());
+    graph.render_pair(&mut master, &mut cue, 256);
+    assert!(
+        (master[256 * 2 - 16] - 0.2).abs() < 0.02 && (master[256 * 2 - 15] - 0.6).abs() < 0.02,
+        "switching output to mono off restores the stereo main output"
+    );
+    drop(submissions);
+}
+
 #[test]
 fn a_live_master_change_does_not_allocate_in_the_render_path() {
     let decks = vec![deck_with_tone(DeckId::A, 48_000)];
@@ -659,6 +788,7 @@ fn a_live_master_change_does_not_allocate_in_the_render_path() {
         limiter: dj_config::MasterLimiter::Adaptive,
         boost_db: 6.0,
         bands: 3,
+        output_mono: true,
         ..dj_config::MasterSettings::default()
     };
     live.apply_master(&changed);
