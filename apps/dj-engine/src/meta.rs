@@ -389,10 +389,19 @@ pub fn set_analysis_lock(
         .map_err(|error| error.to_string())
 }
 
+/// Whether a stored loudness correction is a real measurement.
+///
+/// A zero or absent correction means the field was never filled (or came from an older pass that
+/// left it empty), so the batch analysis treats it as missing and measures it again.
+pub fn has_loudness_correction(value: Option<f64>) -> bool {
+    value.is_some_and(|db| db.is_finite() && db != 0.0)
+}
+
 /// Measure the file's gated level and store its auto-gain correction.
 ///
 /// The correction is a property of the master: once the record carries it, measuring again only costs a
-/// full decode for the same number. `force` is the DJ asking for the measurement again.
+/// full decode for the same number. `force` is the DJ asking for the measurement again. A zero or
+/// absent correction is not a measurement and is always replaced.
 pub fn measure_auto_gain(
     store: &Store,
     volume: &str,
@@ -407,7 +416,7 @@ pub fn measure_auto_gain(
     if !force
         && known
             .as_ref()
-            .is_some_and(|meta| meta.auto_gain_db.is_some())
+            .is_some_and(|meta| has_loudness_correction(meta.auto_gain_db))
     {
         return false;
     }
@@ -1117,7 +1126,7 @@ pub fn write_auto_gain(
             (TrackMeta::new(print, now_ms), false)
         }
     };
-    if !force && meta.auto_gain_db.is_some() {
+    if !force && has_loudness_correction(meta.auto_gain_db) {
         return Ok(false);
     }
     meta.auto_gain_db = Some(f64::from(correction_db));

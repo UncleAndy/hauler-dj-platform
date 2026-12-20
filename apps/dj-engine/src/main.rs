@@ -102,10 +102,12 @@ one gigabyte, which holds four ten-minute tracks at 48 kHz); zero turns it off.
 blocked by the audio backend, so a stop must also be possible without one.
 --analyze-detailed-collection runs the missing parts of Detailed analysis over indexed tracks.
 Without --force each track gets only the kinds its metadata lacks (Base, deep-1, stems, duality,
-mood); --force re-measures every kind for every unlocked track. Locked tracks are always skipped.
+mood); a zero or absent loudness correction counts as missing. --force re-measures every kind for
+every unlocked track. Locked tracks are always skipped.
 --analyze-collection runs ordinary Base analysis (tempo, key and loudness correction) over indexed
-tracks. Existing Base/Detailed records and locked tracks are skipped; --force re-measures every
-unlocked track even when it was analysed before, and keeps any Detailed features already stored.
+tracks. Without --force missing Base fields and a zero or absent loudness correction are measured,
+while complete records and locked tracks are skipped; --force re-measures every unlocked track even
+when it was analysed before, and keeps any Detailed features already stored.
 --jobs N sets the number of parallel workers for that command (default 1).
 --model-jobs N sets the number of independent ONNX sessions per model for that command
 (default 1; extra sessions multiply model VRAM use, so raise it only with GPU headroom).
@@ -651,7 +653,7 @@ fn detailed_kinds(meta: Option<&dj_library::TrackMeta>, force: bool) -> Detailed
     DetailedKinds {
         base: meta.beatgrid.is_none()
             || meta.key.is_none()
-            || meta.auto_gain_db.is_none()
+            || !dj_engine::meta::has_loudness_correction(meta.auto_gain_db)
             || meta.tempo_confidence.is_none(),
         features: detailed.is_none(),
         stem: detailed.is_none_or(|features| !has_stem_fields(features)),
@@ -1290,7 +1292,18 @@ fn analyze_collection(jobs: usize, model_jobs: usize, force: bool) -> Result<(),
 
     loop {
         for row in &page.rows {
-            match base_collection_choice(&row.analysis_level, row.analysis_lock, force) {
+            let loaded = if row.analysis_lock {
+                None
+            } else {
+                store
+                    .load(volume(), root(), std::path::Path::new(&row.path))
+                    .ok()
+                    .map(|loaded| loaded.meta)
+            };
+            let locked_row =
+                row.analysis_lock || loaded.as_ref().is_some_and(|meta| meta.analysis_lock);
+            let auto_gain_db = loaded.as_ref().and_then(|meta| meta.auto_gain_db);
+            match base_collection_choice(&row.analysis_level, locked_row, force, auto_gain_db) {
                 Some(BaseCollectionChoice::Analyze) => pending.push(row.path.clone()),
                 Some(BaseCollectionChoice::AlreadyDone) => already_done += 1,
                 Some(BaseCollectionChoice::Locked) => locked += 1,
@@ -1367,6 +1380,9 @@ fn analyze_collection(jobs: usize, model_jobs: usize, force: bool) -> Result<(),
                             .is_some_and(|loaded| {
                                 dj_library::index::analysis_level::of_record(&loaded.meta)
                                     != dj_library::index::analysis_level::NONE
+                                    && dj_engine::meta::has_loudness_correction(
+                                        loaded.meta.auto_gain_db,
+                                    )
                             })
                     {
                         println!(
@@ -1439,11 +1455,16 @@ fn needs_base(level: &str) -> Option<bool> {
     }
 }
 
-fn base_collection_choice(level: &str, locked: bool, force: bool) -> Option<BaseCollectionChoice> {
+fn base_collection_choice(
+    level: &str,
+    locked: bool,
+    force: bool,
+    auto_gain_db: Option<f64>,
+) -> Option<BaseCollectionChoice> {
     let needed = needs_base(level)?;
     if locked {
         Some(BaseCollectionChoice::Locked)
-    } else if force || needed {
+    } else if force || needed || !dj_engine::meta::has_loudness_correction(auto_gain_db) {
         Some(BaseCollectionChoice::Analyze)
     } else {
         Some(BaseCollectionChoice::AlreadyDone)
@@ -5408,6 +5429,14 @@ mod detailed_collection_tests {
         meta.auto_gain_db = Some(-1.0);
         meta.tempo_confidence = None;
         assert!(detailed_kinds(Some(&meta), false).base);
+        meta.tempo_confidence = Some(0.9);
+        meta.auto_gain_db = Some(0.0);
+        assert!(
+            detailed_kinds(Some(&meta), false).base,
+            "a zero loudness correction counts as missing Base"
+        );
+        meta.auto_gain_db = Some(-1.0);
+        assert!(!detailed_kinds(Some(&meta), false).base);
     }
 
     #[test]
@@ -5430,25 +5459,38 @@ mod detailed_collection_tests {
         assert_eq!(needs_base("deep"), Some(false));
         assert_eq!(needs_base("unexpected"), None);
         assert_eq!(
-            base_collection_choice("none", false, false),
+            base_collection_choice("none", false, false, None),
             Some(BaseCollectionChoice::Analyze)
         );
         assert_eq!(
-            base_collection_choice("deep", false, false),
+            base_collection_choice("deep", false, false, Some(-1.0)),
             Some(BaseCollectionChoice::AlreadyDone)
         );
         assert_eq!(
-            base_collection_choice("deep", false, true),
+            base_collection_choice("deep", false, true, Some(-1.0)),
             Some(BaseCollectionChoice::Analyze)
         );
         assert_eq!(
-            base_collection_choice("none", true, true),
+            base_collection_choice("none", true, true, None),
             Some(BaseCollectionChoice::Locked)
         );
         assert_eq!(
-            base_collection_choice("deep", true, false),
+            base_collection_choice("deep", true, false, Some(-1.0)),
             Some(BaseCollectionChoice::Locked)
         );
-        assert_eq!(base_collection_choice("unexpected", false, true), None);
+        assert_eq!(
+            base_collection_choice("unexpected", false, true, Some(-1.0)),
+            None
+        );
+        assert_eq!(
+            base_collection_choice("deep", false, false, Some(0.0)),
+            Some(BaseCollectionChoice::Analyze),
+            "a zero loudness correction is not a measurement"
+        );
+        assert_eq!(
+            base_collection_choice("deep", false, false, None),
+            Some(BaseCollectionChoice::Analyze),
+            "an absent loudness correction is measured again"
+        );
     }
 }
