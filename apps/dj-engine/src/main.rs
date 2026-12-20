@@ -77,8 +77,8 @@ Usage:
             [--seconds S] [--autoplay] [--state-hz N] [--crossfader-curve LAW]
   dj-engine [--socket PATH] --stop      ask a running engine to shut down
   dj-engine --rebuild-index ROOT...     make the index out of the .djmeta records and exit
-  dj-engine --analyze-detailed-collection [--jobs N] [--model-jobs N]
-                                          analyze tracks not yet at Detailed level and exit
+  dj-engine --analyze-detailed-collection [--jobs N] [--model-jobs N] [--force]
+                                          analyze missing Detailed parts and exit
   dj-engine --analyze-collection [--jobs N] [--model-jobs N] [--force]
                                           analyze tracks not yet at Base level and exit
 
@@ -100,8 +100,9 @@ one gigabyte, which holds four ten-minute tracks at 48 kHz); zero turns it off.
 --cache-lossless on|off decides whether lossless files are kept there too (default on).
 --stop asks the running engine to shut down over its socket. Ctrl-C works too, but a signal can be
 blocked by the audio backend, so a stop must also be possible without one.
---analyze-detailed-collection runs Detailed analysis over indexed tracks. Existing detailed/deep
-levels and locked tracks are skipped; rerunning resumes the remaining tracks.
+--analyze-detailed-collection runs the missing parts of Detailed analysis over indexed tracks.
+Without --force each track gets only the kinds its metadata lacks (Base, deep-1, stems, duality,
+mood); --force re-measures every kind for every unlocked track. Locked tracks are always skipped.
 --analyze-collection runs ordinary Base analysis (tempo, key and loudness correction) over indexed
 tracks. Existing Base/Detailed records and locked tracks are skipped; --force re-measures every
 unlocked track even when it was analysed before, and keeps any Detailed features already stored.
@@ -539,10 +540,153 @@ struct DetailedPrepared {
     mono: Arc<Vec<f32>>,
     rate: f64,
     grid: Option<dj_analysis::detailed::BeatGrid>,
-    base: dj_library::DetailedFeatures,
+    record: dj_library::DetailedFeatures,
+    kinds: DetailedKinds,
     decode_ms: u128,
     base_ms: u128,
     features_ms: u128,
+}
+
+/// The parts of the Detailed analysis a track is still missing.
+///
+/// A whole `analysis_level` (`detailed` or `deep`) says only that some layer exists: a record with
+/// only CLAP2 is already `deep`, and skipping it would leave its stems and duality unmeasured. The
+/// batch therefore reads the record itself and works only on the parts that are absent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct DetailedKinds {
+    base: bool,
+    features: bool,
+    stem: bool,
+    duality: bool,
+    clap2: bool,
+}
+
+impl DetailedKinds {
+    const ALL: Self = Self {
+        base: true,
+        features: true,
+        stem: true,
+        duality: true,
+        clap2: true,
+    };
+
+    fn any(self) -> bool {
+        self.base || self.features || self.stem || self.duality || self.clap2
+    }
+
+    fn stage_count(self) -> usize {
+        usize::from(self.stem) + usize::from(self.duality) + usize::from(self.clap2)
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            base: self.base || other.base,
+            features: self.features || other.features,
+            stem: self.stem || other.stem,
+            duality: self.duality || other.duality,
+            clap2: self.clap2 || other.clap2,
+        }
+    }
+
+    fn describe(self) -> String {
+        let mut parts = Vec::new();
+        if self.base {
+            parts.push("base");
+        }
+        if self.features {
+            parts.push("deep-1");
+        }
+        if self.stem {
+            parts.push("stems");
+        }
+        if self.duality {
+            parts.push("duality");
+        }
+        if self.clap2 {
+            parts.push("clap2");
+        }
+        if parts.is_empty() {
+            "nothing".to_string()
+        } else {
+            parts.join(", ")
+        }
+    }
+}
+
+fn has_stem_fields(features: &dj_library::DetailedFeatures) -> bool {
+    features.stem_balance.is_some()
+        && features.vocal_score.is_some()
+        && features.vocal_activity.is_some()
+        && features.drum_onset_density.is_some()
+        && features.harmonic_ratio.is_some()
+        && features.clean_intro.is_some()
+        && features.clean_outro.is_some()
+}
+
+fn has_duality_fields(features: &dj_library::DetailedFeatures) -> bool {
+    features.lead_score.is_some()
+        && features.backing_score.is_some()
+        && features.lead_activity.is_some()
+        && features.backing_activity.is_some()
+}
+
+fn has_clap2_fields(features: &dj_library::DetailedFeatures) -> bool {
+    features.mood_clap2_label.is_some()
+        && features.mood_clap2_scores.is_some()
+        && features.mood_clap2_margin.is_some()
+        && features.mood_model.is_some()
+        && features.valence.is_some()
+        && features.mood_agreement.is_some()
+}
+
+/// Which analysis kinds a record lacks; `force` asks for every kind again.
+fn detailed_kinds(meta: Option<&dj_library::TrackMeta>, force: bool) -> DetailedKinds {
+    if force {
+        return DetailedKinds::ALL;
+    }
+    let Some(meta) = meta else {
+        return DetailedKinds::ALL;
+    };
+    let detailed = meta.detailed.as_ref();
+    DetailedKinds {
+        base: meta.beatgrid.is_none()
+            || meta.key.is_none()
+            || meta.auto_gain_db.is_none()
+            || meta.tempo_confidence.is_none(),
+        features: detailed.is_none(),
+        stem: detailed.is_none_or(|features| !has_stem_fields(features)),
+        duality: detailed.is_none_or(|features| !has_duality_fields(features)),
+        clap2: detailed.is_none_or(|features| !has_clap2_fields(features)),
+    }
+}
+
+/// Keep the stage measurements already in the record when only the cheap features are re-measured.
+fn preserve_stage_fields(
+    record: &mut dj_library::DetailedFeatures,
+    old: &dj_library::DetailedFeatures,
+) {
+    record.stem_balance = old.stem_balance;
+    record.drum_onset_density = old.drum_onset_density;
+    record.harmonic_ratio = old.harmonic_ratio;
+    record.vocal_score = old.vocal_score;
+    record.vocal_activity = old.vocal_activity.clone();
+    record.clean_intro = old.clean_intro;
+    record.clean_outro = old.clean_outro;
+    record.lead_score = old.lead_score;
+    record.backing_score = old.backing_score;
+    record.lead_activity = old.lead_activity.clone();
+    record.backing_activity = old.backing_activity.clone();
+    record.valence = old.valence;
+    record.arousal = old.arousal;
+    record.mood_tags = old.mood_tags.clone();
+    record.mood_clap2_label = old.mood_clap2_label.clone();
+    record.mood_clap2_scores = old.mood_clap2_scores;
+    record.mood_clap2_margin = old.mood_clap2_margin;
+    record.mood_agreement = old.mood_agreement;
+    record.mood_model = old.mood_model.clone();
+    if old.model.is_some() {
+        record.model = old.model.clone();
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -569,6 +713,7 @@ type DetailedWorkReceiver = Arc<Mutex<Receiver<Arc<DetailedPrepared>>>>;
 enum DetailedEvent {
     Skipped,
     Failed { path: String, reason: String },
+    Prepared(Arc<DetailedPrepared>),
     Stage(DetailedStageResult),
 }
 
@@ -593,14 +738,71 @@ struct DetailedTimings {
     write_ms: u128,
 }
 
-/// Run Detailed on every indexed track that has not completed that tier.
+fn finish_detailed_job(
+    store: &dj_library::Store,
+    prepared: &DetailedPrepared,
+    stem: Option<&dj_stemmodel::Summary>,
+    duality: Option<&dj_duality::Summary>,
+    clap2: Option<&dj_clap2::MoodScores>,
+    timings: &mut DetailedTimings,
+) -> bool {
+    timings.tracks += 1;
+    timings.decode_ms += prepared.decode_ms;
+    timings.base_ms += prepared.base_ms;
+    timings.features_ms += prepared.features_ms;
+    let mut record = prepared.record.clone();
+    if let Some(stems) = stem {
+        record.vocal_score = Some(stems.vocal_score);
+        record.vocal_activity = Some(stems.vocal_activity.clone());
+        record.stem_balance = Some(stems.stem_balance);
+        record.drum_onset_density = Some(stems.drum_onset_density);
+        record.harmonic_ratio = Some(stems.harmonic_ratio);
+        record.clean_intro = Some(stems.clean_intro);
+        record.clean_outro = Some(stems.clean_outro);
+        record.model = Some("deep-1+htdemucs_6s".to_string());
+    }
+    if let Some(split) = duality {
+        record.lead_score = Some(split.lead_score);
+        record.backing_score = Some(split.backing_score);
+        record.lead_activity = Some(split.lead_activity.clone());
+        record.backing_activity = Some(split.backing_activity.clone());
+        record.model = Some("deep-1+htdemucs_6s+duality".to_string());
+    }
+    if let Some(mood) = clap2 {
+        record.mood_clap2_label = Some(mood.label.to_string());
+        record.mood_clap2_scores = Some(mood.scores);
+        record.mood_clap2_margin = Some(mood.margin);
+        let (valence, arousal) = dj_engine::clap2model::axes(mood.scores);
+        record.valence = Some(valence);
+        record.arousal = arousal;
+        record.mood_agreement = Some(record.mood_proxy_label.as_deref() == Some(mood.label));
+        record.mood_model = Some("clap2-large-audioxl-s1B".to_string());
+    }
+    let write_started = Instant::now();
+    let _ = dj_engine::meta::write_detailed(
+        store,
+        volume(),
+        root(),
+        std::path::Path::new(&prepared.path),
+        &record,
+    );
+    timings.write_ms += write_started.elapsed().as_millis();
+    store
+        .load(volume(), root(), std::path::Path::new(&prepared.path))
+        .ok()
+        .is_some_and(|loaded| loaded.meta.detailed.is_some())
+}
+
+/// Run Detailed on every indexed track that is missing any part of that analysis.
 ///
-/// The batch is a small pipeline: prep workers decode once and prepare Base + deep-1, three independent
-/// model stages (`stem`, `duality`, `clap2`) consume bounded queues with their own model sessions, and
-/// this thread collects all three answers per track and writes the record once. A bounded queue keeps
-/// decoded audio and model work from piling up in memory while the GPU stages no longer wait for the
-/// CPU prep or for each other.
-fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), String> {
+/// Without `force` only the missing parts run: a track with the cheap features and stems but no
+/// duality is decoded, sent to the duality stage only, and its existing measurements are kept.
+/// `force` re-measures every part of every unlocked track. Locked tracks are always skipped.
+///
+/// The batch is a small pipeline: prep workers decode once and prepare the missing parts, model
+/// stages consume bounded queues with their own model sessions, and this thread collects the
+/// answers per track and writes the record once.
+fn analyze_detailed_collection(jobs: usize, model_jobs: usize, force: bool) -> Result<(), String> {
     use dj_library::index::{Index, PageQuery};
     use std::collections::HashMap;
 
@@ -612,6 +814,7 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
     let mut already_done = 0usize;
     let mut locked = 0usize;
     let mut pending = Vec::new();
+    let mut selected = DetailedKinds::default();
     let mut page = index
         .page(&PageQuery {
             offset,
@@ -623,17 +826,24 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
 
     loop {
         for row in &page.rows {
-            match needs_detailed(&row.analysis_level) {
-                Some(false) => already_done += 1,
-                Some(true) if row.analysis_lock => locked += 1,
-                Some(true) => pending.push(row.path.clone()),
-                None => {
-                    return Err(format!(
-                        "unknown analysis level {:?} for {}",
-                        row.analysis_level, row.path
-                    ));
-                }
+            let loaded = store
+                .load(volume(), root(), std::path::Path::new(&row.path))
+                .ok();
+            let locked_row = row.analysis_lock
+                || loaded
+                    .as_ref()
+                    .is_some_and(|loaded| loaded.meta.analysis_lock);
+            if locked_row {
+                locked += 1;
+                continue;
             }
+            let kinds = detailed_kinds(loaded.as_ref().map(|loaded| &loaded.meta), force);
+            if !kinds.any() {
+                already_done += 1;
+                continue;
+            }
+            selected = selected.union(kinds);
+            pending.push(row.path.clone());
         }
         offset += page.rows.len();
         if page.rows.is_empty() || offset >= total {
@@ -649,12 +859,35 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
     }
 
     println!(
-        "dj-engine: Detailed collection run: {total} indexed, {already_done} already detailed/deep, {locked} locked, {} pending",
-        pending.len()
+        "dj-engine: Detailed collection run: {total} indexed, {already_done} already complete, {locked} locked, {} pending{}",
+        pending.len(),
+        if pending.is_empty() {
+            String::new()
+        } else {
+            format!(" (missing: {})", selected.describe())
+        }
     );
     if pending.is_empty() {
         println!("dj-engine: no pending tracks");
         return Ok(());
+    }
+
+    println!(
+        "dj-engine: preloading {model_jobs} model session(s) per needed model ({})",
+        selected.describe()
+    );
+    if selected.base {
+        dj_engine::beatmodel::preload();
+        dj_engine::keymodel::preload();
+    }
+    if selected.stem {
+        dj_engine::stemmodel::preload();
+    }
+    if selected.duality {
+        dj_engine::duality::preload();
+    }
+    if selected.clap2 {
+        dj_engine::clap2model::preload();
     }
 
     let pending_total = pending.len();
@@ -680,7 +913,8 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
     let mut timings = DetailedTimings::default();
 
     std::thread::scope(|scope| {
-        // Prep workers: decode once, measure missing Base, cheap Detailed features, then feed all stages.
+        // Prep workers: decode once, measure missing Base and cheap Detailed features, then feed
+        // only the model stages this track is missing.
         for _ in 0..prep_workers {
             let stem_tx = stem_tx.clone();
             let duality_tx = duality_tx.clone();
@@ -706,13 +940,14 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
                         let _ = events_tx.send(DetailedEvent::Skipped);
                         continue;
                     }
-                    if store
+                    let meta = store
                         .load(volume(), root(), music)
                         .ok()
-                        .is_some_and(|loaded| loaded.meta.detailed.is_some())
-                    {
+                        .map(|loaded| loaded.meta);
+                    let kinds = detailed_kinds(meta.as_ref(), force);
+                    if !kinds.any() {
                         println!(
-                            "dj-engine: [{}/{}] already detailed: {path}",
+                            "dj-engine: [{}/{}] already complete: {path}",
                             position + 1,
                             pending_total
                         );
@@ -720,9 +955,10 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
                         continue;
                     }
                     println!(
-                        "dj-engine: [{}/{}] analyzing: {path}",
+                        "dj-engine: [{}/{}] analyzing: {path} (missing: {})",
                         position + 1,
-                        pending_total
+                        pending_total,
+                        kinds.describe()
                     );
                     let decode_started = Instant::now();
                     let (mono, rate) = match dj_analysis::tempo::decode_mono(music) {
@@ -739,52 +975,90 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
                         }
                     };
                     let decode_ms = decode_started.elapsed().as_millis();
-                    let base_started = Instant::now();
-                    let _ = dj_engine::meta::analyze_decoded_file(
-                        store,
-                        volume(),
-                        root(),
-                        music,
-                        &mono,
-                        rate,
-                        false,
-                    );
-                    let base_ms = base_started.elapsed().as_millis();
+                    let mut base_ms = 0u128;
+                    if kinds.base {
+                        let base_started = Instant::now();
+                        let _ = dj_engine::meta::analyze_decoded_file(
+                            store,
+                            volume(),
+                            root(),
+                            music,
+                            &mono,
+                            rate,
+                            force,
+                        );
+                        base_ms = base_started.elapsed().as_millis();
+                    }
                     let meta = store
                         .load(volume(), root(), music)
                         .ok()
                         .map(|loaded| loaded.meta);
+                    let existing = meta.as_ref().and_then(|meta| meta.detailed.clone());
                     let (key, confidence, grid) = meta
                         .as_ref()
                         .map(dj_engine::detailed_context)
                         .unwrap_or((None, 0.0, None));
-                    let features_started = Instant::now();
-                    let Some(features) = dj_analysis::detailed::analyse_with_grid(
-                        &mono, rate, key, confidence, grid,
-                    ) else {
-                        eprintln!("dj-engine: Detailed features returned nothing for {path}");
-                        let _ = events_tx.send(DetailedEvent::Failed {
-                            path: path.clone(),
-                            reason: "detailed features returned nothing".to_string(),
-                        });
-                        continue;
+                    let mut features_ms = 0u128;
+                    let record = if kinds.features {
+                        let features_started = Instant::now();
+                        let Some(features) = dj_analysis::detailed::analyse_with_grid(
+                            &mono, rate, key, confidence, grid,
+                        ) else {
+                            eprintln!("dj-engine: Detailed features returned nothing for {path}");
+                            let _ = events_tx.send(DetailedEvent::Failed {
+                                path: path.clone(),
+                                reason: "detailed features returned nothing".to_string(),
+                            });
+                            continue;
+                        };
+                        features_ms = features_started.elapsed().as_millis();
+                        let mut record = dj_engine::meta::detailed_of(&features);
+                        if let Some(old) = &existing {
+                            preserve_stage_fields(&mut record, old);
+                        }
+                        record
+                    } else {
+                        let Some(existing) = existing else {
+                            eprintln!(
+                                "dj-engine: Detailed record for {path} disappeared before staging"
+                            );
+                            let _ = events_tx.send(DetailedEvent::Failed {
+                                path: path.clone(),
+                                reason: "detailed record disappeared".to_string(),
+                            });
+                            continue;
+                        };
+                        existing
                     };
-                    let features_ms = features_started.elapsed().as_millis();
                     let prepared = Arc::new(DetailedPrepared {
                         id: position,
                         path: path.clone(),
                         mono: Arc::new(mono),
                         rate,
                         grid,
-                        base: dj_engine::meta::detailed_of(&features),
+                        record,
+                        kinds,
                         decode_ms,
                         base_ms,
                         features_ms,
                     });
-                    if stem_tx.send(Arc::clone(&prepared)).is_err()
-                        || duality_tx.send(Arc::clone(&prepared)).is_err()
-                        || clap2_tx.send(Arc::clone(&prepared)).is_err()
+                    if events_tx
+                        .send(DetailedEvent::Prepared(Arc::clone(&prepared)))
+                        .is_err()
                     {
+                        break;
+                    }
+                    let mut enqueue_failed = false;
+                    if kinds.stem && stem_tx.send(Arc::clone(&prepared)).is_err() {
+                        enqueue_failed = true;
+                    }
+                    if kinds.duality && duality_tx.send(Arc::clone(&prepared)).is_err() {
+                        enqueue_failed = true;
+                    }
+                    if kinds.clap2 && clap2_tx.send(Arc::clone(&prepared)).is_err() {
+                        enqueue_failed = true;
+                    }
+                    if enqueue_failed {
                         eprintln!(
                             "dj-engine: Detailed stage channel closed before enqueueing {path}"
                         );
@@ -887,15 +1161,38 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
                     );
                     failed.push(path);
                 }
+                DetailedEvent::Prepared(prepared) => {
+                    let remaining = prepared.kinds.stage_count();
+                    if remaining == 0 {
+                        let finished =
+                            finish_detailed_job(&store, &prepared, None, None, None, &mut timings);
+                        if finished {
+                            completed += 1;
+                        } else {
+                            eprintln!(
+                                "dj-engine: Detailed analysis did not produce a record: {}",
+                                prepared.path
+                            );
+                            failed.push(prepared.path.clone());
+                        }
+                    } else {
+                        pending_jobs.insert(
+                            prepared.id,
+                            PendingDetailed {
+                                prepared,
+                                remaining,
+                                stem: None,
+                                duality: None,
+                                clap2: None,
+                            },
+                        );
+                    }
+                }
                 DetailedEvent::Stage(result) => {
                     let id = result.prepared.id;
-                    let state = pending_jobs.entry(id).or_insert_with(|| PendingDetailed {
-                        prepared: Arc::clone(&result.prepared),
-                        remaining: 3,
-                        stem: None,
-                        duality: None,
-                        clap2: None,
-                    });
+                    let Some(state) = pending_jobs.get_mut(&id) else {
+                        continue;
+                    };
                     match result.output {
                         DetailedStageOutput::Stem(value) => {
                             state.stem = Some(value);
@@ -910,68 +1207,32 @@ fn analyze_detailed_collection(jobs: usize, model_jobs: usize) -> Result<(), Str
                             timings.clap2_ms += result.elapsed_ms;
                         }
                     }
-                    state.remaining -= 1;
+                    state.remaining = state.remaining.saturating_sub(1);
                     if state.remaining > 0 {
                         continue;
                     }
                     let Some(state) = pending_jobs.remove(&id) else {
                         continue;
                     };
-                    let prepared = state.prepared;
-                    timings.tracks += 1;
-                    timings.decode_ms += prepared.decode_ms;
-                    timings.base_ms += prepared.base_ms;
-                    timings.features_ms += prepared.features_ms;
-                    let mut record = prepared.base.clone();
-                    if let Some(Some(stems)) = state.stem {
-                        record.vocal_score = Some(stems.vocal_score);
-                        record.vocal_activity = Some(stems.vocal_activity);
-                        record.stem_balance = Some(stems.stem_balance);
-                        record.drum_onset_density = Some(stems.drum_onset_density);
-                        record.harmonic_ratio = Some(stems.harmonic_ratio);
-                        record.clean_intro = Some(stems.clean_intro);
-                        record.clean_outro = Some(stems.clean_outro);
-                        record.model = Some("deep-1+htdemucs_6s".to_string());
-                    }
-                    if let Some(Some(split)) = state.duality {
-                        record.lead_score = Some(split.lead_score);
-                        record.backing_score = Some(split.backing_score);
-                        record.lead_activity = Some(split.lead_activity);
-                        record.backing_activity = Some(split.backing_activity);
-                        record.model = Some("deep-1+htdemucs_6s+duality".to_string());
-                    }
-                    if let Some(Some(mood)) = state.clap2 {
-                        record.mood_clap2_label = Some(mood.label.to_string());
-                        record.mood_clap2_scores = Some(mood.scores);
-                        record.mood_clap2_margin = Some(mood.margin);
-                        let (valence, arousal) = dj_engine::clap2model::axes(mood.scores);
-                        record.valence = Some(valence);
-                        record.arousal = arousal;
-                        record.mood_agreement =
-                            Some(record.mood_proxy_label.as_deref() == Some(mood.label));
-                        record.mood_model = Some("clap2-large-audioxl-s1B".to_string());
-                    }
-                    let write_started = Instant::now();
-                    let _ = dj_engine::meta::write_detailed(
+                    let stem = state.stem.as_ref().and_then(|value| value.as_ref());
+                    let duality = state.duality.as_ref().and_then(|value| value.as_ref());
+                    let clap2 = state.clap2.as_ref().and_then(|value| value.as_ref());
+                    let finished = finish_detailed_job(
                         &store,
-                        volume(),
-                        root(),
-                        std::path::Path::new(&prepared.path),
-                        &record,
+                        &state.prepared,
+                        stem,
+                        duality,
+                        clap2,
+                        &mut timings,
                     );
-                    timings.write_ms += write_started.elapsed().as_millis();
-                    let finished = store
-                        .load(volume(), root(), std::path::Path::new(&prepared.path))
-                        .ok()
-                        .is_some_and(|loaded| loaded.meta.detailed.is_some());
                     if finished {
                         completed += 1;
                     } else {
                         eprintln!(
                             "dj-engine: Detailed analysis did not produce a record: {}",
-                            prepared.path
+                            state.prepared.path
                         );
-                        failed.push(prepared.path.clone());
+                        failed.push(state.prepared.path.clone());
                     }
                 }
             }
@@ -1186,14 +1447,6 @@ fn base_collection_choice(level: &str, locked: bool, force: bool) -> Option<Base
         Some(BaseCollectionChoice::Analyze)
     } else {
         Some(BaseCollectionChoice::AlreadyDone)
-    }
-}
-
-fn needs_detailed(level: &str) -> Option<bool> {
-    match level {
-        "none" | "base" => Some(true),
-        "detailed" | "deep" => Some(false),
-        _ => None,
     }
 }
 
@@ -1536,15 +1789,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     dj_engine::clap2model::set_jobs(model_jobs);
 
     if analyze_detailed_requested {
-        println!(
-            "dj-engine: preloading {model_jobs} model session(s) per model before the Detailed batch"
-        );
-        dj_engine::beatmodel::preload();
-        dj_engine::keymodel::preload();
-        dj_engine::stemmodel::preload();
-        dj_engine::duality::preload();
-        dj_engine::clap2model::preload();
-        return analyze_detailed_collection(jobs, model_jobs);
+        return analyze_detailed_collection(jobs, model_jobs, force);
     }
     if analyze_collection_requested {
         println!(
@@ -5054,15 +5299,127 @@ fn serve_client(
 
 #[cfg(test)]
 mod detailed_collection_tests {
-    use super::{BaseCollectionChoice, base_collection_choice, needs_base, needs_detailed};
+    use super::{
+        BaseCollectionChoice, DetailedKinds, base_collection_choice, detailed_kinds, needs_base,
+        preserve_stage_fields,
+    };
+
+    fn record() -> dj_library::TrackMeta {
+        let mut meta = dj_library::TrackMeta::new(
+            dj_library::Fingerprint {
+                size: 1,
+                head: "a".to_string(),
+                tail: "b".to_string(),
+                duration_frames: None,
+                sample_rate: None,
+            },
+            1,
+        );
+        meta.beatgrid = Some(dj_library::BeatGrid {
+            bpm: 120.0,
+            first_beat_frame: 0,
+            anchors: Vec::new(),
+            beats_per_bar: 4,
+        });
+        meta.key = Some("Am".to_string());
+        meta.auto_gain_db = Some(-1.0);
+        meta.tempo_confidence = Some(0.9);
+        meta
+    }
+
+    fn features() -> dj_library::DetailedFeatures {
+        dj_library::DetailedFeatures {
+            version: 1,
+            model: Some("deep-1".to_string()),
+            ..dj_library::DetailedFeatures::default()
+        }
+    }
+
+    fn with_stems(mut value: dj_library::DetailedFeatures) -> dj_library::DetailedFeatures {
+        value.stem_balance = Some([0.1; 6]);
+        value.vocal_score = Some(0.1);
+        value.vocal_activity = Some(vec![0.1; 4]);
+        value.drum_onset_density = Some(0.1);
+        value.harmonic_ratio = Some(0.1);
+        value.clean_intro = Some(false);
+        value.clean_outro = Some(false);
+        value
+    }
+
+    fn with_duality(mut value: dj_library::DetailedFeatures) -> dj_library::DetailedFeatures {
+        value.lead_score = Some(0.1);
+        value.backing_score = Some(0.9);
+        value.lead_activity = Some(vec![0.1; 4]);
+        value.backing_activity = Some(vec![0.9; 4]);
+        value
+    }
+
+    fn with_clap2(mut value: dj_library::DetailedFeatures) -> dj_library::DetailedFeatures {
+        value.mood_clap2_label = Some("calm".to_string());
+        value.mood_clap2_scores = Some([0.1; 4]);
+        value.mood_clap2_margin = Some(0.1);
+        value.mood_model = Some("clap2-large-audioxl-s1B".to_string());
+        value.valence = Some(0.1);
+        value.mood_agreement = Some(true);
+        value
+    }
 
     #[test]
-    fn resume_only_selects_tracks_below_detailed_level() {
-        assert_eq!(needs_detailed("none"), Some(true));
-        assert_eq!(needs_detailed("base"), Some(true));
-        assert_eq!(needs_detailed("detailed"), Some(false));
-        assert_eq!(needs_detailed("deep"), Some(false));
-        assert_eq!(needs_detailed("unexpected"), None);
+    fn detailed_kinds_lists_only_the_parts_the_record_lacks() {
+        let mut meta = record();
+        let missing = detailed_kinds(Some(&meta), false);
+        assert_eq!(
+            missing,
+            DetailedKinds {
+                base: false,
+                features: true,
+                stem: true,
+                duality: true,
+                clap2: true,
+            }
+        );
+
+        meta.detailed = Some(features());
+        let missing = detailed_kinds(Some(&meta), false);
+        assert!(!missing.features, "the cheap pass is already in the record");
+        assert!(missing.stem && missing.duality && missing.clap2);
+
+        meta.detailed = Some(with_stems(features()));
+        let missing = detailed_kinds(Some(&meta), false);
+        assert!(!missing.stem, "stems are present");
+        assert!(missing.duality && missing.clap2);
+
+        meta.detailed = Some(with_clap2(with_stems(features())));
+        let missing = detailed_kinds(Some(&meta), false);
+        assert!(!missing.stem && !missing.clap2);
+        assert!(missing.duality);
+
+        meta.detailed = Some(with_clap2(with_duality(with_stems(features()))));
+        assert_eq!(detailed_kinds(Some(&meta), false), DetailedKinds::default());
+
+        assert_eq!(detailed_kinds(Some(&meta), true), DetailedKinds::ALL);
+        assert_eq!(detailed_kinds(None, false), DetailedKinds::ALL);
+
+        meta.key = None;
+        assert!(detailed_kinds(Some(&meta), false).base);
+        meta.key = Some("Am".to_string());
+        meta.auto_gain_db = None;
+        assert!(detailed_kinds(Some(&meta), false).base);
+        meta.auto_gain_db = Some(-1.0);
+        meta.tempo_confidence = None;
+        assert!(detailed_kinds(Some(&meta), false).base);
+    }
+
+    #[test]
+    fn re_measuring_the_cheap_features_keeps_the_deep_layers() {
+        let old = with_clap2(with_duality(with_stems(features())));
+        let mut fresh = features();
+        preserve_stage_fields(&mut fresh, &old);
+        assert_eq!(fresh.stem_balance, old.stem_balance);
+        assert_eq!(fresh.vocal_activity, old.vocal_activity);
+        assert_eq!(fresh.lead_score, old.lead_score);
+        assert_eq!(fresh.mood_clap2_label, old.mood_clap2_label);
+        assert_eq!(fresh.model, old.model);
     }
 
     #[test]
