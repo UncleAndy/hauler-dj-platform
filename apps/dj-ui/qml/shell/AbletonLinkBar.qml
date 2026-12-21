@@ -1,6 +1,7 @@
-// The Ableton Link block in the strip above the decks (D15): the official Ableton Link button (shipped
-// with the SDK guidelines as the enabled/disabled states, used unedited), our MASTER/SYNC controls and
-// the session status. Clicking the Ableton Link button opens Settings → Ableton Link.
+// The Ableton Link block in the strip above the decks (D15): a labelled, bordered block like the FX
+// sections, with its controls stacked: header (title and the official Ableton Link button), then
+// MASTER/SYNC, then the connection state. The button art comes from the SDK (enabled/disabled),
+// unedited; clicking it opens Settings → Ableton Link.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -8,7 +9,7 @@ import DjPlatform.Ui 1.0
 import "../controls"
 import "../decks"
 
-Item {
+Rectangle {
     id: block
     objectName: "abletonLinkBar"
     signal settingsAsked()
@@ -22,8 +23,12 @@ Item {
                                      && Bridge.snapshot.midi_clock !== null
                                      && Bridge.snapshot.midi_clock.mode === "slave"
     visible: block.offered
-    implicitWidth: row.implicitWidth
-    implicitHeight: row.implicitHeight
+    color: UiSettings.themeSurface
+    radius: 3
+    border.width: 1
+    border.color: UiSettings.themeBorder
+    implicitWidth: 184
+    implicitHeight: column.implicitHeight + 10
 
     readonly property string stateText: {
         if (!block.offered) {
@@ -63,62 +68,83 @@ Item {
         return text;
     }
 
-    RowLayout {
-        id: row
-        anchors.centerIn: parent
-        spacing: 6
+    ColumnLayout {
+        id: column
+        anchors.fill: parent
+        anchors.margins: 5
+        spacing: 2
 
-        // Official Ableton Link button: the enabled/disabled art comes from the SDK and is not redrawn.
-        Item {
-            objectName: "abletonLinkButton"
-            Layout.preferredWidth: 28
+        RowLayout {
+            Layout.fillWidth: true
             Layout.preferredHeight: 28
-            Image {
-                anchors.fill: parent
-                source: block.active ? "ableton_link_button_enabled.png"
-                                     : "ableton_link_button_disabled.png"
-                fillMode: Image.PreserveAspectFit
-                sourceSize.width: 56
-                sourceSize.height: 56
+            spacing: 4
+
+            Text {
+                objectName: "abletonLinkTitle"
+                text: qsTr("Ableton Link")
+                color: UiSettings.themeTextDim
+                font.pixelSize: 9
+                font.letterSpacing: 1
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
             }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: block.settingsAsked()
+
+            // Official Ableton Link button: the enabled/disabled art comes from the SDK and is not redrawn.
+            Item {
+                objectName: "abletonLinkButton"
+                Layout.preferredWidth: 28
+                Layout.preferredHeight: 28
+                Image {
+                    anchors.fill: parent
+                    source: block.active ? "ableton_link_button_enabled.png"
+                                         : "ableton_link_button_disabled.png"
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize.width: 56
+                    sourceSize.height: 56
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: block.settingsAsked()
+                }
+                ToolTip.visible: buttonHover.hovered
+                ToolTip.text: qsTr("Ableton Link — open its settings")
+                ToolTip.delay: 500
+                HoverHandler { id: buttonHover }
             }
-            ToolTip.visible: buttonHover.hovered
-            ToolTip.text: qsTr("Ableton Link — open its settings")
-            ToolTip.delay: 500
-            HoverHandler { id: buttonHover }
         }
 
-        ToggleButton {
-            objectName: "abletonLinkMaster"
-            text: qsTr("MASTER")
-            font.pixelSize: 8
-            Layout.preferredWidth: 62
-            Layout.preferredHeight: 18
-            lit: block.link !== null && block.link.mode === "master"
-            ToolTip.visible: hovered
-            ToolTip.text: qsTr("Publish this application's leader tempo and beat into the Link session; deck sync works as usual.")
-            onClicked: Settings.set("engine:link.mode",
-                                    block.link !== null && block.link.mode === "master" ? "off" : "master")
-        }
+        RowLayout {
+            spacing: 4
 
-        ToggleButton {
-            objectName: "abletonLinkSync"
-            text: qsTr("SYNC")
-            font.pixelSize: 8
-            Layout.preferredWidth: 50
-            Layout.preferredHeight: 18
-            enabled: !block.midiLeads
-            lit: block.link !== null && block.link.mode === "sync"
-            ToolTip.visible: hovered
-            ToolTip.text: block.midiLeads
-                          ? qsTr("MIDI clock already leads the decks: only one external clock source is allowed")
-                          : qsTr("Follow the incoming Ableton Link session: every deck with sync on follows it; deck MASTER buttons are locked.")
-            onClicked: Settings.set("engine:link.mode",
-                                    block.link !== null && block.link.mode === "sync" ? "off" : "sync")
+            ToggleButton {
+                objectName: "abletonLinkMaster"
+                text: qsTr("MASTER")
+                font.pixelSize: 8
+                Layout.preferredWidth: 62
+                Layout.preferredHeight: 18
+                lit: block.link !== null && block.link.mode === "master"
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Publish this application's leader tempo and beat into the Link session; deck sync works as usual.")
+                onClicked: Settings.set("engine:link.mode",
+                                        block.link !== null && block.link.mode === "master" ? "off" : "master")
+            }
+
+            ToggleButton {
+                objectName: "abletonLinkSync"
+                text: qsTr("SYNC")
+                font.pixelSize: 8
+                Layout.preferredWidth: 50
+                Layout.preferredHeight: 18
+                enabled: !block.midiLeads
+                lit: block.link !== null && block.link.mode === "sync"
+                ToolTip.visible: hovered
+                ToolTip.text: block.midiLeads
+                              ? qsTr("MIDI clock already leads the decks: only one external clock source is allowed")
+                              : qsTr("Follow the incoming Ableton Link session: every deck with sync on follows it; deck MASTER buttons are locked.")
+                onClicked: Settings.set("engine:link.mode",
+                                        block.link !== null && block.link.mode === "sync" ? "off" : "sync")
+            }
         }
 
         Label {
@@ -129,6 +155,7 @@ Item {
                       : (block.link.state === "locked" ? UiSettings.themeAccent : UiSettings.themeTextDim))
                    : UiSettings.themeTextDim
             font.pixelSize: 9
+            Layout.fillWidth: true
             HoverHandler { id: stateHover }
             ToolTip.visible: stateHover.hovered && block.stateHint !== ""
             ToolTip.text: block.stateHint

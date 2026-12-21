@@ -1,6 +1,7 @@
-// The MIDI clock block between the two effect sections (DJP-SYNC-006): who leads, and whether a clock
-// is there. Shown only while the feature is enabled in the settings; the two buttons switch the role
-// (master/slave, pressing a lit one turns it off) and write the mode into the settings file.
+// The MIDI clock block between the two effect sections (DJP-SYNC-006): a labelled, bordered block
+// like the FX sections, with its controls stacked: header, MASTER/SYNC, then the connection state.
+// Shown only while the feature is enabled in the settings; the two buttons switch the role (pressing
+// a lit one turns it off) and write the mode into the settings file.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -8,7 +9,7 @@ import DjPlatform.Ui 1.0
 import "../controls"
 import "../decks"
 
-Item {
+Rectangle {
     id: block
     objectName: "midiClockBar"
 
@@ -19,8 +20,12 @@ Item {
                                      && Bridge.snapshot.link !== null
                                      && Bridge.snapshot.link.mode === "sync"
     visible: block.offered
-    implicitWidth: row.implicitWidth
-    implicitHeight: row.implicitHeight
+    color: UiSettings.themeSurface
+    radius: 3
+    border.width: 1
+    border.color: UiSettings.themeBorder
+    implicitWidth: 184
+    implicitHeight: column.implicitHeight + 10
 
     readonly property string stateText: {
         if (!block.offered) {
@@ -73,38 +78,60 @@ Item {
         return text;
     }
 
-    RowLayout {
-        id: row
-        anchors.centerIn: parent
-        spacing: 6
+    ColumnLayout {
+        id: column
+        anchors.fill: parent
+        anchors.margins: 5
+        spacing: 2
 
-        ToggleButton {
-            objectName: "midiClockMaster"
-            text: qsTr("MASTER")
-            font.pixelSize: 8
-            Layout.preferredWidth: 62
-            Layout.preferredHeight: 18
-            lit: block.clock !== null && block.clock.mode === "master"
-            ToolTip.visible: hovered
-            ToolTip.text: qsTr("Make this application the MIDI clock source: ticks, Start/Stop/Continue and song position go out; deck sync works as usual.")
-            onClicked: Settings.set("engine:midi_clock.mode",
-                                    block.clock !== null && block.clock.mode === "master" ? "off" : "master")
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 28
+            spacing: 4
+
+            Text {
+                objectName: "midiClockTitle"
+                text: qsTr("MIDI Sync")
+                color: UiSettings.themeTextDim
+                font.pixelSize: 9
+                font.letterSpacing: 1
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+            }
         }
-        ToggleButton {
-            objectName: "midiClockSync"
-            text: qsTr("SYNC")
-            font.pixelSize: 8
-            Layout.preferredWidth: 50
-            Layout.preferredHeight: 18
-            enabled: !block.linkLeads
-            lit: block.clock !== null && block.clock.mode === "slave"
-            ToolTip.visible: hovered
-            ToolTip.text: block.linkLeads
-                          ? qsTr("Ableton Link already leads the decks: only one external clock source is allowed")
-                          : qsTr("Follow the incoming MIDI clock: every deck with sync on follows it instead of a master deck; deck MASTER buttons are locked.")
-            onClicked: Settings.set("engine:midi_clock.mode",
-                                    block.clock !== null && block.clock.mode === "slave" ? "off" : "slave")
+
+        RowLayout {
+            spacing: 4
+
+            ToggleButton {
+                objectName: "midiClockMaster"
+                text: qsTr("MASTER")
+                font.pixelSize: 8
+                Layout.preferredWidth: 62
+                Layout.preferredHeight: 18
+                lit: block.clock !== null && block.clock.mode === "master"
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Make this application the MIDI clock source: ticks, Start/Stop/Continue and song position go out; deck sync works as usual.")
+                onClicked: Settings.set("engine:midi_clock.mode",
+                                        block.clock !== null && block.clock.mode === "master" ? "off" : "master")
+            }
+            ToggleButton {
+                objectName: "midiClockSync"
+                text: qsTr("SYNC")
+                font.pixelSize: 8
+                Layout.preferredWidth: 50
+                Layout.preferredHeight: 18
+                enabled: !block.linkLeads
+                lit: block.clock !== null && block.clock.mode === "slave"
+                ToolTip.visible: hovered
+                ToolTip.text: block.linkLeads
+                              ? qsTr("Ableton Link already leads the decks: only one external clock source is allowed")
+                              : qsTr("Follow the incoming MIDI clock: every deck with sync on follows it instead of a master deck; deck MASTER buttons are locked.")
+                onClicked: Settings.set("engine:midi_clock.mode",
+                                        block.clock !== null && block.clock.mode === "slave" ? "off" : "slave")
+            }
         }
+
         Label {
             objectName: "midiClockState"
             text: block.stateText
@@ -113,6 +140,7 @@ Item {
                       : (block.clock.state === "locked" ? UiSettings.themeAccent : UiSettings.themeTextDim))
                    : UiSettings.themeTextDim
             font.pixelSize: 9
+            Layout.fillWidth: true
             HoverHandler { id: stateHover }
             ToolTip.visible: stateHover.hovered && block.stateHint !== ""
             ToolTip.text: block.stateHint

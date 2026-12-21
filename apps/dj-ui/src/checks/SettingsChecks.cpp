@@ -19,6 +19,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QRectF>
+#include <QPointF>
 #include <QQuickWindow>
 
 #include <cmath>
@@ -3069,6 +3070,54 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
         std::fprintf(stderr, "dj-ui: a MIDI clock button is lit in mode off\n");
         return 1;
     }
+    auto *midiTitle = named(root, QStringLiteral("midiClockTitle"));
+    auto *midiState = named(root, QStringLiteral("midiClockState"));
+    if (midiTitle == nullptr || midiState == nullptr
+        || midiTitle->property("text").toString() != QStringLiteral("MIDI Sync")) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock block has no \"MIDI Sync\" title\n");
+        return 1;
+    }
+    if (!bar->inherits("QQuickRectangle")) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock block is not drawn as a bordered rectangle\n");
+        return 1;
+    }
+    const auto topIn = [](QQuickItem *item, QQuickItem *ancestor) {
+        return item->mapToItem(ancestor, QPointF(0.0, 0.0)).y();
+    };
+    const auto centerIn = [](QQuickItem *item, QQuickItem *ancestor) {
+        return item->mapToItem(ancestor, QPointF(0.0, 0.0)).y() + item->height() / 2.0;
+    };
+    if (!(topIn(midiTitle, bar) < topIn(master, bar) && topIn(master, bar) < topIn(midiState, bar))
+        || std::abs(topIn(master, bar) - topIn(sync, bar)) > 1.0) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock block is not stacked title / buttons / state\n");
+        return 1;
+    }
+    const auto linkSnapshot = bridge.snapshot().value(QStringLiteral("link")).toMap();
+    if (linkSnapshot.value(QStringLiteral("enabled")).toBool()) {
+        auto *linkBar = named(root, QStringLiteral("abletonLinkBar"));
+        auto *linkTitle = named(root, QStringLiteral("abletonLinkTitle"));
+        auto *linkButton = named(root, QStringLiteral("abletonLinkButton"));
+        auto *linkMaster = named(root, QStringLiteral("abletonLinkMaster"));
+        auto *linkSync = named(root, QStringLiteral("abletonLinkSync"));
+        auto *linkState = named(root, QStringLiteral("abletonLinkState"));
+        if (linkBar == nullptr || linkTitle == nullptr || linkButton == nullptr
+            || linkMaster == nullptr || linkSync == nullptr || linkState == nullptr
+            || linkTitle->property("text").toString() != QStringLiteral("Ableton Link")) {
+            std::fprintf(stderr, "dj-ui: the Ableton Link block is missing its title or controls\n");
+            return 1;
+        }
+        if (!linkBar->inherits("QQuickRectangle") || !linkBar->property("visible").toBool()) {
+            std::fprintf(stderr, "dj-ui: the Ableton Link block is not drawn as a visible rectangle\n");
+            return 1;
+        }
+        if (!(topIn(linkTitle, linkBar) < topIn(linkMaster, linkBar)
+              && topIn(linkMaster, linkBar) < topIn(linkState, linkBar))
+            || std::abs(topIn(linkMaster, linkBar) - topIn(linkSync, linkBar)) > 1.0
+            || std::abs(centerIn(linkTitle, linkBar) - centerIn(linkButton, linkBar)) > 2.0) {
+            std::fprintf(stderr, "dj-ui: the Ableton Link block is not stacked title / buttons / state\n");
+            return 1;
+        }
+    }
 
     // SYNC: the app follows the incoming clock.
     if (!press(sync)) {
@@ -3203,7 +3252,8 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
     std::fprintf(stderr,
                  "dj-ui: MIDI clock block between the effect sections: shows when enabled, SYNC leads and "
                  "locks deck MASTER, MASTER sends and leaves deck sync alone; input-only clock switch round-trips; "
-                 "Ableton Link settings label and state word are present\n");
+                 "Ableton Link settings label and state word are present; both sync blocks are titled, bordered "
+                 "and stacked title / buttons / state\n");
     return 0;
 }
 
