@@ -3070,11 +3070,9 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
         std::fprintf(stderr, "dj-ui: a MIDI clock button is lit in mode off\n");
         return 1;
     }
-    auto *midiTitle = named(root, QStringLiteral("midiClockTitle"));
     auto *midiState = named(root, QStringLiteral("midiClockState"));
-    if (midiTitle == nullptr || midiState == nullptr
-        || midiTitle->property("text").toString() != QStringLiteral("MIDI Sync")) {
-        std::fprintf(stderr, "dj-ui: the MIDI clock block has no \"MIDI Sync\" title\n");
+    if (midiState == nullptr) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock block has no state line\n");
         return 1;
     }
     if (!bar->inherits("QQuickRectangle")) {
@@ -3087,15 +3085,14 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
     const auto centerIn = [](QQuickItem *item, QQuickItem *ancestor) {
         return item->mapToItem(ancestor, QPointF(0.0, 0.0)).y() + item->height() / 2.0;
     };
-    if (!(topIn(midiTitle, bar) < topIn(master, bar) && topIn(master, bar) < topIn(midiState, bar))
-        || std::abs(topIn(master, bar) - topIn(sync, bar)) > 1.0) {
-        std::fprintf(stderr, "dj-ui: the MIDI clock block is not stacked title / buttons / state\n");
+    auto *midiBadge = named(root, QStringLiteral("midiSyncButton"));
+    if (midiBadge == nullptr) {
+        std::fprintf(stderr, "dj-ui: the MIDI Sync block has no picture in its header\n");
         return 1;
     }
-    auto *midiBadge = named(root, QStringLiteral("midiSyncButton"));
-    if (midiBadge == nullptr
-        || std::abs(centerIn(midiTitle, bar) - centerIn(midiBadge, bar)) > 2.0) {
-        std::fprintf(stderr, "dj-ui: the MIDI Sync block has no picture in its header\n");
+    if (!(topIn(midiBadge, bar) < topIn(master, bar) && topIn(master, bar) < topIn(midiState, bar))
+        || std::abs(topIn(master, bar) - topIn(sync, bar)) > 1.0) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock block is not stacked picture / buttons / state\n");
         return 1;
     }
     QQuickItem *midiImage = nullptr;
@@ -3114,6 +3111,10 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
         const double right = second->mapToItem(ancestor, QPointF(0.0, 0.0)).x() + second->width();
         return (left + right) / 2.0;
     };
+    if (std::abs(spanCenter(midiBadge, midiBadge, bar) - bar->width() / 2.0) > 1.5) {
+        std::fprintf(stderr, "dj-ui: the MIDI Sync picture is not centred horizontally\n");
+        return 1;
+    }
     if (std::abs(spanCenter(master, sync, bar) - bar->width() / 2.0) > 1.5) {
         std::fprintf(stderr, "dj-ui: the MIDI clock buttons are not centred horizontally\n");
         return 1;
@@ -3146,8 +3147,8 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
         auto *linkState = named(root, QStringLiteral("abletonLinkState"));
         if (linkBar == nullptr || linkTitle == nullptr || linkButton == nullptr
             || linkMaster == nullptr || linkSync == nullptr || linkState == nullptr
-            || linkTitle->property("text").toString() != QStringLiteral("Ableton Link")) {
-            std::fprintf(stderr, "dj-ui: the Ableton Link block is missing its title or controls\n");
+            || linkTitle->property("text").toString() != QStringLiteral("Ableton")) {
+            std::fprintf(stderr, "dj-ui: the Ableton Link block is missing its header or controls\n");
             return 1;
         }
         if (!linkBar->inherits("QQuickRectangle") || !linkBar->property("visible").toBool()) {
@@ -3159,6 +3160,10 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
             || std::abs(topIn(linkMaster, linkBar) - topIn(linkSync, linkBar)) > 1.0
             || std::abs(centerIn(linkTitle, linkBar) - centerIn(linkButton, linkBar)) > 2.0) {
             std::fprintf(stderr, "dj-ui: the Ableton Link block is not stacked title / buttons / state\n");
+            return 1;
+        }
+        if (std::abs(spanCenter(linkTitle, linkButton, linkBar) - linkBar->width() / 2.0) > 1.5) {
+            std::fprintf(stderr, "dj-ui: the Ableton Link header is not centred horizontally\n");
             return 1;
         }
         if (std::abs(spanCenter(linkMaster, linkSync, linkBar) - linkBar->width() / 2.0) > 1.5) {

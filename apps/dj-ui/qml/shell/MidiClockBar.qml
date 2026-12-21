@@ -85,26 +85,16 @@ Rectangle {
         anchors.margins: 5
         spacing: 2
 
-        RowLayout {
+        Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 28
-            spacing: 4
 
-            Text {
-                objectName: "midiClockTitle"
-                text: qsTr("MIDI Sync")
-                color: UiSettings.themeTextDim
-                font.pixelSize: 9
-                font.letterSpacing: 1
-                Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The MIDI Sync badge from assets/midi_sync.svg; clicking it opens Settings → MIDI Sync.
+            // The MIDI Sync badge from assets/midi_sync.svg, centred; clicking it opens Settings → MIDI Sync.
             Item {
                 objectName: "midiSyncButton"
-                Layout.preferredWidth: 86
-                Layout.preferredHeight: 25
+                anchors.centerIn: parent
+                width: 86
+                height: 25
                 Image {
                     anchors.fill: parent
                     source: "midi_sync.svg"

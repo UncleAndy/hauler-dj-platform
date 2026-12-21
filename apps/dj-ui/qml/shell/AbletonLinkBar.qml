@@ -74,26 +74,29 @@ Rectangle {
         anchors.margins: 5
         spacing: 2
 
-        RowLayout {
+        Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 28
-            spacing: 4
 
-            Text {
-                objectName: "abletonLinkTitle"
-                text: qsTr("Ableton Link")
-                color: UiSettings.themeTextDim
-                font.pixelSize: 9
-                font.letterSpacing: 1
-                Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-            }
+            // The official Link button art already says "Link": the header is the word "Ableton" beside it.
+            RowLayout {
+                anchors.centerIn: parent
+                spacing: 2
 
-            // Official Ableton Link button: the enabled/disabled art comes from the SDK and is not redrawn.
-            Item {
-                objectName: "abletonLinkButton"
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
+                Text {
+                    objectName: "abletonLinkTitle"
+                    text: qsTr("Ableton")
+                    color: UiSettings.themeTextDim
+                    font.pixelSize: 9
+                    font.letterSpacing: 1
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                // Official Ableton Link button: the enabled/disabled art comes from the SDK and is not redrawn.
+                Item {
+                    objectName: "abletonLinkButton"
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
                 Image {
                     anchors.fill: parent
                     source: block.active ? "ableton_link_button_enabled.png"
@@ -109,8 +112,9 @@ Rectangle {
                 }
                 ToolTip.visible: buttonHover.hovered
                 ToolTip.text: qsTr("Ableton Link — open its settings")
-                ToolTip.delay: 500
-                HoverHandler { id: buttonHover }
+                    ToolTip.delay: 500
+                    HoverHandler { id: buttonHover }
+                }
             }
         }
 
