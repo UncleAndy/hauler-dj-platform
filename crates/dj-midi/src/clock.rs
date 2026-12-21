@@ -28,13 +28,16 @@ const POLL: Duration = Duration::from_millis(1);
 /// How often the input side asks for a message while it still has status to publish.
 const INPUT_POLL: Duration = Duration::from_millis(1);
 /// How long a failed port open (or a port that vanished) waits before trying again.
-const REOPEN_AFTER: Duration = Duration::from_millis(900);
+const REOPEN_AFTER: Duration = Duration::from_millis(500);
 /// How often an open port is compared with the list the system has now: a powered-down device
 /// disappears from the MIDI list, and the old connection does not come back with it.
-const PRESENCE_POLL: Duration = Duration::from_millis(500);
+const PRESENCE_POLL: Duration = Duration::from_millis(250);
 /// An input clock that is running but silent for this long gets a fresh connection even when the
 /// port name is still listed: a quick power cycle can bring the name back at a new address.
-const INPUT_STALL_REOPEN_MS: f64 = 2500.0;
+const INPUT_STALL_REOPEN_MS: f64 = 1200.0;
+/// Time a freshly opened connection is given for its first tick before it counts as stalled: a
+/// reopening must not close itself in the millisecond before the first Clock arrives.
+const INPUT_FIRST_TICK_GRACE: Duration = Duration::from_millis(500);
 
 const MODE_OFF: u8 = 0;
 const MODE_MASTER: u8 = 1;
@@ -572,6 +575,18 @@ fn clock_message(message: MidiMessage, input_clock_only: bool) -> Option<MidiClo
     }
 }
 
+/// Whether an open input looks stalled and should be reopened: a running transport with no ticks,
+/// or ticks older than the stall limit. A connection that has not yet had its first tick gets a
+/// grace period — assuming running on reconnect must not close the connection before Clock arrives.
+fn input_stalled(snapshot: &MidiClockSnapshot, since_open: Duration) -> bool {
+    snapshot.running
+        && if snapshot.ticks == 0 {
+            since_open >= INPUT_FIRST_TICK_GRACE
+        } else {
+            snapshot.overdue_ms > INPUT_STALL_REOPEN_MS
+        }
+}
+
 struct Worker {
     bridge: Arc<ClockBridge>,
     config: MidiClockSettings,
@@ -590,6 +605,8 @@ struct Worker {
     /// `input_clock_only` the open input was made under: changing the switch reopens the input so
     /// the tracker starts in the right transport state.
     input_clock_only_applied: bool,
+    /// When the input connection was last opened, for the first-tick grace of the stall watchdog.
+    input_opened_at: Instant,
 }
 
 impl Worker {
@@ -819,6 +836,7 @@ impl Worker {
                 Ok(input) => {
                     self.input = Some(input);
                     self.input_clock_only_applied = self.config.input_clock_only;
+                    self.input_opened_at = Instant::now();
                     self.tracker = MidiClockTracker::new();
                     if std::mem::take(&mut self.resume_running) || self.config.input_clock_only {
                         self.tracker.assume_running();
@@ -907,8 +925,10 @@ impl Worker {
         let snapshot = self.tracker.snapshot(now_ms, self.config.offset_ms);
         // A driver may preserve the port name across a quick power cycle at a new address: the
         // old connection then hears nothing while the list still shows the port. Silence that
-        // outlasts the transport is treated as a vanished connection and opened fresh.
-        let stalled = snapshot.running && snapshot.overdue_ms > INPUT_STALL_REOPEN_MS;
+        // outlasts the transport is treated as a vanished connection and opened fresh. A fresh
+        // connection gets a grace period for its first tick: with the transport assumed running
+        // its empty tracker would otherwise look stalled at once and close before Clock arrives.
+        let stalled = input_stalled(&snapshot, self.input_opened_at.elapsed());
         if stalled {
             self.bridge
                 .set_error("MIDI clock input: the ticks stopped; reopening the port");
@@ -965,6 +985,7 @@ fn worker(
         probe: None,
         resume_running: false,
         input_clock_only_applied: input_clock_only,
+        input_opened_at: Instant::now(),
     };
     worker.run(&settings_rx);
 }
@@ -994,6 +1015,34 @@ mod tests {
             clock_message(MidiMessage::Stop, false),
             Some(MidiClockMessage::Stop)
         );
+    }
+
+    #[test]
+    fn a_fresh_connection_is_not_stalled_before_its_first_tick() {
+        let empty = MidiClockSnapshot {
+            bpm: 0.0,
+            phase: Phase::of(0.0),
+            overdue_ms: f64::INFINITY,
+            running: true,
+            jitter_ms: 0.0,
+            gaps: 0,
+            ticks: 0,
+            tempo_known: false,
+        };
+        assert!(!input_stalled(&empty, Duration::from_millis(50)));
+        assert!(input_stalled(&empty, INPUT_FIRST_TICK_GRACE));
+        let ticking = MidiClockSnapshot {
+            bpm: 120.0,
+            ticks: 24,
+            overdue_ms: 100.0,
+            ..empty
+        };
+        assert!(!input_stalled(&ticking, Duration::from_secs(10)));
+        let late = MidiClockSnapshot {
+            overdue_ms: INPUT_STALL_REOPEN_MS + 1.0,
+            ..ticking
+        };
+        assert!(input_stalled(&late, Duration::from_secs(10)));
     }
 
     #[test]
