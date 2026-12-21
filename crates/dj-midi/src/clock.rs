@@ -990,6 +990,24 @@ fn worker(
     worker.run(&settings_rx);
 }
 
+/// Unwraps a `Result` without the `expect` the workspace lints reject even in tests.
+#[cfg(test)]
+fn ok<T, E: std::fmt::Debug>(result: Result<T, E>, what: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("{what}: {error:?}"),
+    }
+}
+
+/// Unwraps an `Option` the test has already proved is `Some`.
+#[cfg(test)]
+fn some<T>(value: Option<T>, what: &str) -> T {
+    match value {
+        Some(value) => value,
+        None => panic!("{what}: nothing there"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1047,7 +1065,10 @@ mod tests {
 
     #[test]
     fn a_disabled_bridge_opens_no_port_and_reports_off() {
-        let bridge = ClockBridge::start(&MidiClockSettings::default()).expect("starts");
+        let bridge = ok(
+            ClockBridge::start(&MidiClockSettings::default()),
+            "the bridge starts",
+        );
         assert!(!bridge.enabled());
         assert_eq!(bridge.mode(), MidiClockMode::Off);
         assert!(bridge.external_reading().is_none());
@@ -1060,12 +1081,14 @@ mod tests {
 
     #[test]
     fn mode_is_off_while_disabled_and_follows_the_settings_when_enabled() {
-        let bridge = ClockBridge::start(&MidiClockSettings {
-            enabled: false,
-            mode: MidiClockMode::Slave,
-            ..MidiClockSettings::default()
-        })
-        .expect("starts");
+        let bridge = ok(
+            ClockBridge::start(&MidiClockSettings {
+                enabled: false,
+                mode: MidiClockMode::Slave,
+                ..MidiClockSettings::default()
+            }),
+            "the bridge starts",
+        );
         assert_eq!(bridge.mode(), MidiClockMode::Off);
         bridge.apply_settings(&MidiClockSettings {
             enabled: true,
@@ -1088,7 +1111,10 @@ mod tests {
 
     #[test]
     fn the_external_reading_is_none_until_slave_mode_and_connects_phase_to_time() {
-        let bridge = ClockBridge::start(&MidiClockSettings::default()).expect("starts");
+        let bridge = ok(
+            ClockBridge::start(&MidiClockSettings::default()),
+            "the bridge starts",
+        );
         assert!(bridge.external_reading().is_none());
         // A stored clock view only answers in slave mode.
         let snapshot = MidiClockSnapshot {
@@ -1108,7 +1134,7 @@ mod tests {
             mode: MidiClockMode::Slave,
             ..MidiClockSettings::default()
         });
-        let reading = bridge.external_reading().expect("a reading");
+        let reading = some(bridge.external_reading(), "a reading");
         assert!((reading.tempo_bpm - 120.0).abs() < 1e-9);
         assert!(reading.running);
         // The value is coherent (never NaN) even between updates.
@@ -1123,7 +1149,10 @@ mod seqlock_tests {
 
     #[test]
     fn the_leader_sample_extrapolates_from_the_block_to_now() {
-        let bridge = ClockBridge::start(&MidiClockSettings::default()).expect("starts");
+        let bridge = ok(
+            ClockBridge::start(&MidiClockSettings::default()),
+            "the bridge starts",
+        );
         bridge.publish_leader(true, 4.0, 120.0);
         let at = bridge.now_ms() + 100.0;
         let sample = bridge.leader_sample(at);

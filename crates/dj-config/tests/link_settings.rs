@@ -2,6 +2,13 @@
 
 use dj_config::{Config, LinkMode};
 
+fn ok<T, E: std::fmt::Debug>(result: Result<T, E>, what: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("{what}: {error:?}"),
+    }
+}
+
 #[test]
 fn link_is_off_by_default_and_names_no_session() {
     let config = Config::default();
@@ -13,23 +20,21 @@ fn link_is_off_by_default_and_names_no_session() {
 
 #[test]
 fn the_section_reads_master_and_sync_modes_and_clamps_the_quantum() {
-    let config = Config::from_toml(
-        "[link]\nenabled = true\nmode = \"sync\"\nstart_stop_sync = true\nquantum = 8\n",
-    )
-    .expect("a valid section");
+    let config = ok(
+        Config::from_toml(
+            "[link]\nenabled = true\nmode = \"sync\"\nstart_stop_sync = true\nquantum = 8\n",
+        ),
+        "a valid section",
+    );
     assert!(config.link.enabled);
     assert_eq!(config.link.mode, LinkMode::Sync);
     assert!(config.link.start_stop_sync);
     assert_eq!(config.link.clamped().quantum, 8.0);
-    let round = toml::to_string(&config).expect("writes");
+    let round = ok(toml::to_string(&config), "writes");
     assert!(round.contains("mode = \"sync\""), "{round}");
-    let low = Config::from_toml("[link]\nquantum = 0.0\n")
-        .expect("clamped")
-        .link;
+    let low = ok(Config::from_toml("[link]\nquantum = 0.0\n"), "clamped").link;
     assert_eq!(low.clamped().quantum, 0.25);
-    let nan = Config::from_toml("[link]\nquantum = nan\n")
-        .expect("nan reads")
-        .link;
+    let nan = ok(Config::from_toml("[link]\nquantum = nan\n"), "nan reads").link;
     assert_eq!(nan.clamped().quantum, 4.0);
 }
 

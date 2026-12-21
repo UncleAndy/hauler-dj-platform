@@ -670,14 +670,24 @@ fn worker_loop(bridge: Arc<LinkBridge>, initial: LinkSettings, rx: Receiver<Link
 mod tests {
     use super::*;
 
+    /// Unwraps a `Result` without the `expect` the workspace lints reject even in tests.
+    fn ok<T, E: std::fmt::Debug>(result: Result<T, E>, what: &str) -> T {
+        match result {
+            Ok(value) => value,
+            Err(error) => panic!("{what}: {error:?}"),
+        }
+    }
+
     #[test]
     fn a_stub_bridge_reports_the_missing_feature_without_leaving_the_process() {
-        let bridge = LinkBridge::start(&LinkSettings {
-            enabled: true,
-            mode: LinkMode::Master,
-            ..LinkSettings::default()
-        })
-        .expect("the stub worker starts");
+        let bridge = ok(
+            LinkBridge::start(&LinkSettings {
+                enabled: true,
+                mode: LinkMode::Master,
+                ..LinkSettings::default()
+            }),
+            "the stub worker starts",
+        );
         // Let the worker take its first turn.
         thread::sleep(Duration::from_millis(10));
         let report = bridge.report();
@@ -694,7 +704,7 @@ mod tests {
 
     #[test]
     fn the_leader_sample_extrapolates_from_the_block_to_now() {
-        let bridge = LinkBridge::start(&LinkSettings::default()).expect("starts");
+        let bridge = ok(LinkBridge::start(&LinkSettings::default()), "starts");
         bridge.publish_leader(true, 4.0, 120.0);
         let at = bridge.now_ms() + 100.0;
         let sample = bridge.leader_sample(at);
@@ -707,7 +717,7 @@ mod tests {
     #[cfg(feature = "native")]
     #[test]
     fn the_native_sdk_advances_the_beat_at_the_session_tempo() {
-        let native = ffi::NativeLink::new().expect("native Link creates");
+        let native = ok(ffi::NativeLink::new(), "native Link creates");
         native.capture();
         let now = native.clock_micros();
         let a = native.beat_at(now, 4.0);

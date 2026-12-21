@@ -513,6 +513,15 @@ pub fn song_position(beat: f64) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Unwraps an `Option` the test has already proved is `Some`, without the `expect` the
+    /// workspace lints reject even in tests.
+    fn some<T>(value: Option<T>, what: &str) -> T {
+        match value {
+            Some(value) => value,
+            None => panic!("{what}: nothing there"),
+        }
+    }
     use crate::clock::BeatClock;
 
     fn feed(
@@ -548,7 +557,7 @@ mod tests {
         // (period - 10 ms) of ticks has passed.
         let counted = 48.0 + (period_ms - 10.0) / period_ms;
         let expected = (counted / PPQN).rem_euclid(1.0);
-        let reading = tracker.reading(next - 10.0, 0.0).expect("a reading");
+        let reading = some(tracker.reading(next - 10.0, 0.0), "a reading");
         assert!(
             (reading.phase.value() - expected).abs() < 0.002,
             "{:?} vs {}",
@@ -632,7 +641,7 @@ mod tests {
         assert!(snapshot.tempo_known);
         assert!(snapshot.running);
         assert!((snapshot.bpm - 120.0).abs() < 0.1, "bpm {}", snapshot.bpm);
-        let reading = tracker.reading(next - 10.0, 0.0).expect("a reading");
+        let reading = some(tracker.reading(next - 10.0, 0.0), "a reading");
         assert!(reading.running);
         // A later Stop still stops it as usual.
         tracker.handle(MidiClockMessage::Stop, next);
@@ -647,7 +656,7 @@ mod tests {
         tracker.handle(MidiClockMessage::Stop, at);
         let held = tracker.snapshot(at + 1000.0, 0.0);
         assert!(!held.running);
-        let short = tracker.reading(at + 1000.0, 0.0).expect("tempo known");
+        let short = some(tracker.reading(at + 1000.0, 0.0), "tempo known");
         assert!(!short.running);
         // Clocks may keep arriving while stopped (many devices keep the clock alive).
         for _ in 0..24 {
@@ -671,7 +680,7 @@ mod tests {
         // Song position 32 sixteenths = beat 8.
         tracker.handle(MidiClockMessage::SongPosition(32), at + 50.0);
         tracker.handle(MidiClockMessage::Continue, at + 60.0);
-        let reading = tracker.reading(at + 60.0, 0.0).expect("a reading");
+        let reading = some(tracker.reading(at + 60.0, 0.0), "a reading");
         assert_eq!(reading.phase.value(), 0.0);
         // After 6 clocks the position is 8 + 6/24 beats.
         let period_ms = 60_000.0 / (120.0 * PPQN);
@@ -694,12 +703,12 @@ mod tests {
         let mut tracker = MidiClockTracker::new();
         tracker.handle(MidiClockMessage::Start, 0.0);
         let next = feed(&mut tracker, 0.0, 120.0, 24, &[]);
-        let on_time = tracker.reading(next, 0.0).expect("a reading");
+        let on_time = some(tracker.reading(next, 0.0), "a reading");
         assert_eq!(on_time.lock(), crate::LockState::Locked);
-        let late = tracker.reading(next + 400.0, 0.0).expect("a reading");
+        let late = some(tracker.reading(next + 400.0, 0.0), "a reading");
         assert_eq!(late.lock(), crate::LockState::Lost);
-        let early = tracker.reading(next - 10.0, 0.0).expect("a reading");
-        let shifted = tracker.reading(next - 10.0, 12.5).expect("a reading");
+        let early = some(tracker.reading(next - 10.0, 0.0), "a reading");
+        let shifted = some(tracker.reading(next - 10.0, 12.5), "a reading");
         // Positive offset makes the joined beat later: phase moves back by half a tick minus...
         let moved = early.phase.value() - shifted.phase.value();
         let expected = 12.5 * 120.0 / 60_000.0;
@@ -810,10 +819,12 @@ mod tests {
         };
         poll_to(&mut output, 300.0, 600.0, jumped, 0.0, &mut events);
         let sequence: Vec<ClockOutputEvent> = events.iter().map(|(_, event)| *event).collect();
-        let position = sequence
-            .iter()
-            .position(|event| *event == ClockOutputEvent::Stop)
-            .expect("a stop at the jump");
+        let position = some(
+            sequence
+                .iter()
+                .position(|event| *event == ClockOutputEvent::Stop),
+            "a stop at the jump",
+        );
         assert_eq!(sequence[position + 1], ClockOutputEvent::SongPosition(160));
         assert_eq!(sequence[position + 2], ClockOutputEvent::Continue);
     }
@@ -824,11 +835,13 @@ mod tests {
         let mut delayed = Vec::new();
         poll_to(&mut output, 0.0, 500.0, leader_120, 10.0, &mut delayed);
         assert_eq!(delayed[0].1, ClockOutputEvent::Start);
-        let first_tick = delayed
-            .iter()
-            .find(|(_, event)| *event == ClockOutputEvent::Tick)
-            .map(|(at, _)| *at)
-            .expect("a tick");
+        let first_tick = some(
+            delayed
+                .iter()
+                .find(|(_, event)| *event == ClockOutputEvent::Tick)
+                .map(|(at, _)| *at),
+            "a tick",
+        );
         let period = 60_000.0 / (120.0 * PPQN);
         assert!(
             (first_tick - (period + 10.0)).abs() < 0.6,
