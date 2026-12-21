@@ -110,6 +110,8 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
 int runAiSectionCheck(QQmlApplicationEngine &engine);
 /// The auto-mix overlap field offers 1…30 seconds and writes what it is turned to.
 int runAutomixRangeCheck(QQmlApplicationEngine &engine, SettingsModel &settings);
+/// Keys the file does not carry show the engine's defaults: OSC port 7700, address, paths, preview -12 dB.
+int runSettingsDefaultsCheck(QQmlApplicationEngine &engine, SettingsModel &settings);
 
 /// The genre cell, by its own pixels: the window is grabbed and the cell is counted.
 int runGenreVisualCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,

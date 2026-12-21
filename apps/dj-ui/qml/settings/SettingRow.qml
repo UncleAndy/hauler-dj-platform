@@ -154,6 +154,14 @@ Item {
         return value === undefined || value === null ? "" : String(value);
     }
 
+    // A key the file does not have is the engine's own default, not the bottom of the range: the row names that
+    // default in `fallback` (the same word a choice and a switch already read), and only a row that names none
+    // starts at its lower bound. Showing `from` here told the DJ port 1 where the engine sends to 7700.
+    function fallbackNumber(elseValue) {
+        const number = Number(row.fallback);
+        return row.fallback !== "" && !Number.isNaN(number) ? number : elseValue;
+    }
+
     function reload() {
         if (row.pairSide >= 0) {
             // One channel of a pair: the number the file holds, or "None" when there is none.
@@ -347,7 +355,7 @@ Item {
             from: row.from
             to: row.to
             stepSize: 1 / Math.pow(10, row.decimals)
-            value: row.current === undefined ? row.from : Number(row.current)
+            value: row.current === undefined ? row.fallbackNumber(row.from) : Number(row.current)
             onMoved: row.write(value)
         }
 
@@ -355,7 +363,8 @@ Item {
             visible: row.kind === "slider"
             Layout.preferredWidth: 48
             horizontalAlignment: Text.AlignRight
-            text: row.current === undefined ? "" : Number(row.current).toFixed(row.decimals)
+            text: Number(row.current === undefined ? row.fallbackNumber(row.from)
+                                                    : row.current).toFixed(row.decimals)
             color: UiSettings.themeTextDim
             font.pixelSize: 11
         }
@@ -366,7 +375,8 @@ Item {
             Layout.preferredWidth: 120
             from: Math.round(row.from)
             to: Math.round(row.to)
-            value: row.current === undefined ? Math.round(row.from) : Math.round(Number(row.current))
+            value: Math.round(row.current === undefined ? row.fallbackNumber(row.from)
+                                                        : Number(row.current))
             editable: true
             onValueModified: row.write(value)
         }
@@ -662,7 +672,9 @@ Item {
             // An empty folder setting is the home folder, and saying so beats a box with nothing in it
             // (owner's report, 30.11).
             text: row.asDirectory ? row.shownFolder : row.currentText
-            placeholderText: qsTr("by default")
+            // The grey text names the engine's default when the row knows it: "by default" alone leaves the DJ
+            // guessing which address or path the engine is using while the key is absent.
+            placeholderText: row.fallback !== "" ? row.fallback : qsTr("by default")
             // Room for the picker inside the field: a path is easier to pick than to type, and the folder
             // the DJ already has open is the one he means (owner's request, 30.11).
             rightPadding: row.asDirectory ? 92 : 8

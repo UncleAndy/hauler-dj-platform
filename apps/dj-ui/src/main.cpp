@@ -376,6 +376,11 @@ int main(int argc, char *argv[])
         QStringLiteral("automix-range-check"),
         QStringLiteral("Open Settings → Auto-mix and require the overlap field to offer one to thirty "
                        "seconds, and to write the number it is turned to."));
+    const QCommandLineOption settingsDefaultsCheckOption(
+        QStringLiteral("settings-defaults-check"),
+        QStringLiteral("Open Settings → OSC and Preview on a file without those keys and require the fields to "
+                       "show the engine's defaults (port 7700, address, paths, preview -12 dB) without writing "
+                       "them."));
     const QCommandLineOption aiSectionCheckOption(
         QStringLiteral("ai-section-check"),
         QStringLiteral("Open Settings → AI, press the model button and require the same panel, with the same "
@@ -761,6 +766,7 @@ int main(int argc, char *argv[])
     parser.addOption(columnsCheckOption);
     parser.addOption(genreVisualCheckOption);
     parser.addOption(automixRangeCheckOption);
+    parser.addOption(settingsDefaultsCheckOption);
     parser.addOption(aiSectionCheckOption);
     parser.addOption(playlistAddCheckOption);
     parser.addOption(genreCheckOption);
@@ -2608,6 +2614,9 @@ int main(int argc, char *argv[])
     }
     if (parser.isSet(automixRangeCheckOption)) {
         return checks::runAutomixRangeCheck(engine, settingsModel);
+    }
+    if (parser.isSet(settingsDefaultsCheckOption)) {
+        return checks::runSettingsDefaultsCheck(engine, settingsModel);
     }
 
     if (parser.isSet(genreVisualCheckOption)) {

@@ -2873,6 +2873,140 @@ int runAutomixRangeCheck(QQmlApplicationEngine &engine, SettingsModel &settings)
     return 0;
 }
 
+/// A key the settings file does not carry shows the engine's own default in the window, not the bottom of the
+/// counter: OSC port 7700 (the engine sends there when the key is absent), the address and the message paths as
+/// placeholders, and the preview volume in decibels inside its real range. Looking at the page must not write
+/// those defaults into the file — only a hand that moves a field does.
+int runSettingsDefaultsCheck(QQmlApplicationEngine &engine, SettingsModel &settings)
+{
+    for (const char *key : {"engine:osc.port", "engine:osc.address", "engine:osc.paths.low",
+                            "engine:preview.gain_db"}) {
+        if (settings.value(QString::fromLatin1(key)).isValid()) {
+            std::fprintf(stderr, "dj-ui: the settings file already carries %s; this check needs a file without it\n",
+                         key);
+            return 1;
+        }
+    }
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no window to put settings in\n");
+        return 1;
+    }
+    auto *root = window->contentItem();
+    QObject *settingsWindow = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindow == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings window in the shell\n");
+        return 1;
+    }
+    auto *content = qobject_cast<QQuickItem *>(settingsWindow->property("contentItem").value<QObject *>());
+    if (content == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings window has no content\n");
+        return 1;
+    }
+    QQuickItem *gear = named(root, QStringLiteral("settingsButton"));
+    if (gear == nullptr || !press(gear) || !settingsWindow->property("visible").toBool()) {
+        std::fprintf(stderr, "dj-ui: the settings button did not open the window\n");
+        return 1;
+    }
+    settle(120);
+    const auto openSection = [&](const char *key) -> bool {
+        QQuickItem *button = named(content, QStringLiteral("settingsSection_") + QString::fromLatin1(key));
+        if (button == nullptr || !press(button)) {
+            return false;
+        }
+        settle(120);
+        return true;
+    };
+    const auto spinBoxIn = [](QQuickItem *row) -> QObject * {
+        if (row == nullptr) {
+            return nullptr;
+        }
+        for (QObject *child : row->findChildren<QObject *>()) {
+            if (child->inherits("QQuickSpinBox")) {
+                return child;
+            }
+        }
+        return nullptr;
+    };
+
+    if (!openSection("osc")) {
+        std::fprintf(stderr, "dj-ui: the settings window has no OSC section to open\n");
+        return 1;
+    }
+    QQuickItem *portRow = named(content, QStringLiteral("settingRow_engine_osc_port"));
+    QObject *portSpin = spinBoxIn(portRow);
+    if (portSpin == nullptr) {
+        std::fprintf(stderr, "dj-ui: the OSC section has no port field\n");
+        return 1;
+    }
+    if (portSpin->property("from").toInt() != 1 || portSpin->property("to").toInt() != 65535) {
+        std::fprintf(stderr, "dj-ui: the port field offers %d to %d, not 1 to 65535\n",
+                     portSpin->property("from").toInt(), portSpin->property("to").toInt());
+        return 1;
+    }
+    if (portSpin->property("value").toInt() != 7700) {
+        std::fprintf(stderr, "dj-ui: the port field shows %d where the engine sends to 7700\n",
+                     portSpin->property("value").toInt());
+        return 1;
+    }
+    QQuickItem *addressRow = named(content, QStringLiteral("settingRow_engine_osc_address"));
+    QQuickItem *addressField = named(addressRow, QStringLiteral("settingField_engine_osc_address"));
+    if (addressField == nullptr) {
+        std::fprintf(stderr, "dj-ui: the OSC section has no address field\n");
+        return 1;
+    }
+    if (!addressField->property("text").toString().isEmpty()) {
+        std::fprintf(stderr, "dj-ui: the address field shows \"%s\" for a key the file does not carry\n",
+                     qPrintable(addressField->property("text").toString()));
+        return 1;
+    }
+    if (addressField->property("placeholderText").toString() != QStringLiteral("127.0.0.1")) {
+        std::fprintf(stderr, "dj-ui: the address field's placeholder says \"%s\", not 127.0.0.1\n",
+                     qPrintable(addressField->property("placeholderText").toString()));
+        return 1;
+    }
+    QQuickItem *lowRow = named(content, QStringLiteral("settingRow_engine_osc_paths_low"));
+    QQuickItem *lowField = named(lowRow, QStringLiteral("settingField_engine_osc_paths_low"));
+    if (lowField == nullptr || lowField->property("placeholderText").toString() != QStringLiteral("/audio/low")) {
+        std::fprintf(stderr, "dj-ui: the low path field does not name /audio/low\n");
+        return 1;
+    }
+
+    if (!openSection("preview")) {
+        std::fprintf(stderr, "dj-ui: the settings window has no Preview section to open\n");
+        return 1;
+    }
+    QQuickItem *gainRow = named(content, QStringLiteral("settingRow_engine_preview_gain_db"));
+    QObject *gainSpin = spinBoxIn(gainRow);
+    if (gainSpin == nullptr) {
+        std::fprintf(stderr, "dj-ui: the Preview section has no volume field\n");
+        return 1;
+    }
+    if (gainSpin->property("from").toInt() != -60 || gainSpin->property("to").toInt() != 12) {
+        std::fprintf(stderr, "dj-ui: the preview volume field offers %d to %d dB, not -60 to 12\n",
+                     gainSpin->property("from").toInt(), gainSpin->property("to").toInt());
+        return 1;
+    }
+    if (gainSpin->property("value").toInt() != -12) {
+        std::fprintf(stderr, "dj-ui: the preview volume field shows %d dB where the engine plays at -12\n",
+                     gainSpin->property("value").toInt());
+        return 1;
+    }
+
+    // Showing a default is reading: a value the page never wrote must not appear in the file.
+    for (const char *key : {"engine:osc.port", "engine:osc.address", "engine:osc.paths.low",
+                            "engine:preview.gain_db"}) {
+        if (settings.value(QString::fromLatin1(key)).isValid()) {
+            std::fprintf(stderr, "dj-ui: showing the defaults wrote %s into the settings file\n", key);
+            return 1;
+        }
+    }
+    std::fprintf(stderr,
+                 "dj-ui: unset keys show the engine's own defaults: OSC port 7700, address 127.0.0.1, low path "
+                 "/audio/low, preview -12 dB; nothing written\n");
+    return 0;
+}
+
 /// `--ai-section-check`: the Model button lives in Settings → AI, opens the same window, and is gone from the top
 /// bar.
 ///
