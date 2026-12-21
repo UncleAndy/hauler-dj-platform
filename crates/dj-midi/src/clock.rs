@@ -560,9 +560,10 @@ fn out_message(event: ClockOutputEvent) -> OutMessage {
     }
 }
 
-fn clock_message(message: MidiMessage) -> Option<MidiClockMessage> {
+fn clock_message(message: MidiMessage, input_clock_only: bool) -> Option<MidiClockMessage> {
     match message {
         MidiMessage::Clock => Some(MidiClockMessage::Tick),
+        _ if input_clock_only => None,
         MidiMessage::Start => Some(MidiClockMessage::Start),
         MidiMessage::Continue => Some(MidiClockMessage::Continue),
         MidiMessage::Stop => Some(MidiClockMessage::Stop),
@@ -586,6 +587,9 @@ struct Worker {
     /// The transport was running when the input port was lost; the reopened connection assumes the
     /// same state because the device does not send Start again for a clock that never stopped.
     resume_running: bool,
+    /// `input_clock_only` the open input was made under: changing the switch reopens the input so
+    /// the tracker starts in the right transport state.
+    input_clock_only_applied: bool,
 }
 
 impl Worker {
@@ -642,11 +646,14 @@ impl Worker {
             .input
             .as_ref()
             .is_some_and(|input| input.wanted != self.config.input_port)
+            || (self.input.is_some()
+                && self.input_clock_only_applied != self.config.input_clock_only)
         {
             self.close_input();
             self.resume_running = false;
             self.last_attempt = None;
         }
+        self.input_clock_only_applied = self.config.input_clock_only;
         if mode == MidiClockMode::Off {
             self.resume_running = false;
             self.bridge.external.clear();
@@ -811,8 +818,9 @@ impl Worker {
             match open_clock_input(&self.config.input_port, self.bridge.origin) {
                 Ok(input) => {
                     self.input = Some(input);
+                    self.input_clock_only_applied = self.config.input_clock_only;
                     self.tracker = MidiClockTracker::new();
-                    if std::mem::take(&mut self.resume_running) {
+                    if std::mem::take(&mut self.resume_running) || self.config.input_clock_only {
                         self.tracker.assume_running();
                     }
                     self.bridge.external.clear();
@@ -855,7 +863,7 @@ impl Worker {
                 Ok((arrival_ms, bytes)) => {
                     received = true;
                     if let Some(message) = crate::parse(&bytes)
-                        && let Some(clock) = clock_message(message)
+                        && let Some(clock) = clock_message(message, self.config.input_clock_only)
                     {
                         self.tracker.handle(clock, arrival_ms);
                     }
@@ -880,7 +888,7 @@ impl Worker {
             match input.receiver.recv_timeout(INPUT_POLL) {
                 Ok((arrival_ms, bytes)) => {
                     if let Some(message) = crate::parse(&bytes)
-                        && let Some(clock) = clock_message(message)
+                        && let Some(clock) = clock_message(message, self.config.input_clock_only)
                     {
                         self.tracker.handle(clock, arrival_ms);
                     }
@@ -944,6 +952,7 @@ fn worker(
     settings_rx: Receiver<MidiClockSettings>,
 ) {
     let active_mode = bridge.mode();
+    let input_clock_only = settings.input_clock_only;
     let mut worker = Worker {
         bridge,
         config: settings,
@@ -955,6 +964,7 @@ fn worker(
         last_probe: Instant::now(),
         probe: None,
         resume_running: false,
+        input_clock_only_applied: input_clock_only,
     };
     worker.run(&settings_rx);
 }
@@ -962,6 +972,29 @@ fn worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_only_input_ignores_transport_messages_and_keeps_plain_input_using_them() {
+        assert_eq!(
+            clock_message(MidiMessage::Clock, true),
+            Some(MidiClockMessage::Tick)
+        );
+        assert_eq!(clock_message(MidiMessage::Start, true), None);
+        assert_eq!(clock_message(MidiMessage::Continue, true), None);
+        assert_eq!(clock_message(MidiMessage::Stop, true), None);
+        assert_eq!(
+            clock_message(MidiMessage::SongPosition { position: 32 }, true),
+            None
+        );
+        assert_eq!(
+            clock_message(MidiMessage::Start, false),
+            Some(MidiClockMessage::Start)
+        );
+        assert_eq!(
+            clock_message(MidiMessage::Stop, false),
+            Some(MidiClockMessage::Stop)
+        );
+    }
 
     #[test]
     fn a_disabled_bridge_opens_no_port_and_reports_off() {

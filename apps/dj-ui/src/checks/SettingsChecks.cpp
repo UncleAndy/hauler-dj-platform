@@ -3013,7 +3013,6 @@ int runSettingsDefaultsCheck(QQmlApplicationEngine &engine, SettingsModel &setti
 /// new mode in the snapshot, and in sync mode the decks' MASTER button is locked (DJP-SYNC-006).
 int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, BridgeClient &bridge)
 {
-    (void)settings;
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
     if (window == nullptr) {
         std::fprintf(stderr, "dj-ui: there is no window to read the MIDI clock block in\n");
@@ -3135,9 +3134,61 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
         std::fprintf(stderr, "dj-ui: pressing MASTER again did not switch the MIDI clock off\n");
         return 1;
     }
+    // The incoming-only switch is in the MIDI clock settings section and writes through the model.
+    QObject *settingsWindow = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindow == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings window to check the clock-only switch in\n");
+        return 1;
+    }
+    auto *settingsContent =
+        qobject_cast<QQuickItem *>(settingsWindow->property("contentItem").value<QObject *>());
+    if (settingsContent == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings window has no content for the clock-only switch\n");
+        return 1;
+    }
+    QQuickItem *gear = named(root, QStringLiteral("settingsButton"));
+    if (gear == nullptr || !press(gear) || !settingsWindow->property("visible").toBool()) {
+        std::fprintf(stderr, "dj-ui: the settings button did not open the window for the clock-only switch\n");
+        return 1;
+    }
+    settle(120);
+    QQuickItem *section = named(settingsContent, QStringLiteral("settingsSection_midi_clock"));
+    if (section == nullptr || !press(section)) {
+        std::fprintf(stderr, "dj-ui: the settings window has no MIDI clock section for the clock-only switch\n");
+        return 1;
+    }
+    settle(120);
+    QQuickItem *clockOnlyRow = named(settingsContent,
+                                     QStringLiteral("settingRow_engine_midi_clock_input_clock_only"));
+    if (clockOnlyRow == nullptr) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock section has no clock-only switch\n");
+        return 1;
+    }
+    QQuickItem *clockOnlySwitch = nullptr;
+    for (QObject *child : clockOnlyRow->findChildren<QObject *>()) {
+        if (child->inherits("QQuickSwitch")) {
+            clockOnlySwitch = qobject_cast<QQuickItem *>(child);
+            break;
+        }
+    }
+    if (clockOnlySwitch == nullptr || clockOnlySwitch->property("checked").toBool()) {
+        std::fprintf(stderr, "dj-ui: the clock-only switch is missing or starts on\n");
+        return 1;
+    }
+    if (!settings.set(QStringLiteral("engine:midi_clock.input_clock_only"), true)
+        || !settings.value(QStringLiteral("engine:midi_clock.input_clock_only")).toBool()) {
+        std::fprintf(stderr, "dj-ui: the clock-only switch does not reach the settings file\n");
+        return 1;
+    }
+    if (!settings.set(QStringLiteral("engine:midi_clock.input_clock_only"), false)
+        || settings.value(QStringLiteral("engine:midi_clock.input_clock_only")).toBool()) {
+        std::fprintf(stderr, "dj-ui: the clock-only switch does not return to off\n");
+        return 1;
+    }
+
     std::fprintf(stderr,
                  "dj-ui: MIDI clock block between the effect sections: shows when enabled, SYNC leads and "
-                 "locks deck MASTER, MASTER sends and leaves deck sync alone\n");
+                 "locks deck MASTER, MASTER sends and leaves deck sync alone; input-only clock switch round-trips\n");
     return 0;
 }
 

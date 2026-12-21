@@ -9,18 +9,20 @@ fn the_midi_clock_is_off_by_default_and_holds_no_port() {
     assert_eq!(config.midi_clock.mode, MidiClockMode::Off);
     assert!(config.midi_clock.output_port.is_empty());
     assert!(config.midi_clock.input_port.is_empty());
+    assert!(!config.midi_clock.input_clock_only);
     assert_eq!(config.midi_clock.offset_ms, 0.0);
 }
 
 #[test]
 fn the_section_reads_every_field_with_snake_case_mode_names() {
     let config = Config::from_toml(
-        "[midi_clock]\nenabled = true\nmode = \"slave\"\noutput_port = \" Steinberg UR22C MIDI 1 \"\ninput_port = \"Steinberg\"\noffset_ms = 12.5\n",
+        "[midi_clock]\nenabled = true\nmode = \"slave\"\noutput_port = \" Steinberg UR22C MIDI 1 \"\ninput_port = \"Steinberg\"\ninput_clock_only = true\noffset_ms = 12.5\n",
     )
     .expect("a valid section");
     assert!(config.midi_clock.enabled);
     assert_eq!(config.midi_clock.mode, MidiClockMode::Slave);
     assert_eq!(config.midi_clock.input_port, "Steinberg");
+    assert!(config.midi_clock.input_clock_only);
     // The stored string is trimmed only when the engine takes it, so a hand-edited space is readable.
     assert_eq!(config.midi_clock.output_port, " Steinberg UR22C MIDI 1 ");
     let clamped = config.midi_clock.clamped();
@@ -28,6 +30,7 @@ fn the_section_reads_every_field_with_snake_case_mode_names() {
     assert_eq!(clamped.offset_ms, 12.5);
     let round = toml::to_string(&config).expect("the config writes");
     assert!(round.contains("mode = \"slave\""), "{round}");
+    assert!(round.contains("input_clock_only = true"), "{round}");
 }
 
 #[test]

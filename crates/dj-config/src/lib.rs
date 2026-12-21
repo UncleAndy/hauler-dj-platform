@@ -935,6 +935,10 @@ pub struct MidiClockSettings {
     pub output_port: String,
     /// MIDI input port name for `slave`; exact name or a unique substring, empty means none chosen.
     pub input_port: String,
+    /// Incoming clock only (slave): follow the Clock ticks and ignore Start/Stop/Continue and song
+    /// position, for devices whose transport messages do not describe the clock they send. Output
+    /// in master mode is not affected.
+    pub input_clock_only: bool,
     /// Phase shift of the clock relative to the music, in milliseconds: positive makes MIDI events later.
     pub offset_ms: f64,
 }
@@ -946,6 +950,7 @@ impl Default for MidiClockSettings {
             mode: MidiClockMode::Off,
             output_port: String::new(),
             input_port: String::new(),
+            input_clock_only: false,
             offset_ms: 0.0,
         }
     }
@@ -960,6 +965,7 @@ impl MidiClockSettings {
             mode: self.mode,
             output_port: self.output_port.trim().to_string(),
             input_port: self.input_port.trim().to_string(),
+            input_clock_only: self.input_clock_only,
             offset_ms: if self.offset_ms.is_finite() {
                 self.offset_ms.clamp(-100.0, 100.0)
             } else {

@@ -476,6 +476,9 @@ Popup {
                 { label: qsTr("Input port"),
                   hint: qsTr("MIDI input port for follow mode: the incoming clock leads every deck with sync on. Choose “—” to name none."),
                   path: "engine:midi_clock.input_port", kind: "midi_port", midiPortDirection: "in", fallback: "—" },
+                { label: qsTr("Use only CLOCK messages"),
+                  hint: qsTr("Input MIDI sync only: follow Clock ticks and ignore Start/Stop/Continue and song position, for devices that send tempo without transport messages. Master output is not affected."),
+                  path: "engine:midi_clock.input_clock_only", kind: "switch", fallback: "false" },
                 { label: qsTr("Offset, ms"),
                   hint: qsTr("Phase shift of the clock against the music, from −100 to 100 ms: positive makes MIDI events later (outgoing ticks later, an incoming beat later). Used to compensate cable and device latency."),
                   path: "engine:midi_clock.offset_ms", kind: "number", from: -100, to: 100, fallback: "0" }
