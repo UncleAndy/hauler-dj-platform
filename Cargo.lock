@@ -643,6 +643,7 @@ dependencies = [
  "dj-ext",
  "dj-keymodel",
  "dj-library",
+ "dj-link",
  "dj-midi",
  "dj-mixer",
  "dj-models",
@@ -749,6 +750,14 @@ dependencies = [
  "serde",
  "serde_json",
  "symphonia",
+]
+
+[[package]]
+name = "dj-link"
+version = "0.3.5"
+dependencies = [
+ "dj-config",
+ "dj-sync",
 ]
 
 [[package]]

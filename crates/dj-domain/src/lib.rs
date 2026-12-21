@@ -2919,6 +2919,55 @@ pub struct FxUnitSnapshot {
     pub patch: FxPatch,
 }
 
+/// Which way Ableton Link runs (D15, DJP-SYNC-007).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkMode {
+    /// Link is not used; no peer session is joined.
+    #[default]
+    Off,
+    /// We publish the leader's tempo and beat into the Link session.
+    Master,
+    /// A Link session leads every deck with sync on.
+    Sync,
+}
+
+/// The state the Ableton Link bridge reports for the strip block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    /// Disabled or mode `off`.
+    Off,
+    /// Master mode with the leader playing.
+    Sending,
+    /// Master waiting for a leader, or sync mode with Link's transport stopped.
+    Stopped,
+    /// Sync mode: a Link session is found.
+    Locked,
+    /// Sync mode: no peers or no usable tempo.
+    Lost,
+}
+
+/// What the window draws in its Ableton Link block (D15, DJP-SYNC-007).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkStatus {
+    /// Whether the feature is enabled in the settings.
+    pub enabled: bool,
+    /// Effective mode: `off` while disabled.
+    pub mode: LinkMode,
+    /// Link state: off, sending, stopped, locked or lost.
+    pub state: LinkState,
+    /// Master: leader tempo; sync: session tempo; zero when none.
+    #[serde(default)]
+    pub bpm: f32,
+    /// Peers in the Link session.
+    #[serde(default)]
+    pub peers: u32,
+    /// Last error (missing native feature, SDK failure), if any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+}
+
 /// Which way MIDI clock runs (DJP-SYNC-006, C18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -3045,6 +3094,11 @@ pub struct Snapshot {
     /// Absent while the feature is off, so a build without it writes the same wire as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub midi_clock: Option<MidiClockStatus>,
+    /// Ableton Link: whether the feature is on, which way it runs and what it sees (DJP-SYNC-007).
+    ///
+    /// Absent while the feature is off, so a build without it writes the same wire as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkStatus>,
     /// Crossfader position at the moment of publication.
     pub crossfader: f32,
     /// Crossfader law in force at the moment of publication.

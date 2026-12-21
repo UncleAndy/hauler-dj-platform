@@ -72,6 +72,7 @@
           PKG_CONFIG_PATH = { value = "${pkgConfigPath}", relative = false }
           LIBCLANG_PATH = { value = "${pkgs.llvmPackages.libclang.lib}/lib", relative = false }
           BINDGEN_EXTRA_CLANG_ARGS = { value = "-isystem ${pkgs.glibc.dev}/include", relative = false }
+          ASIO_INCLUDE_DIR = { value = "${pkgs.asio}/include", relative = false }
         '';
         # One command for both halves of the application: the engine (cargo) and the shell (CMake + Qt). They are
         # built by different tools into different folders, and the launcher looks for them exactly there, so a

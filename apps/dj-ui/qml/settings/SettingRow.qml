@@ -93,6 +93,9 @@ Item {
     // A list of numbers: the file holds `48000`, and a control that carried the text would write it as a string the
     // engine then refuses to read.
     property bool numeric: false
+    /// Show the explicit Enabled/Disabled word next to a switch (Ableton Link guidelines: the state
+    /// is always written out in the settings list).
+    property bool showStateWord: false
 
     signal edited(var value)
 
@@ -339,6 +342,16 @@ Item {
             checked: row.current === true
                      || (row.current === undefined && row.fallback === "true")
             onToggled: row.write(checked)
+        }
+
+        Label {
+            visible: row.kind === "switch" && row.showStateWord
+            text: row.current === true || (row.current === undefined && row.fallback === "true")
+                  ? qsTr("Enabled") : qsTr("Disabled")
+            color: row.current === true || (row.current === undefined && row.fallback === "true")
+                   ? UiSettings.themeAccent : UiSettings.themeTextDim
+            font.pixelSize: 10
+            Layout.preferredWidth: 58
         }
 
         // A list of named choices. It carries text; the owner writes back the type the file already had.

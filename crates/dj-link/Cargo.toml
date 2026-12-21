@@ -1,0 +1,22 @@
+[package]
+name = "dj-link"
+description = "Ableton Link integration behind a feature flag: the bridge between the Link session and the engine's tempo sources (D15)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+# `native` compiles the official Ableton Link C API from the licensed SDK. It is off by default:
+# the rest of the tree builds and its tests run without the SDK (DJP-LIC-004, D15).
+[features]
+default = []
+native = []
+
+[dependencies]
+dj-config = { path = "../dj-config" }
+dj-sync = { path = "../dj-sync" }
+
+# The FFI declarations need `unsafe`; this crate is deliberately outside the workspace lint set,
+# like the other -sys crates. Every unsafe block carries a SAFETY comment.

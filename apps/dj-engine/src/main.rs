@@ -2199,6 +2199,30 @@ fn run(argv: &[String]) -> Result<(), String> {
             None
         }
     };
+    // D15: Ableton Link behind the `link` feature; without it the bridge is a stub that says so.
+    let link = match dj_link::LinkBridge::start(&defaults.link) {
+        Ok(bridge) => {
+            if defaults.link.enabled {
+                let mode = match defaults.link.mode {
+                    dj_config::LinkMode::Master => "master",
+                    dj_config::LinkMode::Sync => "sync",
+                    dj_config::LinkMode::Off => "off",
+                };
+                dj_engine::log::info(format!(
+                    "Ableton Link: mode {mode}, start/stop sync {}, quantum {:.0} beats",
+                    defaults.link.start_stop_sync, defaults.link.quantum
+                ));
+            }
+            cells.attach_link(Arc::clone(&bridge));
+            Some(bridge)
+        }
+        Err(error) => {
+            if defaults.link.enabled {
+                dj_engine::log::warn(format!("Ableton Link is off: {error}"));
+            }
+            None
+        }
+    };
     if let Some(path) = watched_settings {
         let live = Arc::clone(&live);
         let cells = Arc::clone(&cells);
@@ -2207,10 +2231,11 @@ fn run(argv: &[String]) -> Result<(), String> {
         let stop = Arc::clone(&stop);
         let osc = osc.clone();
         let midi_clock = midi_clock.clone();
+        let link = link.clone();
         let initial = defaults.clone();
         std::thread::spawn(move || {
             watch_settings(
-                path, live, cells, preview, journal, stop, osc, midi_clock, initial,
+                path, live, cells, preview, journal, stop, osc, midi_clock, link, initial,
             );
         });
     }
@@ -3339,6 +3364,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     .with_automix(Arc::clone(&automix_slot))
     .with_osc(osc.clone())
     .with_midi_clock(midi_clock.clone())
+    .with_link(link.clone())
     .with_live_settings(Arc::clone(&live));
 
     // One bag of run parameters for both paths.
@@ -3459,6 +3485,7 @@ fn watch_settings(
     stop: Arc<AtomicBool>,
     osc: Option<Arc<dj_ext::Bridge>>,
     midi_clock: Option<Arc<dj_midi::ClockBridge>>,
+    link: Option<Arc<dj_link::LinkBridge>>,
     mut last: dj_config::Config,
 ) {
     let mut applied = std::fs::read_to_string(&path).unwrap_or_default();
@@ -3492,6 +3519,7 @@ fn watch_settings(
                             &journal,
                             osc.as_ref(),
                             midi_clock.as_ref(),
+                            link.as_ref(),
                         );
                         last = config;
                     }
@@ -3521,6 +3549,7 @@ fn apply_live_config(
     journal: &Mutex<dj_engine::history::History>,
     osc: Option<&Arc<dj_ext::Bridge>>,
     midi_clock: Option<&Arc<dj_midi::ClockBridge>>,
+    link: Option<&Arc<dj_link::LinkBridge>>,
 ) {
     if config.analysis != previous.analysis {
         live.set_auto_gain_share(config.analysis.share());
@@ -3566,6 +3595,11 @@ fn apply_live_config(
         && let Some(midi_clock) = midi_clock
     {
         midi_clock.apply_settings(&config.midi_clock);
+    }
+    if config.link != previous.link
+        && let Some(link) = link
+    {
+        link.apply_settings(&config.link);
     }
 }
 

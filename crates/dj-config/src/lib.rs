@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use dj_domain::MidiClockMode;
+pub use dj_domain::{LinkMode, MidiClockMode};
 pub use dj_priority::Level as PriorityLevel;
 
 /// Version of the settings layout, so a migration can recognise old files.
@@ -46,6 +46,8 @@ pub struct Config {
     pub osc: OscSettings,
     /// External MIDI clock: we send the tempo to hardware or follow an incoming clock (DJP-SYNC-006).
     pub midi_clock: MidiClockSettings,
+    /// Ableton Link: shared tempo/beat session in both directions (D15, DJP-SYNC-007).
+    pub link: LinkSettings,
     /// Collection and the history of plays.
     pub library: LibrarySettings,
     /// Whether a DJ controller is used at all (ADR-0006).
@@ -72,6 +74,7 @@ impl Default for Config {
             master: MasterSettings::default(),
             osc: OscSettings::default(),
             midi_clock: MidiClockSettings::default(),
+            link: LinkSettings::default(),
             library: LibrarySettings::default(),
             controller: ControllerSettings::default(),
             record: RecordSettings::default(),
@@ -975,6 +978,54 @@ impl MidiClockSettings {
     }
 }
 
+/// Ableton Link (D15, DJP-SYNC-007): the shared tempo and beat session, master or sync.
+///
+/// Off by default. Only one external leader may drive the decks: `link.mode = "sync"` and
+/// `midi_clock.mode = "slave"` together are refused by [`Config::validate`]. Outgoing MIDI master
+/// and Link master may run together because they publish the same leader beat.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LinkSettings {
+    /// Whether the Link block is offered and the bridge may join a session at all.
+    pub enabled: bool,
+    /// Who leads: `off`, `master` (we publish) or `sync` (we follow).
+    pub mode: LinkMode,
+    /// Share Link's transport start/stop state. Off: only tempo and phase are used; the decks are
+    /// never started or stopped by a Link peer. On: Link's isPlaying gates following as MIDI's
+    /// Start/Stop does, and in master mode our leader transport is published.
+    pub start_stop_sync: bool,
+    /// Beats per Link phase cycle (typically 4 = one 4/4 bar).
+    pub quantum: f64,
+}
+
+impl Default for LinkSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: LinkMode::Off,
+            start_stop_sync: false,
+            quantum: 4.0,
+        }
+    }
+}
+
+impl LinkSettings {
+    /// The values the bridge may run with: a sensible quantum for the Link phase calculations.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        Self {
+            enabled: self.enabled,
+            mode: self.mode,
+            start_stop_sync: self.start_stop_sync,
+            quantum: if self.quantum.is_finite() {
+                self.quantum.clamp(0.25, 64.0)
+            } else {
+                4.0
+            },
+        }
+    }
+}
+
 /// The preview player: what the DJ hears before he loads a track (owner's request, 02.12).
 ///
 /// Nothing here is about sound quality: the preview is played as it is, with one volume. The volume is
@@ -1845,6 +1896,16 @@ impl Config {
                 "audio.sample_rate {} is outside 8000..=384000",
                 self.audio.sample_rate
             )));
+        }
+        if self.midi_clock.enabled
+            && self.midi_clock.mode == MidiClockMode::Slave
+            && self.link.enabled
+            && self.link.mode == LinkMode::Sync
+        {
+            return Err(ConfigError::Invalid(
+                "midi_clock.mode slave and link.mode sync cannot both lead the decks: only one external clock source is allowed"
+                    .to_string(),
+            ));
         }
         if !(32..=8_192).contains(&self.audio.block_frames) {
             return Err(ConfigError::Invalid(format!(

@@ -59,6 +59,7 @@ qt_add_qml_module(dj-ui
         qml/shell/ShellLayout.qml
         qml/shell/FxSectionsBar.qml
         qml/shell/MidiClockBar.qml
+        qml/shell/AbletonLinkBar.qml
         qml/shell/GlobalBar.qml
         qml/shell/ModelPanel.qml
         qml/browser/BrowserPanel.qml
@@ -90,6 +91,9 @@ qt_add_qml_module(dj-ui
         qml/mixer/HeadphoneGlyph.qml
         qml/mixer/PitchFader.qml
         qml/mixer/RefusalButton.qml
+    RESOURCES
+        qml/shell/ableton_link_button_enabled.png
+        qml/shell/ableton_link_button_disabled.png
 )
 
 # The knob's law is one of Signalsmith's curve primitives (`crates/dj-signalsmith-sys/vendor`), the same

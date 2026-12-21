@@ -15,8 +15,8 @@ use dj_deck::{Deck, DeckSource, DeckSourceBundle, RetiredLoopBuffers};
 use dj_domain::CommandId;
 use dj_domain::{
     Ack, AckStatus, BeatGrid, BeatSegment, CueAction, DeckId, DeckLoad, DeckSnapshot, DjCommand,
-    EqGains, FrameRange, GridEdit, Levels, MidiClockMode, PointAction, RangePoint, RejectReason,
-    ScheduledCommand, Snapshot, SourceFrame, TrackMeta,
+    EqGains, FrameRange, GridEdit, Levels, LinkMode, MidiClockMode, PointAction, RangePoint,
+    RejectReason, ScheduledCommand, Snapshot, SourceFrame, TrackMeta,
 };
 use dj_mixer::{ChannelSettings, CrossAssign, CrossfaderCurve, Mixer};
 use dj_sync::{
@@ -630,6 +630,7 @@ pub fn snapshot(
     fill_phase_errors(&mut published_decks, beats_per_bar(decks));
     Snapshot {
         midi_clock: None,
+        link: None,
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
@@ -1639,6 +1640,8 @@ pub struct StateCells {
     genres: std::sync::Mutex<Vec<dj_domain::GenreCount>>,
     /// The MIDI clock bridge, when the engine started one: every snapshot carries what it sees.
     midi_clock: std::sync::OnceLock<Arc<dj_midi::ClockBridge>>,
+    /// The Ableton Link bridge, when the engine started one: every snapshot carries what it sees.
+    link: std::sync::OnceLock<Arc<dj_link::LinkBridge>>,
 }
 
 impl Default for StateCells {
@@ -2009,6 +2012,7 @@ impl StateCells {
             browser: std::sync::Mutex::new(dj_domain::BrowserState::default()),
             genres: std::sync::Mutex::new(Vec::new()),
             midi_clock: std::sync::OnceLock::new(),
+            link: std::sync::OnceLock::new(),
         }
     }
 
@@ -2143,6 +2147,34 @@ impl StateCells {
     /// Hand the cells the MIDI clock bridge so every snapshot carries what it sees (DJP-SYNC-006).
     pub fn attach_midi_clock(&self, bridge: Arc<dj_midi::ClockBridge>) {
         let _ = self.midi_clock.set(bridge);
+    }
+
+    /// Hand the cells the Ableton Link bridge so every snapshot carries what it sees (D15).
+    pub fn attach_link(&self, bridge: Arc<dj_link::LinkBridge>) {
+        let _ = self.link.set(bridge);
+    }
+
+    /// The Ableton Link status for the window; `None` while the feature is off.
+    fn link_status(&self) -> Option<dj_domain::LinkStatus> {
+        let bridge = self.link.get()?;
+        let report = bridge.report();
+        if !report.enabled && report.mode == LinkMode::Off {
+            return None;
+        }
+        Some(dj_domain::LinkStatus {
+            enabled: report.enabled,
+            mode: report.mode,
+            state: match report.state {
+                dj_link::LinkState::Off => dj_domain::LinkState::Off,
+                dj_link::LinkState::Sending => dj_domain::LinkState::Sending,
+                dj_link::LinkState::Stopped => dj_domain::LinkState::Stopped,
+                dj_link::LinkState::Locked => dj_domain::LinkState::Locked,
+                dj_link::LinkState::Lost => dj_domain::LinkState::Lost,
+            },
+            bpm: report.bpm as f32,
+            peers: u32::try_from(report.peers).unwrap_or(u32::MAX),
+            error: report.error,
+        })
     }
 
     /// The MIDI clock status for the window; `None` while the feature is off so the wire stays as it was.
@@ -2576,6 +2608,7 @@ impl StateCells {
         }));
         Snapshot {
             midi_clock: self.midi_clock_status(),
+            link: self.link_status(),
             automix: self.automix.lock().ok().and_then(|held| held.clone()),
             plays: Vec::new(),
             recent_window_ms: 0,
@@ -3920,6 +3953,10 @@ pub struct EngineGraph {
     midi_clock: Option<Arc<dj_midi::ClockBridge>>,
     /// The MIDI clock mode at the last block: entering slave clears the deck masters once.
     last_midi_mode: MidiClockMode,
+    /// The Ableton Link bridge (D15), when the engine started it.
+    link: Option<Arc<dj_link::LinkBridge>>,
+    /// Whether Link was leading the decks at the last block.
+    last_link_leads: bool,
     /// One block of preview material, so the bus is touched once and the source read once.
     preview_block: Vec<f32>,
 }
@@ -3976,6 +4013,8 @@ impl EngineGraph {
             osc: None,
             midi_clock: None,
             last_midi_mode: MidiClockMode::Off,
+            link: None,
+            last_link_leads: false,
             preview_block: vec![0.0f32; block * 2],
         }
     }
@@ -3999,6 +4038,13 @@ impl EngineGraph {
     #[must_use]
     pub fn with_midi_clock(mut self, midi_clock: Option<Arc<dj_midi::ClockBridge>>) -> Self {
         self.midi_clock = midi_clock;
+        self
+    }
+
+    /// Hand the Ableton Link bridge (D15) the leader's beat and tempo and let it lead sync.
+    #[must_use]
+    pub fn with_link(mut self, link: Option<Arc<dj_link::LinkBridge>>) -> Self {
+        self.link = link;
         self
     }
 
@@ -4597,14 +4643,22 @@ impl EngineGraph {
             .midi_clock
             .as_ref()
             .map_or(MidiClockMode::Off, |bridge| bridge.mode());
-        if midi_mode == MidiClockMode::Slave && self.last_midi_mode != MidiClockMode::Slave {
-            // An external clock and a master deck must not pull against each other: entering slave
-            // puts the deck masters down, and their buttons are locked in the window.
+        let link_mode = self
+            .link
+            .as_ref()
+            .map_or(LinkMode::Off, |bridge| bridge.mode());
+        let link_leads = link_mode == LinkMode::Sync;
+        let external_leads = midi_mode == MidiClockMode::Slave || link_leads;
+        if external_leads && !(self.last_midi_mode == MidiClockMode::Slave || self.last_link_leads)
+        {
+            // An external clock and a master deck must not pull against each other: entering an
+            // external lead puts the deck masters down, and their buttons are locked in the window.
             for deck in &mut self.decks {
                 deck.set_master(false);
             }
         }
         self.last_midi_mode = midi_mode;
+        self.last_link_leads = link_leads;
         self.sync_blocks = (self.sync_blocks + 1) % SYNC_BLOCKS;
         if self.sync_blocks == 0 {
             let rate = f64::from(self.mixer.sample_rate());
@@ -4624,15 +4678,34 @@ impl EngineGraph {
                     seconds,
                     SyncLead::External(reading),
                 );
+            } else if link_leads {
+                let reading = self
+                    .link
+                    .as_ref()
+                    .and_then(|bridge| bridge.external_reading());
+                sync_step_with(
+                    &mut self.decks,
+                    &mut self.sync_memory,
+                    seconds,
+                    SyncLead::External(reading),
+                );
             } else {
                 sync_step(&mut self.decks, &mut self.sync_memory, seconds);
             }
         }
-        if let Some(bridge) = self.midi_clock.as_ref()
-            && bridge.enabled()
-        {
+        let midi_wants_leader = self
+            .midi_clock
+            .as_ref()
+            .is_some_and(|bridge| bridge.enabled());
+        let link_wants_leader = self.link.as_ref().is_some_and(|bridge| bridge.enabled());
+        if midi_wants_leader || link_wants_leader {
             let (playing, beat, bpm) = self.midi_clock_leader();
-            bridge.publish_leader(playing, beat, bpm);
+            if midi_wants_leader && let Some(bridge) = self.midi_clock.as_ref() {
+                bridge.publish_leader(playing, beat, bpm);
+            }
+            if link_wants_leader && let Some(bridge) = self.link.as_ref() {
+                bridge.publish_leader(playing, beat, bpm);
+            }
         }
 
         self.apply_live_master();
@@ -4687,6 +4760,12 @@ impl EngineGraph {
         let external_lead = if midi_mode == MidiClockMode::Slave {
             Some(
                 self.midi_clock
+                    .as_ref()
+                    .and_then(|bridge| bridge.external_reading()),
+            )
+        } else if link_leads {
+            Some(
+                self.link
                     .as_ref()
                     .and_then(|bridge| bridge.external_reading()),
             )

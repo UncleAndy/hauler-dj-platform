@@ -28,6 +28,13 @@ Popup {
     /// belongs in the startup of the deck window (owner's report, 16.12: startup lag and a transient
     /// MIDI device). It stays built after the first open so reopening keeps the page and its state.
     property bool contentLoaded: false
+    /// A section to raise when the window opens (the Ableton Link button asks for `link`).
+    property string requestedSection: ""
+    onClosed: window.requestedSection = ""
+    function openSection(key) {
+        window.requestedSection = String(key)
+        window.open()
+    }
     onAboutToShow: window.contentLoaded = true
     onVisibleChanged: if (visible) window.contentLoaded = true
 
@@ -72,6 +79,11 @@ Popup {
         radius: 4
 
         property string restartNotice: ""
+
+        Connections {
+            target: window
+            function onAboutToShow() { pages.applyRequested() }
+        }
 
         function askRestart(kind) {
             const ok = kind === "controller" ? Settings.restartController() : Settings.restartEngine();
@@ -178,6 +190,22 @@ Popup {
                         anchors.fill: parent
                         anchors.margins: 8
                         currentIndex: 0
+                        function applyRequested() {
+                            const key = window.requestedSection;
+                            if (key === "") {
+                                return;
+                            }
+                            const list = window.sections;
+                            for (let index = 0; index < list.length; ++index) {
+                                if (list[index].key === key) {
+                                    pages.currentIndex = index;
+                                    return;
+                                }
+                            }
+                        }
+                        property string requested: window.requestedSection
+                        onRequestedChanged: applyRequested()
+                        Component.onCompleted: applyRequested()
 
                         Repeater {
                             model: window.sections
@@ -237,6 +265,7 @@ Popup {
                                             itemName: modelData.name === undefined ? "" : modelData.name
                                             midiPortDirection: modelData.midiPortDirection === undefined
                                                                ? "" : modelData.midiPortDirection
+                                            showStateWord: modelData.showStateWord === true
                                             onlyWhenDistinct: modelData.onlyWhenDistinct === true
                                             alsoPath: modelData.alsoPath === undefined ? "" : modelData.alsoPath
                                             alsoValue: modelData.alsoValue === undefined
@@ -482,6 +511,25 @@ Popup {
                 { label: qsTr("Offset, ms"),
                   hint: qsTr("Phase shift of the clock against the music, from −100 to 100 ms: positive makes MIDI events later (outgoing ticks later, an incoming beat later). Used to compensate cable and device latency."),
                   path: "engine:midi_clock.offset_ms", kind: "number", from: -100, to: 100, fallback: "0" }
+            ]
+        },
+        {
+            key: "link",
+            title: qsTr("Ableton Link"),
+            about: qsTr("Ableton Link shares tempo and beat with other Link-enabled applications on the local network. The MASTER and SYNC buttons in the strip above the decks switch the mode while the feature is enabled. Only one external leader (MIDI clock SYNC or Ableton Link SYNC) can drive the decks at a time; both outgoing directions may run together."),
+            rows: [
+                { label: qsTr("Ableton Link"),
+                  hint: qsTr("Offer the Ableton Link block in the strip above the decks and allow the bridge to join a Link session. Disabled: no network session is opened."),
+                  path: "engine:link.enabled", kind: "switch", showStateWord: true, fallback: "false" },
+                { label: qsTr("Mode"),
+                  hint: qsTr("Off: no Link session. Master: publish the leader deck's tempo and beat into the session. Sync: follow the incoming Link session; every deck with sync on follows it and deck MASTER buttons are locked."),
+                  path: "engine:link.mode", kind: "choice", values: ["off", "master", "sync"], fallback: "off" },
+                { label: qsTr("Start/Stop sync"),
+                  hint: qsTr("Share Ableton Link's transport start/stop state. Off: only tempo and phase are used and decks are never started or stopped by a Link peer. On: Link's isPlaying gates following (as MIDI Start/Stop does) and the leader transport is published in master mode."),
+                  path: "engine:link.start_stop_sync", kind: "switch", fallback: "false" },
+                { label: qsTr("Quantum"),
+                  hint: qsTr("Beats per Link phase cycle: 4 is one bar of 4/4, 1 is a single beat. Used for the phase calculations."),
+                  path: "engine:link.quantum", kind: "choice", values: ["1", "4", "8", "16"], numeric: true, fallback: "4" }
             ]
         },
         {

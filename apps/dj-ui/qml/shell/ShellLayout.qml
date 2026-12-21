@@ -16,6 +16,7 @@ Item {
     id: shell
 
     signal settingsAsked()
+    signal linkSettingsAsked()
     objectName: "shellLayout"
 
     // Which deck the browser loads into; shown there, never guessed.
@@ -170,6 +171,7 @@ Item {
         // splitter below hands the rest of the room to the decks.
         FxSectionsBar {
             objectName: "fxSectionsBar"
+            onLinkSettingsAsked: shell.linkSettingsAsked()
             SplitView.preferredHeight: shell.sectionsHeight
             SplitView.minimumHeight: shell.sectionsHeight
             SplitView.maximumHeight: shell.sectionsHeight

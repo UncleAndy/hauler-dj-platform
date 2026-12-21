@@ -32,6 +32,7 @@ fn play_command(id: u64) -> ScheduledCommand {
 fn empty_snapshot(revision: u64) -> Snapshot {
     Snapshot {
         midi_clock: None,
+        link: None,
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
@@ -90,6 +91,7 @@ fn a_page_of_a_large_collection_fits_through_the_wire() {
     let rows = 30_000;
     let snapshot = Snapshot {
         midi_clock: None,
+        link: None,
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         collection: Some(dj_domain::CollectionPage {
@@ -346,6 +348,7 @@ fn a_split_connection_writes_while_its_reader_is_blocked() {
     // Meanwhile the writer must still be able to answer.
     let snapshot = ServerMessage::Snapshot(Box::new(dj_domain::Snapshot {
         midi_clock: None,
+        link: None,
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),

@@ -12,6 +12,9 @@ Rectangle {
     border.width: 1
 
     implicitHeight: 96
+    /// The Ableton Link button asks for its settings section (D15 guidelines: the button accesses
+    /// the preference pane).
+    signal linkSettingsAsked()
     /// The same measure a deck's effect knob takes, so the two blocks look like one family (owner's request, 07.12).
     readonly property real knobSide: Math.max(14, Math.min(30, height * 0.32))
 
@@ -54,8 +57,14 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            MidiClockBar {
+            RowLayout {
                 anchors.centerIn: parent
+                spacing: 16
+
+                MidiClockBar {}
+                AbletonLinkBar {
+                    onSettingsAsked: bar.linkSettingsAsked()
+                }
             }
         }
 

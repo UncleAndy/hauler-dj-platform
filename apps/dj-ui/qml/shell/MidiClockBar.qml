@@ -15,6 +15,9 @@ Item {
     readonly property var clock: Bridge.snapshot.midi_clock !== undefined && Bridge.snapshot.midi_clock !== null
                                  ? Bridge.snapshot.midi_clock : null
     readonly property bool offered: block.clock !== null && block.clock.enabled === true
+    readonly property bool linkLeads: Bridge.snapshot.link !== undefined
+                                     && Bridge.snapshot.link !== null
+                                     && Bridge.snapshot.link.mode === "sync"
     visible: block.offered
     implicitWidth: row.implicitWidth
     implicitHeight: row.implicitHeight
@@ -93,9 +96,12 @@ Item {
             font.pixelSize: 8
             Layout.preferredWidth: 50
             Layout.preferredHeight: 18
+            enabled: !block.linkLeads
             lit: block.clock !== null && block.clock.mode === "slave"
             ToolTip.visible: hovered
-            ToolTip.text: qsTr("Follow the incoming MIDI clock: every deck with sync on follows it instead of a master deck; deck MASTER buttons are locked.")
+            ToolTip.text: block.linkLeads
+                          ? qsTr("Ableton Link already leads the decks: only one external clock source is allowed")
+                          : qsTr("Follow the incoming MIDI clock: every deck with sync on follows it instead of a master deck; deck MASTER buttons are locked.")
             onClicked: Settings.set("engine:midi_clock.mode",
                                     block.clock !== null && block.clock.mode === "slave" ? "off" : "slave")
         }

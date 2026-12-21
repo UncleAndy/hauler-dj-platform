@@ -8,6 +8,11 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+default = []
+# Ableton Link SDK from the licensed checkout (D15): off unless explicitly requested.
+link = ["dj-link/native"]
+
 [dependencies]
 dj-controller-core = { path = "../../crates/dj-controller-core" }
 dj-paths = { path = "../../crates/dj-paths" }
@@ -31,6 +36,7 @@ dj-clap2 = { path = "../../crates/dj-clap2" }
 dj-duality = { path = "../../crates/dj-duality" }
 dj-ext = { path = "../../crates/dj-ext" }
 dj-midi = { path = "../../crates/dj-midi" }
+dj-link = { path = "../../crates/dj-link" }
 dj-mixer = { path = "../../crates/dj-mixer" }
 dj-recording = { path = "../../crates/dj-recording" }
 serde_json.workspace = true

@@ -789,6 +789,7 @@ int runSettingsWindowCheck(
         {QStringLiteral("master"), QStringLiteral("Master")},
         {QStringLiteral("osc"), QStringLiteral("OSC")},
         {QStringLiteral("midi_clock"), QStringLiteral("MIDI clock")},
+        {QStringLiteral("link"), QStringLiteral("Ableton Link")},
         {QStringLiteral("record"), QStringLiteral("Recording")},
         {QStringLiteral("preview"), QStringLiteral("Preview")},
         {QStringLiteral("automix"), QStringLiteral("Auto-mix")},
@@ -3186,9 +3187,23 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
         return 1;
     }
 
+    QQuickItem *linkSection = named(settingsContent, QStringLiteral("settingsSection_link"));
+    if (linkSection == nullptr || !press(linkSection)) {
+        std::fprintf(stderr, "dj-ui: the settings window has no Ableton Link section\n");
+        return 1;
+    }
+    settle(120);
+    QQuickItem *linkRow = named(settingsContent, QStringLiteral("settingRow_engine_link_enabled"));
+    if (linkRow == nullptr || linkRow->property("label").toString() != QStringLiteral("Ableton Link")
+        || !linkRow->property("showStateWord").toBool()) {
+        std::fprintf(stderr, "dj-ui: the Ableton Link row is missing or has no Enabled/Disabled state word\n");
+        return 1;
+    }
+
     std::fprintf(stderr,
                  "dj-ui: MIDI clock block between the effect sections: shows when enabled, SYNC leads and "
-                 "locks deck MASTER, MASTER sends and leaves deck sync alone; input-only clock switch round-trips\n");
+                 "locks deck MASTER, MASTER sends and leaves deck sync alone; input-only clock switch round-trips; "
+                 "Ableton Link settings label and state word are present\n");
     return 0;
 }
 

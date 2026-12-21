@@ -64,6 +64,7 @@ ApplicationWindow {
         anchors.fill: parent
         anchors.margins: 6
         onSettingsAsked: settingsWindow.open()
+        onLinkSettingsAsked: settingsWindow.openSection("link")
     }
 
     // Over everything, under nothing: the settings window takes the whole application, whichever panel asked for it.
