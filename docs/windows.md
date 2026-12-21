@@ -48,16 +48,29 @@ nix develop --command bash scripts/windows-msix.sh --stage
 `MSIX_VERSION=0.4.0.0`. Staging лежит в `.cache/msix-stage`, а результат упаковки — в `dist/msix`;
 эти каталоги локальные и в GitHub не отправляются.
 
-Сам `makeappx.exe` и подпись выполняются на Windows с Windows SDK:
+Полный MSIX теперь собирается прямо на Linux/NixOS, без `makeappx.exe` и без Windows SDK:
 
-```powershell
-makeappx pack /d .cache\msix-stage /p dist\msix\Hauler-DJ-0.4.0-x64.msix /o
-signtool sign /fd SHA256 /a /f Hauler-DJ-Test.pfx /p $env:PFX_PASSWORD dist\msix\Hauler-DJ-0.4.0-x64.msix
+```bash
+nix develop --command bash scripts/windows-msix.sh --pack
 ```
 
-Для Store используется сертификат/identity, выданные или указанные Partner Center. Тестовый `.pfx` подходит
-только для локальной установки, не для Store-публикации. После локальной установки проверь запуск `hauler-dj.exe`,
-логи, обновление и удаление; затем `.msix` загружается непосредственно в Partner Center.
+Скрипт использует pinned `rubrapack` (Linux binary), проверяет его SHA-256, собирает пакет и выполняет lint.
+По умолчанию получается обычный MSIX для загрузки в Partner Center (без Windows SDK). Для подписи сертификатом
+задаются только во внешней оболочке:
+
+```bash
+export MSIX_SIGN_KEY="$HOME/secure/Hauler-DJ.pfx"
+export MSIX_SIGN_PASSWORD_ENV=PFX_PASSWORD
+read -rsp 'PFX password: ' PFX_PASSWORD; export PFX_PASSWORD; echo
+nix develop --command bash scripts/windows-msix.sh --pack
+unset PFX_PASSWORD MSIX_SIGN_PASSWORD_ENV MSIX_SIGN_KEY
+```
+
+PFX и пароль нельзя помещать в `flake.nix` или репозиторий. `MSIX_IDENTITY_NAME` и `MSIX_PUBLISHER` — не
+секреты, но это точные значения Partner Center; для Store-публикации они должны совпадать с данными приложения.
+Для локальной установки unsigned test-пакета запускай команду с `MSIX_TEST_PACKAGE=1`; такой пакет не загружается
+в Store. После локальной установки проверь запуск `hauler-dj.exe`, логи, обновление и удаление; обычный пакет
+загружается непосредственно в Partner Center.
 
 ## Отличия от Linux-версии
 
