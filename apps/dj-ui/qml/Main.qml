@@ -65,6 +65,7 @@ ApplicationWindow {
         anchors.margins: 6
         onSettingsAsked: settingsWindow.open()
         onLinkSettingsAsked: settingsWindow.openSection("link")
+        onMidiSettingsAsked: settingsWindow.openSection("midi_clock")
     }
 
     // Over everything, under nothing: the settings window takes the whole application, whichever panel asked for it.

@@ -115,6 +115,7 @@ Rectangle {
         }
 
         RowLayout {
+            Layout.alignment: Qt.AlignHCenter
             spacing: 4
 
             ToggleButton {
@@ -156,6 +157,7 @@ Rectangle {
                    : UiSettings.themeTextDim
             font.pixelSize: 9
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
             HoverHandler { id: stateHover }
             ToolTip.visible: stateHover.hovered && block.stateHint !== ""
             ToolTip.text: block.stateHint

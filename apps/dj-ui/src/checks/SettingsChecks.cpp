@@ -3092,6 +3092,50 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
         std::fprintf(stderr, "dj-ui: the MIDI clock block is not stacked title / buttons / state\n");
         return 1;
     }
+    auto *midiBadge = named(root, QStringLiteral("midiSyncButton"));
+    if (midiBadge == nullptr
+        || std::abs(centerIn(midiTitle, bar) - centerIn(midiBadge, bar)) > 2.0) {
+        std::fprintf(stderr, "dj-ui: the MIDI Sync block has no picture in its header\n");
+        return 1;
+    }
+    QQuickItem *midiImage = nullptr;
+    for (QObject *child : midiBadge->findChildren<QObject *>()) {
+        if (child->inherits("QQuickImage")) {
+            midiImage = qobject_cast<QQuickItem *>(child);
+            break;
+        }
+    }
+    if (midiImage == nullptr || midiImage->property("status").toInt() != 1) {
+        std::fprintf(stderr, "dj-ui: the MIDI Sync picture (assets/midi_sync.svg) did not load\n");
+        return 1;
+    }
+    const auto spanCenter = [](QQuickItem *first, QQuickItem *second, QQuickItem *ancestor) {
+        const double left = first->mapToItem(ancestor, QPointF(0.0, 0.0)).x();
+        const double right = second->mapToItem(ancestor, QPointF(0.0, 0.0)).x() + second->width();
+        return (left + right) / 2.0;
+    };
+    if (std::abs(spanCenter(master, sync, bar) - bar->width() / 2.0) > 1.5) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock buttons are not centred horizontally\n");
+        return 1;
+    }
+    if (midiState->property("horizontalAlignment").toInt() != int(Qt::AlignHCenter)) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock state is not centred horizontally\n");
+        return 1;
+    }
+    QObject *settingsWindowProbe = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindowProbe == nullptr
+        || !QMetaObject::invokeMethod(bar, "settingsAsked")) {
+        std::fprintf(stderr, "dj-ui: the MIDI Sync picture cannot ask for its settings section\n");
+        return 1;
+    }
+    settle(200);
+    if (!settingsWindowProbe->property("visible").toBool()
+        || settingsWindowProbe->property("requestedSection").toString() != QStringLiteral("midi_clock")) {
+        std::fprintf(stderr, "dj-ui: the MIDI Sync picture does not open Settings -> MIDI clock\n");
+        return 1;
+    }
+    QMetaObject::invokeMethod(settingsWindowProbe, "close");
+    settle(120);
     const auto linkSnapshot = bridge.snapshot().value(QStringLiteral("link")).toMap();
     if (linkSnapshot.value(QStringLiteral("enabled")).toBool()) {
         auto *linkBar = named(root, QStringLiteral("abletonLinkBar"));
@@ -3115,6 +3159,14 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
             || std::abs(topIn(linkMaster, linkBar) - topIn(linkSync, linkBar)) > 1.0
             || std::abs(centerIn(linkTitle, linkBar) - centerIn(linkButton, linkBar)) > 2.0) {
             std::fprintf(stderr, "dj-ui: the Ableton Link block is not stacked title / buttons / state\n");
+            return 1;
+        }
+        if (std::abs(spanCenter(linkMaster, linkSync, linkBar) - linkBar->width() / 2.0) > 1.5) {
+            std::fprintf(stderr, "dj-ui: the Ableton Link buttons are not centred horizontally\n");
+            return 1;
+        }
+        if (linkState->property("horizontalAlignment").toInt() != int(Qt::AlignHCenter)) {
+            std::fprintf(stderr, "dj-ui: the Ableton Link state is not centred horizontally\n");
             return 1;
         }
     }

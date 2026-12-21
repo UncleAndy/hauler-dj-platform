@@ -12,6 +12,7 @@ import "../decks"
 Rectangle {
     id: block
     objectName: "midiClockBar"
+    signal settingsAsked()
 
     readonly property var clock: Bridge.snapshot.midi_clock !== undefined && Bridge.snapshot.midi_clock !== null
                                  ? Bridge.snapshot.midi_clock : null
@@ -98,9 +99,33 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
             }
+
+            // The MIDI Sync badge from assets/midi_sync.svg; clicking it opens Settings → MIDI Sync.
+            Item {
+                objectName: "midiSyncButton"
+                Layout.preferredWidth: 86
+                Layout.preferredHeight: 25
+                Image {
+                    anchors.fill: parent
+                    source: "midi_sync.svg"
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize.width: 172
+                    sourceSize.height: 50
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: block.settingsAsked()
+                }
+                ToolTip.visible: buttonHover.hovered
+                ToolTip.text: qsTr("MIDI Sync — open its settings")
+                ToolTip.delay: 500
+                HoverHandler { id: buttonHover }
+            }
         }
 
         RowLayout {
+            Layout.alignment: Qt.AlignHCenter
             spacing: 4
 
             ToggleButton {
@@ -141,6 +166,7 @@ Rectangle {
                    : UiSettings.themeTextDim
             font.pixelSize: 9
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
             HoverHandler { id: stateHover }
             ToolTip.visible: stateHover.hovered && block.stateHint !== ""
             ToolTip.text: block.stateHint

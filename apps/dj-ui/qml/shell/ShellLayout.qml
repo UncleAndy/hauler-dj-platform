@@ -17,6 +17,7 @@ Item {
 
     signal settingsAsked()
     signal linkSettingsAsked()
+    signal midiSettingsAsked()
     objectName: "shellLayout"
 
     // Which deck the browser loads into; shown there, never guessed.
@@ -172,6 +173,7 @@ Item {
         FxSectionsBar {
             objectName: "fxSectionsBar"
             onLinkSettingsAsked: shell.linkSettingsAsked()
+            onMidiSettingsAsked: shell.midiSettingsAsked()
             SplitView.preferredHeight: shell.sectionsHeight
             SplitView.minimumHeight: shell.sectionsHeight
             SplitView.maximumHeight: shell.sectionsHeight

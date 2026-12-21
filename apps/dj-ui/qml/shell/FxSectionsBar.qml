@@ -15,6 +15,8 @@ Rectangle {
     /// The Ableton Link button asks for its settings section (D15 guidelines: the button accesses
     /// the preference pane).
     signal linkSettingsAsked()
+    /// The MIDI Sync badge asks for its settings section.
+    signal midiSettingsAsked()
     /// The same measure a deck's effect knob takes, so the two blocks look like one family (owner's request, 07.12).
     readonly property real knobSide: Math.max(14, Math.min(30, height * 0.32))
 
@@ -61,7 +63,9 @@ Rectangle {
                 anchors.centerIn: parent
                 spacing: 16
 
-                MidiClockBar {}
+                MidiClockBar {
+                    onSettingsAsked: bar.midiSettingsAsked()
+                }
                 AbletonLinkBar {
                     onSettingsAsked: bar.linkSettingsAsked()
                 }
