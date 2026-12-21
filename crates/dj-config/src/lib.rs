@@ -41,6 +41,8 @@ pub struct Config {
     pub analysis: AnalysisSettings,
     /// What the master bus runs through.
     pub master: MasterSettings,
+    /// External OSC output for lighting and visual software (D17).
+    pub osc: OscSettings,
     /// Collection and the history of plays.
     pub library: LibrarySettings,
     /// Whether a DJ controller is used at all (ADR-0006).
@@ -65,6 +67,7 @@ impl Default for Config {
             display: DisplaySettings::default(),
             analysis: AnalysisSettings::default(),
             master: MasterSettings::default(),
+            osc: OscSettings::default(),
             library: LibrarySettings::default(),
             controller: ControllerSettings::default(),
             record: RecordSettings::default(),
@@ -771,6 +774,145 @@ where
     match Numberish::deserialize(deserializer)? {
         Numberish::Number(value) => T::try_from(value).map_err(serde::de::Error::custom),
         Numberish::Text(text) => text.trim().parse::<T>().map_err(serde::de::Error::custom),
+    }
+}
+
+/// How an OSC message leaves the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OscDelivery {
+    /// One destination address.
+    #[default]
+    Unicast,
+    /// A broadcast address on the local network (`SO_BROADCAST`).
+    Broadcast,
+}
+
+/// Which audio stream the OSC bands and energy describe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OscSource {
+    /// What the room hears: master gain, sections, limiter, preview and mono fold included.
+    #[default]
+    Master,
+    /// The master bus before its gain, sections and limiter (after channel mixing and FX).
+    PreMaster,
+}
+
+/// Where the raw BPM sent over OSC comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OscBpmSource {
+    /// The leading/master deck, or the loudest playing deck when no master is running.
+    #[default]
+    Master,
+    /// The playing deck whose channel is loudest right now.
+    Loudest,
+}
+
+/// OSC addresses of the six D17 messages. Every path is configurable because QLC+'s Auto Detect
+/// matching is verified on the stand, not assumed here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OscPaths {
+    pub low: String,
+    pub mid: String,
+    pub high: String,
+    pub energy: String,
+    pub beat: String,
+    pub bpm: String,
+}
+
+impl Default for OscPaths {
+    fn default() -> Self {
+        Self {
+            low: "/audio/low".to_string(),
+            mid: "/audio/mid".to_string(),
+            high: "/audio/high".to_string(),
+            energy: "/audio/energy".to_string(),
+            beat: "/audio/beat".to_string(),
+            bpm: "/audio/bpm".to_string(),
+        }
+    }
+}
+
+impl OscPaths {
+    /// Keep every path a legal OSC address: non-empty and rooted at `/`.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        fn path(value: &str, default: &str) -> String {
+            let value = value.trim();
+            if value.is_empty() {
+                default.to_string()
+            } else if value.starts_with('/') {
+                value.to_string()
+            } else {
+                format!("/{value}")
+            }
+        }
+        Self {
+            low: path(&self.low, "/audio/low"),
+            mid: path(&self.mid, "/audio/mid"),
+            high: path(&self.high, "/audio/high"),
+            energy: path(&self.energy, "/audio/energy"),
+            beat: path(&self.beat, "/audio/beat"),
+            bpm: path(&self.bpm, "/audio/bpm"),
+        }
+    }
+}
+
+/// The external OSC bridge (D17): timing, dynamics and fader-independent measurements for lighting
+/// and visual software such as QLC+. Off by default; changes apply live.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OscSettings {
+    pub enabled: bool,
+    pub delivery: OscDelivery,
+    /// Unicast destination or broadcast address (e.g. `127.0.0.1`, `255.255.255.255`, `192.168.1.255`).
+    pub address: String,
+    pub port: u16,
+    /// Continuous parameter rate in Hz; 30–60 is the supported band.
+    pub rate_hz: u32,
+    pub source: OscSource,
+    pub bpm_source: OscBpmSource,
+    pub paths: OscPaths,
+}
+
+impl Default for OscSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            delivery: OscDelivery::Unicast,
+            address: "127.0.0.1".to_string(),
+            port: 7700,
+            rate_hz: 30,
+            source: OscSource::Master,
+            bpm_source: OscBpmSource::Master,
+            paths: OscPaths::default(),
+        }
+    }
+}
+
+impl OscSettings {
+    /// The values the bridge may run with: rate inside the supported band, a usable port and address,
+    /// legal rooted paths.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        let address = self.address.trim();
+        Self {
+            enabled: self.enabled,
+            delivery: self.delivery,
+            address: if address.is_empty() {
+                "127.0.0.1".to_string()
+            } else {
+                address.to_string()
+            },
+            port: if self.port == 0 { 7700 } else { self.port },
+            rate_hz: self.rate_hz.clamp(30, 60),
+            source: self.source,
+            bpm_source: self.bpm_source,
+            paths: self.paths.clamped(),
+        }
     }
 }
 

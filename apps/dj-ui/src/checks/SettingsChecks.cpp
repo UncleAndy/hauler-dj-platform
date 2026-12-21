@@ -787,6 +787,7 @@ int runSettingsWindowCheck(
         {QStringLiteral("sound"), QStringLiteral("Sound")},
         {QStringLiteral("analysis"), QStringLiteral("Analysis")},
         {QStringLiteral("master"), QStringLiteral("Master")},
+        {QStringLiteral("osc"), QStringLiteral("OSC")},
         {QStringLiteral("record"), QStringLiteral("Recording")},
         {QStringLiteral("preview"), QStringLiteral("Preview")},
         {QStringLiteral("automix"), QStringLiteral("Auto-mix")},

@@ -2152,15 +2152,39 @@ fn run(argv: &[String]) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     register_signals(&stop)?;
     keep_a_signal_receiving_thread(&stop);
+    // D17: the OSC worker lives on its own thread; the audio callback only hands it lock-free
+    // frames and atomics. It starts disabled by the default config and can be switched live.
+    let osc = match dj_ext::Bridge::start(&defaults.osc, rate) {
+        Ok(bridge) => {
+            if defaults.osc.enabled {
+                dj_engine::log::info(format!(
+                    "OSC output: {} {}:{} at {} Hz",
+                    match defaults.osc.delivery {
+                        dj_config::OscDelivery::Unicast => "unicast",
+                        dj_config::OscDelivery::Broadcast => "broadcast",
+                    },
+                    defaults.osc.address,
+                    defaults.osc.port,
+                    defaults.osc.rate_hz.clamp(30, 60)
+                ));
+            }
+            Some(bridge)
+        }
+        Err(error) => {
+            dj_engine::log::warn(format!("OSC output is off: {error}"));
+            None
+        }
+    };
     if let Some(path) = watched_settings {
         let live = Arc::clone(&live);
         let cells = Arc::clone(&cells);
         let preview = Arc::clone(&preview_shared);
         let journal = Arc::clone(&journal);
         let stop = Arc::clone(&stop);
+        let osc = osc.clone();
         let initial = defaults.clone();
         std::thread::spawn(move || {
-            watch_settings(path, live, cells, preview, journal, stop, initial);
+            watch_settings(path, live, cells, preview, journal, stop, osc, initial);
         });
     }
 
@@ -3286,6 +3310,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     .with_recorder(recorder.clone())
     .with_preview_shared(Arc::clone(&preview_shared))
     .with_automix(Arc::clone(&automix_slot))
+    .with_osc(osc.clone())
     .with_live_settings(Arc::clone(&live));
 
     // One bag of run parameters for both paths.
@@ -3396,6 +3421,7 @@ impl Drop for RecorderGuard {
 ///
 /// The file is read on a quiet timer, not in the callback. A short quiet period lets a preset that writes six values
 /// in a row land as one change instead of six intermediate mixes.
+#[allow(clippy::too_many_arguments)]
 fn watch_settings(
     path: PathBuf,
     live: Arc<dj_engine::LiveSettings>,
@@ -3403,6 +3429,7 @@ fn watch_settings(
     preview: Arc<dj_engine::PreviewShared>,
     journal: Arc<Mutex<dj_engine::history::History>>,
     stop: Arc<AtomicBool>,
+    osc: Option<Arc<dj_ext::Bridge>>,
     mut last: dj_config::Config,
 ) {
     let mut applied = std::fs::read_to_string(&path).unwrap_or_default();
@@ -3427,7 +3454,15 @@ fn watch_settings(
                 }
                 match dj_config::Config::from_toml(&text) {
                     Ok(config) => {
-                        apply_live_config(&config, &last, &live, &cells, &preview, &journal);
+                        apply_live_config(
+                            &config,
+                            &last,
+                            &live,
+                            &cells,
+                            &preview,
+                            &journal,
+                            osc.as_ref(),
+                        );
                         last = config;
                     }
                     Err(error) => {
@@ -3453,6 +3488,7 @@ fn apply_live_config(
     cells: &StateCells,
     preview: &dj_engine::PreviewShared,
     journal: &Mutex<dj_engine::history::History>,
+    osc: Option<&Arc<dj_ext::Bridge>>,
 ) {
     if config.analysis != previous.analysis {
         live.set_auto_gain_share(config.analysis.share());
@@ -3488,6 +3524,11 @@ fn apply_live_config(
     }
     if config.diagnostics != previous.diagnostics {
         dj_engine::log::apply_settings_level(config.diagnostics.level());
+    }
+    if config.osc != previous.osc
+        && let Some(osc) = osc
+    {
+        osc.apply_settings(&config.osc);
     }
 }
 

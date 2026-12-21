@@ -760,6 +760,150 @@ fn output_to_mono_sums_the_master_and_leaves_the_cue_stereo() {
 }
 
 #[test]
+fn the_osc_bridge_reports_master_levels_bpm_beat_and_live_pre_master() {
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").expect("a local OSC receiver");
+    receiver
+        .set_nonblocking(true)
+        .expect("nonblocking OSC receiver");
+    let port = receiver.local_addr().expect("an address").port();
+    let mut settings = dj_config::OscSettings {
+        enabled: true,
+        port,
+        rate_hz: 60,
+        ..dj_config::OscSettings::default()
+    };
+    let bridge = dj_ext::Bridge::start(&settings, 48_000).expect("the OSC bridge starts");
+
+    let mut deck = deck_with_tone(DeckId::A, 48_000);
+    deck.set_beat_grid(
+        dj_domain::BeatGrid::single(120.0, 0)
+            .expect("a grid")
+            .with_beats_per_bar(4),
+    );
+    let decks = vec![deck, deck_with_tone(DeckId::B, 48_000)];
+    let cells = Arc::new(StateCells::new());
+    let (submissions, submissions_rx) = std::sync::mpsc::channel();
+    let (_loads, load_receiver) = std::sync::mpsc::channel();
+    let mut graph = EngineGraph::new(
+        decks,
+        mixer_for(48_000),
+        submissions_rx,
+        Arc::clone(&cells),
+        256,
+        load_receiver,
+    )
+    .with_osc(Some(Arc::clone(&bridge)));
+    let (reply, _answers) = std::sync::mpsc::channel();
+    submissions
+        .send(Submission {
+            command: command(
+                1,
+                DjCommand::Play {
+                    deck: DeckId::A,
+                    enabled: true,
+                },
+            ),
+            reply,
+        })
+        .expect("play A");
+    let mut master = vec![0.0f32; 256 * 2];
+    let mut cue = vec![0.0f32; 256 * 2];
+    // The deck has no keylock pre-roll here: three blocks are enough to reach the tone, and 120
+    // blocks cross the 24 000-frame beat once at 120 BPM.
+    for _ in 0..120 {
+        graph.render_pair(&mut master, &mut cue, 256);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(120));
+
+    let mut buffer = [0u8; 2048];
+    let mut messages = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while std::time::Instant::now() < deadline {
+        match receiver.recv_from(&mut buffer) {
+            Ok((length, _)) => {
+                if let Ok((_, rosc::OscPacket::Message(message))) =
+                    rosc::decoder::decode_udp(&buffer[..length])
+                {
+                    messages.push((message.addr, message.args));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Err(_) => break,
+        }
+    }
+    let energy = messages
+        .iter()
+        .filter(|(path, _)| path == "/audio/energy")
+        .filter_map(|(_, args)| match args.first() {
+            Some(rosc::OscType::Float(value)) => Some(*value),
+            _ => None,
+        })
+        .fold(0.0f32, f32::max);
+    assert!(energy > 0.05, "master energy reached OSC: {energy}");
+    let bpm = messages
+        .iter()
+        .filter(|(path, _)| path == "/audio/bpm")
+        .filter_map(|(_, args)| match args.first() {
+            Some(rosc::OscType::Float(value)) => Some(*value),
+            _ => None,
+        })
+        .fold(0.0f32, f32::max);
+    assert!((bpm - 120.0).abs() < 0.5, "master BPM reached OSC: {bpm}");
+    assert!(
+        messages
+            .iter()
+            .any(|(path, args)| path == "/audio/beat" && args == &[rosc::OscType::Int(1)]),
+        "a beat pulse reached OSC: {messages:?}"
+    );
+    for path in ["/audio/low", "/audio/mid", "/audio/high", "/audio/energy"] {
+        assert!(
+            messages.iter().any(|(seen, _)| seen == path),
+            "OSC path {path} is sent"
+        );
+    }
+
+    // The same render path with the bridge active stays free of allocations on the callback thread.
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    dj_testkit::rt::reset();
+    {
+        let _scope = dj_testkit::rt::RtScope::enter();
+        for _ in 0..8 {
+            graph.render_pair(&mut master, &mut cue, 256);
+        }
+    }
+    assert_eq!(
+        dj_testkit::rt::allocations_in_rt(),
+        0,
+        "the OSC audio tap must not allocate in the callback"
+    );
+
+    // Switching the source live to the pre-master bus keeps the bridge alive and measuring.
+    settings.source = dj_config::OscSource::PreMaster;
+    bridge.apply_settings(&settings);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    for _ in 0..60 {
+        graph.render_pair(&mut master, &mut cue, 256);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let mut count = 0usize;
+    while let Ok((length, _)) = receiver.recv_from(&mut buffer) {
+        if let Ok((_, rosc::OscPacket::Message(message))) =
+            rosc::decoder::decode_udp(&buffer[..length])
+            && message.addr == "/audio/energy"
+        {
+            count += 1;
+        }
+    }
+    assert!(
+        count > 0,
+        "pre-master energy keeps flowing after the live switch"
+    );
+    drop(submissions);
+}
+
+#[test]
 fn a_live_master_change_does_not_allocate_in_the_render_path() {
     let decks = vec![deck_with_tone(DeckId::A, 48_000)];
     let cells = Arc::new(StateCells::new());

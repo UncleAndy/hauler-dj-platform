@@ -25,6 +25,7 @@
 | `dj-signalsmith-sys` | audio-core | A04 (B04) | R0 | Вендоренные Signalsmith DSP и Basics (MIT) за C ABI: метры с баллистикой (`PeakDecayLinear`), мастер-лимитер с lookahead (`LimiterFloat`, задержка публикуется как `master_latency_frames`) ресемплер 16 отводов Кайзера (`InterpolatorKaiserSincN`) для смены частоты и темпа и трёхполосный изолятор на LR-кроссовере (`BiquadStatic`). Каждый новый потребитель добавляет свою функцию, а не общий доступ ко всем заголовкам |
 | `dj-stretch-sys` | audio-core | A03 (B04) | R0 | DJP-DECK-008 — **реализовано**: key lock через вендоренную MIT-библиотеку Signalsmith Stretch (спектральный фазовый вокодер), обёрнутую C ABI; `vendor/` хранит копию и лицензии (THIRD_PARTY.md) |
 | `dj-testkit` | qa | A11 | R0 | DJP-NFR-001 — `rt::CountingAllocator`/`RtScope` уже в A01; фикстуры и остальная инструментация — A11 |
+| `dj-ext` | audio-core | D17 | R3 | DJP-SYNC-010 (предложено): non-RT OSC-мост `/audio/{low,mid,high,energy,beat,bpm}`, настраиваемые unicast/broadcast, источник master/pre_master; аудиопоток сюда не входит |
 
 Приложения: `apps/dj-headless` (A01/A13, audio-core), `apps/dj-cli` (A08, media),
 `apps/dj-ui` (A06, ui; Qt/C++ + QML, собирается CMake, вне cargo-воркспейса; содержит клиент моста `BridgeClient`, который говорит по command-v1/state-v1 и не владеет ни звуком, ни состоянием),
@@ -48,7 +49,6 @@
 | `dj-hid` | hardware | A09 (транспорт HID через `hidapi`: Linux, macOS, Windows — ADR-0006; решение владельца, 2026-11-28) |
 | `dj-midi` | hardware | A09 (транспорт ALSA-seq / CoreMIDI / WinMM, DJP-CTRL-002); на нём же MIDI Clock (`C18`) и
 MIDI-триггеры ритма (`D16`) — отправка из non-RT потока, время события из beat timeline |
-| `dj-ext` | audio-core | R3 (DJP-SYNC-010/011 — предложены) — non-RT мосты наружу: OSC-мост (`D17`), Pro DJ Link read-only (`D18`); аудиопоток сюда не входит |
 | `dj-display` | hardware | A09+ (состояние/события экрана и трейт рендера, ADR-0006) |
 | `dj-controller-s4mk3` | hardware | M3 (DJP-CTRL-003…007); драйвер пишется по `docs/hardware/s4mk3/protocol-notes.md` |
 | `dj-recording` | dsp | M4 (DJP-MIX-005); сделано 30.11: кольцо, WAV 16/24/32, поток-писатель, `Record` в протоколе |

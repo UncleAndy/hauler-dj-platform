@@ -3720,6 +3720,8 @@ pub struct EngineGraph {
     live_master_version: u64,
     /// Fold the main output to mono on both channels at the final stage before the device.
     output_mono: bool,
+    /// External OSC bridge (D17), when the engine started it.
+    osc: Option<Arc<dj_ext::Bridge>>,
     /// One block of preview material, so the bus is touched once and the source read once.
     preview_block: Vec<f32>,
 }
@@ -3773,6 +3775,7 @@ impl EngineGraph {
             live: None,
             live_master_version: 0,
             output_mono: false,
+            osc: None,
             preview_block: vec![0.0f32; block * 2],
         }
     }
@@ -3782,6 +3785,70 @@ impl EngineGraph {
     pub fn with_recorder(mut self, recorder: Option<Arc<dj_recording::Recorder>>) -> Self {
         self.recorder = recorder;
         self
+    }
+
+    /// Hand the external OSC bridge (D17) the master/beat/bpm taps; `None` keeps the callback minimal.
+    #[must_use]
+    pub fn with_osc(mut self, osc: Option<Arc<dj_ext::Bridge>>) -> Self {
+        self.osc = osc;
+        self
+    }
+
+    /// The playing deck whose grid drives the OSC beat and BPM: the explicit master when it plays,
+    /// or the playing deck with the loudest channel meter (the policy comes from the live bridge).
+    fn osc_source_index(&self) -> Option<usize> {
+        let bridge = self.osc.as_ref()?;
+        if !bridge.enabled() {
+            return None;
+        }
+        if !bridge.bpm_loudest()
+            && let Some(index) = self
+                .decks
+                .iter()
+                .position(|deck| deck.master() && deck.is_playing() && deck.beat_grid().is_some())
+        {
+            return Some(index);
+        }
+        let meters = &self.mixer.meters().channels;
+        let mut best: Option<usize> = None;
+        let mut best_level = 0.0f32;
+        for (index, deck) in self.decks.iter().enumerate() {
+            if !deck.is_playing() || deck.beat_grid().is_none() {
+                continue;
+            }
+            let level = meters.get(index).map_or(0.0, |meter| meter.rms);
+            if best.is_none() || level > best_level {
+                best = Some(index);
+                best_level = level;
+            }
+        }
+        best
+    }
+
+    /// Report the block's beat crossing and heard BPM on the shared bridge atomics.
+    fn publish_osc_timing(&self, source: Option<usize>, before: &[u64; MAX_DECKS], frames: usize) {
+        let Some(bridge) = self.osc.as_ref().filter(|bridge| bridge.enabled()) else {
+            return;
+        };
+        let Some(index) = source else {
+            bridge.set_bpm(0.0);
+            return;
+        };
+        let deck = &self.decks[index];
+        let Some(grid) = deck.beat_grid() else {
+            bridge.set_bpm(0.0);
+            return;
+        };
+        let rate = f64::from(deck.source_rate());
+        if metronome::beat_crossing(grid, rate, before[index], deck.position(), frames).is_some() {
+            bridge.note_beat();
+        }
+        let bpm = if deck.is_playing() {
+            grid.bpm_at(deck.position()) * deck.tempo_ratio()
+        } else {
+            0.0
+        };
+        bridge.set_bpm(bpm);
     }
 
     /// Fire a click on the beat every deck with a metronome crossed in this block, and mix the clicks
@@ -3987,6 +4054,14 @@ impl EngineGraph {
         // both sides of the mix and sends the same signal on both main channels; the cue bus stays stereo.
         if self.output_mono {
             downmix_master_to_mono(&mut master[..frames * 2]);
+        }
+        // The OSC bridge taps what the room hears by default, after the mono fold and on the final
+        // master buffer: no extra buffer and no work in the callback beyond the lock-free push.
+        if let Some(bridge) = self.osc.as_ref()
+            && bridge.enabled()
+            && !bridge.source_pre_master()
+        {
+            bridge.push_audio(&master[..frames * 2], frames);
         }
         // The recorded master is the one the room hears: after the master gain, the slow level and the
         // processing, and after the last frame has been rendered.
@@ -4280,6 +4355,9 @@ impl EngineGraph {
 
         self.apply_live_master();
         self.automix_step(frames);
+        // Pick before `begin_block` clears the channels' block RMS: the loudest deck is judged by
+        // the block the room just heard, not by a meter that is already zero for the new block.
+        let osc_source = self.osc_source_index();
         self.mixer.begin_block(frames);
         // Where each deck stood when the block began: the metronome is placed by the beat the deck
         // crossed inside this block, and the crossing is only known from both ends of it.
@@ -4301,7 +4379,17 @@ impl EngineGraph {
                 .process_fx(index, &mut self.scratch[..frames * 2], frames);
             self.mixer.mix_channel(index, &self.scratch[..frames * 2]);
         }
+        self.publish_osc_timing(osc_source, &before, frames);
         self.click_on_the_beat(&before, frames);
+        // The pre-master OSC option reads the summed bus before the master gain, sections and limiter;
+        // the push is still only the lock-free ring and happens here, never a socket call.
+        if let Some(bridge) = self.osc.as_ref()
+            && bridge.enabled()
+            && bridge.source_pre_master()
+        {
+            let bus = self.mixer.master_bus();
+            bridge.push_audio(&bus[..frames * 2], frames);
+        }
         self.mixer.finish_block();
 
         master[..frames * 2].copy_from_slice(&self.mixer.master()[..frames * 2]);

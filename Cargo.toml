@@ -31,3 +31,5 @@ serde_json = "1"
 lofty = "0.22"
 # Human-edited settings files: TOML keeps them readable and still typed.
 toml = "0.9"
+# OSC packets for the non-RT external bridge (D17, MIT/Apache-2.0).
+rosc = "0.11.4"
