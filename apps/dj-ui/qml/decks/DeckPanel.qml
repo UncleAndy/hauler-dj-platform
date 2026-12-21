@@ -346,11 +346,16 @@ Pane {
     /// Whether this deck is the one the others follow (DJP-SYNC-001).
     readonly property bool isMaster: panel.deck !== null && panel.deck.master === true
 
-    /// Whether an incoming MIDI clock leads the decks right now (DJP-SYNC-006): then no deck may be
-    /// made the master, only its SYNC button decides whether it follows.
-    readonly property bool externalClockLeads: Bridge.snapshot.midi_clock !== undefined
-                                               && Bridge.snapshot.midi_clock !== null
-                                               && Bridge.snapshot.midi_clock.mode === "slave"
+    /// Whether an external clock leads the decks right now (DJP-SYNC-006, D15): an incoming MIDI
+    /// clock in slave mode, or an incoming Ableton Link session in sync mode. Then no deck may be made
+    /// the master — the engine puts the deck masters down and the button is locked here — and only the
+    /// deck's SYNC button decides whether it follows.
+    readonly property bool externalClockLeads: (Bridge.snapshot.midi_clock !== undefined
+                                                && Bridge.snapshot.midi_clock !== null
+                                                && Bridge.snapshot.midi_clock.mode === "slave")
+                                               || (Bridge.snapshot.link !== undefined
+                                                   && Bridge.snapshot.link !== null
+                                                   && Bridge.snapshot.link.mode === "sync")
 
     /// Distance from the master's beat in milliseconds: positive means this deck is behind and has to
     /// move forward. Null when the deck follows nothing, which is not the same as being on the beat.
@@ -962,7 +967,7 @@ Pane {
                     lit: panel.isMaster
                     ToolTip.visible: hovered
                     ToolTip.text: panel.externalClockLeads
-                                  ? qsTr("A MIDI clock leads: the decks follow it, not a master deck")
+                                  ? qsTr("A MIDI clock or Ableton Link leads: the decks follow it, not a master deck")
                                   : (panel.isMaster
                                      ? qsTr("Press again to leave the others without a leader")
                                      : qsTr("The deck the others follow"))

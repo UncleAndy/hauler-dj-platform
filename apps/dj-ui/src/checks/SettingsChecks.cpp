@@ -3306,11 +3306,58 @@ int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, Br
         return 1;
     }
 
+    // Ableton Link SYNC is the other external leader (D15): while it leads, a deck has no MASTER
+    // button, the same rule the MIDI clock path above holds to.
+    const auto linkStatus = [&bridge]() {
+        return bridge.snapshot().value(QStringLiteral("link")).toMap();
+    };
+    if (linkStatus().value(QStringLiteral("enabled")).toBool()) {
+        const auto waitLinkMode = [&](const QString &wanted) {
+            for (int attempt = 0; attempt < 50; ++attempt) {
+                if (linkStatus().value(QStringLiteral("mode")).toString() == wanted) {
+                    return true;
+                }
+                settle(100);
+            }
+            return false;
+        };
+        if (settingsWindow->property("visible").toBool()) {
+            QMetaObject::invokeMethod(settingsWindow, "close");
+            settle(120);
+        }
+        auto *linkSyncButton = named(root, QStringLiteral("abletonLinkSync"));
+        if (linkSyncButton == nullptr || !press(linkSyncButton)
+            || !waitLinkMode(QStringLiteral("sync"))) {
+            std::fprintf(stderr, "dj-ui: Ableton Link SYNC did not put Link in sync mode (mode \"%s\")\n",
+                         qPrintable(linkStatus().value(QStringLiteral("mode")).toString()));
+            return 1;
+        }
+        settle(150);
+        if (!deck->property("externalClockLeads").toBool()) {
+            std::fprintf(stderr, "dj-ui: the deck does not know that Ableton Link sync leads\n");
+            return 1;
+        }
+        if (deckMaster->property("enabled").toBool()) {
+            std::fprintf(stderr,
+                         "dj-ui: the deck MASTER button is still available while Ableton Link SYNC leads\n");
+            return 1;
+        }
+        if (!press(linkSyncButton) || !waitLinkMode(QStringLiteral("off"))) {
+            std::fprintf(stderr, "dj-ui: pressing Ableton Link SYNC again did not switch Link off\n");
+            return 1;
+        }
+        settle(150);
+        if (deck->property("externalClockLeads").toBool()) {
+            std::fprintf(stderr, "dj-ui: the deck still reads Link sync leading after Link was switched off\n");
+            return 1;
+        }
+    }
+
     std::fprintf(stderr,
                  "dj-ui: MIDI clock block between the effect sections: shows when enabled, SYNC leads and "
                  "locks deck MASTER, MASTER sends and leaves deck sync alone; input-only clock switch round-trips; "
-                 "Ableton Link settings label and state word are present; both sync blocks are titled, bordered "
-                 "and stacked title / buttons / state\n");
+                 "Ableton Link SYNC also locks deck MASTER, and its settings label and state word are present; "
+                 "both sync blocks are titled, bordered and stacked title / buttons / state\n");
     return 0;
 }
 
