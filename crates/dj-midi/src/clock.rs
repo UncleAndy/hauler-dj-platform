@@ -583,6 +583,9 @@ struct Worker {
     last_probe: Instant,
     /// Client used to read the current MIDI list without announcing a new client every check.
     probe: Option<PortProbe>,
+    /// The transport was running when the input port was lost; the reopened connection assumes the
+    /// same state because the device does not send Start again for a clock that never stopped.
+    resume_running: bool,
 }
 
 impl Worker {
@@ -608,11 +611,19 @@ impl Worker {
         self.bridge.external.clear();
     }
 
+    /// Drops an input that went away (port vanished, connection closed, ticks stalled) and keeps
+    /// the transport state it had: the same device may come back while still running its clock.
+    fn lose_input(&mut self) {
+        self.resume_running = self.resume_running || self.tracker.is_running();
+        self.close_input();
+    }
+
     fn reconcile(&mut self) {
         let mode = self.bridge.mode();
         if mode != self.active_mode {
             self.close_output();
             self.close_input();
+            self.resume_running = false;
             self.active_mode = mode;
             self.last_attempt = None;
             self.last_probe = Instant::now();
@@ -633,9 +644,11 @@ impl Worker {
             .is_some_and(|input| input.wanted != self.config.input_port)
         {
             self.close_input();
+            self.resume_running = false;
             self.last_attempt = None;
         }
         if mode == MidiClockMode::Off {
+            self.resume_running = false;
             self.bridge.external.clear();
             self.bridge.set_error(String::new());
         }
@@ -799,6 +812,9 @@ impl Worker {
                 Ok(input) => {
                     self.input = Some(input);
                     self.tracker = MidiClockTracker::new();
+                    if std::mem::take(&mut self.resume_running) {
+                        self.tracker.assume_running();
+                    }
                     self.bridge.external.clear();
                     self.last_probe = Instant::now();
                     self.bridge.set_error(String::new());
@@ -821,7 +837,7 @@ impl Worker {
                     "MIDI clock input: the port {:?} is gone; waiting for it to come back",
                     self.config.input_port
                 ));
-                self.close_input();
+                self.lose_input();
                 self.last_attempt = Some(Instant::now());
                 self.bridge.set_status(ClockState::Lost, 0.0, 0.0, 0, 0);
                 thread::sleep(POLL);
@@ -854,7 +870,7 @@ impl Worker {
         if disconnected {
             self.bridge
                 .set_error("the MIDI clock input stopped answering");
-            self.close_input();
+            self.lose_input();
             self.last_attempt = Some(Instant::now());
             return;
         }
@@ -873,7 +889,7 @@ impl Worker {
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     self.bridge
                         .set_error("the MIDI clock input stopped answering");
-                    self.close_input();
+                    self.lose_input();
                     self.last_attempt = Some(Instant::now());
                     return;
                 }
@@ -888,7 +904,7 @@ impl Worker {
         if stalled {
             self.bridge
                 .set_error("MIDI clock input: the ticks stopped; reopening the port");
-            self.close_input();
+            self.lose_input();
             self.last_attempt = Some(Instant::now());
             self.bridge.set_status(ClockState::Lost, 0.0, 0.0, 0, 0);
             thread::sleep(POLL);
@@ -938,6 +954,7 @@ fn worker(
         last_attempt: None,
         last_probe: Instant::now(),
         probe: None,
+        resume_running: false,
     };
     worker.run(&settings_rx);
 }

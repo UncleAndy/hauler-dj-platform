@@ -108,6 +108,19 @@ impl MidiClockTracker {
         }
     }
 
+    /// Whether Start/Continue has the transport running and no Stop came after.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    /// Continues as a running transport after a connection is restored: a device that was already
+    /// sending clock keeps doing so without repeating Start, and the reconnect must not read that
+    /// silence as Stop.
+    pub fn assume_running(&mut self) {
+        self.running = true;
+    }
+
     /// Feeds one message with the host time it arrived at.
     pub fn handle(&mut self, message: MidiClockMessage, now_ms: f64) {
         if !now_ms.is_finite() {
@@ -606,6 +619,24 @@ mod tests {
             snapshot.phase,
             expected
         );
+    }
+
+    #[test]
+    fn a_reconnected_clock_can_assume_the_running_transport() {
+        // The device was playing, the connection was reopened, and the device sends Clock ticks
+        // without repeating Start. The running state kept from before the loss makes that a lock.
+        let mut tracker = MidiClockTracker::new();
+        tracker.assume_running();
+        let next = feed(&mut tracker, 0.0, 120.0, 48, &[]);
+        let snapshot = tracker.snapshot(next - 10.0, 0.0);
+        assert!(snapshot.tempo_known);
+        assert!(snapshot.running);
+        assert!((snapshot.bpm - 120.0).abs() < 0.1, "bpm {}", snapshot.bpm);
+        let reading = tracker.reading(next - 10.0, 0.0).expect("a reading");
+        assert!(reading.running);
+        // A later Stop still stops it as usual.
+        tracker.handle(MidiClockMessage::Stop, next);
+        assert!(!tracker.snapshot(next + 10.0, 0.0).running);
     }
 
     #[test]
