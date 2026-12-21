@@ -378,8 +378,13 @@
             # Do not put certificate files, private keys or signing passwords here.
             export MSIX_IDENTITY_NAME="''${MSIX_IDENTITY_NAME:-VelikoredhcaninSon.HaulerDJ}"
             export MSIX_PUBLISHER="''${MSIX_PUBLISHER:-CN=3DCC6224-03BD-4204-82DB-6205C355D00A}"
-            export MSIX_PUBLISHER_DISPLAY_NAME="''${MSIX_PUBLISHER_DISPLAY_NAME:-Hauler DJ}"
+            export MSIX_PUBLISHER_DISPLAY_NAME="''${MSIX_PUBLISHER_DISPLAY_NAME:-Velikoredhcanin & Son}"
             export MSIX_VERSION="''${MSIX_VERSION:-0.4.0.0}"
+            
+            export DJ_WIN_DIST="$HOME/.cache/dj-platform-win-dist"
+            export DJ_MSIX_STAGE="$HOME/.cache/hauler-msix-stage-$MSIX_VERSION"
+            export DJ_MSIX_OUT="$HOME/dist/hauler-msix-$MSIX_VERSION"
+            export DJ_MSIX_TOOL_CACHE="$HOME/.cache/rubrapack"
 
             export PKG_CONFIG_PATH="${pkgConfigPath}:''${PKG_CONFIG_PATH:-}"
             export LIBCLANG_PATH="${pkgs.llvmPackages.libclang.lib}/lib"
