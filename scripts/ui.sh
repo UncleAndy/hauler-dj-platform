@@ -20,6 +20,11 @@ export DJ_BEATMODEL="${DJ_BEATMODEL:-off}"
 # last client would go away in the middle of the suite.
 export HAULER_IDLE_EXIT_MS=0
 
+# Every engine build of this tree carries Ableton Link when the licensed SDK is checked out;
+# without the SDK the same command builds the stub and the checks do not depend on the network.
+. scripts/link-features.sh
+engine_features="$(engine_link_flags)"
+
 # The engines this run starts. `set -e` leaves the script on the first failed check, and the engine started for
 # that check would keep running with a socket in a temp folder that no longer exists — sixteen of them were left
 # behind by a series of failed gate runs (owner's report, 2026-11-20).
@@ -193,7 +198,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -234,7 +239,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     HAULER_ENGINE="$engine_bin" QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --automix-range-check
@@ -252,7 +257,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -294,7 +299,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -335,7 +340,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -376,7 +381,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -418,7 +423,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -460,7 +465,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -502,7 +507,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -546,7 +551,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine -p dj-controller || exit 1
+      cargo build --quiet $engine_features -p dj-engine -p dj-controller || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     controller_bin="${DJ_CONTROLLER_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-controller}"
@@ -591,7 +596,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -633,7 +638,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -678,7 +683,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -729,7 +734,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine || exit 1
+      cargo build --quiet $engine_features -p dj-engine || exit 1
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     run_dir="$(mktemp -d)"
@@ -764,7 +769,7 @@ case "${1:-}" in
     # sink, and the window's buttons. Availability, the four toggles, Original, a change made inside a
     # captured loop, and the fall back to Original on a track without sidecars are read from the
     # engine's snapshot — the panel's own word is not evidence.
-    cargo build --quiet -p dj-engine -p dj-headless
+    cargo build --quiet $engine_features -p dj-engine -p dj-headless
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     headless_bin="${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-headless"
     run_dir="$(mktemp -d)"
@@ -814,7 +819,7 @@ case "${1:-}" in
         echo "ui.sh: cargo is not in PATH; run this inside the dev shell" >&2
         exit 1
       fi
-      cargo build --quiet -p dj-engine -p dj-headless
+      cargo build --quiet $engine_features -p dj-engine -p dj-headless
     fi
     engine_bin="${DJ_ENGINE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug/dj-engine}"
     if [ ! -x "$engine_bin" ]; then
@@ -1302,7 +1307,7 @@ TOML
     if [ $# -eq 0 ]; then
       target="${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/debug"
       if command -v cargo >/dev/null 2>&1; then
-        cargo build --quiet -p dj-engine -p dj-launcher -p dj-controller || exit 1
+        cargo build --quiet $engine_features -p dj-engine -p dj-launcher -p dj-controller || exit 1
       fi
       if [ -x "$target/dj-launcher" ] && [ -x "$target/dj-engine" ]; then
         exec "$target/dj-launcher" --ui "$build_dir/apps/dj-ui/dj-ui" --engine "$target/dj-engine"

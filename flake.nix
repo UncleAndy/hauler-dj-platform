@@ -169,12 +169,22 @@
 
           if [ "$want_engine" = 1 ]; then
             echo "== engine ($profile)"
+            # Ableton Link is built into the engine whenever the licensed SDK is checked out where
+            # crates/dj-link/build.rs looks for it; without the SDK the build stays the stub that
+            # never touches the network (D15, ADR-0016).
+            . "$repo/scripts/link-features.sh"
+            link_flags="$(engine_link_flags)"
+            if [ -n "$link_flags" ]; then
+              echo "   Ableton Link: built in from $(engine_link_sdk)"
+            else
+              echo "   Ableton Link: SDK not found (tmp/ableton-link or LINK_SDK_DIR) — stub only"
+            fi
             # The controller service is built beside the engine: the launcher starts it from the same folder, so a
             # build that skips it leaves the switch in Settings with nothing to start.
             if [ "$profile" = debug ]; then
-              cargo build -p dj-engine -p dj-controller
+              cargo build $link_flags -p dj-engine -p dj-controller
             else
-              cargo build --release -p dj-engine -p dj-controller
+              cargo build --release $link_flags -p dj-engine -p dj-controller
             fi
             engine_dir="''${CARGO_TARGET_DIR:-$repo/target}/$profile"
             # ONNX Runtime is loaded from beside the engine, so a copy there is what makes the beat model work

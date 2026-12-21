@@ -20,6 +20,8 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
+. scripts/link-features.sh
+link_flags="$(engine_link_flags)"
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 # Where the packages are written. An override exists because a working directory can belong to another user (a build
@@ -94,7 +96,7 @@ ui_build="${DJ_UI_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dj-platform-ui-buil
 if [ ! -x "$engine_dir/dj-engine" ] || [ ! -x "$ui_build/apps/dj-ui/dj-ui" ] || [ ! -x "$engine_dir/dj-launcher" ] \
     || [ ! -x "$engine_dir/dj-controller" ] || [ ! -x "$engine_dir/dj-genres" ]; then
     echo "   собираю движок, оболочку, запускатор, службу контроллера и dj-genres"
-    cargo build --release -p dj-engine -p dj-launcher -p dj-controller -p dj-genres
+    cargo build --release $link_flags -p dj-engine -p dj-launcher -p dj-controller -p dj-genres
     BUILD_DIR="$ui_build" bash "$repo/scripts/ui.sh" --build-only
 fi
 

@@ -9,6 +9,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 repo="$(pwd)"
+. scripts/link-features.sh
+link_flags="$(engine_link_flags)"
 target="${CARGO_TARGET_DIR:-$repo/target}/release"
 service="${DJ_CONTROLLER:-$target/dj-controller}"
 engine="${DJ_ENGINE:-$target/dj-engine}"
@@ -17,7 +19,7 @@ if [ ! -x "$service" ]; then
     cargo build --release -p dj-controller >/dev/null
 fi
 if [ ! -x "$engine" ]; then
-    cargo build --release -p dj-engine >/dev/null
+    cargo build --release $link_flags -p dj-engine >/dev/null
 fi
 
 work="$(mktemp -d)"

@@ -11,6 +11,14 @@ feature-флагом `link` (по умолчанию выключен). Исхо
 SDK 4.1.1 берётся из внешнего пути (`LINK_SDK_DIR`, по умолчанию рабочая копия в `tmp/ableton-link`)
 и Asio (`ASIO_INCLUDE_DIR`, в dev shell — `pkgs.asio`). Сборка без флага `link` не требует SDK.
 
+- Штатная сборка (`dj-build`, `scripts/ui.sh`, `scripts/release.sh`, `scripts/linux-packages.sh`)
+  сама добавляет `--features link`, если SDK найден (`LINK_SDK_DIR` или `tmp/ableton-link`) на
+  Linux/macOS; без SDK (CI, Windows-сборка) она собирает заглушку и печатает, что Ableton Link в
+  сборку не попал. Ручной `cargo build` без флага остаётся заглушкой.
+- Порт 20808 — UDP-мультикаст Link SDK — движок открывает только в сборке с `link` и при
+  `enabled = true` вместе с `mode = master|sync`; при `mode = off` сессия Link не включается и
+  сокеты не открываются (проверено: `ss -ulnp | grep 20808`).
+
 - Один экземпляр Link на процесс, живёт в non-RT воркере `crates/dj-link`; аудиоколбэк читает и
   пишет только атомики (как у MIDI Clock).
 - Режимы `off | master | sync`, как у MIDI: `master` публикует beat/tempo лидера (та же

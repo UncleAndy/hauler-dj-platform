@@ -8,13 +8,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 repo="$(pwd)"
+. scripts/link-features.sh
+link_flags="$(engine_link_flags)"
 # The engine lives where the shell puts it (CARGO_TARGET_DIR from the dev shell), not in the repository:
 # a stale  next to the sources answers with an old protocol and the check blames the engine.
 engine="${DJ_ENGINE:-${CARGO_TARGET_DIR:-$HOME/.cache/dj-platform-target}/release/dj-engine}"
 ui="${DJ_UI:-${XDG_CACHE_HOME:-$HOME/.cache}/dj-platform-ui-build/apps/dj-ui/dj-ui}"
 
 if [ ! -x "$engine" ]; then
-    cargo build --release -p dj-engine >/dev/null
+    cargo build --release $link_flags -p dj-engine >/dev/null
 fi
 if [ ! -x "$ui" ]; then
     bash scripts/ui.sh --build-only >/dev/null

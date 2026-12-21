@@ -15,6 +15,8 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
+. scripts/link-features.sh
+link_flags="$(engine_link_flags)"
 
 version=""
 want_linux=0
@@ -91,7 +93,7 @@ linux_extra=()
 
 build_linux() {
     echo "== пакет для этой системы"
-    cargo build --release -p dj-engine -p dj-launcher -p dj-controller -p dj-genres
+    cargo build --release $link_flags -p dj-engine -p dj-launcher -p dj-controller -p dj-genres
     BUILD_DIR="${DJ_UI_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dj-platform-ui-build}" \
         bash "$repo/scripts/ui.sh" --build-only
 
