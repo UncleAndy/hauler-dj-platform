@@ -26,6 +26,39 @@ nix run .#windows -- --help                 # то же снаружи обол�
 `dj-engine.exe`, `dj-ui.exe`, библиотеки Qt и mingw-runtime, `platforms/`, `styles/`, `imageformats/`,
 `qml/`, `qt.conf`, `hauler-dj.bat` (поднимает движок, затем оболочку), `README.txt`.
 
+## MSIX для Microsoft Store
+
+MSIX собирается отдельно от ZIP/MSI и не требует GitHub Release. Сначала нужен полный Windows-дистрибутив:
+
+```bash
+nix develop --command bash scripts/windows.sh --all
+```
+
+Затем на Linux можно подготовить и проверить staging-каталог, не создавая пакет:
+
+```bash
+export MSIX_IDENTITY_NAME='...'
+export MSIX_PUBLISHER='CN=...'
+export MSIX_PUBLISHER_DISPLAY_NAME='Hauler DJ'
+nix develop --command bash scripts/windows-msix.sh --stage
+```
+
+`MSIX_IDENTITY_NAME` и `MSIX_PUBLISHER` нельзя придумывать: это точные значения приложения из Partner Center.
+По умолчанию версия Cargo `0.4.0` превращается в MSIX-версию `0.4.0.0`; её можно явно задать через
+`MSIX_VERSION=0.4.0.0`. Staging лежит в `.cache/msix-stage`, а результат упаковки — в `dist/msix`;
+эти каталоги локальные и в GitHub не отправляются.
+
+Сам `makeappx.exe` и подпись выполняются на Windows с Windows SDK:
+
+```powershell
+makeappx pack /d .cache\msix-stage /p dist\msix\Hauler-DJ-0.4.0-x64.msix /o
+signtool sign /fd SHA256 /a /f Hauler-DJ-Test.pfx /p $env:PFX_PASSWORD dist\msix\Hauler-DJ-0.4.0-x64.msix
+```
+
+Для Store используется сертификат/identity, выданные или указанные Partner Center. Тестовый `.pfx` подходит
+только для локальной установки, не для Store-публикации. После локальной установки проверь запуск `hauler-dj.exe`,
+логи, обновление и удаление; затем `.msix` загружается непосредственно в Partner Center.
+
 ## Отличия от Linux-версии
 
 - **Канал.** На Linux — сокет `$XDG_RUNTIME_DIR/hauler-dj-engine.sock` (иначе `/tmp/hauler-dj-engine.sock`).

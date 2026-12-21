@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
+  <Identity Name="@MSIX_IDENTITY_NAME@" Publisher="@MSIX_PUBLISHER@" Version="@MSIX_VERSION@" ProcessorArchitecture="x64" />
+  <Properties><DisplayName>Hauler DJ</DisplayName><PublisherDisplayName>@MSIX_PUBLISHER_DISPLAY_NAME@</PublisherDisplayName><Description>Hauler DJ — DJ audio platform</Description><Logo>Assets/StoreLogo.png</Logo></Properties>
+  <Resources><Resource Language="en-US" /></Resources>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Applications><Application Id="HaulerDJ" Executable="hauler-dj.exe" EntryPoint="Windows.FullTrustApplication">
+    <uap:VisualElements AppListEntry="default" DisplayName="Hauler DJ" Description="Hauler DJ — DJ audio platform" Square44x44Logo="Assets/Square44x44Logo.png" Square150x150Logo="Assets/Square150x150Logo.png" BackgroundColor="black"><uap:DefaultTile Square44x44Logo="Assets/Square44x44Logo.png" Square150x150Logo="Assets/Square150x150Logo.png" /></uap:VisualElements>
+  </Application></Applications><Capabilities><Capability Name="internetClient" /></Capabilities>
+</Package>
