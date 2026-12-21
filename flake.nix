@@ -373,6 +373,14 @@
           shellHook = ''
             export CARGO_TARGET_DIR="''${CARGO_TARGET_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/dj-platform-target}"
 
+            # Public Microsoft Store identity metadata used by scripts/windows-msix.sh.
+            # Replace the placeholders after creating the product in Partner Center.
+            # Do not put certificate files, private keys or signing passwords here.
+            export MSIX_IDENTITY_NAME="''${MSIX_IDENTITY_NAME:-REPLACE_WITH_PARTNER_CENTER_IDENTITY_NAME}"
+            export MSIX_PUBLISHER="''${MSIX_PUBLISHER:-REPLACE_WITH_PARTNER_CENTER_PUBLISHER}"
+            export MSIX_PUBLISHER_DISPLAY_NAME="''${MSIX_PUBLISHER_DISPLAY_NAME:-Hauler DJ}"
+            export MSIX_VERSION="''${MSIX_VERSION:-0.4.0.0}"
+
             export PKG_CONFIG_PATH="${pkgConfigPath}:''${PKG_CONFIG_PATH:-}"
             export LIBCLANG_PATH="${pkgs.llvmPackages.libclang.lib}/lib"
             export BINDGEN_EXTRA_CLANG_ARGS="-isystem ${pkgs.glibc.dev}/include"
