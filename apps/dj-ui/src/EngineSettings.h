@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QVariant>
@@ -41,11 +42,22 @@ signals:
 private:
     QString engineBinary() const;
     QString resolvedFile() const;
+    /// Read the whole file into memory in one process, rebuilt when its mtime or size changes and after `store()`.
+    ///
+    /// A page asks for forty keys and every row re-reads itself on each change; a process per key froze the shell
+    /// for two seconds on the first open (measured 21.12: 220 children, the app's own stall watchdog said 2270 ms).
+    void refreshSnapshot() const;
+    /// One key out of the snapshot, with the flat-place fallback `dj-engine --get-config` keeps for S4 rows.
+    QVariant lookup(const QString &key) const;
 
     QString m_file;
     // Named by the launcher, which is the one process that knows where the engine sits: guessing the path from the
     // shell's own folder is how the device list came back empty on a source-tree build (owner's report, 21.11).
     QString m_engine;
     mutable QString m_resolved;
+    mutable QHash<QString, QVariant> m_snapshot;
+    mutable QString m_snapshotFile;
+    mutable QString m_snapshotStamp;
+    mutable bool m_snapshotLoaded = false;
 };
 

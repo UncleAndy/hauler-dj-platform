@@ -258,6 +258,11 @@ ColumnLayout {
 
     Connections {
         target: Settings
-        function onChanged() { bar.refresh() }
+        function onChanged(path) {
+            // The bar reads the master lines only: any other change leaves it where it was.
+            if (path === "" || String(path).startsWith("engine:master.")) {
+                bar.refresh();
+            }
+        }
     }
 }

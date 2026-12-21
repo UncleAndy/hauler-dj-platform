@@ -62,25 +62,12 @@ QString EngineSettings::engineBinary() const
     return inPath;
 }
 
-QVariant EngineSettings::value(const QString &key) const
+namespace {
+
+/// TOML text as the window uses it: a quoted string loses its quotes, `true`/`false` is a bool, a number a double,
+/// anything else stays the text it was.
+QVariant variantFromText(const QString &text)
 {
-    const QString binary = engineBinary();
-    if (binary.isEmpty()) {
-        return {};
-    }
-    QProcess process;
-    process.start(binary,
-                  {QStringLiteral("--settings"), resolvedFile(), QStringLiteral("--get-config"), key});
-    if (!process.waitForStarted(3000) || !process.waitForFinished(5000)) {
-        return {};
-    }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        return {};
-    }
-    QString text = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
-    if (text.isEmpty()) {
-        return {};
-    }
     if (text.startsWith(QLatin1Char('"')) && text.endsWith(QLatin1Char('"')) && text.size() >= 2) {
         return text.mid(1, text.size() - 2);
     }
@@ -93,6 +80,74 @@ QVariant EngineSettings::value(const QString &key) const
         return number;
     }
     return text;
+}
+
+} // namespace
+
+QVariant EngineSettings::value(const QString &key) const
+{
+    if (key.isEmpty() || engineBinary().isEmpty()) {
+        return {};
+    }
+    refreshSnapshot();
+    return lookup(key);
+}
+
+void EngineSettings::refreshSnapshot() const
+{
+    const QString path = resolvedFile();
+    const QFileInfo info(path);
+    const QString stamp = info.exists()
+            ? QStringLiteral("%1:%2").arg(info.lastModified().toMSecsSinceEpoch()).arg(info.size())
+            : QStringLiteral("missing");
+    if (m_snapshotLoaded && m_snapshotFile == path && m_snapshotStamp == stamp) {
+        return;
+    }
+    m_snapshot.clear();
+    m_snapshotFile = path;
+    m_snapshotStamp = stamp;
+    m_snapshotLoaded = true;
+    if (!info.exists()) {
+        return;
+    }
+    const QString binary = engineBinary();
+    if (binary.isEmpty()) {
+        return;
+    }
+    QProcess process;
+    process.start(binary, {QStringLiteral("--settings"), path, QStringLiteral("--dump-config")});
+    if (!process.waitForStarted(3000) || !process.waitForFinished(5000)) {
+        return;
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        return;
+    }
+    const QString answer = QString::fromUtf8(process.readAllStandardOutput());
+    for (const QString &line : answer.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const int tab = line.indexOf(QLatin1Char('\t'));
+        if (tab <= 0) {
+            continue;
+        }
+        m_snapshot.insert(line.left(tab), variantFromText(line.mid(tab + 1).trimmed()));
+    }
+}
+
+QVariant EngineSettings::lookup(const QString &key) const
+{
+    const auto found = m_snapshot.constFind(key);
+    if (found != m_snapshot.constEnd()) {
+        return found.value();
+    }
+    // The S4's rows asked at the flat place before 01.12; `get_value` still answers there, and the snapshot has to
+    // give the same answer as the single-key command it replaces.
+    static const QString legacy = QStringLiteral("controller.s4mk3.");
+    if (key.startsWith(legacy)) {
+        const auto flat = m_snapshot.constFind(QStringLiteral("controller.") + key.mid(legacy.size()));
+        if (flat != m_snapshot.constEnd()) {
+            return flat.value();
+        }
+    }
+    return {};
 }
 
 bool EngineSettings::store(const QString &key, const QVariant &value)
@@ -111,6 +166,7 @@ bool EngineSettings::store(const QString &key, const QVariant &value)
                                key + QStringLiteral("=") + text});
             if (raw.waitForStarted(3000) && raw.waitForFinished(5000) && raw.exitStatus() == QProcess::NormalExit
                 && raw.exitCode() == 0) {
+                m_snapshotLoaded = false;
                 emit changed();
                 return true;
             }
@@ -149,6 +205,7 @@ bool EngineSettings::store(const QString &key, const QVariant &value)
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
         return false;
     }
+    m_snapshotLoaded = false;
     emit changed();
     return true;
 }

@@ -176,8 +176,9 @@ Item {
             // One channel of a pair: the number the file holds, or "None" when there is none.
             const channel = Settings.channelAt(row.path, row.pairSide);
             row.current = channel < 0 ? "None" : channel;
-            const shape = Settings.deviceShape(row.text(row.channelDevicePath));
-            const count = shape.channels === undefined ? 0 : Number(shape.channels);
+            // The device's own numbering: the count comes from the list the device rows have already
+            // asked for, not from a second process that opens the device to learn one number.
+            const count = Number(Settings.deviceChannels(row.text(row.channelDevicePath)));
             const list = [];
             for (let index = 0; index < count; ++index) {
                 list.push(String(index));
@@ -290,10 +291,22 @@ Item {
         }
     }
 
+    /// Reload only when the change is one this line shows: its own value, the value that gates it, the
+    /// line its channels or pairs come from, or a global change (an empty path, as a controller edit).
+    /// Reloading every line on every write ran a process per line per edit (measured 21.12: ~130 children
+    /// after one switch).
+    function reloadFor(path) {
+        if (path === "" || path === row.path || path === row.gatePath || path === row.alsoPath
+            || path === row.channelDevicePath || path === row.pairDevicePath
+            || (row.onlyWhenDistinct && path === "engine:audio.device")) {
+            row.reload();
+        }
+    }
+
     Component.onCompleted: row.reload()
     Connections {
         target: Settings
-        function onChanged() { row.reload() }
+        function onChanged(path) { row.reloadFor(String(path)) }
     }
 
     RowLayout {

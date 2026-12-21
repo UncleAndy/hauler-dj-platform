@@ -170,17 +170,51 @@ bool SettingsModel::setChannelAt(const QString &path, int side, int channel)
 
 QVariantMap SettingsModel::deviceShape(const QString &device) const
 {
+    const QString key = QStringLiteral("shape:") + device.trimmed();
+    const QVariant cached = cachedFact(key);
+    if (cached.isValid()) {
+        return cached.toMap();
+    }
     QVariantMap shape;
     const QString answer = m_engine.ask({QStringLiteral("--check-device"), device});
     const QStringList fields = answer.trimmed().split(QLatin1Char('\t'));
-    if (fields.size() < 4) {
-        return shape;
+    if (fields.size() >= 4) {
+        shape.insert(QStringLiteral("rate"), fields.at(0).toInt());
+        shape.insert(QStringLiteral("bits"), fields.at(1).toInt());
+        shape.insert(QStringLiteral("channels"), fields.at(2).toInt());
+        shape.insert(QStringLiteral("format"), fields.at(3));
     }
-    shape.insert(QStringLiteral("rate"), fields.at(0).toInt());
-    shape.insert(QStringLiteral("bits"), fields.at(1).toInt());
-    shape.insert(QStringLiteral("channels"), fields.at(2).toInt());
-    shape.insert(QStringLiteral("format"), fields.at(3));
+    rememberFact(key, shape);
     return shape;
+}
+
+int SettingsModel::deviceChannels(const QString &device) const
+{
+    const QString wanted = device.trimmed();
+    int first = -1;
+    for (const QString &line : deviceLines()) {
+        const QStringList fields = line.split(QLatin1Char('\t'));
+        if (fields.size() < 4) {
+            continue;
+        }
+        const int channels = fields.at(1).toInt();
+        if (fields.at(0).trimmed() == wanted) {
+            return channels;
+        }
+        if (first < 0) {
+            first = channels;
+        }
+        if (wanted.isEmpty() && fields.size() >= 5 && fields.at(4).trimmed() == QStringLiteral("*")) {
+            return channels;
+        }
+    }
+    if (wanted.isEmpty() && first > 0) {
+        // No line marks a default: the first output is what the engine opens for an empty name.
+        return first;
+    }
+    // A name the list does not carry (typed by hand, or a list that could not be read): the full shape
+    // is asked of the engine, which is what the channel rows did before.
+    return deviceShape(device).value(QStringLiteral("channels")).toInt();
 }
 
 QVariantMap SettingsModel::resolveCue(const QString &mode) const
@@ -198,13 +232,29 @@ QVariantMap SettingsModel::resolveCue(const QString &mode) const
     return answer;
 }
 
+QStringList SettingsModel::deviceLines() const
+{
+    const QVariant cached = cachedFact(QStringLiteral("engineDevices"));
+    if (cached.isValid()) {
+        return cached.toStringList();
+    }
+    QStringList lines;
+    const QString answer = m_engine.ask({QStringLiteral("--list-devices")});
+    for (const QString &line : answer.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty()) {
+            lines << trimmed;
+        }
+    }
+    rememberFact(QStringLiteral("engineDevices"), lines);
+    return lines;
+}
+
 QStringList SettingsModel::devices() const
 {
     QStringList names;
-    const QString answer = m_engine.ask({QStringLiteral("--list-devices")});
-    const QStringList lines = answer.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    for (const QString &line : lines) {
-        // name, channels, rate, and a star for the default one.
+    for (const QString &line : deviceLines()) {
+        // name, channels, native channels, rate, and a star for the default one.
         const QString name = line.section(QLatin1Char('\t'), 0, 0).trimmed();
         if (!name.isEmpty()) {
             names << name;
@@ -215,28 +265,34 @@ QStringList SettingsModel::devices() const
 
 bool SettingsModel::hardwareOwnsCue() const
 {
+    const QVariant cached = cachedFact(QStringLiteral("cueOwner"));
+    if (cached.isValid()) {
+        return cached.toBool();
+    }
+    bool owns = false;
     // The engine owns the rule: it reads the settings file and it knows which driver is in use. Asking costs one short
     // process that answers and leaves before it touches the logger or the audio device.
-    if (m_engine.ask(QStringList{QStringLiteral("--cue-hardware")}).trimmed() != QStringLiteral("hardware")) {
-        return false;
+    if (m_engine.ask(QStringList{QStringLiteral("--cue-hardware")}).trimmed() == QStringLiteral("hardware")) {
+        // "In use" is a setting; being here is a fact. A configured S4 that is unplugged owns no knob, and a window that
+        // locked the headphone volume for it left the DJ with no way to set the volume at all (owner's report, 02.12).
+        // The rows come from the controller's own scan — the same ones the device page draws.
+        for (const QString &row : controllerStatus()) {
+            const QStringList parts = row.split(QLatin1Char('|'));
+            if (parts.size() < 6) {
+                continue;
+            }
+            if (parts.at(2) != QStringLiteral("s4mk3")) {
+                continue;
+            }
+            if (parts.at(4) == QStringLiteral("Absent") || parts.at(5) != QStringLiteral("on")) {
+                continue;
+            }
+            owns = true;
+            break;
+        }
     }
-    // "In use" is a setting; being here is a fact. A configured S4 that is unplugged owns no knob, and a window that
-    // locked the headphone volume for it left the DJ with no way to set the volume at all (owner's report, 02.12).
-    // The rows come from the controller's own scan — the same ones the device page draws.
-    for (const QString &row : controllerStatus()) {
-        const QStringList parts = row.split(QLatin1Char('|'));
-        if (parts.size() < 6) {
-            continue;
-        }
-        if (parts.at(2) != QStringLiteral("s4mk3")) {
-            continue;
-        }
-        if (parts.at(4) == QStringLiteral("Absent") || parts.at(5) != QStringLiteral("on")) {
-            continue;
-        }
-        return true;
-    }
-    return false;
+    rememberFact(QStringLiteral("cueOwner"), owns);
+    return owns;
 }
 
 bool SettingsModel::headphoneDeviceDiffers() const
@@ -253,6 +309,11 @@ bool SettingsModel::headphoneDeviceDiffers() const
 
 QStringList SettingsModel::devicePairs(const QString &device) const
 {
+    const QString key = QStringLiteral("pairs:") + device.trimmed();
+    const QVariant cached = cachedFact(key);
+    if (cached.isValid()) {
+        return cached.toStringList();
+    }
     QStringList pairs;
     // Routes, not pairs: the swapped order is a real choice, and a list without it would send the DJ back to a text
     // field for the one thing a setting is for.
@@ -265,6 +326,7 @@ QStringList SettingsModel::devicePairs(const QString &device) const
             pairs << pair;
         }
     }
+    rememberFact(key, pairs);
     return pairs;
 }
 
@@ -388,14 +450,17 @@ bool SettingsModel::set(const QString &path, const QVariant &value)
     if (path.startsWith(QStringLiteral("engine:"))) {
         const bool stored = m_engine.store(path.mid(7), value);
         if (stored) {
-            emit changed();
+            if (path.startsWith(QStringLiteral("engine:controller"))) {
+                forgetFacts();
+            }
+            emit changed(path);
         }
         return stored;
     }
     if (path == QStringLiteral("ui:themeSet")) {
         const bool applied = m_ui.applyThemeSet(value.toString());
         if (applied) {
-            emit changed();
+            emit changed(path);
         }
         return applied;
     }
@@ -403,7 +468,7 @@ bool SettingsModel::set(const QString &path, const QVariant &value)
     if (path.startsWith(QStringLiteral("session:deckFx."))) {
         const bool stored = m_session.rememberDeckFx(path.mid(16), value.toString());
         if (stored) {
-            emit changed();
+            emit changed(path);
         }
         return stored;
     }
@@ -419,7 +484,7 @@ bool SettingsModel::set(const QString &path, const QVariant &value)
     }
     const bool written = owner->setProperty(name.toUtf8().constData(), value);
     if (written) {
-        emit changed();
+        emit changed(path);
     }
     return written;
 }
@@ -691,33 +756,63 @@ QStringList SettingsModel::midiPorts(const QString &direction) const
     if (want != QStringLiteral("in") && want != QStringLiteral("out")) {
         return {};
     }
+    const QString key = QStringLiteral("midi:") + want;
+    const QVariant cached = cachedFact(key);
+    if (cached.isValid()) {
+        return cached.toStringList();
+    }
+    QStringList incoming;
+    QStringList outgoing;
     QString out;
-    if (!runController({QStringLiteral("--midi-ports")}, &out)) {
-        return {};
+    if (runController({QStringLiteral("--midi-ports")}, &out)) {
+        // Lines look like `dj-controller: in=<name> out=<name>`; a name may contain spaces, so the
+        // boundary is the last " out=" in the line.
+        const QString prefix = QStringLiteral("dj-controller: in=");
+        for (const QString &line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QString text = line.trimmed();
+            if (!text.startsWith(prefix)) {
+                continue;
+            }
+            const QString rest = text.mid(prefix.size());
+            const int split = rest.lastIndexOf(QStringLiteral(" out="));
+            if (split < 0) {
+                continue;
+            }
+            const QString inName = rest.left(split).trimmed();
+            const QString outName = rest.mid(split + 5).trimmed();
+            if (!inName.isEmpty() && inName != QStringLiteral("-")) {
+                incoming << inName;
+            }
+            if (!outName.isEmpty() && outName != QStringLiteral("-")) {
+                outgoing << outName;
+            }
+        }
     }
-    QStringList ports;
-    // Lines look like `dj-controller: in=<name> out=<name>`; a name may contain spaces, so the
-    // boundary is the last " out=" in the line.
-    const QString prefix = QStringLiteral("dj-controller: in=");
-    for (const QString &line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-        const QString text = line.trimmed();
-        if (!text.startsWith(prefix)) {
-            continue;
-        }
-        const QString rest = text.mid(prefix.size());
-        const int split = rest.lastIndexOf(QStringLiteral(" out="));
-        if (split < 0) {
-            continue;
-        }
-        const QString inName = rest.left(split).trimmed();
-        const QString outName = rest.mid(split + 5).trimmed();
-        const QString chosen = want == QStringLiteral("in") ? inName : outName;
-        if (!chosen.isEmpty() && chosen != QStringLiteral("-")) {
-            ports << chosen;
-        }
+    incoming.removeDuplicates();
+    outgoing.removeDuplicates();
+    rememberFact(QStringLiteral("midi:in"), incoming);
+    rememberFact(QStringLiteral("midi:out"), outgoing);
+    return want == QStringLiteral("in") ? incoming : outgoing;
+}
+
+QVariant SettingsModel::cachedFact(const QString &key) const
+{
+    if (m_factsAt.isValid() && m_factsAt.elapsed() < 2000 && m_facts.contains(key)) {
+        return m_facts.value(key);
     }
-    ports.removeDuplicates();
-    return ports;
+    return {};
+}
+
+void SettingsModel::rememberFact(const QString &key, const QVariant &value) const
+{
+    m_facts.insert(key, value);
+    m_factsAt.restart();
+}
+
+void SettingsModel::forgetFacts()
+{
+    m_facts.clear();
+    m_factsAt.invalidate();
 }
 
 QStringList SettingsModel::controllerStatus() const
@@ -802,7 +897,8 @@ bool SettingsModel::setDeviceEnabled(const QString &name, bool enabled)
                                    name, QStringLiteral("--enabled"), enabled ? QStringLiteral("true")
                                                                               : QStringLiteral("false")}));
     if (ok) {
-        emit changed();
+        forgetFacts();
+        emit changed(QStringLiteral("engine:controller"));
     }
     return ok;
 }
@@ -848,7 +944,8 @@ bool SettingsModel::addDevice(const QString &name, const QString &family, const 
     }
     const bool ok = runController(withSettings(arguments));
     if (ok) {
-        emit changed();
+        forgetFacts();
+        emit changed(QStringLiteral("engine:controller"));
     }
     return ok;
 }
@@ -858,7 +955,8 @@ bool SettingsModel::removeDevice(const QString &name)
     const bool ok = runController(withSettings({QStringLiteral("--device"), QStringLiteral("remove"), QStringLiteral("--name"),
                                    name}));
     if (ok) {
-        emit changed();
+        forgetFacts();
+        emit changed(QStringLiteral("engine:controller"));
     }
     return ok;
 }
@@ -872,7 +970,8 @@ bool SettingsModel::setDeviceProfile(const QString &name, const QString &profile
     }
     const bool ok = runController(withSettings(arguments));
     if (ok) {
-        emit changed();
+        forgetFacts();
+        emit changed(QStringLiteral("engine:controller"));
     }
     return ok;
 }
@@ -882,7 +981,8 @@ bool SettingsModel::createProfile(const QString &family, const QString &name)
     const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("new"), QStringLiteral("--family"),
                                    family, QStringLiteral("--name"), name});
     if (ok) {
-        emit changed();
+        forgetFacts();
+        emit changed(QStringLiteral("engine:controller"));
     }
     return ok;
 }
@@ -904,7 +1004,8 @@ bool SettingsModel::saveProfile(const QString &family, const QString &name, cons
                                    family, QStringLiteral("--name"), name,
                                    QStringLiteral("--bindings"), pairs.join(QLatin1Char('|'))});
     if (ok) {
-        emit changed();
+        forgetFacts();
+        emit changed(QStringLiteral("engine:controller"));
     }
     return ok;
 }
@@ -914,7 +1015,8 @@ bool SettingsModel::copyProfile(const QString &family, const QString &from, cons
     const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("copy"), QStringLiteral("--family"),
                                    family, QStringLiteral("--name"), from, QStringLiteral("--new-name"), to});
     if (ok) {
-        emit changed();
+        forgetFacts();
+        emit changed(QStringLiteral("engine:controller"));
     }
     return ok;
 }
@@ -924,8 +1026,9 @@ bool SettingsModel::removeProfile(const QString &family, const QString &name)
     const bool ok = runController({QStringLiteral("--profile"), QStringLiteral("remove"), QStringLiteral("--family"),
                                    family, QStringLiteral("--name"), name});
     if (ok) {
+        forgetFacts();
         m_profileRows.clear();
-        emit changed();
+        emit changed(QStringLiteral("engine:controller"));
     }
     return ok;
 }

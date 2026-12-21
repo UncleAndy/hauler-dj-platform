@@ -190,6 +190,18 @@ Popup {
                         anchors.fill: parent
                         anchors.margins: 8
                         currentIndex: 0
+                        /// Pages are built the first time the DJ opens them: all eighteen pages built at once
+                        /// froze the first open for two seconds (owner's report, 21.12).
+                        property int builtPages: 0
+                        function pageIsBuilt(page) {
+                            return page === currentIndex || ((builtPages >> page) & 1) === 1;
+                        }
+                        function markPageBuilt(page) {
+                            if (page >= 0 && ((builtPages >> page) & 1) === 0) {
+                                builtPages = builtPages | (1 << page);
+                            }
+                        }
+                        onCurrentIndexChanged: markPageBuilt(currentIndex)
                         function applyRequested() {
                             const key = window.requestedSection;
                             if (key === "") {
@@ -205,41 +217,66 @@ Popup {
                         }
                         property string requested: window.requestedSection
                         onRequestedChanged: applyRequested()
-                        Component.onCompleted: applyRequested()
+                        Component.onCompleted: {
+                            markPageBuilt(currentIndex);
+                            applyRequested();
+                        }
 
                         Repeater {
                             model: window.sections
 
                             Flickable {
+                                id: settingsPage
                                 objectName: "settingsPage"
                                 required property var modelData
+                                required property int index
                                 contentWidth: width
-                                contentHeight: sectionColumn.implicitHeight
+                                contentHeight: pageBody.height
                                 clip: true
                                 ScrollBar.vertical: ScrollBar {}
 
+                                // The page's content is built the first time the page is current; after that it
+                                // stays, so coming back keeps its scroll and its state.
+                                Loader {
+                                    id: pageBody
+                                    width: pages.width - 8
+                                    active: pages.pageIsBuilt(settingsPage.index)
+                                    sourceComponent: pageComponent
+                                }
+
+                                Component {
+                                    id: pageComponent
+
                                 ColumnLayout {
                                     id: sectionColumn
-                                    width: pages.width - 8
+                                    width: pageBody.width
                                     spacing: 2
 
                                     Label {
-                                        text: modelData.about
-                                        visible: modelData.about !== ""
+                                        text: settingsPage.modelData.about
+                                        visible: settingsPage.modelData.about !== ""
                                         wrapMode: Text.WordWrap
                                         Layout.fillWidth: true
                                         color: UiSettings.themeTextDim
                                         font.pixelSize: 10
                                     }
 
-                                    KeyboardPage {
+                                    // Each of these belongs to one page only, so a Loader keeps the other
+                                    // pages from building a hidden copy: eighteen copies of the preset bar
+                                    // asked the engine on every change and were 126 of the 220 processes of
+                                    // the first open.
+                                    Loader {
                                         Layout.fillWidth: true
-                                        visible: modelData.key === "keyboard"
+                                        active: settingsPage.modelData.key === "keyboard"
+                                        visible: active
+                                        sourceComponent: Component { KeyboardPage { } }
                                     }
 
-                                    PresetBar {
+                                    Loader {
                                         Layout.fillWidth: true
-                                        visible: modelData.key === "master"
+                                        active: settingsPage.modelData.key === "master"
+                                        visible: active
+                                        sourceComponent: Component { PresetBar { } }
                                     }
 
                                     Repeater {
@@ -293,7 +330,8 @@ Popup {
 
                                     // The pages that show rather than set: versions, files, and the report button.
                                     Repeater {
-                                        model: modelData.info === undefined ? [] : modelData.info
+                                        model: settingsPage.modelData.info === undefined ? []
+                                                                                        : settingsPage.modelData.info
                                         Label {
                                             required property var modelData
                                             Layout.fillWidth: true
@@ -305,13 +343,14 @@ Popup {
                                     }
 
                                     HoverButton {
-                                        visible: modelData.key === "about"
+                                        visible: settingsPage.modelData.key === "about"
                                         text: qsTr("Copy report to the clipboard")
                                         font.pixelSize: 11
                                         onClicked: Settings.copyReport()
                                     }
 
                                     Item { Layout.fillHeight: true; Layout.preferredHeight: 4 }
+                                }
                                 }
                             }
                         }

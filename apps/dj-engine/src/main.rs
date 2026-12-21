@@ -182,6 +182,7 @@ fn settings_request(argv: &[String]) -> Option<std::process::ExitCode> {
     let mut set: Option<String> = None;
     let mut set_text: Option<String> = None;
     let mut get: Option<String> = None;
+    let mut dump = false;
     let mut arguments = argv.iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -189,10 +190,11 @@ fn settings_request(argv: &[String]) -> Option<std::process::ExitCode> {
             "--set-config" => set = arguments.next().cloned(),
             "--set-config-string" => set_text = arguments.next().cloned(),
             "--get-config" => get = arguments.next().cloned(),
+            "--dump-config" => dump = true,
             _ => {}
         }
     }
-    if set.is_none() && set_text.is_none() && get.is_none() {
+    if set.is_none() && set_text.is_none() && get.is_none() && !dump {
         return None;
     }
     let file = match path
@@ -205,6 +207,22 @@ fn settings_request(argv: &[String]) -> Option<std::process::ExitCode> {
             return Some(std::process::ExitCode::from(2));
         }
     };
+    if dump {
+        // One process answers every value of the file: the window's page asks for forty keys and
+        // rebuilds them on every change, and a process per key froze the shell for seconds.
+        return match dj_config::dump_values(&file) {
+            Ok(values) => {
+                for (key, value) in values {
+                    println!("{key}\t{value}");
+                }
+                Some(std::process::ExitCode::SUCCESS)
+            }
+            Err(error) => {
+                eprintln!("dj-engine: {error}");
+                Some(std::process::ExitCode::from(2))
+            }
+        };
+    }
     if let Some(pair) = set_text {
         let Some((key, value)) = pair.split_once('=') else {
             eprintln!("dj-engine: --set-config-string wants key=value, got {pair}");

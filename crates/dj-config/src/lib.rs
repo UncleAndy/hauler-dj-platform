@@ -1810,6 +1810,42 @@ pub fn get_value(path: &std::path::Path, key: &str) -> Result<Option<String>, Co
     Ok(None)
 }
 
+/// Every value of a settings file as `(dotted key, TOML text)` pairs, for a shell that shows a whole
+/// page without one process per line.
+///
+/// Nested tables are flattened with dots (`audio.block_frames`), arrays keep their inline TOML text
+/// (`[0, 1]`), and arrays of tables (`[[controller.devices]]`) are skipped: the window addresses
+/// those through the controller's own command line, never by dotted key. A file that is not there is
+/// an empty table, the same way `get_value` answers `None` for it.
+pub fn dump_values(path: &std::path::Path) -> Result<Vec<(String, String)>, ConfigError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(ConfigError::Io(error.to_string())),
+    };
+    let document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error: toml_edit::TomlError| ConfigError::Parse(error.to_string()))?;
+    let mut values = Vec::new();
+    collect_values(document.as_table(), "", &mut values);
+    Ok(values)
+}
+
+fn collect_values(table: &toml_edit::Table, prefix: &str, out: &mut Vec<(String, String)>) {
+    for (name, item) in table.iter() {
+        let key = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}.{name}")
+        };
+        match item {
+            toml_edit::Item::Value(_) => out.push((key, item.to_string().trim().to_string())),
+            toml_edit::Item::Table(child) => collect_values(child, &key, out),
+            toml_edit::Item::ArrayOfTables(_) | toml_edit::Item::None => {}
+        }
+    }
+}
+
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

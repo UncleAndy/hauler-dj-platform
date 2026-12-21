@@ -111,6 +111,12 @@ public:
     /// Ask the engine about one device: what it opens, or why it cannot.
     Q_INVOKABLE QString describeDevice(const QString &name) const;
 
+    /// The number of channels a device has, read from the list the window already asks for.
+    ///
+    /// The channel rows used to open the device with `--check-device` to learn one number; the list
+    /// carries it already, and it is nothing for a device the list does not name.
+    Q_INVOKABLE int deviceChannels(const QString &device) const;
+
     /// The collection folders, as the layout file has them.
     ///
     /// The list is owned by LayoutSettings — the window only routes the edit, so there is still one writer per file.
@@ -206,7 +212,9 @@ signals:
     /// The organ the DJ touched while Detect was listening, or an empty name when the time ran out.
     void organDetected(const QString &organ);
 
-    void changed();
+    /// The settings path whose value changed (`engine:audio.device`, `layout:collectionRoots`), so a line
+    /// reloads itself instead of the whole window; an empty path means "everything" (a controller edit).
+    void changed(const QString &path);
     void chosenDeviceChanged();
 
 private:
@@ -222,6 +230,15 @@ private:
     QObject *ownerOf(const QString &path, QString *name) const;
     /// The lines of one profile, read once and kept for a moment (the deck panel asks on every redraw).
     QStringList profileRows(const QString &family, const QString &profile);
+    /// Facts about the machine — the outputs, a device's shape, the MIDI ports, who owns the cue knobs:
+    /// each answer costs a process and the rows ask again on every refresh, so they live for a moment.
+    QVariant cachedFact(const QString &key) const;
+    void rememberFact(const QString &key, const QVariant &value) const;
+    void forgetFacts();
+    /// The `--list-devices` lines (name, channels, native channels, rate, default star), kept for the fact window.
+    QStringList deviceLines() const;
+    mutable QHash<QString, QVariant> m_facts;
+    mutable QElapsedTimer m_factsAt;
 
     LayoutSettings &m_layout;
     UiSettings &m_ui;
