@@ -235,6 +235,8 @@ Popup {
                                                         ? [] : modelData.gateValues
                                             hideWhenClosed: modelData.hideWhenClosed === true
                                             itemName: modelData.name === undefined ? "" : modelData.name
+                                            midiPortDirection: modelData.midiPortDirection === undefined
+                                                               ? "" : modelData.midiPortDirection
                                             onlyWhenDistinct: modelData.onlyWhenDistinct === true
                                             alsoPath: modelData.alsoPath === undefined ? "" : modelData.alsoPath
                                             alsoValue: modelData.alsoValue === undefined
@@ -458,6 +460,25 @@ Popup {
                 { label: qsTr("BPM path"),
                   hint: qsTr("OSC address for the raw BPM value, default /audio/bpm; 0.0 while nothing plays."),
                   path: "engine:osc.paths.bpm", kind: "text", fallback: "/audio/bpm" }
+            ]
+        },
+        {
+            key: "midi_clock",
+            title: qsTr("MIDI clock"),
+            about: qsTr("MIDI clock in and out (DJP-SYNC-006): send our tempo to hardware, or follow an incoming clock. The MASTER and SYNC buttons in the strip above the decks switch the mode while the feature is enabled; they are not repeated here."),
+            rows: [
+                { label: qsTr("Enabled"),
+                  hint: qsTr("Offer the MIDI clock block between the effect sections and allow a MIDI port to open. Off: no port is touched and the block is hidden."),
+                  path: "engine:midi_clock.enabled", kind: "switch", fallback: "false" },
+                { label: qsTr("Output port"),
+                  hint: qsTr("MIDI output port for master mode (24 PPQN clock, Start, Stop, Continue and song position). Choose “—” to name none; an unplugged port keeps its name and is opened again when it returns."),
+                  path: "engine:midi_clock.output_port", kind: "midi_port", midiPortDirection: "out", fallback: "—" },
+                { label: qsTr("Input port"),
+                  hint: qsTr("MIDI input port for follow mode: the incoming clock leads every deck with sync on. Choose “—” to name none."),
+                  path: "engine:midi_clock.input_port", kind: "midi_port", midiPortDirection: "in", fallback: "—" },
+                { label: qsTr("Offset, ms"),
+                  hint: qsTr("Phase shift of the clock against the music, from −100 to 100 ms: positive makes MIDI events later (outgoing ticks later, an incoming beat later). Used to compensate cable and device latency."),
+                  path: "engine:midi_clock.offset_ms", kind: "number", from: -100, to: 100, fallback: "0" }
             ]
         },
         {

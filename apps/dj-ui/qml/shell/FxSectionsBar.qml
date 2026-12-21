@@ -47,11 +47,16 @@ Rectangle {
             knobSide: bar.knobSide
         }
 
-        // The middle belongs to nothing yet: it is here so the two sections keep to their own edges as the window
-        // grows, and so the space has a name when something is put in it.
+        // The middle belongs to the MIDI clock block (owner's request): the two effect sections keep to
+        // their own edges and the clock controls stand in the space between them.
         Item {
             objectName: "fxSectionsMiddle"
             Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            MidiClockBar {
+                anchors.centerIn: parent
+            }
         }
 
         FxSection {

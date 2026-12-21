@@ -1,0 +1,117 @@
+// The MIDI clock block between the two effect sections (DJP-SYNC-006): who leads, and whether a clock
+// is there. Shown only while the feature is enabled in the settings; the two buttons switch the role
+// (master/slave, pressing a lit one turns it off) and write the mode into the settings file.
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import DjPlatform.Ui 1.0
+import "../controls"
+import "../decks"
+
+Item {
+    id: block
+    objectName: "midiClockBar"
+
+    readonly property var clock: Bridge.snapshot.midi_clock !== undefined && Bridge.snapshot.midi_clock !== null
+                                 ? Bridge.snapshot.midi_clock : null
+    readonly property bool offered: block.clock !== null && block.clock.enabled === true
+    visible: block.offered
+    implicitWidth: row.implicitWidth
+    implicitHeight: row.implicitHeight
+
+    readonly property string stateText: {
+        if (!block.offered) {
+            return "";
+        }
+        const c = block.clock;
+        const bpm = c.bpm !== undefined && c.bpm > 0 ? Number(c.bpm).toFixed(1) + " BPM" : "";
+        if (c.mode === "master") {
+            return c.state === "sending" ? "OUT " + bpm : "OUT —";
+        }
+        if (c.mode === "slave") {
+            if (c.state === "locked") {
+                return "IN " + bpm;
+            }
+            if (c.state === "coasting") {
+                return "IN " + bpm + " · late";
+            }
+            if (c.state === "stopped") {
+                return "IN stopped";
+            }
+            return "IN no clock";
+        }
+        return "off";
+    }
+
+    readonly property string stateHint: {
+        if (!block.offered) {
+            return "";
+        }
+        const c = block.clock;
+        let text = "";
+        if (c.mode === "master") {
+            text = c.state === "sending"
+                   ? qsTr("Sending MIDI clock to the output port; decks sync as usual.")
+                   : qsTr("Master mode, no deck is playing a track with a beat grid.");
+        } else if (c.mode === "slave") {
+            text = qsTr("Following the incoming MIDI clock. Deck MASTER buttons are locked; deck SYNC buttons work as usual.");
+        } else {
+            text = qsTr("MIDI clock is off.");
+        }
+        if (c.jitter_ms !== undefined && c.jitter_ms > 0) {
+            text += "\n" + qsTr("Jitter %1 ms").arg(Number(c.jitter_ms).toFixed(2));
+        }
+        if (c.gaps !== undefined && c.gaps > 0) {
+            text += "\n" + qsTr("Missing ticks: %1").arg(c.gaps);
+        }
+        if (c.error !== undefined && c.error.length > 0) {
+            text += "\n" + c.error;
+        }
+        return text;
+    }
+
+    RowLayout {
+        id: row
+        anchors.centerIn: parent
+        spacing: 6
+
+        ToggleButton {
+            objectName: "midiClockMaster"
+            text: qsTr("MASTER")
+            font.pixelSize: 8
+            Layout.preferredWidth: 62
+            Layout.preferredHeight: 18
+            lit: block.clock !== null && block.clock.mode === "master"
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Make this application the MIDI clock source: ticks, Start/Stop/Continue and song position go out; deck sync works as usual.")
+            onClicked: Settings.set("engine:midi_clock.mode",
+                                    block.clock !== null && block.clock.mode === "master" ? "off" : "master")
+        }
+        ToggleButton {
+            objectName: "midiClockSync"
+            text: qsTr("SYNC")
+            font.pixelSize: 8
+            Layout.preferredWidth: 50
+            Layout.preferredHeight: 18
+            lit: block.clock !== null && block.clock.mode === "slave"
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Follow the incoming MIDI clock: every deck with sync on follows it instead of a master deck; deck MASTER buttons are locked.")
+            onClicked: Settings.set("engine:midi_clock.mode",
+                                    block.clock !== null && block.clock.mode === "slave" ? "off" : "slave")
+        }
+        Label {
+            objectName: "midiClockState"
+            text: block.stateText
+            color: block.clock !== null && block.clock.mode === "slave"
+                   ? (block.clock.state === "lost" ? UiSettings.themeWarning
+                      : (block.clock.state === "locked" ? UiSettings.themeAccent : UiSettings.themeTextDim))
+                   : UiSettings.themeTextDim
+            font.pixelSize: 9
+            HoverHandler { id: stateHover }
+            ToolTip.visible: stateHover.hovered && block.stateHint !== ""
+            ToolTip.text: block.stateHint
+            ToolTip.delay: 400
+            ToolTip.timeout: 12000
+        }
+    }
+}

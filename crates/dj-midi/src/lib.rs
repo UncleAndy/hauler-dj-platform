@@ -5,6 +5,9 @@
 //! delivers into [`MidiMessage`] values and encodes [`OutMessage`] values for the device. The service
 //! (`apps/dj-controller`) turns inputs into `ControlEvent`s through the profile and sends lights to the paired output.
 //!
+//! System messages are here too (DJP-SYNC-006): a MIDI clock, transport start/continue/stop and a song position
+//! pointer. Profiles ignore them; the engine's clock bridge is what reads and writes them.
+//!
 //! Input and output of one controller are two ports with the same name on most MIDI backends; [`paired_output`]
 //! joins them into one controller row, never guessing across two candidates.
 //!
@@ -12,6 +15,10 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 use std::sync::mpsc::{self, Receiver};
+
+pub mod clock;
+
+pub use clock::{ClockBridge, ClockReport, ClockState};
 
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
@@ -35,6 +42,16 @@ pub enum MidiMessage {
     PitchBend { channel: u8, value: i16 },
     /// A program change (a button on many controllers).
     ProgramChange { channel: u8, program: u8 },
+    /// A MIDI clock tick (24 per quarter note).
+    Clock,
+    /// Transport start: the song position is 0.
+    Start,
+    /// Transport continue from the held or positioned place.
+    Continue,
+    /// Transport stop.
+    Stop,
+    /// Song position in sixteenth notes since the song start (`0..=16383`).
+    SongPosition { position: u16 },
 }
 
 /// One MIDI message sent back to a controller, usually lighting an LED or moving a motor.
@@ -56,6 +73,16 @@ pub enum OutMessage {
     PitchBend { channel: u8, value: i16 },
     /// A complete SysEx message (F0 ... F7), for RGB pads and other long LED messages.
     SysEx(Vec<u8>),
+    /// A MIDI clock tick (24 per quarter note).
+    Clock,
+    /// Transport start: the song position is 0.
+    Start,
+    /// Transport continue from the held or positioned place.
+    Continue,
+    /// Transport stop.
+    Stop,
+    /// Song position in sixteenth notes since the song start (`0..=16383`).
+    SongPosition { position: u16 },
 }
 
 impl OutMessage {
@@ -84,18 +111,42 @@ impl OutMessage {
                 ]
             }
             Self::SysEx(bytes) => bytes.clone(),
+            Self::Clock => vec![0xf8],
+            Self::Start => vec![0xfa],
+            Self::Continue => vec![0xfb],
+            Self::Stop => vec![0xfc],
+            Self::SongPosition { position } => {
+                let value = (*position).min(0x3fff);
+                vec![0xf2, (value & 0x7f) as u8, ((value >> 7) & 0x7f) as u8]
+            }
         }
     }
 }
 
 /// Parses one MIDI message from the bytes a port delivered.
 ///
-/// SysEx, system common/real-time and running-status-less junk answer `None`: a generic profile cannot bind them and
-/// guessing what a byte meant is how the wrong button fires. A note-on with velocity 0 is a note-off, as the spec
-/// says and as most keyboards send it.
+/// SysEx and the other system messages answer `None` here (clock, transport and song position have their own
+/// variants; system exclusive and song select are not ours), and running-status-less junk answers `None`: a
+/// generic profile cannot bind them and guessing what a byte meant is how the wrong button fires. A note-on with
+/// velocity 0 is a note-off, as the spec says and as most keyboards send it.
 pub fn parse(bytes: &[u8]) -> Option<MidiMessage> {
     let &status = bytes.first()?;
     let channel = status & 0x0f;
+    match status {
+        0xf2 => {
+            // Song Position Pointer: 14 bits, least significant seven first.
+            let low = *bytes.get(1)? & 0x7f;
+            let high = *bytes.get(2)? & 0x7f;
+            return Some(MidiMessage::SongPosition {
+                position: u16::from(low) | (u16::from(high) << 7),
+            });
+        }
+        0xf8 => return Some(MidiMessage::Clock),
+        0xfa => return Some(MidiMessage::Start),
+        0xfb => return Some(MidiMessage::Continue),
+        0xfc => return Some(MidiMessage::Stop),
+        _ => {}
+    }
     match status & 0xf0 {
         0x80 => {
             let note = *bytes.get(1)? & 0x7f;
@@ -482,12 +533,58 @@ mod tests {
     }
 
     #[test]
-    fn sysex_system_and_short_messages_are_refused() {
+    fn sysex_unknown_system_and_short_messages_are_refused() {
         assert_eq!(parse(&[0xf0, 0x7e, 0x7f, 0xf7]), None);
-        assert_eq!(parse(&[0xf8]), None);
+        assert_eq!(parse(&[0xf3]), None);
         assert_eq!(parse(&[0x90]), None);
         assert_eq!(parse(&[0xb0, 7]), None);
         assert_eq!(parse(&[]), None);
+    }
+
+    #[test]
+    fn real_time_transport_messages_parse_and_encode() {
+        assert_eq!(parse(&[0xf8]), Some(MidiMessage::Clock));
+        assert_eq!(parse(&[0xfa]), Some(MidiMessage::Start));
+        assert_eq!(parse(&[0xfb]), Some(MidiMessage::Continue));
+        assert_eq!(parse(&[0xfc]), Some(MidiMessage::Stop));
+        assert_eq!(OutMessage::Clock.encode(), vec![0xf8]);
+        assert_eq!(OutMessage::Start.encode(), vec![0xfa]);
+        assert_eq!(OutMessage::Continue.encode(), vec![0xfb]);
+        assert_eq!(OutMessage::Stop.encode(), vec![0xfc]);
+    }
+
+    #[test]
+    fn song_position_is_a_fourteen_bit_sixteenth_count() {
+        assert_eq!(
+            parse(&[0xf2, 0x00, 0x00]),
+            Some(MidiMessage::SongPosition { position: 0 })
+        );
+        assert_eq!(
+            parse(&[0xf2, 0x7f, 0x00]),
+            Some(MidiMessage::SongPosition { position: 127 })
+        );
+        assert_eq!(
+            parse(&[0xf2, 0x00, 0x01]),
+            Some(MidiMessage::SongPosition { position: 128 })
+        );
+        assert_eq!(
+            parse(&[0xf2, 0x7f, 0x7f]),
+            Some(MidiMessage::SongPosition { position: 16383 })
+        );
+        assert_eq!(parse(&[0xf2, 0x7f]), None);
+        assert_eq!(
+            OutMessage::SongPosition { position: 0x3fff }.encode(),
+            vec![0xf2, 0x7f, 0x7f]
+        );
+        assert_eq!(
+            OutMessage::SongPosition { position: 128 }.encode(),
+            vec![0xf2, 0x00, 0x01]
+        );
+        // Out of range is clamped, never spilling into the status byte.
+        assert_eq!(
+            OutMessage::SongPosition { position: 0xffff }.encode(),
+            vec![0xf2, 0x7f, 0x7f]
+        );
     }
 
     #[test]

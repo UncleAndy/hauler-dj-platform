@@ -643,6 +643,7 @@ dependencies = [
  "dj-ext",
  "dj-keymodel",
  "dj-library",
+ "dj-midi",
  "dj-mixer",
  "dj-models",
  "dj-ort",
@@ -775,6 +776,8 @@ dependencies = [
 name = "dj-midi"
 version = "0.3.5"
 dependencies = [
+ "dj-config",
+ "dj-sync",
  "midir",
 ]
 

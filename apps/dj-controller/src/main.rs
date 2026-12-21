@@ -8023,6 +8023,11 @@ fn midi_listen(port: Option<&str>, seconds: f32) -> Result<(), String> {
                 .name(),
                 1.0,
             ),
+            MidiMessage::Clock
+            | MidiMessage::Start
+            | MidiMessage::Continue
+            | MidiMessage::Stop
+            | MidiMessage::SongPosition { .. } => continue,
         };
         println!("dj-controller: {organ} = {value:.3}");
     }

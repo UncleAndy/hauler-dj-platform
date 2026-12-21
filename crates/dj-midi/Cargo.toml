@@ -8,6 +8,8 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+dj-config = { path = "../dj-config" }
+dj-sync = { path = "../dj-sync" }
 midir = "0.11"
 
 [lints]

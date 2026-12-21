@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use dj_domain::MidiClockMode;
 pub use dj_priority::Level as PriorityLevel;
 
 /// Version of the settings layout, so a migration can recognise old files.
@@ -43,6 +44,8 @@ pub struct Config {
     pub master: MasterSettings,
     /// External OSC output for lighting and visual software (D17).
     pub osc: OscSettings,
+    /// External MIDI clock: we send the tempo to hardware or follow an incoming clock (DJP-SYNC-006).
+    pub midi_clock: MidiClockSettings,
     /// Collection and the history of plays.
     pub library: LibrarySettings,
     /// Whether a DJ controller is used at all (ADR-0006).
@@ -68,6 +71,7 @@ impl Default for Config {
             analysis: AnalysisSettings::default(),
             master: MasterSettings::default(),
             osc: OscSettings::default(),
+            midi_clock: MidiClockSettings::default(),
             library: LibrarySettings::default(),
             controller: ControllerSettings::default(),
             record: RecordSettings::default(),
@@ -912,6 +916,55 @@ impl OscSettings {
             source: self.source,
             bpm_source: self.bpm_source,
             paths: self.paths.clamped(),
+        }
+    }
+}
+
+/// MIDI clock (DJP-SYNC-006): the transport to hardware, master or slave.
+///
+/// Off by default and no port is opened while it is off. The window shows its own MIDI block only while
+/// `enabled` is true; the block's Master/Sync buttons switch `mode` at run time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MidiClockSettings {
+    /// Whether the MIDI sync block is offered and the bridge may open a port at all.
+    pub enabled: bool,
+    /// Who leads: `off`, `master` (we send) or `slave` (we follow).
+    pub mode: MidiClockMode,
+    /// MIDI output port name for `master`; exact name or a unique substring, empty means none chosen.
+    pub output_port: String,
+    /// MIDI input port name for `slave`; exact name or a unique substring, empty means none chosen.
+    pub input_port: String,
+    /// Phase shift of the clock relative to the music, in milliseconds: positive makes MIDI events later.
+    pub offset_ms: f64,
+}
+
+impl Default for MidiClockSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: MidiClockMode::Off,
+            output_port: String::new(),
+            input_port: String::new(),
+            offset_ms: 0.0,
+        }
+    }
+}
+
+impl MidiClockSettings {
+    /// The values the bridge may run with: trimmed port names and an offset inside its useful band.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        Self {
+            enabled: self.enabled,
+            mode: self.mode,
+            output_port: self.output_port.trim().to_string(),
+            input_port: self.input_port.trim().to_string(),
+            offset_ms: if self.offset_ms.is_finite() {
+                self.offset_ms.clamp(-100.0, 100.0)
+            } else {
+                0.0
+            },
         }
     }
 }

@@ -211,6 +211,7 @@ fn acks_report_applied_sample_and_rejection_reason() {
 #[test]
 fn a_snapshot_is_self_describing_enough_to_be_refused() {
     let snapshot = Snapshot {
+        midi_clock: None,
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
@@ -672,6 +673,7 @@ fn the_payload_of_an_auto_mix_is_a_command_the_engine_knows() {
 #[test]
 fn a_snapshot_without_the_player_still_reads() {
     let mut snapshot = Snapshot {
+        midi_clock: None,
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),

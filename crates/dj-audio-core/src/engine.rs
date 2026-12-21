@@ -330,6 +330,7 @@ impl Engine {
     /// audio callback.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
+            midi_clock: None,
             panel: dj_domain::PanelDecks::default(),
             browser: dj_domain::BrowserState::default(),
             hamster: false,

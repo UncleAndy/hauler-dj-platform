@@ -258,6 +258,12 @@ pub fn controls_for(
             None,
             Some(true),
         ),
+        // Clock, transport and song position are not profile organs: the bridge reads them, the controller ignores.
+        MidiMessage::Clock
+        | MidiMessage::Start
+        | MidiMessage::Continue
+        | MidiMessage::Stop
+        | MidiMessage::SongPosition { .. } => return Vec::new(),
     };
 
     // The Shift organ(s) are a setting, not a binding: their events become the modifier the shared builder knows.

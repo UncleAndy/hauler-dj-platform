@@ -91,6 +91,12 @@ public:
     /// The outputs the engine can open, as names to choose from rather than a string to guess.
     Q_INVOKABLE QStringList devices() const;
 
+    /// MIDI port names for `direction` ("in" or "out") as the system lists them, for the MIDI clock rows.
+    ///
+    /// Read through `dj-controller --midi-ports`, which answers while controller support is off: a port is a
+    /// fact about the machine, not about the controller switch.
+    Q_INVOKABLE QStringList midiPorts(const QString &direction) const;
+
     /// Who turns the headphone volume and the cue/master proportion: the window, or the controller's own knobs.
     /// The rule lives in `dj-config` and the engine answers for it, so the shell does not learn one controller's knobs
     /// at a time (owner's instruction, 23.11).

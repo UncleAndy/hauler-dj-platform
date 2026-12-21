@@ -381,6 +381,10 @@ int main(int argc, char *argv[])
         QStringLiteral("Open Settings → OSC and Preview on a file without those keys and require the fields to "
                        "show the engine's defaults (port 7700, address, paths, preview -12 dB) without writing "
                        "them."));
+    const QCommandLineOption midiClockCheckOption(
+        QStringLiteral("midi-clock-check"),
+        QStringLiteral("With a MIDI clock enabled in the settings, press MASTER and SYNC in the block between the "
+                       "effect sections and require the engine to change mode and deck MASTER to lock in sync."));
     const QCommandLineOption aiSectionCheckOption(
         QStringLiteral("ai-section-check"),
         QStringLiteral("Open Settings → AI, press the model button and require the same panel, with the same "
@@ -767,6 +771,7 @@ int main(int argc, char *argv[])
     parser.addOption(genreVisualCheckOption);
     parser.addOption(automixRangeCheckOption);
     parser.addOption(settingsDefaultsCheckOption);
+    parser.addOption(midiClockCheckOption);
     parser.addOption(aiSectionCheckOption);
     parser.addOption(playlistAddCheckOption);
     parser.addOption(genreCheckOption);
@@ -2617,6 +2622,14 @@ int main(int argc, char *argv[])
     }
     if (parser.isSet(settingsDefaultsCheckOption)) {
         return checks::runSettingsDefaultsCheck(engine, settingsModel);
+    }
+    if (parser.isSet(midiClockCheckOption)) {
+        if (!parser.isSet(connectOption)) {
+            std::fprintf(stderr, "dj-ui: --midi-clock-check needs --connect\n");
+            return 1;
+        }
+        bridge->connectToEngine(parser.value(connectOption));
+        return checks::runMidiClockCheck(engine, settingsModel, *bridge);
     }
 
     if (parser.isSet(genreVisualCheckOption)) {

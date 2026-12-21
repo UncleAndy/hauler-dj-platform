@@ -685,6 +685,41 @@ QStringList SettingsModel::profilesOf(const QString &family) const
     return names;
 }
 
+QStringList SettingsModel::midiPorts(const QString &direction) const
+{
+    const QString want = direction.trimmed().toLower();
+    if (want != QStringLiteral("in") && want != QStringLiteral("out")) {
+        return {};
+    }
+    QString out;
+    if (!runController({QStringLiteral("--midi-ports")}, &out)) {
+        return {};
+    }
+    QStringList ports;
+    // Lines look like `dj-controller: in=<name> out=<name>`; a name may contain spaces, so the
+    // boundary is the last " out=" in the line.
+    const QString prefix = QStringLiteral("dj-controller: in=");
+    for (const QString &line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QString text = line.trimmed();
+        if (!text.startsWith(prefix)) {
+            continue;
+        }
+        const QString rest = text.mid(prefix.size());
+        const int split = rest.lastIndexOf(QStringLiteral(" out="));
+        if (split < 0) {
+            continue;
+        }
+        const QString inName = rest.left(split).trimmed();
+        const QString outName = rest.mid(split + 5).trimmed();
+        const QString chosen = want == QStringLiteral("in") ? inName : outName;
+        if (!chosen.isEmpty() && chosen != QStringLiteral("-")) {
+            ports << chosen;
+        }
+    }
+    ports.removeDuplicates();
+    return ports;
+}
+
 QStringList SettingsModel::controllerStatus() const
 {
     QString out;

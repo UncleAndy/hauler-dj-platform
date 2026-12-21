@@ -25,6 +25,9 @@ Item {
     // What the engine answered about the device (kind "check").
     property string answer: ""
     property var values: []
+    // MIDI port rows (kind "midi_port"): the direction to list and the ports the system named.
+    property string midiPortDirection: ""
+    property var midiPortChoices: []
     // The value to show when the file does not carry this key yet: the default the engine applies. A choice that shows
     // the first word of its list instead tells the DJ a setting he does not have (the FX keys, 25.11).
     property string fallback: ""
@@ -113,6 +116,7 @@ Item {
     readonly property var choices: row.pairSide >= 0 ? row.channelChoices
                                    : row.kind === "device" ? row.engineDevices
                                    : row.kind === "pair" ? row.enginePairs
+                                   : row.kind === "midi_port" ? row.midiPortChoices
                                    : row.values
     // The value stored in the file stays visible even when the device it names is no longer plugged in: hiding it
     // would look like the setting had been lost.
@@ -129,6 +133,7 @@ Item {
     readonly property bool asList: row.pairSide >= 0 ? row.channelChoices.length > 0
                                    : row.kind === "device" || row.kind === "pair"
                                    ? row.choices.length > 0
+                                   : row.kind === "midi_port" ? row.choices.length > 0
                                    : row.kind === "choice"
     // A row that shows neither a list nor a field is a row the DJ cannot see: this is what "the setting is not there"
     // looks like when the engine had no answer (owner's report, 21.11).
@@ -139,6 +144,7 @@ Item {
 
     readonly property bool asField: row.kind === "text" || row.kind === "directory"
                                     || ((row.kind === "device" || row.kind === "pair") && !row.asList)
+                                    || (row.kind === "midi_port" && !row.asList)
                                     // A channel row with no device to ask still takes a number by hand: an organ that
                                     // shows neither a list nor a field is a row that is not there at all.
                                     || (row.pairSide >= 0 && !row.asList)
@@ -200,6 +206,10 @@ Item {
             // channel numbers that may not exist on the card.
             const device = row.pairDevicePath === "" ? "" : row.text(row.pairDevicePath);
             row.enginePairs = Settings.devicePairs(device);
+        } else if (row.kind === "midi_port") {
+            // "—" stands for "no port chosen": an empty key must not read as the first port in the system.
+            const portList = Settings.midiPorts(row.midiPortDirection);
+            row.midiPortChoices = portList.length > 0 ? ["—"].concat(portList) : [];
         }
         // Last, so the list it picks from is the one just read: a list that follows the file, not only
         // the hand — a preset written by another control is still a change of this row's value, and a
@@ -343,7 +353,9 @@ Item {
             model: row.offered
             font.pixelSize: 11
             Component.onCompleted: row.syncChoice()
-            onActivated: row.write(row.numeric ? Number(currentText) : currentText)
+            onActivated: row.write(row.numeric ? Number(currentText)
+                                               : (row.kind === "midi_port" && currentText === "—"
+                                                  ? "" : currentText))
         }
 
         // A slider for a share between two ends, with the number beside it.

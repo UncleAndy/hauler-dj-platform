@@ -2919,6 +2919,63 @@ pub struct FxUnitSnapshot {
     pub patch: FxPatch,
 }
 
+/// Which way MIDI clock runs (DJP-SYNC-006, C18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MidiClockMode {
+    /// No clock crosses the MIDI ports.
+    #[default]
+    Off,
+    /// The engine is the clock source: 24 ticks per quarter note and Start/Continue/SPP/Stop go out.
+    Master,
+    /// An incoming clock leads: decks in sync follow it instead of a master deck.
+    Slave,
+}
+
+/// The state the MIDI clock bridge reports for the window's MIDI block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MidiClockState {
+    /// Disabled or mode `off`.
+    Off,
+    /// Master mode with a running transport.
+    Sending,
+    /// Master mode waiting for a leader, or slave mode with the transport stopped.
+    Stopped,
+    /// Slave mode: ticks are fresh.
+    Locked,
+    /// Slave mode: ticks are late but still followed.
+    Coasting,
+    /// Slave mode: the clock is gone.
+    Lost,
+}
+
+/// What the window draws in its MIDI block and what the deck master buttons obey (DJP-SYNC-006).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MidiClockStatus {
+    /// Whether the feature is enabled in the settings.
+    pub enabled: bool,
+    /// Effective mode: `off` while disabled.
+    pub mode: MidiClockMode,
+    /// Clock state: sending, stopped, locked, coasting or lost.
+    pub state: MidiClockState,
+    /// Master: the leader's tempo; slave: the estimated incoming tempo; zero when none.
+    #[serde(default)]
+    pub bpm: f32,
+    /// RMS jitter of incoming ticks in milliseconds.
+    #[serde(default)]
+    pub jitter_ms: f32,
+    /// Missing ticks counted by the incoming tracker.
+    #[serde(default)]
+    pub gaps: u32,
+    /// Ticks seen by the incoming tracker.
+    #[serde(default)]
+    pub ticks: u64,
+    /// Last port error, if any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+}
+
 /// Read-only state published to the UI and controllers (DJP-ARCH-004).
 ///
 /// `revision` grows monotonically and `epoch` changes when the engine restarts, so a
@@ -2983,6 +3040,11 @@ pub struct Snapshot {
     /// without the model, and an older client reads a snapshot it knows.
     #[serde(default, skip_serializing_if = "ModelStatus::is_empty")]
     pub model: ModelStatus,
+    /// MIDI clock: whether the feature is on, which way it runs and what it sees (DJP-SYNC-006).
+    ///
+    /// Absent while the feature is off, so a build without it writes the same wire as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_clock: Option<MidiClockStatus>,
     /// Crossfader position at the moment of publication.
     pub crossfader: f32,
     /// Crossfader law in force at the moment of publication.

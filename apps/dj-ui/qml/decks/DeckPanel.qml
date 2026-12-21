@@ -346,6 +346,12 @@ Pane {
     /// Whether this deck is the one the others follow (DJP-SYNC-001).
     readonly property bool isMaster: panel.deck !== null && panel.deck.master === true
 
+    /// Whether an incoming MIDI clock leads the decks right now (DJP-SYNC-006): then no deck may be
+    /// made the master, only its SYNC button decides whether it follows.
+    readonly property bool externalClockLeads: Bridge.snapshot.midi_clock !== undefined
+                                               && Bridge.snapshot.midi_clock !== null
+                                               && Bridge.snapshot.midi_clock.mode === "slave"
+
     /// Distance from the master's beat in milliseconds: positive means this deck is behind and has to
     /// move forward. Null when the deck follows nothing, which is not the same as being on the beat.
     readonly property bool hasPhase: panel.deck !== null
@@ -951,13 +957,15 @@ Pane {
                     font.pixelSize: 8
                     Layout.preferredWidth: 50
                     Layout.preferredHeight: 16
-                    enabled: panel.live && panel.localBpm > 0
+                    enabled: panel.live && panel.localBpm > 0 && !panel.externalClockLeads
                     focusPolicy: Qt.NoFocus
                     lit: panel.isMaster
                     ToolTip.visible: hovered
-                    ToolTip.text: panel.isMaster
-                                  ? qsTr("Press again to leave the others without a leader")
-                                  : qsTr("The deck the others follow")
+                    ToolTip.text: panel.externalClockLeads
+                                  ? qsTr("A MIDI clock leads: the decks follow it, not a master deck")
+                                  : (panel.isMaster
+                                     ? qsTr("Press again to leave the others without a leader")
+                                     : qsTr("The deck the others follow"))
                     // A master is a state, not a latch: pressing the button that lit it puts it down.
                     // The decks that followed stop following and keep playing as they were.
                     onClicked: panel.isMaster ? Bridge.clearMaster() : Bridge.setMaster(panel.deckId)

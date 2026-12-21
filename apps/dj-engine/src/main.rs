@@ -2175,6 +2175,30 @@ fn run(argv: &[String]) -> Result<(), String> {
             None
         }
     };
+    // DJP-SYNC-006: MIDI clock (master or slave) lives on its own thread, like the OSC bridge.
+    let midi_clock = match dj_midi::ClockBridge::start(&defaults.midi_clock) {
+        Ok(bridge) => {
+            if defaults.midi_clock.enabled {
+                let mode = match defaults.midi_clock.mode {
+                    dj_config::MidiClockMode::Master => "master",
+                    dj_config::MidiClockMode::Slave => "slave",
+                    dj_config::MidiClockMode::Off => "off",
+                };
+                dj_engine::log::info(format!(
+                    "MIDI clock: mode {mode}, output {:?}, input {:?}, offset {:.1} ms",
+                    defaults.midi_clock.output_port,
+                    defaults.midi_clock.input_port,
+                    defaults.midi_clock.offset_ms
+                ));
+            }
+            cells.attach_midi_clock(Arc::clone(&bridge));
+            Some(bridge)
+        }
+        Err(error) => {
+            dj_engine::log::warn(format!("MIDI clock is off: {error}"));
+            None
+        }
+    };
     if let Some(path) = watched_settings {
         let live = Arc::clone(&live);
         let cells = Arc::clone(&cells);
@@ -2182,9 +2206,12 @@ fn run(argv: &[String]) -> Result<(), String> {
         let journal = Arc::clone(&journal);
         let stop = Arc::clone(&stop);
         let osc = osc.clone();
+        let midi_clock = midi_clock.clone();
         let initial = defaults.clone();
         std::thread::spawn(move || {
-            watch_settings(path, live, cells, preview, journal, stop, osc, initial);
+            watch_settings(
+                path, live, cells, preview, journal, stop, osc, midi_clock, initial,
+            );
         });
     }
 
@@ -3311,6 +3338,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     .with_preview_shared(Arc::clone(&preview_shared))
     .with_automix(Arc::clone(&automix_slot))
     .with_osc(osc.clone())
+    .with_midi_clock(midi_clock.clone())
     .with_live_settings(Arc::clone(&live));
 
     // One bag of run parameters for both paths.
@@ -3430,6 +3458,7 @@ fn watch_settings(
     journal: Arc<Mutex<dj_engine::history::History>>,
     stop: Arc<AtomicBool>,
     osc: Option<Arc<dj_ext::Bridge>>,
+    midi_clock: Option<Arc<dj_midi::ClockBridge>>,
     mut last: dj_config::Config,
 ) {
     let mut applied = std::fs::read_to_string(&path).unwrap_or_default();
@@ -3462,6 +3491,7 @@ fn watch_settings(
                             &preview,
                             &journal,
                             osc.as_ref(),
+                            midi_clock.as_ref(),
                         );
                         last = config;
                     }
@@ -3481,6 +3511,7 @@ fn watch_settings(
 
 /// Apply only the sections that changed, so an unrelated edit does not reset the preview volume or the recording
 /// target the DJ adjusted during the run.
+#[allow(clippy::too_many_arguments)]
 fn apply_live_config(
     config: &dj_config::Config,
     previous: &dj_config::Config,
@@ -3489,6 +3520,7 @@ fn apply_live_config(
     preview: &dj_engine::PreviewShared,
     journal: &Mutex<dj_engine::history::History>,
     osc: Option<&Arc<dj_ext::Bridge>>,
+    midi_clock: Option<&Arc<dj_midi::ClockBridge>>,
 ) {
     if config.analysis != previous.analysis {
         live.set_auto_gain_share(config.analysis.share());
@@ -3529,6 +3561,11 @@ fn apply_live_config(
         && let Some(osc) = osc
     {
         osc.apply_settings(&config.osc);
+    }
+    if config.midi_clock != previous.midi_clock
+        && let Some(midi_clock) = midi_clock
+    {
+        midi_clock.apply_settings(&config.midi_clock);
     }
 }
 

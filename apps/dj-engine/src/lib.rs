@@ -15,11 +15,14 @@ use dj_deck::{Deck, DeckSource, DeckSourceBundle, RetiredLoopBuffers};
 use dj_domain::CommandId;
 use dj_domain::{
     Ack, AckStatus, BeatGrid, BeatSegment, CueAction, DeckId, DeckLoad, DeckSnapshot, DjCommand,
-    EqGains, FrameRange, GridEdit, Levels, PointAction, RangePoint, RejectReason, ScheduledCommand,
-    Snapshot, SourceFrame, TrackMeta,
+    EqGains, FrameRange, GridEdit, Levels, MidiClockMode, PointAction, RangePoint, RejectReason,
+    ScheduledCommand, Snapshot, SourceFrame, TrackMeta,
 };
 use dj_mixer::{ChannelSettings, CrossAssign, CrossfaderCurve, Mixer};
-use dj_sync::{DeckClock, Phase, PitchLimits, RateTrim, Reading, SyncMode, plan as plan_sync};
+use dj_sync::{
+    BeatClock, DeckClock, LockState, Phase, PitchLimits, RateTrim, Reading, SyncMode,
+    plan as plan_sync,
+};
 
 pub mod auto_cues;
 pub mod automix;
@@ -626,6 +629,7 @@ pub fn snapshot(
     let mut published_decks: Vec<DeckSnapshot> = decks.iter().map(Deck::snapshot).collect();
     fill_phase_errors(&mut published_decks, beats_per_bar(decks));
     Snapshot {
+        midi_clock: None,
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
@@ -955,7 +959,35 @@ fn sync_from_index(index: u8) -> SyncMode {
 /// frames: a deck standing on the beat then reads as five milliseconds off, at random, and a soak of
 /// perfectly good behaviour looks broken. So the number is taken here, at the end of the block, where the
 /// master and the follower have both been advanced.
-fn publish_phase_errors(decks: &[Deck], cells: &[DeckCells]) {
+fn publish_phase_errors(decks: &[Deck], cells: &[DeckCells], external: Option<Option<Reading>>) {
+    if let Some(external) = external {
+        // An external clock leads every deck with sync on; when it is not usable the phase is not
+        // measured (unknown, not zero), and the internal master is not consulted.
+        let usable = external.filter(|reading| {
+            reading.running
+                && reading.tempo_bpm.is_finite()
+                && reading.tempo_bpm > 0.0
+                && reading.lock() != LockState::Lost
+        });
+        for (index, deck) in decks.iter().enumerate() {
+            let Some(cell) = cells.get(index) else {
+                return;
+            };
+            let measured = usable.and_then(|reading| {
+                if deck.sync().is_off() {
+                    return None;
+                }
+                let mine = master_reading(deck)?;
+                let beats = dj_sync::error_beats(mine.phase, reading.phase);
+                Some((beats * 60_000.0 / reading.tempo_bpm) as f32)
+            });
+            match measured {
+                Some(ms) => cell.phase_error_ms.store(ms.to_bits(), Ordering::Relaxed),
+                None => cell.phase_error_ms.store(u32::MAX, Ordering::Relaxed),
+            }
+        }
+        return;
+    }
     let master = decks.iter().position(Deck::master).or_else(|| {
         decks
             .iter()
@@ -1073,6 +1105,9 @@ pub struct SyncMemory {
     /// tempo has moved, and that is taken in one step; the same ratio asking again is a deck holding a tempo,
     /// which is what the trim is for.
     asked_ratio: [f64; MAX_DECKS],
+    /// Seconds the external clock has been continuously usable (DJP-SYNC-006): a beat jump waits until the
+    /// clock has settled on its phase instead of chasing the first ticks.
+    external_since: f64,
 }
 
 impl Default for SyncMemory {
@@ -1084,6 +1119,7 @@ impl Default for SyncMemory {
             last_mode: [SyncMode::Off; MAX_DECKS],
             matched_bpm: [0.0; MAX_DECKS],
             asked_ratio: [0.0; MAX_DECKS],
+            external_since: 0.0,
         }
     }
 }
@@ -1136,6 +1172,24 @@ fn master_reading(deck: &Deck) -> Option<Reading> {
     })
 }
 
+/// Who leads the decks for this sync step (DJP-SYNC-001/006).
+#[derive(Debug, Clone, Copy)]
+pub enum SyncLead {
+    /// The internal leader: an explicit master deck or the first playing one, as before.
+    Internal,
+    /// An external MIDI clock leads every deck with sync on; `None` while its tempo is not known or the
+    /// clock is lost, in which case the decks keep the tempo they have.
+    External(Option<Reading>),
+}
+
+/// How fast a deck is allowed to move toward an external clock's tempo, in percent per second
+/// (DJP-SYNC-006): appearing mid-set must not bump the speed.
+const EXTERNAL_ACQUIRE_PERCENT_PER_SECOND: f64 = 0.5;
+
+/// A beat jump against the external clock waits this long after the clock became usable: the first
+/// ticks of a reconnection are still settling and a seek on each of them is a stuttering deck.
+const EXTERNAL_JUMP_AFTER_SECONDS: f64 = 0.5;
+
 /// One step of the sync control loop: match the followers' tempo, and stand them on the master's beat
 /// when that is what they were asked for (DJP-SYNC-001/002).
 ///
@@ -1143,10 +1197,19 @@ fn master_reading(deck: &Deck) -> Option<Reading> {
 /// is idempotent — a second step moves the tempo no further than the trim allows and a deck already on
 /// the beat asks for no seek.
 pub fn sync_step(decks: &mut [Deck], memory: &mut SyncMemory, seconds: f64) {
+    sync_step_with(decks, memory, seconds, SyncLead::Internal);
+}
+
+/// One step of the sync control loop with an explicit lead: the internal master deck, or a MIDI clock.
+pub fn sync_step_with(decks: &mut [Deck], memory: &mut SyncMemory, seconds: f64, lead: SyncLead) {
     // A tempo match is not a fader: the sync reaches the master's tempo whatever the fader's travel.
     let limits = PitchLimits::beyond_the_fader();
     let trim = RateTrim::default();
     memory.tick();
+    if let SyncLead::External(reading) = lead {
+        sync_step_external(decks, memory, seconds, reading, limits);
+        return;
+    }
     // Resolved before the loop and per follower: the master is a deck, and a deck cannot lead itself.
     // Fixed arrays and no allocation: this runs in the audio callback, where a Vec is a defect measured
     // by `the_callback_path_does_not_allocate`.
@@ -1238,6 +1301,90 @@ pub fn sync_step(decks: &mut [Deck], memory: &mut SyncMemory, seconds: f64) {
                 let target = i128::from(deck.position()) + i128::from(jump.frames);
                 if let Ok(target) = u64::try_from(target.max(0)) {
                     deck.seek(target);
+                    memory.note_jump(index);
+                }
+            }
+        }
+    }
+}
+
+/// One sync step with an external MIDI clock as the lead (DJP-SYNC-006).
+///
+/// While the clock is usable every deck with sync on follows it: the internal master flag is ignored,
+/// because an external clock and a master deck must not pull against each other. When the clock is lost
+/// the decks keep their tempo — no jump, no fallback to a master deck. A deck that was just put into
+/// sync, or has just loaded a track, takes the matched tempo in one piece; an already-synced deck walks
+/// toward it at [`EXTERNAL_ACQUIRE_PERCENT_PER_SECOND`].
+#[allow(clippy::needless_range_loop)]
+fn sync_step_external(
+    decks: &mut [Deck],
+    memory: &mut SyncMemory,
+    seconds: f64,
+    reading: Option<Reading>,
+    limits: PitchLimits,
+) {
+    let trim = RateTrim::percent_per_second(EXTERNAL_ACQUIRE_PERCENT_PER_SECOND);
+    let usable = reading.filter(|reading| {
+        reading.running
+            && reading.tempo_bpm.is_finite()
+            && reading.tempo_bpm > 0.0
+            && reading.lock() != LockState::Lost
+    });
+    let Some(reading) = usable else {
+        memory.external_since = 0.0;
+        // Hold: remember the modes so a deck switched into sync during the outage still walks in
+        // gently when the clock comes back rather than snapping.
+        for index in 0..decks.len().min(MAX_DECKS) {
+            memory.last_mode[index] = decks[index].sync();
+        }
+        return;
+    };
+    memory.external_since = (memory.external_since + seconds).min(60.0);
+    let beat_window_open =
+        reading.lock() == LockState::Locked && memory.external_since >= EXTERNAL_JUMP_AFTER_SECONDS;
+    for index in 0..decks.len().min(MAX_DECKS) {
+        let mode = decks[index].sync();
+        if mode.is_off() || !decks[index].has_source() {
+            memory.last_mode[index] = mode;
+            continue;
+        }
+        let fresh = memory.last_mode[index] != mode;
+        memory.last_mode[index] = mode;
+        let planned = {
+            let Some(grid) = decks[index].beat_grid() else {
+                continue;
+            };
+            let follower = DeckClock {
+                grid,
+                source_rate: f64::from(decks[index].source_rate()),
+                frame: decks[index].position(),
+                ratio: decks[index].tempo_ratio(),
+            };
+            plan_sync(&reading, &follower, mode, limits)
+        };
+        let Ok(planned) = planned else {
+            continue;
+        };
+        let new_track = (memory.matched_bpm[index] - planned.follower_bpm).abs() > 0.01;
+        memory.matched_bpm[index] = planned.follower_bpm;
+        memory.asked_ratio[index] = planned.ratio;
+        if fresh || new_track {
+            decks[index].set_tempo_ratio(planned.ratio);
+        } else {
+            let next = trim.step(decks[index].tempo_ratio(), planned.ratio, seconds);
+            decks[index].set_tempo(next);
+        }
+        if mode == SyncMode::Beat
+            && beat_window_open
+            && decks[index].is_playing()
+            && memory.allows_jump(index)
+            && let Some(jump) = planned.jump
+        {
+            let audible = f64::from(decks[index].source_rate()) / 1000.0;
+            if jump.frames.unsigned_abs() as f64 > audible {
+                let target = i128::from(decks[index].position()) + i128::from(jump.frames);
+                if let Ok(target) = u64::try_from(target.max(0)) {
+                    decks[index].seek(target);
                     memory.note_jump(index);
                 }
             }
@@ -1490,6 +1637,8 @@ pub struct StateCells {
     browser: std::sync::Mutex<dj_domain::BrowserState>,
     /// The genres of the collection, with their counts: the answer to the genre question.
     genres: std::sync::Mutex<Vec<dj_domain::GenreCount>>,
+    /// The MIDI clock bridge, when the engine started one: every snapshot carries what it sees.
+    midi_clock: std::sync::OnceLock<Arc<dj_midi::ClockBridge>>,
 }
 
 impl Default for StateCells {
@@ -1859,6 +2008,7 @@ impl StateCells {
             panel: std::sync::Mutex::new(dj_domain::PanelDecks::default()),
             browser: std::sync::Mutex::new(dj_domain::BrowserState::default()),
             genres: std::sync::Mutex::new(Vec::new()),
+            midi_clock: std::sync::OnceLock::new(),
         }
     }
 
@@ -1990,11 +2140,54 @@ impl StateCells {
         self.beats_per_bar.store(beats, Ordering::Relaxed);
     }
 
+    /// Hand the cells the MIDI clock bridge so every snapshot carries what it sees (DJP-SYNC-006).
+    pub fn attach_midi_clock(&self, bridge: Arc<dj_midi::ClockBridge>) {
+        let _ = self.midi_clock.set(bridge);
+    }
+
+    /// The MIDI clock status for the window; `None` while the feature is off so the wire stays as it was.
+    fn midi_clock_status(&self) -> Option<dj_domain::MidiClockStatus> {
+        let bridge = self.midi_clock.get()?;
+        let report = bridge.report();
+        if !report.enabled && report.mode == MidiClockMode::Off {
+            return None;
+        }
+        Some(dj_domain::MidiClockStatus {
+            enabled: report.enabled,
+            mode: report.mode,
+            state: match report.state {
+                dj_midi::clock::ClockState::Off => dj_domain::MidiClockState::Off,
+                dj_midi::clock::ClockState::Sending => dj_domain::MidiClockState::Sending,
+                dj_midi::clock::ClockState::Stopped => dj_domain::MidiClockState::Stopped,
+                dj_midi::clock::ClockState::Locked => dj_domain::MidiClockState::Locked,
+                dj_midi::clock::ClockState::Coasting => dj_domain::MidiClockState::Coasting,
+                dj_midi::clock::ClockState::Lost => dj_domain::MidiClockState::Lost,
+            },
+            bpm: report.bpm as f32,
+            jitter_ms: report.jitter_ms as f32,
+            gaps: report.gaps,
+            ticks: report.ticks,
+            error: report.error,
+        })
+    }
+
     pub fn publish(&self, decks: &[Deck], mixer: &Mixer, clock: u64) {
+        self.publish_with_lead(decks, mixer, clock, None);
+    }
+
+    /// Publish with the lead the callback saw: `None` internal, `Some(reading)` an external MIDI clock
+    /// (`Some(None)` means slave mode with no usable clock).
+    pub fn publish_with_lead(
+        &self,
+        decks: &[Deck],
+        mixer: &Mixer,
+        clock: u64,
+        external: Option<Option<Reading>>,
+    ) {
         self.clock.store(clock, Ordering::Relaxed);
         // The phases first, at the instant the block ended. Everything else here is a reading of one deck;
         // a phase is a distance between two, and it can only be honest while both are in hand.
-        publish_phase_errors(decks, &self.decks);
+        publish_phase_errors(decks, &self.decks, external);
         self.crossfader
             .store(mixer.crossfader().to_bits(), Ordering::Relaxed);
         self.curve
@@ -2382,6 +2575,7 @@ impl StateCells {
             )
         }));
         Snapshot {
+            midi_clock: self.midi_clock_status(),
             automix: self.automix.lock().ok().and_then(|held| held.clone()),
             plays: Vec::new(),
             recent_window_ms: 0,
@@ -3722,6 +3916,10 @@ pub struct EngineGraph {
     output_mono: bool,
     /// External OSC bridge (D17), when the engine started it.
     osc: Option<Arc<dj_ext::Bridge>>,
+    /// MIDI clock bridge (DJP-SYNC-006), when the engine started it.
+    midi_clock: Option<Arc<dj_midi::ClockBridge>>,
+    /// The MIDI clock mode at the last block: entering slave clears the deck masters once.
+    last_midi_mode: MidiClockMode,
     /// One block of preview material, so the bus is touched once and the source read once.
     preview_block: Vec<f32>,
 }
@@ -3776,6 +3974,8 @@ impl EngineGraph {
             live_master_version: 0,
             output_mono: false,
             osc: None,
+            midi_clock: None,
+            last_midi_mode: MidiClockMode::Off,
             preview_block: vec![0.0f32; block * 2],
         }
     }
@@ -3791,6 +3991,14 @@ impl EngineGraph {
     #[must_use]
     pub fn with_osc(mut self, osc: Option<Arc<dj_ext::Bridge>>) -> Self {
         self.osc = osc;
+        self
+    }
+
+    /// Hand the MIDI clock bridge (DJP-SYNC-006) the leader's beat and tempo; `None` keeps the
+    /// callback free of it.
+    #[must_use]
+    pub fn with_midi_clock(mut self, midi_clock: Option<Arc<dj_midi::ClockBridge>>) -> Self {
+        self.midi_clock = midi_clock;
         self
     }
 
@@ -3823,6 +4031,49 @@ impl EngineGraph {
             }
         }
         best
+    }
+
+    /// The leader for the outgoing MIDI clock: the explicit master deck when it plays with a grid,
+    /// otherwise the loudest playing deck with a grid (the same policy as OSC's master source).
+    fn midi_clock_leader(&self) -> (bool, f64, f64) {
+        let explicit = self
+            .decks
+            .iter()
+            .position(|deck| deck.master() && deck.is_playing() && deck.beat_grid().is_some());
+        let index = explicit.or_else(|| {
+            let meters = &self.mixer.meters().channels;
+            let mut best: Option<usize> = None;
+            let mut best_level = 0.0f32;
+            for (index, deck) in self.decks.iter().enumerate() {
+                if !deck.is_playing() || deck.beat_grid().is_none() {
+                    continue;
+                }
+                let level = meters.get(index).map_or(0.0, |meter| meter.rms);
+                if best.is_none() || level > best_level {
+                    best = Some(index);
+                    best_level = level;
+                }
+            }
+            best
+        });
+        let Some(index) = index else {
+            return (false, 0.0, 0.0);
+        };
+        let deck = &self.decks[index];
+        let Some(grid) = deck.beat_grid() else {
+            return (false, 0.0, 0.0);
+        };
+        let rate = f64::from(deck.source_rate());
+        if rate <= 0.0 {
+            return (false, 0.0, 0.0);
+        }
+        let beat = grid.beat_at(deck.position(), rate);
+        let bpm = grid.bpm_at(deck.position()) * deck.tempo_ratio();
+        if beat.is_finite() && bpm.is_finite() && bpm > 0.0 {
+            (true, beat, bpm)
+        } else {
+            (false, 0.0, 0.0)
+        }
     }
 
     /// Report the block's beat crossing and heard BPM on the shared bridge atomics.
@@ -4342,6 +4593,18 @@ impl EngineGraph {
         // Sync is arithmetic on two decks and it has to see both at the same instant, which only the
         // callback can promise. A step every few blocks is the tick the planner was measured at, and it
         // is cheap enough not to need a thread of its own (DJP-SYNC-001/002).
+        let midi_mode = self
+            .midi_clock
+            .as_ref()
+            .map_or(MidiClockMode::Off, |bridge| bridge.mode());
+        if midi_mode == MidiClockMode::Slave && self.last_midi_mode != MidiClockMode::Slave {
+            // An external clock and a master deck must not pull against each other: entering slave
+            // puts the deck masters down, and their buttons are locked in the window.
+            for deck in &mut self.decks {
+                deck.set_master(false);
+            }
+        }
+        self.last_midi_mode = midi_mode;
         self.sync_blocks = (self.sync_blocks + 1) % SYNC_BLOCKS;
         if self.sync_blocks == 0 {
             let rate = f64::from(self.mixer.sample_rate());
@@ -4350,7 +4613,26 @@ impl EngineGraph {
             } else {
                 0.05
             };
-            sync_step(&mut self.decks, &mut self.sync_memory, seconds);
+            if midi_mode == MidiClockMode::Slave {
+                let reading = self
+                    .midi_clock
+                    .as_ref()
+                    .and_then(|bridge| bridge.external_reading());
+                sync_step_with(
+                    &mut self.decks,
+                    &mut self.sync_memory,
+                    seconds,
+                    SyncLead::External(reading),
+                );
+            } else {
+                sync_step(&mut self.decks, &mut self.sync_memory, seconds);
+            }
+        }
+        if let Some(bridge) = self.midi_clock.as_ref()
+            && bridge.enabled()
+        {
+            let (playing, beat, bpm) = self.midi_clock_leader();
+            bridge.publish_leader(playing, beat, bpm);
         }
 
         self.apply_live_master();
@@ -4402,7 +4684,17 @@ impl EngineGraph {
         self.render_preview(master, cue, frames);
 
         self.clock += frames as u64;
-        self.cells.publish(&self.decks, &self.mixer, self.clock);
+        let external_lead = if midi_mode == MidiClockMode::Slave {
+            Some(
+                self.midi_clock
+                    .as_ref()
+                    .and_then(|bridge| bridge.external_reading()),
+            )
+        } else {
+            None
+        };
+        self.cells
+            .publish_with_lead(&self.decks, &self.mixer, self.clock, external_lead);
     }
 }
 

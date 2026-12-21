@@ -1,0 +1,55 @@
+//! MIDI clock settings: defaults, the parsed modes, clamping and a round trip (DJP-SYNC-006).
+
+use dj_config::{Config, MidiClockMode};
+
+#[test]
+fn the_midi_clock_is_off_by_default_and_holds_no_port() {
+    let config = Config::default();
+    assert!(!config.midi_clock.enabled);
+    assert_eq!(config.midi_clock.mode, MidiClockMode::Off);
+    assert!(config.midi_clock.output_port.is_empty());
+    assert!(config.midi_clock.input_port.is_empty());
+    assert_eq!(config.midi_clock.offset_ms, 0.0);
+}
+
+#[test]
+fn the_section_reads_every_field_with_snake_case_mode_names() {
+    let config = Config::from_toml(
+        "[midi_clock]\nenabled = true\nmode = \"slave\"\noutput_port = \" Steinberg UR22C MIDI 1 \"\ninput_port = \"Steinberg\"\noffset_ms = 12.5\n",
+    )
+    .expect("a valid section");
+    assert!(config.midi_clock.enabled);
+    assert_eq!(config.midi_clock.mode, MidiClockMode::Slave);
+    assert_eq!(config.midi_clock.input_port, "Steinberg");
+    // The stored string is trimmed only when the engine takes it, so a hand-edited space is readable.
+    assert_eq!(config.midi_clock.output_port, " Steinberg UR22C MIDI 1 ");
+    let clamped = config.midi_clock.clamped();
+    assert_eq!(clamped.output_port, "Steinberg UR22C MIDI 1");
+    assert_eq!(clamped.offset_ms, 12.5);
+    let round = toml::to_string(&config).expect("the config writes");
+    assert!(round.contains("mode = \"slave\""), "{round}");
+}
+
+#[test]
+fn an_unknown_mode_is_an_error_not_a_guess() {
+    assert!(Config::from_toml("[midi_clock]\nmode = \"leader\"\n").is_err());
+}
+
+#[test]
+fn the_offset_stays_inside_its_band_and_a_nan_becomes_zero() {
+    let low = Config::from_toml("[midi_clock]\noffset_ms = -500.0\n")
+        .expect("parse")
+        .midi_clock
+        .clamped();
+    assert_eq!(low.offset_ms, -100.0);
+    let high = Config::from_toml("[midi_clock]\noffset_ms = 500.0\n")
+        .expect("parse")
+        .midi_clock
+        .clamped();
+    assert_eq!(high.offset_ms, 100.0);
+    let nan = Config::from_toml("[midi_clock]\noffset_ms = nan\n")
+        .expect("TOML reads nan")
+        .midi_clock
+        .clamped();
+    assert_eq!(nan.offset_ms, 0.0);
+}

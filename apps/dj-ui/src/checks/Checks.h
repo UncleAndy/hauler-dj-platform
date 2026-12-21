@@ -112,6 +112,8 @@ int runAiSectionCheck(QQmlApplicationEngine &engine);
 int runAutomixRangeCheck(QQmlApplicationEngine &engine, SettingsModel &settings);
 /// Keys the file does not carry show the engine's defaults: OSC port 7700, address, paths, preview -12 dB.
 int runSettingsDefaultsCheck(QQmlApplicationEngine &engine, SettingsModel &settings);
+/// The MIDI clock block between the effect sections: shown when enabled, switches modes, locks deck MASTER in sync.
+int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, BridgeClient &bridge);
 
 /// The genre cell, by its own pixels: the window is grabbed and the cell is counted.
 int runGenreVisualCheck(QQmlApplicationEngine& engine, FileBrowser& browser, BridgeClient& client,

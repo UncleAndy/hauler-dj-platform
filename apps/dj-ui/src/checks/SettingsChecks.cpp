@@ -788,6 +788,7 @@ int runSettingsWindowCheck(
         {QStringLiteral("analysis"), QStringLiteral("Analysis")},
         {QStringLiteral("master"), QStringLiteral("Master")},
         {QStringLiteral("osc"), QStringLiteral("OSC")},
+        {QStringLiteral("midi_clock"), QStringLiteral("MIDI clock")},
         {QStringLiteral("record"), QStringLiteral("Recording")},
         {QStringLiteral("preview"), QStringLiteral("Preview")},
         {QStringLiteral("automix"), QStringLiteral("Auto-mix")},
@@ -3004,6 +3005,139 @@ int runSettingsDefaultsCheck(QQmlApplicationEngine &engine, SettingsModel &setti
     std::fprintf(stderr,
                  "dj-ui: unset keys show the engine's own defaults: OSC port 7700, address 127.0.0.1, low path "
                  "/audio/low, preview -12 dB; nothing written\n");
+    return 0;
+}
+
+/// `--midi-clock-check`: with the feature enabled, the strip between the effect sections shows the
+/// MIDI block; its two buttons switch the mode through the settings file, the engine reports the
+/// new mode in the snapshot, and in sync mode the decks' MASTER button is locked (DJP-SYNC-006).
+int runMidiClockCheck(QQmlApplicationEngine &engine, SettingsModel &settings, BridgeClient &bridge)
+{
+    (void)settings;
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no window to read the MIDI clock block in\n");
+        return 1;
+    }
+    auto *root = window->contentItem();
+    settle(600);
+
+    const auto status = [&bridge]() {
+        return bridge.snapshot().value(QStringLiteral("midi_clock")).toMap();
+    };
+    const auto waitEnabled = [&]() {
+        for (int attempt = 0; attempt < 40; ++attempt) {
+            if (status().value(QStringLiteral("enabled")).toBool()) {
+                return true;
+            }
+            settle(100);
+        }
+        return false;
+    };
+    const auto waitMode = [&](const QString &wanted) {
+        for (int attempt = 0; attempt < 50; ++attempt) {
+            if (status().value(QStringLiteral("mode")).toString() == wanted) {
+                return true;
+            }
+            settle(100);
+        }
+        return false;
+    };
+
+    if (!waitEnabled()) {
+        std::fprintf(stderr, "dj-ui: the snapshot carries no enabled MIDI clock status\n");
+        return 1;
+    }
+    if (status().value(QStringLiteral("mode")).toString() != QStringLiteral("off")) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock check needs mode off to start, not \"%s\"\n",
+                     qPrintable(status().value(QStringLiteral("mode")).toString()));
+        return 1;
+    }
+
+    auto *bar = named(root, QStringLiteral("midiClockBar"));
+    auto *master = named(root, QStringLiteral("midiClockMaster"));
+    auto *sync = named(root, QStringLiteral("midiClockSync"));
+    if (bar == nullptr || master == nullptr || sync == nullptr) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock block is not in the strip between the effect sections\n");
+        return 1;
+    }
+    if (!bar->property("visible").toBool()) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock block is hidden while the feature is enabled\n");
+        return 1;
+    }
+    if (master->property("lit").toBool() || sync->property("lit").toBool()) {
+        std::fprintf(stderr, "dj-ui: a MIDI clock button is lit in mode off\n");
+        return 1;
+    }
+
+    // SYNC: the app follows the incoming clock.
+    if (!press(sync)) {
+        std::fprintf(stderr, "dj-ui: the MIDI clock SYNC button did not answer\n");
+        return 1;
+    }
+    if (!waitMode(QStringLiteral("slave"))) {
+        std::fprintf(stderr, "dj-ui: pressing SYNC did not put the engine in slave mode (status \"%s\")\n",
+                     qPrintable(status().value(QStringLiteral("mode")).toString()));
+        return 1;
+    }
+    settle(150);
+    if (!sync->property("lit").toBool() || master->property("lit").toBool()) {
+        std::fprintf(stderr, "dj-ui: in slave mode SYNC must be lit and MASTER not\n");
+        return 1;
+    }
+    auto *deck = named(root, QStringLiteral("deckPanel_A"));
+    if (deck == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no deck panel to read the MASTER lock from\n");
+        return 1;
+    }
+    if (!deck->property("externalClockLeads").toBool()) {
+        std::fprintf(stderr, "dj-ui: the deck does not know that the MIDI clock leads\n");
+        return 1;
+    }
+    auto *deckMaster = named(root, QStringLiteral("syncMaster_A"));
+    if (deckMaster == nullptr) {
+        std::fprintf(stderr, "dj-ui: the deck has no MASTER button\n");
+        return 1;
+    }
+    if (deckMaster->property("enabled").toBool()) {
+        std::fprintf(stderr, "dj-ui: the deck MASTER button is still available while SYNC leads\n");
+        return 1;
+    }
+
+    // SYNC again: off, the block stays and the deck MASTER button is free again.
+    if (!press(sync) || !waitMode(QStringLiteral("off"))) {
+        std::fprintf(stderr, "dj-ui: pressing SYNC again did not switch the MIDI clock off\n");
+        return 1;
+    }
+    settle(150);
+    if (sync->property("lit").toBool() || deck->property("externalClockLeads").toBool()) {
+        std::fprintf(stderr, "dj-ui: mode off still reads as slave in the window\n");
+        return 1;
+    }
+
+    // MASTER: the app is the clock source; deck sync works as before.
+    if (!press(master) || !waitMode(QStringLiteral("master"))) {
+        std::fprintf(stderr, "dj-ui: pressing MASTER did not put the engine in master mode\n");
+        return 1;
+    }
+    settle(150);
+    if (!master->property("lit").toBool() || sync->property("lit").toBool()) {
+        std::fprintf(stderr, "dj-ui: in master mode MASTER must be lit and SYNC not\n");
+        return 1;
+    }
+    if (deck->property("externalClockLeads").toBool()) {
+        std::fprintf(stderr, "dj-ui: the deck thinks the clock leads while the app is master\n");
+        return 1;
+    }
+
+    // Leave the file as it was.
+    if (!press(master) || !waitMode(QStringLiteral("off"))) {
+        std::fprintf(stderr, "dj-ui: pressing MASTER again did not switch the MIDI clock off\n");
+        return 1;
+    }
+    std::fprintf(stderr,
+                 "dj-ui: MIDI clock block between the effect sections: shows when enabled, SYNC leads and "
+                 "locks deck MASTER, MASTER sends and leaves deck sync alone\n");
     return 0;
 }
 

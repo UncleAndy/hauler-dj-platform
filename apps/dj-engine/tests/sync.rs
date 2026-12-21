@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use dj_deck::Deck;
 use dj_domain::{AckStatus, BeatGrid, DeckId, DjCommand, ScheduledCommand, SyncMode, TrackMeta};
-use dj_engine::{SyncMemory, apply, sync_step};
+use dj_engine::{SyncLead, SyncMemory, apply, sync_step, sync_step_with};
 use dj_mixer::{ChannelSettings, CrossAssign, Mixer};
+use dj_sync::{Phase, Reading};
 
 const RATE: u32 = 48_000;
 /// The engine's sync step: eight blocks of 256 frames at 48 kHz, which is 42.7 ms.
@@ -795,4 +796,196 @@ fn a_stretched_follower_holds_the_beat_as_tightly_as_a_near_one() {
             "{label}: a follower held {worst:.3} ms off the beat over four hundred steps"
         );
     }
+}
+
+/// An external MIDI clock leads every synced deck — the deck master flag is not consulted while it does.
+fn external_reading(bpm: f64, phase: f64, age_ms: f64) -> Reading {
+    Reading {
+        name: "midi clock",
+        tempo_bpm: bpm,
+        phase: Phase::of(phase),
+        age_ms,
+        running: true,
+    }
+}
+
+#[test]
+fn an_external_clock_leads_and_a_master_deck_does_not_pull_back() {
+    let seeks = Arc::new(AtomicU32::new(0));
+    let mut decks = vec![
+        deck_with_grid(DeckId::A, 128.0, 0, Arc::clone(&seeks)),
+        deck_with_grid(DeckId::B, 100.0, 0, Arc::clone(&seeks)),
+    ];
+    decks[0].play();
+    decks[1].play();
+    decks[0].set_master(true);
+    decks[1].set_sync(SyncMode::Tempo);
+    let mut memory = SyncMemory::default();
+    // A deck just put into sync takes the matched tempo in one piece: 128 / 100.
+    sync_step_with(
+        &mut decks,
+        &mut memory,
+        STEP_SECONDS,
+        SyncLead::External(Some(external_reading(128.0, 0.0, 0.0))),
+    );
+    assert!(
+        (decks[1].tempo_ratio() - 1.28).abs() < 0.005,
+        "fresh follower ratio {}",
+        decks[1].tempo_ratio()
+    );
+    // A deck that has sync off is not touched, even when it is the master.
+    assert!((decks[0].tempo_ratio() - 1.0).abs() < 1e-9);
+
+    // Put the master deck into sync too: the external clock leads it as well, not its own grid.
+    decks[0].set_sync(SyncMode::Tempo);
+    sync_step_with(
+        &mut decks,
+        &mut memory,
+        STEP_SECONDS,
+        SyncLead::External(Some(external_reading(130.0, 0.0, 0.0))),
+    );
+    assert!(
+        (decks[0].tempo_ratio() - 130.0 / 128.0).abs() < 0.005,
+        "master deck ratio {}",
+        decks[0].tempo_ratio()
+    );
+}
+
+#[test]
+fn a_tempo_change_on_the_external_clock_is_walked_at_half_a_percent_a_second() {
+    let seeks = Arc::new(AtomicU32::new(0));
+    let mut decks = vec![
+        deck_with_grid(DeckId::A, 120.0, 0, Arc::clone(&seeks)),
+        deck_with_grid(DeckId::B, 100.0, 0, Arc::clone(&seeks)),
+    ];
+    decks[1].play();
+    decks[1].set_sync(SyncMode::Tempo);
+    // Without key lock the rate follows the target at once, so the trim's travel is what this test
+    // reads; with key lock the deck glides to the same target over its own thirty milliseconds.
+    decks[1].set_keylock(false);
+    let mut memory = SyncMemory::default();
+    sync_step_with(
+        &mut decks,
+        &mut memory,
+        STEP_SECONDS,
+        SyncLead::External(Some(external_reading(128.0, 0.0, 0.0))),
+    );
+    let matched = decks[1].tempo_ratio();
+    assert!((matched - 1.28).abs() < 0.005);
+    // One second of control ticks toward 130 BPM: 0.5 %/s of the ratio, not a jump to 1.30.
+    let mut seconds = 0.0;
+    while seconds < 1.0 {
+        sync_step_with(
+            &mut decks,
+            &mut memory,
+            STEP_SECONDS,
+            SyncLead::External(Some(external_reading(130.0, 0.0, 0.0))),
+        );
+        seconds += STEP_SECONDS;
+    }
+    // With key lock the playing deck glides its ratio toward the target the trim moves; the trim
+    // itself is the target set here.
+    let walked = decks[1].tempo_ratio();
+    assert!(
+        (walked - matched - 0.005 * matched).abs() < 0.002,
+        "walked {walked} from {matched}"
+    );
+    assert!(walked < 1.30, "must not have jumped to the target");
+}
+
+#[test]
+fn losing_the_external_clock_leaves_the_tempo_where_it_was() {
+    let seeks = Arc::new(AtomicU32::new(0));
+    let mut decks = vec![
+        deck_with_grid(DeckId::A, 128.0, 0, Arc::clone(&seeks)),
+        deck_with_grid(DeckId::B, 100.0, 0, Arc::clone(&seeks)),
+    ];
+    decks[0].play();
+    decks[1].play();
+    decks[0].set_master(true);
+    decks[1].set_sync(SyncMode::Tempo);
+    let mut memory = SyncMemory::default();
+    sync_step_with(
+        &mut decks,
+        &mut memory,
+        STEP_SECONDS,
+        SyncLead::External(Some(external_reading(128.0, 0.0, 0.0))),
+    );
+    let held = decks[1].tempo_ratio();
+    // Ticks stop: for a long stretch the clock is not known at all, and the slave mode stays on.
+    for _ in 0..200 {
+        sync_step_with(
+            &mut decks,
+            &mut memory,
+            STEP_SECONDS,
+            SyncLead::External(None),
+        );
+    }
+    assert!(
+        (decks[1].tempo_ratio() - held).abs() < 1e-9
+            && (decks[1].tempo_target() - held).abs() < 1e-9,
+        "tempo moved on a lost clock: {} / {} vs {held}",
+        decks[1].tempo_ratio(),
+        decks[1].tempo_target()
+    );
+}
+
+#[test]
+fn a_beat_jump_waits_for_a_locked_clock_and_for_half_a_second() {
+    let seeks = Arc::new(AtomicU32::new(0));
+    let mut decks = vec![
+        deck_with_grid(DeckId::A, 120.0, 0, Arc::clone(&seeks)),
+        deck_with_grid(DeckId::B, 120.0, 0, Arc::clone(&seeks)),
+    ];
+    decks[1].play();
+    decks[1].set_sync(SyncMode::Beat);
+    let mut memory = SyncMemory::default();
+    // A quarter of a beat behind the external clock: a jump, once the clock has settled.
+    let settled = external_reading(120.0, 0.25, 0.0);
+    let steps_half_second = (0.5 / STEP_SECONDS).ceil() as u32;
+    for _ in 0..steps_half_second - 1 {
+        sync_step_with(
+            &mut decks,
+            &mut memory,
+            STEP_SECONDS,
+            SyncLead::External(Some(settled)),
+        );
+    }
+    let early = seeks.load(Ordering::Relaxed);
+    for _ in 0..8 {
+        sync_step_with(
+            &mut decks,
+            &mut memory,
+            STEP_SECONDS,
+            SyncLead::External(Some(settled)),
+        );
+    }
+    let late = seeks.load(Ordering::Relaxed);
+    assert!(
+        late > early,
+        "after half a second of settled clock the deck did not jump ({early} -> {late})"
+    );
+    // A coasting clock (100 ms since the last tick) never asks for a beat jump.
+    let seeks = Arc::new(AtomicU32::new(0));
+    let mut decks = vec![
+        deck_with_grid(DeckId::A, 120.0, 0, Arc::clone(&seeks)),
+        deck_with_grid(DeckId::B, 120.0, 0, Arc::clone(&seeks)),
+    ];
+    decks[1].play();
+    decks[1].set_sync(SyncMode::Beat);
+    let mut memory = SyncMemory::default();
+    let coasting = external_reading(120.0, 0.25, 100.0);
+    for _ in 0..40 {
+        sync_step_with(
+            &mut decks,
+            &mut memory,
+            STEP_SECONDS,
+            SyncLead::External(Some(coasting)),
+        );
+    }
+    assert_eq!(
+        seeks.load(Ordering::Relaxed),
+        0,
+        "a coasting clock moved the deck"
+    );
 }
