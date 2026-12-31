@@ -16,6 +16,8 @@ toml.workspace = true
 # Editing a settings file in place: unknown keys, their order and the comments around them survive a change of one
 # value. `toml` only round-trips the values it knows.
 toml_edit = "0.25"
+# Random bytes for the MCP Bearer token: 32 bytes of entropy, hex-encoded.
+getrandom = "0.2"
 
 [lints]
 workspace = true

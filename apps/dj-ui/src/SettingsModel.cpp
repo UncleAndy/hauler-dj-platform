@@ -639,6 +639,27 @@ void SettingsModel::copyReport() const
         clipboard->setText(report());
     }
 }
+
+QString SettingsModel::regenerateMcpToken()
+{
+    const QString file = m_engine.file();
+    if (file.isEmpty()) {
+        return {};
+    }
+    const QString token = m_engine.ask({QStringLiteral("--settings"), file, QStringLiteral("--mcp-token")}).trimmed();
+    if (token.isEmpty()) {
+        return {};
+    }
+    emit changed(QStringLiteral("engine:mcp.token"));
+    return token;
+}
+
+void SettingsModel::copyText(const QString &text) const
+{
+    if (QClipboard *clipboard = QGuiApplication::clipboard()) {
+        clipboard->setText(text);
+    }
+}
 namespace {
 // The controller's own command line is the one writer of the devices list and the profile files: the window sends
 // the same words a person types, so a command-line edit and a window edit can never disagree about the same file.

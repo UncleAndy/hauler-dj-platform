@@ -40,7 +40,8 @@
 
 - Параметр влияния скриптов и их язык ограничены JSON-декларациями (никакого кода).
 - `Authorization`-токен — один на экземпляр приложения, не per-tool grants.
-- `subscriptions/listen` для `server/discover` — не в первой версии.
+- `subscriptions/listen` для `server/discover` — не в первой версии; подписки `resources/updated` реализованы
+  (SSE), самого discovery-потока нет.
 
 ## Последствия
 
@@ -68,5 +69,7 @@
 (строки плейлиста с `search`/`offset`/`limit`). Путь к ресурсу и путь к инструменту идут через
 один разбор аргументов и один запрос к движку.
 
-Не подключены (следующие фазы): скрипты (`script.*`), `subscriptions/listen` SSE для
-`resources/updated`, UI настроек `SettingsMcp.qml`.
+Статус (2026-12-31, после этой реализации): подписки `subscriptions/listen` (SSE,
+`resources/updated`), UI-секция настроек `SettingsMcp.qml` (режим, bind/port, `require_token` с токеном
+и кнопками «Copy»/«Regenerate», `check_origin` с `allowed_origins`, пять групп `[mcp.destructive]`), генерация
+и сохранение токена при старте. Скрипты (`script.*`) — следующие фазы.

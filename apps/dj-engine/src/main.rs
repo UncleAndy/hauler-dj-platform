@@ -183,6 +183,7 @@ fn settings_request(argv: &[String]) -> Option<std::process::ExitCode> {
     let mut set_text: Option<String> = None;
     let mut get: Option<String> = None;
     let mut dump = false;
+    let mut mcp_token = false;
     let mut arguments = argv.iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -191,10 +192,11 @@ fn settings_request(argv: &[String]) -> Option<std::process::ExitCode> {
             "--set-config-string" => set_text = arguments.next().cloned(),
             "--get-config" => get = arguments.next().cloned(),
             "--dump-config" => dump = true,
+            "--mcp-token" => mcp_token = true,
             _ => {}
         }
     }
-    if set.is_none() && set_text.is_none() && get.is_none() && !dump {
+    if set.is_none() && set_text.is_none() && get.is_none() && !dump && !mcp_token {
         return None;
     }
     let file = match path
@@ -217,6 +219,26 @@ fn settings_request(argv: &[String]) -> Option<std::process::ExitCode> {
                 }
                 Some(std::process::ExitCode::SUCCESS)
             }
+            Err(error) => {
+                eprintln!("dj-engine: {error}");
+                Some(std::process::ExitCode::from(2))
+            }
+        };
+    }
+    if mcp_token {
+        // Fresh token for the [mcp] table, saved to the same file the window writes, and printed once. Re-running
+        // the engine is not required: the port is opened by the engine at its next start.
+        return match dj_config::new_token() {
+            Ok(token) => match dj_config::set_string(&file, "mcp.token", &token) {
+                Ok(()) => {
+                    println!("{token}");
+                    Some(std::process::ExitCode::SUCCESS)
+                }
+                Err(error) => {
+                    eprintln!("dj-engine: {error}");
+                    Some(std::process::ExitCode::from(2))
+                }
+            },
             Err(error) => {
                 eprintln!("dj-engine: {error}");
                 Some(std::process::ExitCode::from(2))
@@ -265,6 +287,50 @@ fn settings_request(argv: &[String]) -> Option<std::process::ExitCode> {
                 eprintln!("dj-engine: {error}");
                 Some(std::process::ExitCode::from(2))
             }
+        }
+    }
+}
+
+/// Give the MCP server a token when the file asks for one and carries none: generate a fresh one, save it to the
+/// file (the same document edit every other engine-owned key uses, so comments survive) and hand it back. The token
+/// is never logged or printed; it goes to the file only.
+fn ensure_mcp_token(
+    mut mcp: dj_config::McpSettings,
+    file: Option<&std::path::Path>,
+) -> dj_config::McpSettings {
+    if !mcp.require_token || !mcp.token.is_empty() {
+        return mcp;
+    }
+    match dj_config::new_token() {
+        Ok(token) => {
+            match file {
+                Some(path) => {
+                    if let Err(error) = dj_config::set_string(path, "mcp.token", &token) {
+                        dj_engine::log::warn(format!(
+                            "MCP token generated for this run, but could not be saved to {}: {error}",
+                            path.display()
+                        ));
+                    } else {
+                        dj_engine::log::info(format!(
+                            "MCP token generated and saved to {}",
+                            path.display()
+                        ));
+                    }
+                }
+                None => {
+                    dj_engine::log::warn(
+                        "MCP token generated for this run only: there is no settings file to save it to".to_string(),
+                    );
+                }
+            }
+            mcp.token = token;
+            mcp
+        }
+        Err(error) => {
+            dj_engine::log::warn(format!(
+                "MCP token could not be generated ({error}); the surface starts without one"
+            ));
+            mcp
         }
     }
 }
@@ -2739,6 +2805,9 @@ fn run(argv: &[String]) -> Result<(), String> {
     let _mcp_handle: Option<dj_mcp::McpHandle>;
     if !matches!(defaults.mcp.mode, dj_config::McpMode::Off) {
         let mcp = defaults.mcp.clone();
+        // A start with require_token and no token in the file gets a fresh one, saved to the file, so the
+        // client can authenticate after a restart (ADR-0017). The token is never logged or echoed.
+        let mcp = ensure_mcp_token(mcp, settings_used.as_deref());
         let settings = defaults.clone();
         let socket = socket.to_path_buf();
         match dj_mcp::BridgeEngine::start(&socket, settings) {

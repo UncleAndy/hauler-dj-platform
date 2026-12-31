@@ -121,6 +121,15 @@ fn a_settings_file_without_mcp_still_loads_with_defaults() {
 }
 
 #[test]
+fn a_generated_token_is_64_hex_characters_and_two_tokens_differ() {
+    let first = dj_config::new_token().expect("first token");
+    let second = dj_config::new_token().expect("second token");
+    assert_eq!(first.len(), 64, "a token is 32 bytes hex-encoded");
+    assert!(first.chars().all(|c| c.is_ascii_hexdigit()), "hex only");
+    assert_ne!(first, second, "two tokens must differ");
+}
+
+#[test]
 fn the_default_config_round_trips_through_toml() {
     let text = Config::default().to_toml().expect("serialize");
     let parsed = ok(Config::from_toml(&text), "round trip");

@@ -389,6 +389,10 @@ int main(int argc, char *argv[])
         QStringLiteral("ai-section-check"),
         QStringLiteral("Open Settings → AI, press the model button and require the same panel, with the same "
                        "buttons, to appear."));
+    const QCommandLineOption mcpSectionCheckOption(
+        QStringLiteral("mcp-section-check"),
+        QStringLiteral("Open Settings → MCP and require the mode, bind, port, token controls, origins and "
+                       "all five destructive groups to be present, every switch in step with the file."));
     const QCommandLineOption automixCheckOption(
         QStringLiteral("automix-check"),
         QStringLiteral("Two tracks in a playlist, played by themselves: require the player to move to the "
@@ -773,6 +777,7 @@ int main(int argc, char *argv[])
     parser.addOption(settingsDefaultsCheckOption);
     parser.addOption(midiClockCheckOption);
     parser.addOption(aiSectionCheckOption);
+    parser.addOption(mcpSectionCheckOption);
     parser.addOption(playlistAddCheckOption);
     parser.addOption(genreCheckOption);
     parser.addOption(collectionLoadCheckOption);
@@ -2616,6 +2621,9 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(aiSectionCheckOption)) {
         return checks::runAiSectionCheck(engine);
+    }
+    if (parser.isSet(mcpSectionCheckOption)) {
+        return checks::runMcpSectionCheck(engine);
     }
     if (parser.isSet(automixRangeCheckOption)) {
         return checks::runAutomixRangeCheck(engine, settingsModel);

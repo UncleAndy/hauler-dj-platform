@@ -108,6 +108,7 @@ int runPlaylistAddCheck(QQmlApplicationEngine& engine, FileBrowser& browser, Bri
 
 /// The Model button lives in Settings → AI and opens the panel it always opened.
 int runAiSectionCheck(QQmlApplicationEngine &engine);
+int runMcpSectionCheck(QQmlApplicationEngine &engine);
 /// The auto-mix overlap field offers 1…30 seconds and writes what it is turned to.
 int runAutomixRangeCheck(QQmlApplicationEngine &engine, SettingsModel &settings);
 /// Keys the file does not carry show the engine's defaults: OSC port 7700, address, paths, preview -12 dB.

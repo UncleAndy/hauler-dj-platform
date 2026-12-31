@@ -230,6 +230,11 @@ case "${1:-}" in
     QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --ai-section-check
     ;;
 
+  --mcp-section-check)
+    # The MCP surface is a block of the settings window; it opens and its switches answer the file.
+    QT_QPA_PLATFORM=offscreen "$build_dir/apps/dj-ui/dj-ui" --mcp-section-check
+    ;;
+
   --automix-range-check)
     # The overlap field in Settings → Auto-mix: one to thirty seconds, and the number turned reaches the file.
     # The settings file is edited through the engine's own binary, which the shell finds only if it is told

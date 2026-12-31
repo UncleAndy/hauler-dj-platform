@@ -202,6 +202,14 @@ public:
     /// Drop a profile file (never `default`). False when it was not there or the command line refused.
     Q_INVOKABLE bool removeProfile(const QString &family, const QString &name);
 
+    /// Generate a fresh MCP token and save it to the file the window edits. The engine owns generation, so the
+    /// file keeps one writer; the window only routes the command. Returns the token, or nothing on failure.
+    /// The change is signalled on the token's own path.
+    Q_INVOKABLE QString regenerateMcpToken();
+
+    /// Put a short text on the clipboard (the token, the report) for a message to whoever is helping.
+    Q_INVOKABLE void copyText(const QString &text) const;
+
     /// A short report for the clipboard: versions, the files, the audio shape.
     Q_INVOKABLE QString report() const;
 

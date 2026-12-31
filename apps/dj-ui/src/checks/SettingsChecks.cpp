@@ -801,6 +801,7 @@ int runSettingsWindowCheck(
         {QStringLiteral("interface"), QStringLiteral("Interface")},
         {QStringLiteral("controller"), QStringLiteral("Controller")},
         {QStringLiteral("diagnostics"), QStringLiteral("Diagnostics")},
+        {QStringLiteral("mcp"), QStringLiteral("MCP")},
         {QStringLiteral("keyboard"), QStringLiteral("Keyboard")},
         {QStringLiteral("about"), QStringLiteral("About")},
     };
@@ -3453,6 +3454,126 @@ int runAiSectionCheck(QQmlApplicationEngine &engine)
     settle(120);
     if (block->property("panelOpen").toBool()) {
         std::fprintf(stderr, "dj-ui: the model window does not close\n");
+        return 1;
+    }
+    return 0;
+}
+
+/// `--mcp-section-check`: the MCP section exists, opens, and its controls answer.
+///
+/// The window is the one writer of the file, so the check verifies the surface the DJ sees: the mode,
+/// the bind and port, the token controls, the origin control and the five groups — and that a switch
+/// never disagrees with what the file holds. It writes nothing.
+int runMcpSectionCheck(QQmlApplicationEngine &engine)
+{
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    if (window == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no window to put settings in\n");
+        return 1;
+    }
+    auto *root = window->contentItem();
+    QObject *settingsWindow = window->findChild<QObject *>(QStringLiteral("settingsWindow"));
+    if (settingsWindow == nullptr) {
+        std::fprintf(stderr, "dj-ui: there is no settings window in the shell\n");
+        return 1;
+    }
+    auto *content = qobject_cast<QQuickItem *>(settingsWindow->property("contentItem").value<QObject *>());
+    if (content == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings window has no content\n");
+        return 1;
+    }
+    auto *gear = named(root, QStringLiteral("settingsButton"));
+    if (gear == nullptr || !press(gear)) {
+        std::fprintf(stderr, "dj-ui: the settings button did not open the window\n");
+        return 1;
+    }
+    settle(120);
+
+    QQuickItem *section = named(content, QStringLiteral("settingsSection_mcp"));
+    if (section == nullptr || !press(section)) {
+        std::fprintf(stderr, "dj-ui: the settings window has no MCP section to open\n");
+        return 1;
+    }
+    settle(250);
+
+    const QVariantList sectionModel = settingsWindow->property("sections").toList();
+    int wanted = -1;
+    for (int i = 0; i < sectionModel.size(); ++i) {
+        if (sectionModel.at(i).toMap().value(QStringLiteral("key")).toString() == QStringLiteral("mcp")) {
+            wanted = i;
+            break;
+        }
+    }
+    QQuickItem *pages = named(content, QStringLiteral("settingsPages"));
+    if (wanted < 0 || pages == nullptr) {
+        std::fprintf(stderr, "dj-ui: the window has no MCP page to open\n");
+        return 1;
+    }
+    if (pages->property("currentIndex").toInt() != wanted) {
+        std::fprintf(stderr, "dj-ui: the MCP section opened page %d instead of page %d\n",
+                     pages->property("currentIndex").toInt(), wanted);
+        return 1;
+    }
+
+    const QStringList controlNames = {
+        QStringLiteral("mcpMode"),
+        QStringLiteral("mcpBind"),
+        QStringLiteral("mcpPort"),
+        QStringLiteral("mcpRequireToken"),
+        QStringLiteral("mcpTokenCopy"),
+        QStringLiteral("mcpTokenRegenerate"),
+        QStringLiteral("mcpCheckOrigin"),
+        QStringLiteral("mcpAllowedOrigins"),
+        QStringLiteral("mcpGroup_import"),
+        QStringLiteral("mcpGroup_analysis"),
+        QStringLiteral("mcpGroup_playlists"),
+        QStringLiteral("mcpGroup_deck_metadata"),
+        QStringLiteral("mcpGroup_models"),
+    };
+    for (const QString &name : controlNames) {
+        if (named(content, name) == nullptr) {
+            std::fprintf(stderr, "dj-ui: the MCP section has no %s\n", qPrintable(name));
+            return 1;
+        }
+    }
+
+    // A group switch is a view of the file: it answers what the file says, never what a stale binding
+    // remembered. The file is the record, so the check reads the settings model, not the switch.
+    auto *model = engine.singletonInstance<QObject *>(QAnyStringView("DjPlatform.Ui"),
+                                                      QAnyStringView("Settings"));
+    if (model == nullptr) {
+        std::fprintf(stderr, "dj-ui: the settings model is not reachable from the check\n");
+        return 1;
+    }
+    const QStringList groupKeys = {
+        QStringLiteral("import"), QStringLiteral("analysis"), QStringLiteral("playlists"),
+        QStringLiteral("deck_metadata"), QStringLiteral("models"),
+    };
+    for (const QString &key : groupKeys) {
+        QQuickItem *group = named(content, QStringLiteral("mcpGroup_") + key);
+        if (group == nullptr) {
+            std::fprintf(stderr, "dj-ui: the MCP section has no %s switch\n", qPrintable(key));
+            return 1;
+        }
+        const QString path = QStringLiteral("engine:mcp.destructive.") + key;
+        QVariant stored;
+        if (!QMetaObject::invokeMethod(model, "value", Q_RETURN_ARG(QVariant, stored), Q_ARG(QString, path))) {
+            std::fprintf(stderr, "dj-ui: the model refused to answer %s\n", qPrintable(path));
+            return 1;
+        }
+        const bool storedBool = stored.toBool();
+        const bool shown = group->property("checked").toBool();
+        if (shown != storedBool) {
+            std::fprintf(stderr, "dj-ui: the %s switch shows %s but the file says %s\n",
+                         qPrintable(key), shown ? "on" : "off", storedBool ? "on" : "off");
+            return 1;
+        }
+    }
+    std::fprintf(stderr, "dj-ui: the MCP section holds mode, bind, port, token controls, origins and all five groups, "
+                         "every switch in step with the file\n");
+
+    if (!press(named(content, QStringLiteral("settingsClose")))) {
+        std::fprintf(stderr, "dj-ui: the settings window did not close\n");
         return 1;
     }
     return 0;

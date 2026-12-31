@@ -274,6 +274,13 @@ Popup {
 
                                     Loader {
                                         Layout.fillWidth: true
+                                        active: settingsPage.modelData.key === "mcp"
+                                        visible: active
+                                        sourceComponent: Component { SettingsMcp { } }
+                                    }
+
+                                    Loader {
+                                        Layout.fillWidth: true
                                         active: settingsPage.modelData.key === "master"
                                         visible: active
                                         sourceComponent: Component { PresetBar { } }
@@ -834,6 +841,12 @@ Popup {
                   hint: qsTr("A callback that takes longer than this is counted as a stall and written to the log."), path: "engine:diagnostics.stall_threshold_us", kind: "number",
                   from: 100, to: 5000 }
             ]
+        },
+        {
+            key: "mcp",
+            title: qsTr("MCP"),
+            about: qsTr("The AI-facing control surface (ADR-0017). Off by default; everything here is after-restart."),
+            rows: [],
         },
         {
             key: "keyboard",

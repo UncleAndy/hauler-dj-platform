@@ -2216,6 +2216,22 @@ impl DestructivePermissions {
     }
 }
 
+/// A fresh Bearer token for the MCP surface: 32 bytes of system entropy, hex-encoded (64 characters).
+///
+/// The engine asks for one at startup when `mcp.require_token` is set and the file carries no token, and saves it to
+/// the file so the client can authenticate after a restart (ADR-0017). The token is never logged, never returned by a
+/// resource and never written into a default file — the caller decides where it goes.
+pub fn new_token() -> Result<String, ConfigError> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|error| ConfigError::Io(format!("cannot read system entropy: {error}")))?;
+    let mut text = String::with_capacity(64);
+    for byte in bytes {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    Ok(text)
+}
+
 /// Which output device the engine should ask for, given the command line and the settings file.
 ///
 /// Three callers say three different things, and the order between them is the whole point:

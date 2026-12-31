@@ -32,7 +32,8 @@ MCP-Protocol-Version: 2026-07-28
 - Заголовок `MCP-Protocol-Version` обязан совпадать с `_meta.io.modelcontextprotocol/protocolVersion`
   в теле — иначе `400 HeaderMismatch`.
 - `server/discover` обязателен; транспорт отвечает на него свежим снимком.
-- Пагинация — курсорами (`nextCursor`), тела ресурсов — JSON, не SSE-потоки (подписки — следующая фаза).
+- Пагинация — курсорами (`nextCursor`), тела ресурсов — JSON. Подписки `subscriptions/listen` отдают
+  `text/event-stream` с `notifications/resources/updated` — см. ниже.
 - `Authorization: Bearer <token>` — только при `require_token = true`; `Origin` — только при
   `check_origin = true`; оба выключены по умолчанию.
 
@@ -98,3 +99,24 @@ models = false
 
 `state.audit` и `hauler://audit` — последние 50 вызовов с результатом (`applied`, `error: …`,
 `refused: …`). Секреты в аргументах редактируются до `[redacted]` до записи.
+
+## Подписки
+
+`subscriptions/listen` открывает SSE-поток (`text/event-stream`) и отдаёт `notifications/resources/updated`
+после каждого изменения снимка — то же, что движок публикует оболочке. Поток закрывается при отключении клиента;
+`notifications/resources/updated` не гарантирован потерянным кадром, а посланным=«снимок мог измениться».
+
+## Токен
+
+При `require_token = true` и отсутствии токена в файле движок генерирует новый при старте (32 случайных байта,
+hex-строка) и сохраняет его в тот же файл настроек — токен читается как обычный engine-ключ и переживает рестарт.
+Токен никогда не печатается в лог, не отдаётся ресурсам и не пишется в аудит; в ресурсе `hauler://settings`
+редактируется до `***`. В оболочке секция «MCP» (Настройки → MCP) показывает токен с кнопками «Copy» и
+«Regenerate»; «Regenerate» вызывает `dj-engine --settings <file> --mcp-token` — свежие байты, запись через тот
+же файл, одна команда для файла.
+
+## Настройки оболочки
+
+Секция «MCP» в Настройках (после «Diagnostics»): режим, bind/port, `require_token` (с токеном, «Copy» и
+«Regenerate»), `check_origin` (со списком `allowed_origins`, один origin на строку), пять групп
+`[mcp.destructive]` и предупреждение при не-loopback привязке. Все правки — после рестарта движка.
