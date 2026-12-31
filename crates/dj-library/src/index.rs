@@ -1581,6 +1581,32 @@ impl Index {
             ));
         }
 
+        if let Some(min) = query.bpm_min {
+            args.push(Value::Real(min));
+            filters.push(format!("tracks.bpm IS NOT NULL AND tracks.bpm >= ?{}", args.len()));
+        }
+        if let Some(max) = query.bpm_max {
+            args.push(Value::Real(max));
+            filters.push(format!("tracks.bpm IS NOT NULL AND tracks.bpm <= ?{}", args.len()));
+        }
+        let keys: Vec<String> = query
+            .keys
+            .iter()
+            .map(|key| key.trim().to_lowercase())
+            .filter(|key| !key.is_empty())
+            .collect();
+        if !keys.is_empty() {
+            let mut marks = Vec::with_capacity(keys.len());
+            for key in keys {
+                args.push(Value::Text(key));
+                marks.push(format!("?{}", args.len()));
+            }
+            filters.push(format!(
+                "dj_lower(COALESCE(tracks.musical_key, '')) IN ({})",
+                marks.join(", ")
+            ));
+        }
+
         let where_sql = if filters.is_empty() {
             String::new()
         } else {
@@ -2053,6 +2079,12 @@ pub struct PageQuery {
     /// The folders the list is opened on: a row outside them is not in this collection. Empty means
     /// every row, which is what a rebuild or a probe wants.
     pub roots: Vec<std::path::PathBuf>,
+    /// Lower bound of the tempo range; omitted keeps every tempo.
+    pub bpm_min: Option<f64>,
+    /// Upper bound of the tempo range; omitted keeps every tempo.
+    pub bpm_max: Option<f64>,
+    /// Keys to keep, trimmed and lower-cased by the caller; a track with no musical_key never matches.
+    pub keys: Vec<String>,
 }
 
 /// What the playlist generator orders a Detailed page by.

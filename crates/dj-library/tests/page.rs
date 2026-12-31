@@ -54,6 +54,13 @@ fn filled(tag: &str, rows: &[(TrackRow, Vec<String>)]) -> (Index, PathBuf) {
     (index, dir)
 }
 
+
+fn keyed(title: &str, artist: &str, bpm: f64, key: &str, genres: &[&str]) -> (TrackRow, Vec<String>) {
+    let (mut row, genres) = row(title, artist, bpm, genres);
+    row.musical_key = Some(key.to_owned());
+    (row, genres)
+}
+
 fn titles(page: &dj_library::index::Page) -> Vec<String> {
     page.rows.iter().map(|row| row.title.clone()).collect()
 }
@@ -233,4 +240,54 @@ fn a_page_belongs_to_the_roots_it_was_asked_for() {
         .expect("page");
     assert_eq!(page.total, 1, "в ответе только строки своего корня");
     assert_eq!(titles(&page), vec!["A".to_owned()]);
+}
+
+
+#[test]
+fn a_page_is_narrowed_by_bpm_range_and_keys() {
+    let rows = vec![
+        keyed("Low", "Artist", 118.0, "8d", &[]),
+        keyed("Mid", "Artist", 122.5, "8m", &[]),
+        keyed("High", "Artist", 130.0, "12d", &[]),
+        row("NoBpm", "Artist", 0.0, &[]),
+    ];
+    let (index, _dir) = filled("bpm-keys", &rows);
+
+    let page = index
+        .page(&PageQuery {
+            bpm_min: Some(120.0),
+            bpm_max: Some(129.0),
+            keys: vec!["8m".to_owned()],
+            ..PageQuery::default()
+        })
+        .expect("page");
+    assert_eq!(page.total, 1, "только Mid: ключ 8m и BPM в окне");
+    assert_eq!(titles(&page), vec!["Mid".to_owned()]);
+
+    let page = index
+        .page(&PageQuery {
+            bpm_min: Some(125.0),
+            ..PageQuery::default()
+        })
+        .expect("page");
+    assert_eq!(page.total, 1, "от 125 BPM — одна строка");
+    assert_eq!(titles(&page), vec!["High".to_owned()]);
+
+    let page = index
+        .page(&PageQuery {
+            bpm_min: Some(122.5),
+            bpm_max: Some(122.5),
+            ..PageQuery::default()
+        })
+        .expect("page");
+    assert_eq!(page.total, 1, "min == max — одна строка");
+
+    let page = index
+        .page(&PageQuery {
+            keys: vec!["8d".to_owned()],
+            ..PageQuery::default()
+        })
+        .expect("page");
+    assert_eq!(page.total, 1, "ключу 8d — одна строка");
+    assert_eq!(titles(&page), vec!["Low".to_owned()]);
 }

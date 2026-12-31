@@ -24,6 +24,9 @@ fn the_question_reaches_the_index_unchanged() {
         limit: 20,
         roots: Vec::new(),
         genres_only: false,
+        bpm_min: Some(120.0),
+        bpm_max: Some(128.0),
+        keys: vec!["8M".to_owned()],
     };
     let asked = dj_engine::page_query(&query);
     assert_eq!(
@@ -34,6 +37,9 @@ fn the_question_reaches_the_index_unchanged() {
     assert_eq!(asked.genres, vec!["House", "Techno"]);
     assert_eq!(asked.search.as_deref(), Some("mango"));
     assert_eq!((asked.offset, asked.limit), (40, 20));
+    assert_eq!(asked.bpm_min, Some(120.0));
+    assert_eq!(asked.bpm_max, Some(128.0));
+    assert_eq!(asked.keys, vec!["8m".to_owned()], "ключ нормализуется при переводе");
 }
 
 #[test]

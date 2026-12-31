@@ -3320,6 +3320,13 @@ pub fn page_query(query: &dj_domain::CollectionQuery) -> dj_library::index::Page
         search: query.search.clone(),
         offset: query.offset,
         limit: query.limit,
+        bpm_min: query.bpm_min,
+        bpm_max: query.bpm_max,
+        keys: query
+            .keys
+            .iter()
+            .filter_map(|key| dj_domain::normalize_key(key))
+            .collect(),
     }
 }
 

@@ -4633,6 +4633,16 @@ fn serve_client(
                             continue;
                         }
                         dj_engine::Routed::Query { command_id, query } => {
+                            if let Err(message) = query.validate() {
+                                dj_engine::log::info(format!(
+                                    "page question {command_id} refused: {message}"
+                                ));
+                                let _ = alerts.send(ServerMessage::Ack(dj_domain::Ack::rejected(
+                                    command_id,
+                                    dj_domain::RejectReason::InvalidValue,
+                                )));
+                                continue;
+                            }
                             // The index lives on disk: opening it runs the schema and its migrations, which is
                             // a write. That must not happen in the loop that acks deck commands — a DJ who
                             // opens the collection should not find his deck unresponsive. So the query gets

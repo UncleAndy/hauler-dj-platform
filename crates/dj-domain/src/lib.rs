@@ -2292,6 +2292,63 @@ pub struct CollectionQuery {
     /// Ask for the genres of these folders instead of rows.
     #[serde(default, skip_serializing_if = "is_false")]
     pub genres_only: bool,
+    /// Lower bound of the tempo range: a track is kept when its tempo is not below this, if set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bpm_min: Option<f64>,
+    /// Upper bound of the tempo range: a track is kept when its tempo is not above this, if set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bpm_max: Option<f64>,
+    /// Keys to keep, in any spelling the record stores ("8d", "8m", "8D", "8M"); empty is every key.
+    /// Comparison is trimmed + lower-cased against the index column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+}
+
+/// The normal form of a musical key as the record stores it and the MCP surface speaks it:
+/// trimmed, lower-cased, `1d`/`12d` or `1m`/`12m`. Anything else is refused.
+pub fn normalize_key(raw: &str) -> Option<String> {
+    let text = raw.trim().to_lowercase();
+    if text.len() < 2 || text.len() > 3 {
+        return None;
+    }
+    let (number, side) = text.split_at(text.len() - 1);
+    let parsed: u8 = number.parse().ok()?;
+    if !(1..=12).contains(&parsed) {
+        return None;
+    }
+    match side {
+        "d" | "m" => Some(format!("{parsed}{side}")),
+        _ => None,
+    }
+}
+
+impl CollectionQuery {
+    /// Check the query before the index is asked: non-finite or non-positive tempo bounds, an
+    /// inverted range or an unreadable key is an error, not an empty answer.
+    pub fn validate(&self) -> Result<(), String> {
+        for (field, value) in [("bpm_min", self.bpm_min), ("bpm_max", self.bpm_max)] {
+            if let Some(value) = value
+                && (!value.is_finite() || value <= 0.0)
+            {
+                return Err(format!(
+                    "{field} {value} is not a finite positive number"
+                ));
+            }
+        }
+        if let (Some(min), Some(max)) = (self.bpm_min, self.bpm_max)
+            && min > max
+        {
+            return Err(format!("bpm_min {min} is above bpm_max {max}"));
+        }
+        for key in &self.keys {
+            if normalize_key(key).is_none() {
+                return Err(format!(
+                    "key '{key}' is not a 1d..12d or 1m..12m key"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One row of the collection, as the list shows it.
