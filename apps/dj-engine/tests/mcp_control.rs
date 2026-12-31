@@ -276,6 +276,263 @@ fn an_enabled_destructive_group_runs_the_tool() {
     );
 }
 
+// --- The destructive groups, one per group: refusal by default, then enablement and isolation.
+//
+// The gate is the whole point: a disabled group must refuse its tool before anything reaches the
+// engine (and the journal must carry the refusal), and an enabled group must let its own tool run
+// without opening another group. The enabled calls run against a private data folder
+// (XDG_DATA_HOME = temp), so nothing touches the user's index, mirror or model store.
+
+/// Spawn the control server with the engine seeing a private data folder.
+fn start_control_server_in_temp_store(
+    test: &str,
+    port: u16,
+    extra_config: &str,
+) -> (EngineGuard, u16) {
+    let dir = temp_dir(test);
+    let store = dir.join("store");
+    std::fs::create_dir_all(&store).expect("store dir");
+    let config = write_config(
+        &dir,
+        &format!(
+            "[mcp]\nmode = \"control\"\nbind = \"127.0.0.1\"\nport = {port}\n{extra_config}"
+        ),
+    );
+    let socket = dir.join("engine.sock");
+    let _ = std::fs::remove_file(&socket);
+    let child = Command::new(engine_bin())
+        .arg("--null-sink")
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--config")
+        .arg(&config)
+        .env("HAULER_IDLE_EXIT_MS", "0")
+        .env("XDG_DATA_HOME", &store)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("engine spawned");
+    let guard = EngineGuard::new(child, socket);
+    wait_port(port);
+    (guard, port)
+}
+
+fn call_tool(port: u16, name: &str, args: serde_json::Value) -> (u16, serde_json::Value) {
+    post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({ "name": name, "arguments": args }),
+        ),
+    )
+}
+
+/// Assert that a tool from a disabled group is refused before anything reaches the engine: a 400
+/// whose message names the group, and a journal entry that carries the same refusal.
+fn assert_refused_by_group(
+    port: u16,
+    name: &str,
+    args: serde_json::Value,
+    group: &str,
+) -> (u16, serde_json::Value) {
+    let (status, json) = call_tool(port, name, args);
+    assert_eq!(
+        status, 400,
+        "a disabled group must refuse: {json}"
+    );
+    let message = json["error"]["message"].as_str().expect("message");
+    assert!(
+        message.contains(group),
+        "the error must name the group: {message}"
+    );
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "resources/read",
+            serde_json::json!({ "uri": "hauler://audit" }),
+        ),
+    );
+    assert_eq!(status, 200);
+    let text = json["result"]["contents"][0]["text"]
+        .as_str()
+        .expect("text");
+    assert!(
+        text.contains(group),
+        "the journal must carry the refusal: {text}"
+    );
+    (status, json)
+}
+
+#[test]
+fn the_import_group_is_refused_by_default() {
+    let (_guard, port) = start_control_server("ref-import", PORT_BASE + 30, "");
+    assert_refused_by_group(
+        port,
+        "library.rescan",
+        serde_json::json!({ "roots": ["/tmp"] }),
+        "import",
+    );
+}
+
+#[test]
+fn the_analysis_group_is_refused_by_default() {
+    let (_guard, port) = start_control_server("ref-analysis", PORT_BASE + 31, "");
+    assert_refused_by_group(
+        port,
+        "library.edit_grid",
+        serde_json::json!({ "deck": "a", "path": "/tmp/none.wav", "edit": { "shift_frames": 0 } }),
+        "analysis",
+    );
+}
+
+#[test]
+fn the_playlists_group_is_refused_by_default() {
+    let (_guard, port) = start_control_server("ref-playlists", PORT_BASE + 32, "");
+    assert_refused_by_group(
+        port,
+        "library.playlists",
+        serde_json::json!({ "op": "delete", "playlist": 999 }),
+        "playlists",
+    );
+}
+
+#[test]
+fn the_models_group_is_refused_by_default() {
+    let (_guard, port) = start_control_server("ref-models", PORT_BASE + 33, "");
+    assert_refused_by_group(
+        port,
+        "library.model",
+        serde_json::json!({ "op": "delete", "variant": "small" }),
+        "models",
+    );
+}
+
+#[test]
+fn an_enabled_import_group_runs_without_opening_another_one() {
+    let (_guard, port) = start_control_server_in_temp_store(
+        "on-import",
+        PORT_BASE + 34,
+        "[mcp.destructive]\nimport = true\n",
+    );
+    // A private, empty root: the walk finds nothing and touches nothing outside the temp store.
+    let music = temp_dir("on-import").join("music");
+    std::fs::create_dir_all(&music).expect("music root");
+    let (status, json) = call_tool(
+        port,
+        "library.rescan",
+        serde_json::json!({ "roots": [music] }),
+    );
+    assert_eq!(status, 200, "an enabled group must run: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "the tool must not error: {json}"
+    );
+    // Enablement is per group: another destructive tool stays refused.
+    let (status, json) = call_tool(
+        port,
+        "library.model",
+        serde_json::json!({ "op": "delete", "variant": "small" }),
+    );
+    assert_eq!(status, 400, "another group must stay refused: {json}");
+    assert!(
+        json["error"]["message"].as_str().unwrap_or("").contains("models"),
+        "the refusal must name the models group: {json}"
+    );
+}
+
+#[test]
+fn an_enabled_analysis_group_runs_without_opening_another_one() {
+    let (_guard, port) = start_control_server_in_temp_store(
+        "on-analysis",
+        PORT_BASE + 35,
+        "[mcp.destructive]\nanalysis = true\n",
+    );
+    let (status, json) = call_tool(
+        port,
+        "library.edit_grid",
+        serde_json::json!({ "deck": "a", "path": "/tmp/none.wav", "edit": { "shift_frames": 0 } }),
+    );
+    assert_eq!(status, 200, "an enabled group must run: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "the tool must not error: {json}"
+    );
+    // Enablement is per group: another destructive tool stays refused.
+    let (status, json) = call_tool(
+        port,
+        "library.rescan",
+        serde_json::json!({ "roots": ["/tmp"] }),
+    );
+    assert_eq!(status, 400, "another group must stay refused: {json}");
+    assert!(
+        json["error"]["message"].as_str().unwrap_or("").contains("import"),
+        "the refusal must name the import group: {json}"
+    );
+}
+
+#[test]
+fn an_enabled_playlists_group_runs_without_opening_another_one() {
+    let (_guard, port) = start_control_server_in_temp_store(
+        "on-playlists",
+        PORT_BASE + 36,
+        "[mcp.destructive]\nplaylists = true\n",
+    );
+    // A playlist that cannot exist in a fresh private store: the delete is a safe no-op.
+    let (status, json) = call_tool(
+        port,
+        "library.playlists",
+        serde_json::json!({ "op": "delete", "playlist": 999 }),
+    );
+    assert_eq!(status, 200, "an enabled group must run: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "the tool must not error: {json}"
+    );
+    // Enablement is per group: another destructive tool stays refused.
+    let (status, json) = call_tool(
+        port,
+        "deck.cue_meta",
+        serde_json::json!({ "deck": "a", "slot": 0, "label": "intro" }),
+    );
+    assert_eq!(status, 400, "another group must stay refused: {json}");
+    assert!(
+        json["error"]["message"].as_str().unwrap_or("").contains("deck_metadata"),
+        "the refusal must name the deck_metadata group: {json}"
+    );
+}
+
+#[test]
+fn an_enabled_models_group_runs_without_opening_another_one() {
+    let (_guard, port) = start_control_server_in_temp_store(
+        "on-models",
+        PORT_BASE + 37,
+        "[mcp.destructive]\nmodels = true\n",
+    );
+    // The engine acknowledges the model command at once; the async removal touches only the
+    // private store. The gate is what this test asserts.
+    let (status, json) = call_tool(
+        port,
+        "library.model",
+        serde_json::json!({ "op": "delete", "variant": "small" }),
+    );
+    assert_eq!(status, 200, "an enabled group must run: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "the tool must not error: {json}"
+    );
+    // Enablement is per group: another destructive tool stays refused.
+    let (status, json) = call_tool(
+        port,
+        "library.rescan",
+        serde_json::json!({ "roots": ["/tmp"] }),
+    );
+    assert_eq!(status, 400, "another group must stay refused: {json}");
+    assert!(
+        json["error"]["message"].as_str().unwrap_or("").contains("import"),
+        "the refusal must name the import group: {json}"
+    );
+}
+
 #[test]
 fn invalid_arguments_are_refused_before_the_command_is_sent() {
     let (_guard, port) = start_control_server("invalid", PORT_BASE + 4, "");
