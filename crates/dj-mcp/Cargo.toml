@@ -1,0 +1,18 @@
+[package]
+name = "dj-mcp"
+description = "MCP server surface: JSON-RPC over Streamable HTTP, driving the engine through dj-bridge."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+dj-domain = { path = "../dj-domain" }
+dj-config = { path = "../dj-config" }
+serde.workspace = true
+serde_json.workspace = true
+tiny_http = "0.12"
+
+[lints]
+workspace = true
