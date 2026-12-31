@@ -1273,6 +1273,65 @@ pub fn control_tools() -> Vec<ToolSpec> {
             None,
             mutating_hint(None),
         ),
+        // --- scripts: the runtime the engine holds, loaded and driven by the MCP client.
+        spec(
+            "script.load",
+            "Load a script",
+            "Load (or replace) a declarative script: an ordered list of trigger -> actions from the shared vocabulary.",
+            false,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "json": {"type": "string"},
+                },
+                "required": ["json"],
+            }),
+            None,
+            mutating_hint(None),
+        ),
+        spec(
+            "script.start",
+            "Start a script",
+            "Start a loaded script: its events fire as the deck's play head reaches them.",
+            false,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "id": {"type": "string"} },
+                "required": ["id"],
+            }),
+            None,
+            mutating_hint(None),
+        ),
+        spec(
+            "script.stop",
+            "Stop a script",
+            "Stop a running script: events not yet fired never fire.",
+            false,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "id": {"type": "string"} },
+                "required": ["id"],
+            }),
+            None,
+            mutating_hint(None),
+        ),
+        spec(
+            "script.remove",
+            "Remove a script",
+            "Remove a script entirely; the engine forgets it.",
+            false,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "id": {"type": "string"} },
+                "required": ["id"],
+            }),
+            None,
+            mutating_hint(None),
+        ),
     ]
 }
 

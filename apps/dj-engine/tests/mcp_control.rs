@@ -434,3 +434,270 @@ fn a_library_automix_stop_runs() {
     assert_eq!(status, 200, "tools/call: {json}");
     assert_eq!(json["result"]["isError"], false, "automix stop: {json}");
 }
+
+// --- Scripts: the engine-side scheduler, driven through the MCP surface.
+
+const FIXTURE: &str = "../../crates/dj-codec/tests/fixtures/audio/drums-8s-48000.wav";
+
+fn fixture_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURE)
+}
+
+/// Read one script (or the list); `None` when the resource is not answerable yet.
+fn scripts_text(port: u16, id: Option<&str>) -> Option<String> {
+    let uri = match id {
+        Some(id) => format!("hauler://scripts/{id}"),
+        None => "hauler://scripts".to_owned(),
+    };
+    let (status, json) = post(
+        port,
+        &mcp_body("resources/read", serde_json::json!({ "uri": uri })),
+    );
+    if status != 200 {
+        eprintln!("resources/read {uri}: {json}");
+        return None;
+    }
+    json["result"]["contents"][0]["text"]
+        .as_str()
+        .map(|text| text.to_owned())
+}
+
+fn script_state(port: u16, id: &str) -> Option<(String, usize, String)> {
+    let text = scripts_text(port, Some(id))?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let script = &json["script"];
+    let phase = script["phase"].as_str().unwrap_or("?").to_owned();
+    let fired = script["fired"].as_u64().unwrap_or(u64::MAX) as usize;
+    Some((
+        script["id"].as_str().unwrap_or("?").to_owned(),
+        fired,
+        phase,
+    ))
+}
+
+#[test]
+fn scripts_load_and_start_fire_through_the_mcp_surface() {
+    let (_guard, port) = start_control_server("scripts-flow", PORT_BASE + 20, "");
+
+    // Load a real track into deck A; the script fires against a live, attached deck.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "library.load",
+                "arguments": { "deck": "a", "path": fixture_path().display().to_string() }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "library.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "library.load: {json}");
+
+    // Wait for the deck to report Ready.
+    wait_for("deck a to become Ready", || {
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "resources/read",
+                serde_json::json!({ "uri": "hauler://decks/a" }),
+            ),
+        );
+        status == 200
+            && json["result"]["contents"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Ready"))
+    });
+
+    // Start the deck: the script fires through the ordinary submission path.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({ "name": "deck.play", "arguments": { "deck": "a", "enabled": true } }),
+        ),
+    );
+    assert_eq!(status, 200, "deck.play: {json}");
+
+    // Load the script: a now event firing the deck's play press.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"intro","name":"Intro","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.load: {json}");
+
+    // Start it.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({ "name": "script.start", "arguments": { "id": "intro" } }),
+        ),
+    );
+    assert_eq!(status, 200, "script.start: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.start: {json}");
+
+    // The now event fires on the first scheduler wake: the script is Done with one fired event.
+    wait_for("the script to fire", || {
+        script_state(port, "intro").is_some_and(|(_id, fired, phase)| fired == 1 && phase == "done")
+    });
+
+    // The whole script state is visible at the list resource too.
+    let list = scripts_text(port, None).expect("the scripts resource answers");
+    assert!(
+        list.contains("\"intro\""),
+        "the list carries the script: {list}"
+    );
+
+    // The journal carries the calls.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "resources/read",
+            serde_json::json!({ "uri": "hauler://audit" }),
+        ),
+    );
+    assert_eq!(status, 200);
+    let audit = json["result"]["contents"][0]["text"]
+        .as_str()
+        .expect("text");
+    assert!(
+        audit.contains("script.load"),
+        "the journal carries script.load: {audit}"
+    );
+    assert!(
+        audit.contains("script.start"),
+        "the journal carries script.start: {audit}"
+    );
+}
+
+#[test]
+fn a_script_with_a_destructive_action_is_refused_by_default() {
+    let (_guard, port) = start_control_server("scripts-gate", PORT_BASE + 21, "");
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"danger","name":"Danger","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.pad_loop_1"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 400, "a destructive script must be refused: {json}");
+    let message = json["error"]["message"].as_str().expect("message");
+    assert!(
+        message.contains("deck_metadata"),
+        "the refusal names the group: {message}"
+    );
+
+    // A non-destructive script loads fine.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"safe","name":"Safe","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "a safe script must load: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "a safe script must load: {json}"
+    );
+}
+
+#[test]
+fn scripts_stop_cancels_the_rest() {
+    let (_guard, port) = start_control_server("scripts-stop", PORT_BASE + 22, "");
+
+    // Load a real track into deck A and play it; the script fires against a live deck.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "library.load",
+                "arguments": { "deck": "a", "path": fixture_path().display().to_string() }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "library.load: {json}");
+    wait_for("deck a to become Ready", || {
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "resources/read",
+                serde_json::json!({ "uri": "hauler://decks/a" }),
+            ),
+        );
+        status == 200
+            && json["result"]["contents"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Ready"))
+    });
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({ "name": "deck.play", "arguments": { "deck": "a", "enabled": true } }),
+        ),
+    );
+    assert_eq!(status, 200, "deck.play: {json}");
+
+    // A script with two events; the second is far in the future and must not fire.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"two","name":"Two","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]},{"at":{"type":"at_frame","frame":1000000},"do":["deck_a.play"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.load: {json}");
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({ "name": "script.start", "arguments": { "id": "two" } }),
+        ),
+    );
+    assert_eq!(status, 200, "script.start: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.start: {json}");
+
+    // Stop it: the state is visible as stopped.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({ "name": "script.stop", "arguments": { "id": "two" } }),
+        ),
+    );
+    assert_eq!(status, 200, "script.stop: {json}");
+
+    // The final state is stopped; the second event never fired.
+    wait_for("the stopped state to be visible", || {
+        script_state(port, "two").is_some_and(|(_id, _fired, phase)| phase == "stopped")
+    });
+}

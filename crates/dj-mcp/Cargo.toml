@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 dj-bridge = { path = "../dj-bridge" }
+dj-controller-core = { path = "../dj-controller-core" }
 dj-domain = { path = "../dj-domain" }
 dj-config = { path = "../dj-config" }
 serde.workspace = true

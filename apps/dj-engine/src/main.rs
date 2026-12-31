@@ -319,7 +319,7 @@ fn ensure_mcp_token(
                 }
                 None => {
                     dj_engine::log::warn(
-                        "MCP token generated for this run only: there is no settings file to save it to".to_string(),
+                        "MCP token generated for this run only: there is no settings file to save it to",
                     );
                 }
             }
@@ -2691,171 +2691,17 @@ fn run(argv: &[String]) -> Result<(), String> {
         std::thread::spawn(move || {
             let mut last_snapshot = String::new();
             while !stop.load(Ordering::Relaxed) {
-                let mut wake_at: Option<std::time::Instant> = None;
-                let mut states_changed = false;
-                let running: Vec<usize> = {
-                    let registry = script_registry
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner());
-                    registry.running()
-                };
-                for index in running {
-                    // Clone what the resolution needs out of the entry without holding the lock across
-                    // the dispatch — the dispatch sends on the submission channel, which is a blocking
-                    // operation the publish thread may wait on.
-                    let (script_id, deck_id, next) = {
-                        let mut registry = script_registry
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner());
-                        let Some(entry) = registry.get_mut(index) else { continue };
-                        let Some((_at, event)) = entry.next_event() else { continue };
-                        (
-                            entry.script.id.clone(),
-                            entry.script.deck,
-                            Some((event.at.clone(), event.actions.clone())),
-                        )
-                    };
-                    let Some((trigger, _actions)) = next else { continue };
-                    let Some(deck_id) = deck_id else { continue };
-                    let index_deck = deck_id.index();
-                    let Some(view) = script_cells.deck_view(index_deck) else {
-                        // The anchor deck is gone: the script cannot fire honestly, and it does not get
-                        // the benefit of the doubt.
-                        let mut registry = script_registry
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner());
-                        if let Some(entry) = registry.get_mut(index)
-                            && entry.script.id == script_id
-                        {
-                            entry.fail(format!("grid_or_marker_lost: deck {:?} is not in the engine", deck_id));
-                            states_changed = true;
-                        }
-                        continue;
-                    };
-                    if !view.attached {
-                        // The anchor deck lost its source (ejected): the script cannot fire honestly.
-                        let mut registry = script_registry
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner());
-                        if let Some(entry) = registry.get_mut(index)
-                            && entry.script.id == script_id
-                        {
-                            entry.fail(format!("grid_or_marker_lost: deck {:?} is not attached", deck_id));
-                            states_changed = true;
-                        }
-                        continue;
-                    }
-                    let grid = script_grids
-                        .lock()
-                        .ok()
-                        .and_then(|grids| grids.get(index_deck).cloned().flatten());
-                    let source_rate = script_rates
-                        .lock()
-                        .ok()
-                        .and_then(|rates| rates.get(index_deck).copied())
-                        .unwrap_or(0);
-                    let clock = script_cells.clock();
-                    let forward = view.playing && view.attached && !view.reverse;
-                    let step = if forward && view.tempo_ratio > 0.0 && source_rate > 0 {
-                        view.tempo_ratio * f64::from(source_rate) / f64::from(rate)
-                    } else {
-                        0.0
-                    };
-                    let ctx = dj_automation::TriggerContext {
-                        frame: view.frame,
-                        source_rate,
-                        output_rate: rate,
-                        clock,
-                        playing: forward,
-                        grid,
-                        hotcues: view.hotcues,
-                        loop_region: view.loop_region,
-                        range_start: view.range_start,
-                        range_stop: view.range_stop,
-                        step,
-                    };
-                    // Decide what the next event means right now.
-                    let target = dj_automation::resolve(&trigger, &ctx);
-                    match target {
-                        Ok(target) => {
-                            if dj_automation::due(&target, clock) {
-                                // Fire it: the same resolve-and-submit path a pad's press takes.
-                                let mut registry = script_registry
-                                    .lock()
-                                    .unwrap_or_else(|error| error.into_inner());
-                                let Some(entry) = registry.get_mut(index) else { continue };
-                                if entry.script.id != script_id { continue; }
-                                if let Some(fired) = entry.fire_due(&ctx) {
-                                    let mut state = script_cells.action_state();
-                                    state.browser_cursor = String::new();
-                                    state.browser_open = false;
-                                    for action in fired {
-                                        let Some(parsed) =
-                                            dj_controller_core::Action::parse(&action)
-                                        else {
-                                            continue;
-                                        };
-                                        let resolved =
-                                            dj_controller_core::resolve(parsed, &state);
-                                        for command in resolved {
-                                            let (reply, _answer) =
-                                                std::sync::mpsc::channel();
-                                            let _ = script_submissions.send(
-                                                dj_engine::Submission {
-                                                    command: dj_engine::scheduled_now(0, command),
-                                                    reply,
-                                                },
-                                            );
-                                        }
-                                    }
-                                    states_changed = true;
-                                }
-                            } else {
-                                // Wait for the deadline: the nearest target among the running scripts.
-                                let deadline = std::time::Instant::now()
-                                    + std::time::Duration::from_nanos(
-                                        ((target.effective_sample - clock) as u64).saturating_mul(1_000_000_000)
-                                            / u64::from(rate),
-                                    );
-                                wake_at = Some(wake_at.map_or(deadline, |current: std::time::Instant| current.min(deadline)));
-                            }
-                        }
-                        Err(dj_automation::Skipped::NotPlaying) => {
-                            // The deck is not moving — a pause, a hold on the platter, a reverse: the
-                            // events wait for the next Play, and the script waits with them. Not an
-                            // accident: the deck is still here and the target is still reachable
-                            // once the deck moves.
-                            let wake = std::time::Instant::now() + std::time::Duration::from_millis(2);
-                            wake_at = Some(wake_at.map_or(wake, |current: std::time::Instant| current.min(wake)));
-                        }
-                        Err(_) => {
-                            // The target is unreachable on this deck (no grid, no cue, no loop, no
-                            // range): record the skip, keep the script alive.
-                            let mut registry = script_registry
-                                .lock()
-                                .unwrap_or_else(|error| error.into_inner());
-                            if let Some(entry) = registry.get_mut(index)
-                                && entry.script.id == script_id
-                            {
-                                entry.skip_next();
-                                states_changed = true;
-                            }
-                        }
-                    }
-                }
-                if states_changed {
-                    let registry = script_registry
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner());
-                    let states = registry.states();
-                    let rendered = serde_json::to_string(&states).unwrap_or_default();
-                    if rendered != last_snapshot {
-                        last_snapshot = rendered;
-                        script_cells.set_scripts(states);
-                    }
-                }
+                let report = dj_engine::scheduler_wake(
+                    &script_registry,
+                    &script_cells,
+                    &script_grids,
+                    &script_rates,
+                    &script_submissions,
+                    rate,
+                    &mut last_snapshot,
+                );
                 // Sleep until the earliest deadline, or a short beat when everything is already due.
-                let wait = match wake_at {
+                let wait = match report.wake {
                     Some(wake) => {
                         let now = std::time::Instant::now();
                         if wake > now {
@@ -4726,13 +4572,36 @@ fn serve_client(
                                                 .lock()
                                                 .unwrap_or_else(|error| error.into_inner());
                                             let id = script.id.clone();
-                                            registry.load(script);
-                                            work.cells.set_scripts(registry.states());
-                                            dj_engine::log::info(format!("script {id} loaded"));
-                                            dj_domain::Ack::applied(command_id, 0)
+                                            // The engine holds a handful of trigger tables, not a program:
+                                            // loading a new script over the limit replaces the oldest one,
+                                            // and the answer says so.
+                                            let existed = registry
+                                                .states()
+                                                .iter()
+                                                .any(|state| state.id == id);
+                                            if !existed
+                                                && registry.states().len()
+                                                    >= dj_automation::MAX_SCRIPTS
+                                            {
+                                                dj_engine::log::warn(format!(
+                                                    "script refused: the engine holds {} scripts",
+                                                    dj_automation::MAX_SCRIPTS
+                                                ));
+                                                dj_domain::Ack::rejected(
+                                                    command_id,
+                                                    dj_domain::RejectReason::InvalidValue,
+                                                )
+                                            } else {
+                                                registry.load(script);
+                                                work.cells.set_scripts(registry.states());
+                                                dj_engine::log::info(format!("script {id} loaded"));
+                                                dj_domain::Ack::applied(command_id, 0)
+                                            }
                                         }
                                         Err(error) => {
-                                            dj_engine::log::warn(format!("script refused: {error}"));
+                                            dj_engine::log::warn(format!(
+                                                "script refused: {error}"
+                                            ));
                                             dj_domain::Ack::rejected(
                                                 command_id,
                                                 dj_domain::RejectReason::InvalidValue,

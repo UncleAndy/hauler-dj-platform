@@ -3236,7 +3236,6 @@ pub struct TriggerTarget {
     pub effective_sample: u64,
 }
 
-
 /// Read-only state published to the UI and controllers (DJP-ARCH-004).
 ///
 /// `revision` grows monotonically and `epoch` changes when the engine restarts, so a

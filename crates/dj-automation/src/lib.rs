@@ -8,15 +8,28 @@
 // Nothing here knows about the graph, a socket, or a thread. The scheduler (in `apps/dj-engine`) does the timing;
 // this crate says what a trigger means and what it costs to reach it.
 
-use dj_domain::{
-    BeatGrid, Script, Trigger, TriggerTarget,
-};
+use dj_domain::{BeatGrid, Script, Trigger, TriggerTarget};
+
+/// The largest script JSON the engine will hold: a document is a trigger table, not a file.
+pub const MAX_JSON_BYTES: usize = 64 * 1024;
+
+/// The largest event list a script may carry: a script is a sequence of trigger -> action pairs,
+/// not a program.
+pub const MAX_EVENTS: usize = 256;
+
+/// The largest number of scripts the engine will hold at once: a handful of trigger tables,
+/// not a program.
+pub const MAX_SCRIPTS: usize = 32;
 
 /// Why a script could not be loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptError {
     /// The JSON did not parse.
     MalformedJson(String),
+    /// The JSON is larger than the engine will hold.
+    JsonTooLarge { bytes: usize, max: usize },
+    /// A script carries more events than the engine will hold.
+    TooManyEvents { events: usize, max: usize },
     /// The id is missing or empty.
     EmptyId,
     /// The deck is missing: a trigger fires on a deck, and an event with no deck is refused.
@@ -35,6 +48,15 @@ impl std::fmt::Display for ScriptError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ScriptError::MalformedJson(message) => write!(f, "malformed script JSON: {message}"),
+            ScriptError::JsonTooLarge { bytes, max } => {
+                write!(f, "script JSON is {bytes} bytes, over the {max} byte limit")
+            }
+            ScriptError::TooManyEvents { events, max } => {
+                write!(
+                    f,
+                    "script holds {events} events, over the {max} event limit"
+                )
+            }
             ScriptError::EmptyId => write!(f, "the script has no id"),
             ScriptError::MissingDeck => write!(f, "the script names no deck"),
             ScriptError::EmptyEvents => write!(f, "the script holds no events"),
@@ -42,10 +64,16 @@ impl std::fmt::Display for ScriptError {
                 write!(f, "event {index} names no action")
             }
             ScriptError::UnknownAction { event, action } => {
-                write!(f, "event {event} names an action the vocabulary does not know: {action}")
+                write!(
+                    f,
+                    "event {event} names an action the vocabulary does not know: {action}"
+                )
             }
             ScriptError::InvalidTrigger { event, reason } => {
-                write!(f, "event {event} has a trigger that cannot be reached: {reason}")
+                write!(
+                    f,
+                    "event {event} has a trigger that cannot be reached: {reason}"
+                )
             }
         }
     }
@@ -58,6 +86,12 @@ impl std::error::Error for ScriptError {}
 /// The parse is the validation: a malformed document is refused, and a document that parses is still checked —
 /// a typo in an action name must be an error at load, not a silent dead event.
 pub fn parse(json: &str) -> Result<Script, ScriptError> {
+    if json.len() > MAX_JSON_BYTES {
+        return Err(ScriptError::JsonTooLarge {
+            bytes: json.len(),
+            max: MAX_JSON_BYTES,
+        });
+    }
     let script: Script = serde_json::from_str(json)
         .map_err(|error| ScriptError::MalformedJson(error.to_string()))?;
     validate(&script)?;
@@ -74,6 +108,12 @@ pub fn validate(script: &Script) -> Result<(), ScriptError> {
     }
     if script.events.is_empty() {
         return Err(ScriptError::EmptyEvents);
+    }
+    if script.events.len() > MAX_EVENTS {
+        return Err(ScriptError::TooManyEvents {
+            events: script.events.len(),
+            max: MAX_EVENTS,
+        });
     }
     for (index, event) in script.events.iter().enumerate() {
         if event.actions.is_empty() {
@@ -321,7 +361,8 @@ impl ScriptRun {
 
     /// Whether the script has any events left.
     pub fn pending(&self) -> bool {
-        self.next_event.is_some_and(|index| index < self.script.events.len())
+        self.next_event
+            .is_some_and(|index| index < self.script.events.len())
     }
 
     /// Start the run: the script becomes running and the first event is due.
@@ -347,19 +388,12 @@ impl ScriptRun {
     /// Fire the first event that is due: resolve it and mark it fired, or skip it, or fail it.
     ///
     /// Returns the actions of the event that fired, in order, or `None` when nothing fired this wake.
-    pub fn fire_due(
-        &mut self,
-        ctx: &TriggerContext,
-    ) -> Option<Vec<String>> {
+    pub fn fire_due(&mut self, ctx: &TriggerContext) -> Option<Vec<String>> {
         if self.phase != dj_domain::ScriptPhase::Running {
             return None;
         }
-        let (at, actions) = {
-            let Some((_index, event)) = self.next_event() else {
-                return None;
-            };
-            (event.at.clone(), event.actions.clone())
-        };
+        let (_index, event) = self.next_event()?;
+        let (at, actions) = (event.at.clone(), event.actions.clone());
         match resolve(&at, ctx) {
             Ok(target) => {
                 if target.frame > ctx.frame && target.effective_sample > ctx.clock {
@@ -412,6 +446,7 @@ pub fn due(target: &TriggerTarget, clock: u64) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use dj_domain::{ScriptEvent, Trigger};
@@ -446,7 +481,8 @@ mod tests {
 
     #[test]
     fn parse_refuses_missing_deck() {
-        let value = r#"{"id":"x","name":"x","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        let value =
+            r#"{"id":"x","name":"x","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
         assert!(matches!(parse(value), Err(ScriptError::MissingDeck)));
     }
 
@@ -459,13 +495,19 @@ mod tests {
     #[test]
     fn parse_refuses_unknown_action() {
         let value = r#"{"id":"x","name":"x","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.teleport"]}]}"#;
-        assert!(matches!(parse(value), Err(ScriptError::UnknownAction { .. })));
+        assert!(matches!(
+            parse(value),
+            Err(ScriptError::UnknownAction { .. })
+        ));
     }
 
     #[test]
     fn parse_refuses_out_of_range_trigger() {
         let value = r#"{"id":"x","name":"x","deck":"A","events":[{"at":{"type":"beat","beat":0.5},"do":["deck_a.play"]}]}"#;
-        assert!(matches!(parse(value), Err(ScriptError::InvalidTrigger { .. })));
+        assert!(matches!(
+            parse(value),
+            Err(ScriptError::InvalidTrigger { .. })
+        ));
     }
 
     #[test]
@@ -550,8 +592,14 @@ mod tests {
             range_stop: None,
             step: 1.0,
         };
-        assert!(matches!(resolve(&Trigger::Beat { beat: 4.0 }, &ctx), Err(Skipped::NoGrid)));
-        assert!(matches!(resolve(&Trigger::Bar { bar: 2.0 }, &ctx), Err(Skipped::NoGrid)));
+        assert!(matches!(
+            resolve(&Trigger::Beat { beat: 4.0 }, &ctx),
+            Err(Skipped::NoGrid)
+        ));
+        assert!(matches!(
+            resolve(&Trigger::Bar { bar: 2.0 }, &ctx),
+            Err(Skipped::NoGrid)
+        ));
     }
 
     #[test]
@@ -569,8 +617,14 @@ mod tests {
             range_stop: None,
             step: 1.0,
         };
-        assert!(matches!(resolve(&Trigger::LoopStart, &ctx), Err(Skipped::NoLoop)));
-        assert!(matches!(resolve(&Trigger::LoopEnd, &ctx), Err(Skipped::NoLoop)));
+        assert!(matches!(
+            resolve(&Trigger::LoopStart, &ctx),
+            Err(Skipped::NoLoop)
+        ));
+        assert!(matches!(
+            resolve(&Trigger::LoopEnd, &ctx),
+            Err(Skipped::NoLoop)
+        ));
     }
 
     #[test]
@@ -588,8 +642,14 @@ mod tests {
             range_stop: None,
             step: 1.0,
         };
-        assert!(matches!(resolve(&Trigger::RangeStart, &ctx), Err(Skipped::NoRange)));
-        assert!(matches!(resolve(&Trigger::RangeStop, &ctx), Err(Skipped::NoRange)));
+        assert!(matches!(
+            resolve(&Trigger::RangeStart, &ctx),
+            Err(Skipped::NoRange)
+        ));
+        assert!(matches!(
+            resolve(&Trigger::RangeStop, &ctx),
+            Err(Skipped::NoRange)
+        ));
     }
 
     #[test]
@@ -607,7 +667,10 @@ mod tests {
             range_stop: None,
             step: 1.0,
         };
-        assert!(matches!(resolve(&Trigger::Cue { slot: 1 }, &ctx), Err(Skipped::NoCue)));
+        assert!(matches!(
+            resolve(&Trigger::Cue { slot: 1 }, &ctx),
+            Err(Skipped::NoCue)
+        ));
     }
 
     #[test]
@@ -657,7 +720,10 @@ mod tests {
 
     #[test]
     fn run_waits_for_a_future_event() {
-        let mut run = ScriptRun::new(script(vec![event(Trigger::AtFrame { frame: 200 }, &["deck_a.play"])]));
+        let mut run = ScriptRun::new(script(vec![event(
+            Trigger::AtFrame { frame: 200 },
+            &["deck_a.play"],
+        )]));
         run.start();
         let ctx = TriggerContext {
             frame: 100,

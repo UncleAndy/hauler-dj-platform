@@ -15,8 +15,8 @@ use dj_domain::{
     Ack, AckStatus, AutoMixOp, CollectionOrder, CollectionQuery, CollectionSort, CrossfaderCurve,
     CueAction, DeckId, DjCommand, DuplicateAnswer, EqBand, FrameRange, FxKind, FxPatch, GridEdit,
     ModelOp, PanelSide, PlaylistAdd, PlaylistEnergySegment, PlaylistOp, PlaylistPlanRequest,
-    PlaylistQuery, PointAction, PreviewAction, RangePoint, ScheduledCommand, Snapshot, SourceFrame,
-    SyncMode,
+    PlaylistQuery, PointAction, PreviewAction, RangePoint, ScheduledCommand, ScriptOp, Snapshot,
+    SourceFrame, SyncMode,
 };
 use serde_json::{Value, json};
 
@@ -288,6 +288,18 @@ impl EnginePort for BridgeEngine {
                 uri_template: None,
             },
             Resource {
+                uri: "hauler://scripts".to_owned(),
+                name: "Scripts".to_owned(),
+                mime_type: Some("application/json".to_owned()),
+                uri_template: None,
+            },
+            Resource {
+                uri: "hauler://scripts/{id}".to_owned(),
+                name: "One script".to_owned(),
+                mime_type: Some("application/json".to_owned()),
+                uri_template: Some("hauler://scripts/{id}".to_owned()),
+            },
+            Resource {
                 uri: "hauler://library/playlists/{id}".to_owned(),
                 name: "One playlist".to_owned(),
                 mime_type: Some("application/json".to_owned()),
@@ -385,6 +397,40 @@ impl EnginePort for BridgeEngine {
                 Ok(json!({ "model": snapshot.model }))
             }
             "hauler://audit" => Ok(self.audit_json()),
+            "hauler://scripts" => {
+                let snapshot = self.snapshot().ok_or_else(|| {
+                    McpError::new(
+                        crate::protocol::INTERNAL,
+                        "engine has not published a snapshot yet",
+                        503,
+                    )
+                })?;
+                Ok(json!({ "scripts": snapshot.scripts }))
+            }
+            _ if uri.starts_with("hauler://scripts/") => {
+                let id = uri.trim_start_matches("hauler://scripts/");
+                let id = percent_decode(id);
+                let snapshot = self.snapshot().ok_or_else(|| {
+                    McpError::new(
+                        crate::protocol::INTERNAL,
+                        "engine has not published a snapshot yet",
+                        503,
+                    )
+                })?;
+                let script = snapshot
+                    .scripts
+                    .iter()
+                    .find(|script| script.id == id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        McpError::new(
+                            crate::protocol::INVALID_PARAMS,
+                            format!("unknown script {id:?}"),
+                            404,
+                        )
+                    })?;
+                Ok(json!({ "script": script }))
+            }
             "hauler://settings" => Ok(self.redacted_settings()),
             _ if uri.starts_with("hauler://decks/") => {
                 let id = uri
@@ -467,6 +513,31 @@ impl EnginePort for BridgeEngine {
         self.record_audit(name, &args, outcome);
         result
     }
+}
+
+/// The destructive group a script would carry, if any.
+///
+/// The shared action vocabulary carries exactly one destructive action: the pad loop, which writes the
+/// loop into the track metadata (the `deck_metadata` group). The names are parsed with the same parser
+/// the press path uses; an unknown name is skipped here and refused by the engine at load.
+fn script_destructive_group(json: &str) -> Option<&'static str> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let events = value.get("events")?.as_array()?;
+    for event in events {
+        let actions = event.get("do")?.as_array()?;
+        for action in actions {
+            let Some(name) = action.as_str() else {
+                continue;
+            };
+            let Some(parsed) = dj_controller_core::Action::parse(name) else {
+                continue;
+            };
+            if matches!(parsed, dj_controller_core::Action::DeckPadLoop { .. }) {
+                return Some("deck_metadata");
+            }
+        }
+    }
+    None
 }
 
 impl BridgeEngine {
@@ -846,6 +917,26 @@ impl BridgeEngine {
             "mixer.cue_mix" => Ok(DjCommand::SetCueMix {
                 mix: arg_f64(args, "mix")? as f32,
             }),
+            "script.load" => Ok(DjCommand::Script {
+                op: ScriptOp::Load {
+                    json: arg_str(args, "json")?.to_owned(),
+                },
+            }),
+            "script.start" => Ok(DjCommand::Script {
+                op: ScriptOp::Start {
+                    id: arg_str(args, "id")?.to_owned(),
+                },
+            }),
+            "script.stop" => Ok(DjCommand::Script {
+                op: ScriptOp::Stop {
+                    id: arg_str(args, "id")?.to_owned(),
+                },
+            }),
+            "script.remove" => Ok(DjCommand::Script {
+                op: ScriptOp::Remove {
+                    id: arg_str(args, "id")?.to_owned(),
+                },
+            }),
             "library.playlists" => self.build_playlist_command(args),
             "deck.cue_meta" => Ok(DjCommand::SetCueMeta {
                 deck: parse_deck(args, "deck")?,
@@ -1199,6 +1290,13 @@ impl BridgeEngine {
                 }
                 _ => None,
             };
+        }
+        if name == "script.load" {
+            // The script's actions are checked by the same rules as any other destructive tool:
+            // only the pad-loop action writes metadata, so only it is gated — an unknown name is not
+            // the gate's business; the engine refuses the script when it loads.
+            let json = args.get("json").and_then(Value::as_str)?;
+            return script_destructive_group(json);
         }
         crate::tools::tools_for(self.config.mcp.mode)
             .into_iter()

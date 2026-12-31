@@ -45,7 +45,10 @@ impl ScriptRegistry {
 
     /// Start a loaded script. Returns the phase it was in before the start, or `None` when the id is unknown.
     pub fn start(&mut self, id: &str) -> Option<dj_domain::ScriptPhase> {
-        let entry = self.entries.iter_mut().find(|entry| entry.script.id == id)?;
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.script.id == id)?;
         let before = entry.phase;
         entry.start();
         Some(before)
@@ -6918,4 +6921,196 @@ mod browser_toggle_tests {
         cells.set_browser_open(was);
         assert_eq!(cells.browser_open(), was);
     }
+}
+
+/// The scheduler's one wake: resolve each running script's next event against the deck it anchors on,
+/// fire it through the ordinary submission path, and report when to wake again.
+///
+/// This is the whole scheduler, minus the thread: the engine's main loop calls it on a timer, and tests
+/// call it directly against a registry with a known deck. The engine never fires an event from the audio
+/// thread — a script's actions go out as ordinary submissions, clamped to the next block, exactly like a
+/// pad's press.
+///
+/// The wake is idempotent: a script with nothing due leaves the registry untouched and just says when to
+/// look again.
+pub fn scheduler_wake(
+    registry: &std::sync::Arc<std::sync::Mutex<ScriptRegistry>>,
+    cells: &std::sync::Arc<StateCells>,
+    grids: &std::sync::Arc<std::sync::Mutex<Vec<Option<dj_domain::BeatGrid>>>>,
+    rates: &std::sync::Arc<std::sync::Mutex<Vec<u32>>>,
+    submissions: &std::sync::mpsc::Sender<Submission>,
+    output_rate: u32,
+    last_snapshot: &mut String,
+) -> WakeReport {
+    use std::time::Instant;
+
+    let mut wake_at: Option<Instant> = None;
+    let mut states_changed = false;
+    let running: Vec<usize> = {
+        let registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+        registry.running()
+    };
+    for index in running {
+        // Clone what the resolution needs out of the entry without holding the lock across the
+        // dispatch — the dispatch sends on the submission channel, which is a blocking operation.
+        let (script_id, deck_id, next) = {
+            let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+            let Some(entry) = registry.get_mut(index) else {
+                continue;
+            };
+            let Some((_at, event)) = entry.next_event() else {
+                continue;
+            };
+            (
+                entry.script.id.clone(),
+                entry.script.deck,
+                Some((event.at.clone(), event.actions.clone())),
+            )
+        };
+        let Some((trigger, _actions)) = next else {
+            continue;
+        };
+        let Some(deck_id) = deck_id else {
+            continue;
+        };
+        let index_deck = deck_id.index();
+        let Some(view) = cells.deck_view(index_deck) else {
+            // The anchor deck is gone: the script cannot fire honestly, and it does not get the
+            // benefit of the doubt.
+            let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(entry) = registry.get_mut(index)
+                && entry.script.id == script_id
+            {
+                entry.fail(format!(
+                    "grid_or_marker_lost: deck {deck_id:?} is not in the engine"
+                ));
+                states_changed = true;
+            }
+            continue;
+        };
+        if !view.attached {
+            // The anchor deck lost its source (ejected): the script cannot fire honestly.
+            let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(entry) = registry.get_mut(index)
+                && entry.script.id == script_id
+            {
+                entry.fail(format!(
+                    "grid_or_marker_lost: deck {deck_id:?} is not attached"
+                ));
+                states_changed = true;
+            }
+            continue;
+        }
+        let grid = grids
+            .lock()
+            .ok()
+            .and_then(|grids| grids.get(index_deck).cloned().flatten());
+        let source_rate = rates
+            .lock()
+            .ok()
+            .and_then(|rates| rates.get(index_deck).copied())
+            .unwrap_or(0);
+        let clock = cells.clock();
+        let forward = view.playing && view.attached && !view.reverse;
+        let step = if forward && view.tempo_ratio > 0.0 && source_rate > 0 {
+            view.tempo_ratio * f64::from(source_rate) / f64::from(output_rate)
+        } else {
+            0.0
+        };
+        let ctx = dj_automation::TriggerContext {
+            frame: view.frame,
+            source_rate,
+            output_rate,
+            clock,
+            playing: forward,
+            grid,
+            hotcues: view.hotcues,
+            loop_region: view.loop_region,
+            range_start: view.range_start,
+            range_stop: view.range_stop,
+            step,
+        };
+        // Decide what the next event means right now.
+        match dj_automation::resolve(&trigger, &ctx) {
+            Ok(target) => {
+                if dj_automation::due(&target, clock) {
+                    // Fire it: the same resolve-and-submit path a pad's press takes.
+                    let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+                    let Some(entry) = registry.get_mut(index) else {
+                        continue;
+                    };
+                    if entry.script.id != script_id {
+                        continue;
+                    }
+                    if let Some(fired) = entry.fire_due(&ctx) {
+                        let mut state = cells.action_state();
+                        state.browser_cursor = String::new();
+                        state.browser_open = false;
+                        for action in fired {
+                            let Some(parsed) = dj_controller_core::Action::parse(&action) else {
+                                continue;
+                            };
+                            let resolved = dj_controller_core::resolve(parsed, &state);
+                            for command in resolved {
+                                let (reply, _answer) = std::sync::mpsc::channel();
+                                let _ = submissions.send(Submission {
+                                    command: scheduled_now(0, command),
+                                    reply,
+                                });
+                            }
+                        }
+                        states_changed = true;
+                    }
+                } else {
+                    // Wait for the deadline: the nearest target among the running scripts.
+                    let deadline = Instant::now()
+                        + std::time::Duration::from_nanos(
+                            (target.effective_sample - clock).saturating_mul(1_000_000_000)
+                                / u64::from(output_rate),
+                        );
+                    wake_at =
+                        Some(wake_at.map_or(deadline, |current: Instant| current.min(deadline)));
+                }
+            }
+            Err(dj_automation::Skipped::NotPlaying) => {
+                // The deck is not moving — a pause, a hold on the platter, a reverse: the events wait
+                // for the next Play, and the script waits with them. Not an accident.
+                let wake = Instant::now() + std::time::Duration::from_millis(2);
+                wake_at = Some(wake_at.map_or(wake, |current: Instant| current.min(wake)));
+            }
+            Err(_) => {
+                // The target is unreachable on this deck (no grid, no cue, no loop, no range):
+                // record the skip, keep the script alive.
+                let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+                if let Some(entry) = registry.get_mut(index)
+                    && entry.script.id == script_id
+                {
+                    entry.skip_next();
+                    states_changed = true;
+                }
+            }
+        }
+    }
+    if states_changed {
+        let registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+        let states = registry.states();
+        let rendered = serde_json::to_string(&states).unwrap_or_default();
+        if rendered != *last_snapshot {
+            *last_snapshot = rendered;
+            cells.set_scripts(states);
+        }
+    }
+    WakeReport {
+        wake: wake_at,
+        states_changed,
+    }
+}
+
+/// What one scheduler wake did: the next wake deadline, and whether the states moved.
+#[derive(Debug, Clone)]
+pub struct WakeReport {
+    /// The earliest deadline among the running scripts, when the script has nothing due now.
+    pub wake: Option<std::time::Instant>,
+    /// Whether any script changed this wake.
+    pub states_changed: bool,
 }

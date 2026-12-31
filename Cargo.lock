@@ -804,6 +804,7 @@ version = "0.4.0"
 dependencies = [
  "dj-bridge",
  "dj-config",
+ "dj-controller-core",
  "dj-domain",
  "serde",
  "serde_json",
