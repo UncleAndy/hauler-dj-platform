@@ -7,6 +7,7 @@
 pub mod auth;
 pub mod bridge;
 pub mod protocol;
+pub mod tools;
 pub mod transport;
 pub mod validate;
 
@@ -56,6 +57,34 @@ pub trait EnginePort: Send + Sync {
     fn read_resource(&self, uri: &str) -> Result<Value, McpError>;
     /// The tools offered in the given mode, sorted by name.
     fn tools(&self, mode: McpMode) -> Vec<ToolSpec>;
+    /// Execute one tool with validated arguments.
+    fn call_tool(&self, name: &str, args: Value) -> Result<Value, ToolError>;
+}
+
+/// What a tool call can fail with, from the engine's side of the interface.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolError {
+    /// There is no tool with this name in this mode.
+    UnknownTool(String),
+    /// The arguments do not hold together (separate from JSON Schema rejection, which is answered
+    /// before the port is reached).
+    Params(String),
+    /// The engine refused the command or the engine could not answer it.
+    Engine(String),
+}
+
+impl ToolError {
+    pub fn unknown_tool(name: impl Into<String>) -> Self {
+        Self::UnknownTool(name.into())
+    }
+
+    pub fn params(message: impl Into<String>) -> Self {
+        Self::Params(message.into())
+    }
+
+    pub fn engine(message: impl Into<String>) -> Self {
+        Self::Engine(message.into())
+    }
 }
 
 /// Crate-level error: a request cannot be fulfilled, with the reason and an HTTP status.

@@ -43,6 +43,14 @@ pub fn validate(schema: &serde_json::Value, args: &serde_json::Value) -> Result<
         return Err(format!("value {value} is above maximum {maximum}"));
     }
 
+    if let Some(items) = schema.get("items")
+        && let Some(array) = args.as_array()
+    {
+        for element in array {
+            validate(items, element)?;
+        }
+    }
+
     if let Some(object) = args.as_object() {
         let properties = schema
             .get("properties")

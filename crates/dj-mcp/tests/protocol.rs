@@ -92,6 +92,15 @@ impl dj_mcp::EnginePort for FakeEngine {
             ))),
         }
     }
+
+    fn call_tool(&self, name: &str, args: serde_json::Value) -> Result<serde_json::Value, dj_mcp::ToolError> {
+        let _ = args;
+        match name {
+            "hauler.state.get" => Ok(serde_json::json!({ "is_playing": true })),
+            "hauler.deck.enter_sync" => Ok(serde_json::json!({ "synced": true })),
+            _ => Err(dj_mcp::ToolError::unknown_tool(name)),
+        }
+    }
 }
 
 fn settings(mode: McpMode) -> McpSettings {
@@ -368,18 +377,49 @@ fn resource_read_unknown_uri_is_rejected() {
 }
 
 #[test]
-fn tools_call_is_refused_in_this_phase() {
+fn tools_call_runs_a_mutating_tool_in_control_mode() {
     let (_handle, port) = start(McpMode::Control);
     let (status, json) = post(
         port,
         &request_json(
             "tools/call",
-            serde_json::json!({ "name": "hauler.deck.enter_sync" }),
+            serde_json::json!({ "name": "hauler.deck.enter_sync", "arguments": {} }),
         ),
         &[],
     );
     assert_eq!(status, 200);
-    assert_eq!(json["error"]["code"], -32601);
+    assert_eq!(json["result"]["isError"], false);
+    assert_eq!(json["result"]["content"][0]["type"], "text");
+}
+
+#[test]
+fn tools_call_refuses_a_mutating_tool_in_readonly_mode() {
+    let (_handle, port) = start(McpMode::ReadOnly);
+    let (status, json) = post(
+        port,
+        &request_json(
+            "tools/call",
+            serde_json::json!({ "name": "hauler.deck.enter_sync", "arguments": {} }),
+        ),
+        &[],
+    );
+    assert_eq!(status, 400);
+    assert_eq!(json["error"]["code"], -32602);
+}
+
+#[test]
+fn tools_call_refuses_an_unknown_tool() {
+    let (_handle, port) = start(McpMode::Control);
+    let (status, json) = post(
+        port,
+        &request_json(
+            "tools/call",
+            serde_json::json!({ "name": "hauler.does.not.exist", "arguments": {} }),
+        ),
+        &[],
+    );
+    assert_eq!(status, 400);
+    assert_eq!(json["error"]["code"], -32602);
 }
 
 #[test]

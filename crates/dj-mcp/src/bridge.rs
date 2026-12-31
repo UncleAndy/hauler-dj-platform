@@ -4,17 +4,20 @@
 //! publication, and serves the latest snapshot to the MCP layer. It never touches the audio graph:
 //! the engine is the only process that owns sound, and the bridge is its only window.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use dj_bridge::{ClientMessage, ServerMessage};
+use dj_bridge::{ClientMessage, Connection, ServerMessage};
 use dj_config::Config;
-use dj_domain::Snapshot;
+use dj_domain::{
+    AckStatus, CollectionOrder, CollectionQuery, CollectionSort, DjCommand, PlaylistQuery,
+    ScheduledCommand, Snapshot,
+};
 use serde_json::{Value, json};
 
-use crate::{EnginePort, McpError, Resource, ToolSpec};
+use crate::{EnginePort, McpError, Resource, ToolError, ToolSpec};
 use dj_config::McpMode;
 
 /// The MCP-side view of a running engine: a reader thread keeps the latest snapshot, the resources
@@ -30,6 +33,12 @@ pub struct BridgeEngine {
     snapshots: Arc<RwLock<Option<Snapshot>>>,
     stop: Arc<AtomicBool>,
     reader: Mutex<Option<JoinHandle<()>>>,
+    /// A write-side connection to the engine for tool calls. One per server, serialized by mutex.
+    tool_connection: Mutex<Option<Connection>>,
+    /// The next command id for tool calls.
+    next_command_id: AtomicU64,
+    /// The engine socket the tool connection talks to.
+    tool_socket: std::path::PathBuf,
 }
 
 impl BridgeEngine {
@@ -108,6 +117,9 @@ impl BridgeEngine {
             snapshots,
             stop,
             reader: Mutex::new(Some(reader)),
+            tool_connection: Mutex::new(None),
+            next_command_id: AtomicU64::new(0x1_000_000),
+            tool_socket: socket.to_path_buf(),
         })
     }
 
@@ -361,7 +373,246 @@ impl EnginePort for BridgeEngine {
     }
 
     fn tools(&self, mode: McpMode) -> Vec<ToolSpec> {
-        let _ = mode; // mutating tools land in stage 4; read-only ones arrive with tools/call.
-        Vec::new()
+        crate::tools::tools_for(mode)
+    }
+
+    fn call_tool(&self, name: &str, args: Value) -> Result<Value, ToolError> {
+        match name {
+            "engine.get" => Ok(self.engine_facts()),
+            "state.get" => {
+                let snapshot = self
+                    .snapshot()
+                    .ok_or_else(|| ToolError::engine("engine has not published a snapshot yet"))?;
+                Ok(json!({ "snapshot": snapshot }))
+            }
+            "library.query_collection" => self.query_collection(&args),
+            "library.query_playlist" => self.query_playlist(&args),
+            _ => Err(ToolError::unknown_tool(name)),
+        }
+    }
+}
+
+impl BridgeEngine {
+    /// Facts about the engine itself.
+    fn engine_facts(&self) -> Value {
+        let snapshot = self.snapshot();
+        json!({
+            "name": "hauler-engine",
+            "build": self.build,
+            "epoch": self.epoch,
+            "state_protocol": self.state_protocol,
+            "audio_clock_samples": snapshot.as_ref().map(|s| s.audio_clock_samples).unwrap_or(0),
+            "sample_rate": snapshot.as_ref().map(|s| s.sample_rate).unwrap_or(0),
+        })
+    }
+
+    /// A page of the collection, going through the engine like any other client.
+    fn query_collection(&self, args: &Value) -> Result<Value, ToolError> {
+        let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
+        let mut query = CollectionQuery {
+            id,
+            order: Vec::new(),
+            genres: Vec::new(),
+            search: None,
+            offset: 0,
+            limit: 100,
+            roots: Vec::new(),
+            genres_only: false,
+            bpm_min: None,
+            bpm_max: None,
+            keys: Vec::new(),
+        };
+        if let Some(search) = args.get("search").and_then(Value::as_str) {
+            query.search = Some(search.to_owned());
+        }
+        if let Some(roots) = args.get("roots").and_then(Value::as_array) {
+            query.roots = roots.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+        }
+        if let Some(genres) = args.get("genres").and_then(Value::as_array) {
+            query.genres = genres.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+        }
+        if let Some(genres_only) = args.get("genres_only").and_then(Value::as_bool) {
+            query.genres_only = genres_only;
+        }
+        if let Some(order) = args.get("order").and_then(Value::as_array) {
+            query.order = order
+                .iter()
+                .filter_map(|entry| {
+                    let column = entry.get("column").and_then(Value::as_str)?;
+                    let ascending = entry.get("ascending").and_then(Value::as_bool).unwrap_or(true);
+                    Some(CollectionOrder {
+                        column: match column {
+                            "artist" => CollectionSort::Artist,
+                            "album" => CollectionSort::Album,
+                            "title" => CollectionSort::Title,
+                            "bpm" => CollectionSort::Bpm,
+                            "key" => CollectionSort::Key,
+                            "time" => CollectionSort::Time,
+                            _ => return None,
+                        },
+                        ascending,
+                    })
+                })
+                .collect();
+        }
+        if let Some(bpm_min) = args.get("bpm_min").and_then(Value::as_f64) {
+            query.bpm_min = Some(bpm_min);
+        }
+        if let Some(bpm_max) = args.get("bpm_max").and_then(Value::as_f64) {
+            query.bpm_max = Some(bpm_max);
+        }
+        if let Some(keys) = args.get("keys").and_then(Value::as_array) {
+            query.keys = keys
+                .iter()
+                .filter_map(|key| key.as_str().and_then(dj_domain::normalize_key))
+                .collect();
+        }
+        if let Some(offset) = args.get("offset").and_then(Value::as_u64) {
+            query.offset = offset as usize;
+        }
+        if let Some(limit) = args.get("limit").and_then(Value::as_u64) {
+            query.limit = limit as usize;
+        }
+        query.validate().map_err(ToolError::params)?;
+
+        let genres_only = query.genres_only;
+        self.send_and_wait(id, DjCommand::QueryCollection { query })?;
+
+        // The answer travels through the shared snapshot: it is set before the ack is sent.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(snapshot) = self.snapshot() {
+                if genres_only {
+                    // The genre answer carries no marker; the ack is the answer.
+                    return Ok(json!({
+                        "id": id,
+                        "genres": snapshot.genres,
+                    }));
+                }
+                if let Some(collection) = snapshot.collection
+                    && collection.id == id
+                {
+                    return Ok(json!({
+                        "id": id,
+                        "rows": collection.rows,
+                        "total": collection.total,
+                    }));
+                }
+            }
+            if Instant::now() > deadline {
+                return Err(ToolError::engine(
+                    "the engine answered the query but the page did not arrive in time",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A page of one playlist.
+    fn query_playlist(&self, args: &Value) -> Result<Value, ToolError> {
+        let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
+        let Some(playlist) = args.get("playlist").and_then(Value::as_i64) else {
+            return Err(ToolError::params("the 'playlist' argument is required"));
+        };
+        let mut query = PlaylistQuery {
+            id,
+            playlist,
+            search: None,
+            offset: 0,
+            limit: 100,
+        };
+        if let Some(search) = args.get("search").and_then(Value::as_str) {
+            query.search = Some(search.to_owned());
+        }
+        if let Some(offset) = args.get("offset").and_then(Value::as_u64) {
+            query.offset = offset as usize;
+        }
+        if let Some(limit) = args.get("limit").and_then(Value::as_u64) {
+            query.limit = limit as usize;
+        }
+
+        self.send_and_wait(id, DjCommand::QueryPlaylist { query })?;
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(snapshot) = self.snapshot()
+                && let Some(page) = snapshot.playlist_page
+                && page.id == id
+            {
+                return Ok(json!({
+                    "id": id,
+                    "rows": page.rows,
+                    "total": page.total,
+                }));
+            }
+            if Instant::now() > deadline {
+                return Err(ToolError::engine(
+                    "the engine answered the playlist query but the page did not arrive in time",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Send one command to the engine and wait for its ack.
+    fn send_and_wait(&self, id: u64, command: DjCommand) -> Result<(), ToolError> {
+        let mut guard = self.tool_connection.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            *guard = Some(self.open_tool_connection()?);
+        }
+        let Some(connection) = guard.as_mut() else {
+            return Err(ToolError::engine("the tool connection is not open"));
+        };
+        let scheduled = ScheduledCommand {
+            id,
+            effective_sample: 0,
+            command,
+        };
+        connection
+            .send_client(&ClientMessage::Command(scheduled))
+            .map_err(|error| ToolError::engine(format!("cannot send the command: {error}")))?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let message = connection
+                .recv_server()
+                .map_err(|error| ToolError::engine(format!("engine went quiet: {error}")))?;
+            if let ServerMessage::Ack(ack) = message
+                && ack.command_id == id
+            {
+                return match ack.status {
+                    AckStatus::Applied { .. } | AckStatus::Accepted => Ok(()),
+                    AckStatus::Rejected(reason) => {
+                        Err(ToolError::engine(format!("the engine rejected the command: {reason:?}")))
+                    }
+                };
+            }
+            // Someone else's answer or a snapshot: keep reading.
+            if Instant::now() > deadline {
+                return Err(ToolError::engine(
+                    "the engine did not answer the command in time",
+                ));
+            }
+        }
+    }
+
+    /// Open a dedicated write-side connection for tool calls.
+    fn open_tool_connection(&self) -> Result<Connection, ToolError> {
+        // The tool connection is the server's own: no subscribe, so it only receives acks.
+        let (connection, _welcome) =
+            dj_bridge::connect_with_timeout(&self.socket_path(), Some(Duration::from_secs(10)))
+                .map_err(|error| {
+                    ToolError::engine(format!("cannot connect to the engine: {error}"))
+                })?;
+        connection
+            .set_read_timeout(Duration::from_millis(250))
+            .map_err(|error| {
+                ToolError::engine(format!("cannot read the engine: {error}"))
+            })?;
+        Ok(connection)
+    }
+
+    /// The socket path of the engine this connection belongs to.
+    fn socket_path(&self) -> std::path::PathBuf {
+        self.tool_socket.clone()
     }
 }

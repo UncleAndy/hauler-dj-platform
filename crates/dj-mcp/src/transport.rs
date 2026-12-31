@@ -12,6 +12,7 @@ use tiny_http::{Header, Response, Server};
 
 use crate::EnginePort;
 use crate::auth::{bearer_match, origin_allowed};
+use crate::validate;
 use crate::protocol::{
     INVALID_PARAMS, INVALID_PROTOCOL_VERSION, MAX_BODY_BYTES, METHOD_NOT_FOUND, PROTOCOL_VERSION,
     parse_request,
@@ -247,12 +248,7 @@ fn handle(
         "resources/list" => resources_list(engine, rpc.params.as_ref(), id),
         "resources/templates/list" => resources_templates(id),
         "resources/read" => resources_read(engine, rpc.params.as_ref(), id),
-        "tools/call" => rpc_error(
-            200,
-            Some(id),
-            METHOD_NOT_FOUND,
-            "tools/call is not implemented in this phase of the server",
-        ),
+        "tools/call" => tools_call(settings, engine, rpc.params.as_ref(), id),
         _ => rpc_error(
             200,
             Some(id),
@@ -345,6 +341,74 @@ fn resources_list(
         Some(id),
         json!({ "resources": resources, "nextCursor": next }),
     )
+}
+
+fn tools_call(
+    settings: &McpSettings,
+    engine: &dyn EnginePort,
+    params: Option<&Value>,
+    id: Value,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    let Some(params) = params else {
+        return rpc_error(400, Some(id), INVALID_PARAMS, "missing params");
+    };
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return rpc_error(
+            400,
+            Some(id),
+            INVALID_PARAMS,
+            "missing required string parameter 'name'",
+        );
+    };
+    let args = params.get("arguments").cloned().unwrap_or(Value::Object(serde_json::Map::new()));
+
+    // The tool must be offered in this mode; hidden tools are refused, not listed.
+    let offered = engine.tools(settings.mode);
+    let Some(spec) = offered.iter().find(|tool| tool.name == name) else {
+        return rpc_error(
+            400,
+            Some(id),
+            INVALID_PARAMS,
+            &format!("tool '{name}' is not available in this mode"),
+        );
+    };
+    if let Err(message) = validate::validate(&spec.input_schema, &args) {
+        return rpc_error(
+            400,
+            Some(id),
+            INVALID_PARAMS,
+            &format!("invalid arguments: {message}"),
+        );
+    }
+
+    match engine.call_tool(name, args) {
+        Ok(result) => rpc_response(
+            Some(id),
+            json!({
+                "content": [{"type": "text", "text": result.to_string()}],
+                "isError": false,
+            }),
+        ),
+        Err(crate::ToolError::UnknownTool(name)) => rpc_error(
+            400,
+            Some(id),
+            INVALID_PARAMS,
+            &format!("unknown tool '{name}'"),
+        ),
+        Err(crate::ToolError::Params(message)) => rpc_error(
+            400,
+            Some(id),
+            INVALID_PARAMS,
+            &message,
+        ),
+        Err(crate::ToolError::Engine(message)) => rpc_response(
+            Some(id),
+            json!({
+                "content": [{"type": "text", "text": message}],
+                "isError": true,
+            }),
+        ),
+    }
 }
 
 fn resources_templates(id: Value) -> Response<std::io::Cursor<Vec<u8>>> {
