@@ -4463,6 +4463,7 @@ int runFourDeckCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
         std::fprintf(stderr, "dj-ui: the four-deck check has no length to loop over\n");
         return 1;
     }
+    QVector<qint64> loopWidths;
     for (int index = 0; index < ids.size(); ++index) {
         // Every window ends inside the file, never on its last frame: a loop that ends exactly on
         // the end of its file goes silent on the wrap (evidence in
@@ -4470,6 +4471,7 @@ int runFourDeckCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
         // decks, not about that defect. It is recorded there and waits for its own test.
         const qint64 start = length / 8 + length / 8 * index;
         const qint64 end = std::min(start + length / 5, length - length / 8);
+        loopWidths.append(end - start);
         bridge->setLoop(ids[index], true, static_cast<qulonglong>(start),
                         static_cast<qulonglong>(end));
     }
@@ -4490,15 +4492,34 @@ int runFourDeckCheck(QQmlApplicationEngine& engine, BridgeClient* bridge,
     }
 
     // 1. Every deck moves.
-    QVector<qint64> before;
-    for (const QString& id : ids) {
-        before.append(frameOf(id));
-    }
-    QThread::msleep(1500);
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+    //
+    // Net displacement is meaningless once a deck wraps its loop: the reported frame jumps back by
+    // the loop's width, and a deck mid-loop reads as having moved backwards. Progress, on the other
+    // hand, is always forward, so the window is sampled and each step is added up, with a wrap
+    // counted as its own forward step. Each step is a 50 ms window of the deck's own time, the deck
+    // advances about 2 400 frames per step, so at most one wrap fits in a step and the correction
+    // is exact.
+    const qint64 window_ms = 1500;
+    const qint64 step_ms = 50;
+    auto movedIn = [&](const QString& id, qint64 loopWidth) {
+        qint64 moved = 0;
+        qint64 prev = frameOf(id);
+        for (qint64 elapsed = 0; elapsed < window_ms; elapsed += step_ms) {
+            QThread::msleep(step_ms);
+            QCoreApplication::processEvents(QEventLoop::AllEvents);
+            const qint64 now = frameOf(id);
+            qint64 delta = now - prev;
+            while (delta < 0 && loopWidth > 0) {
+                delta += loopWidth;
+            }
+            moved += delta;
+            prev = now;
+        }
+        return moved;
+    };
     bool all_moved = true;
     for (int index = 0; index < ids.size(); ++index) {
-        const qint64 moved = frameOf(ids[index]) - before[index];
+        const qint64 moved = movedIn(ids[index], loopWidths.at(index));
         std::fprintf(stdout, "dj-ui: deck %s moved %lld frames in 1,5 s\n", qPrintable(ids[index]),
                      static_cast<long long>(moved));
         if (moved < 24000) { // half a second of material: a deck that plays is not one that crawls
