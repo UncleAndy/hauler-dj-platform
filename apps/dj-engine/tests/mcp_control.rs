@@ -701,3 +701,59 @@ fn scripts_stop_cancels_the_rest() {
         script_state(port, "two").is_some_and(|(_id, _fired, phase)| phase == "stopped")
     });
 }
+
+#[test]
+fn a_full_script_registry_refuses_the_new_script() {
+    // The engine holds a handful of script tables, not a program: once it is full, a new load is a
+    // refusal that names the cap, not a silent overwrite of the oldest script.
+    let (_guard, port) = start_control_server("scripts-full", PORT_BASE + 23, "");
+
+    for index in 0..32 {
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "tools/call",
+                serde_json::json!({
+                    "name": "script.load",
+                    "arguments": {
+                        "json": format!(
+                            r#"{{"id":"s{index}","name":"S{index}","deck":"A","events":[{{"at":{{"type":"now"}},"do":["deck_a.play"]}}]}}"#
+                        )
+                    }
+                }),
+            ),
+        );
+        assert_eq!(status, 200, "script load {index}: {json}");
+        assert_eq!(
+            json["result"]["isError"], false,
+            "script load {index}: {json}"
+        );
+    }
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"over","name":"Over","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "the over-limit load is answered: {json}");
+    let is_error = json["result"]["isError"].as_bool().unwrap_or(false);
+    assert!(is_error, "the over-limit load must be refused: {json}");
+
+    // The 32 scripts are still there and the refused one is not. The snapshot lags the loads
+    // by one publication, so wait for the list to catch up.
+    wait_for("the snapshot to carry the 32 scripts", || {
+        scripts_text(port, None).is_some_and(|text| text.matches("\"id\":").count() == 32)
+    });
+    let text = scripts_text(port, None).expect("the scripts resource answers");
+    assert!(
+        !text.contains("\"over\""),
+        "the refused script is not listed: {text}"
+    );
+}

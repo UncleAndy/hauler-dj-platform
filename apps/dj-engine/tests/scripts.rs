@@ -213,3 +213,85 @@ fn a_script_whose_anchor_is_gone_fails_instead_of_waiting() {
     assert_eq!(state.phase, dj_domain::ScriptPhase::Failed);
     assert!(state.failure.is_some(), "the reason is recorded");
 }
+
+#[test]
+fn a_removed_script_never_fires_again() {
+    let cells = playing_cells(DeckId::A);
+    let mut registry = ScriptRegistry::default();
+    registry.load(script(
+        r#"{"id":"gone-quiet","name":"Gone quiet","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#,
+    ));
+    registry.start("gone-quiet").expect("the script loaded");
+
+    let registry = Arc::new(std::sync::Mutex::new(registry));
+    let (submissions, received) = channel();
+
+    wake(&registry, &cells, &submissions);
+    assert!(
+        received.try_recv().is_ok(),
+        "the now event fired before the remove"
+    );
+
+    let removed = {
+        let mut registry = registry.lock().unwrap();
+        registry.remove("gone-quiet")
+    };
+    assert!(removed, "the script existed");
+
+    wake(&registry, &cells, &submissions);
+    assert!(received.try_recv().is_err(), "a removed script never fires");
+    let registry = registry.lock().unwrap();
+    assert!(registry.states().is_empty(), "the state is gone");
+}
+
+#[test]
+fn the_snapshot_carries_the_script_states() {
+    let cells = playing_cells(DeckId::A);
+    let mut registry = ScriptRegistry::default();
+    registry.load(script(
+        r#"{"id":"snap","name":"Snap","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#,
+    ));
+    registry.start("snap").expect("the script loaded");
+
+    let registry = Arc::new(std::sync::Mutex::new(registry));
+    let (submissions, _received) = channel();
+
+    // The publish the scheduler would do: the same one-shot hand-off the engine makes.
+    let _ = scheduler_wake(
+        &registry,
+        &cells,
+        &std::sync::Arc::new(std::sync::Mutex::new(vec![None, None])),
+        &std::sync::Arc::new(std::sync::Mutex::new(vec![RATE, RATE])),
+        &submissions,
+        RATE,
+        &mut String::new(),
+    );
+
+    let statics = [dj_engine::DeckStatic {
+        deck: DeckId::A,
+        load: dj_domain::DeckLoad::Ready,
+        track: None,
+        total_frames: Some(960_000),
+        waveform: None,
+        auto_gain: 1.0,
+        auto_gain_db: None,
+        auto_gain_correction_db: None,
+        analyzing: false,
+        grid: None,
+        source_rate: RATE,
+        path: None,
+        analysis_lock: false,
+    }];
+    let snapshot = cells.read(&statics, RATE, 1, 1);
+    let state = snapshot
+        .scripts
+        .iter()
+        .find(|state| state.id == "snap")
+        .expect("the snapshot carries the script");
+    assert_eq!(
+        state.phase,
+        dj_domain::ScriptPhase::Done,
+        "the only event fired, so the script is done"
+    );
+    assert_eq!(state.fired, 1);
+}
