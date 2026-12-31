@@ -32,8 +32,17 @@ pub enum ScriptError {
     TooManyEvents { events: usize, max: usize },
     /// The id is missing or empty.
     EmptyId,
+    /// The id names a file the engine would have to write, and it cannot: it contains characters
+    /// that are not safe in a file name.
+    UnsafeId(String),
     /// The deck is missing: a trigger fires on a deck, and an event with no deck is refused.
     MissingDeck,
+    /// A linked script carries no binding.
+    MissingBinding,
+    /// A linked script carries a binding with no fingerprint.
+    EmptyBindingFingerprint,
+    /// A script carries a field that its kind does not allow.
+    UnexpectedField(&'static str),
     /// The script holds no events.
     EmptyEvents,
     /// An event names no action.
@@ -58,7 +67,17 @@ impl std::fmt::Display for ScriptError {
                 )
             }
             ScriptError::EmptyId => write!(f, "the script has no id"),
+            ScriptError::UnsafeId(id) => {
+                write!(f, "the script id {id:?} is not safe for a file name")
+            }
             ScriptError::MissingDeck => write!(f, "the script names no deck"),
+            ScriptError::MissingBinding => write!(f, "a linked script carries no binding"),
+            ScriptError::EmptyBindingFingerprint => {
+                write!(f, "the binding of a linked script carries no fingerprint")
+            }
+            ScriptError::UnexpectedField(field) => {
+                write!(f, "this kind of script carries no {field}")
+            }
             ScriptError::EmptyEvents => write!(f, "the script holds no events"),
             ScriptError::EmptyActions(index) => {
                 write!(f, "event {index} names no action")
@@ -99,12 +118,44 @@ pub fn parse(json: &str) -> Result<Script, ScriptError> {
 }
 
 /// Validate a parsed script: every field, every event, every action, every trigger.
+///
+/// The kinds are checked first: a script of a kind that carries no deck must not carry one, and a
+/// linked script must carry the composition it is bound to. The deck of a v1 deck-bound script is
+/// required — it is where the script fires when it is started.
 pub fn validate(script: &Script) -> Result<(), ScriptError> {
     if script.id.trim().is_empty() {
         return Err(ScriptError::EmptyId);
     }
-    if script.deck.is_none() {
-        return Err(ScriptError::MissingDeck);
+    if !is_safe_id(&script.id) {
+        return Err(ScriptError::UnsafeId(script.id.clone()));
+    }
+    let kind = script.kind.unwrap_or(dj_domain::ScriptKind::Deck);
+    match kind {
+        dj_domain::ScriptKind::Global => {
+            if script.deck.is_some() {
+                return Err(ScriptError::UnexpectedField("deck"));
+            }
+            if script.binding.is_some() {
+                return Err(ScriptError::UnexpectedField("binding"));
+            }
+        }
+        dj_domain::ScriptKind::Linked => {
+            if script.deck.is_some() {
+                return Err(ScriptError::UnexpectedField("deck"));
+            }
+            let binding = script.binding.as_ref().ok_or(ScriptError::MissingBinding)?;
+            if binding.fingerprint.trim().is_empty() {
+                return Err(ScriptError::EmptyBindingFingerprint);
+            }
+        }
+        dj_domain::ScriptKind::Deck => {
+            if script.deck.is_none() {
+                return Err(ScriptError::MissingDeck);
+            }
+            if script.binding.is_some() {
+                return Err(ScriptError::UnexpectedField("binding"));
+            }
+        }
     }
     if script.events.is_empty() {
         return Err(ScriptError::EmptyEvents);
@@ -133,6 +184,46 @@ pub fn validate(script: &Script) -> Result<(), ScriptError> {
         })?;
     }
     Ok(())
+}
+
+/// Rewrite an action's deck prefix to another deck.
+///
+/// An action names its deck in the first segment: `deck_a.play` targets deck A. A global or a
+/// linked script fires on the deck it was started with, so an action named for deck A that fires
+/// there must read `deck_c.play`. Non-deck actions — `master_gain`, `browser_cursor` — have no
+/// prefix to rewrite and pass unchanged.
+#[must_use]
+pub fn rebase_action(action: &str, anchor: dj_domain::DeckId) -> String {
+    let Some(rest) = action.strip_prefix("deck_") else {
+        return action.to_string();
+    };
+    let anchor_letter = match anchor {
+        dj_domain::DeckId::A => 'a',
+        dj_domain::DeckId::B => 'b',
+        dj_domain::DeckId::C => 'c',
+        dj_domain::DeckId::D => 'd',
+    };
+    if rest.starts_with(anchor_letter) {
+        return action.to_string();
+    }
+    let Some((_old_letter, tail)) = rest.split_at_checked(1) else {
+        return action.to_string();
+    };
+    format!("deck_{anchor_letter}{tail}")
+}
+
+/// An id is safe in a file name: short, simple, and never a relative path.
+///
+/// The engine writes one JSON per script into a per-user directory; an id that contains a
+/// path separator or a leading dot would either fail the write or write outside the directory,
+/// so it is refused at load rather than at the file system.
+fn is_safe_id(id: &str) -> bool {
+    let length = id.chars().count();
+    (1..=64).contains(&length)
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
 /// Check one trigger's range. The grid-carrying triggers are checked against the values that make sense,
@@ -308,6 +399,9 @@ fn effective_sample(ctx: &TriggerContext, frame: u64) -> u64 {
 pub struct ScriptRun {
     /// The loaded script.
     pub script: Script,
+    /// The deck the events fire on: the anchor chosen at start. Absent for a v1 deck-bound
+    /// script, where the script's own deck is the anchor.
+    pub anchor: Option<dj_domain::DeckId>,
     /// Which phase the script is in.
     pub phase: dj_domain::ScriptPhase,
     /// How many events have fired.
@@ -325,6 +419,7 @@ impl ScriptRun {
     pub fn new(script: Script) -> Self {
         Self {
             script,
+            anchor: None,
             phase: dj_domain::ScriptPhase::Loaded,
             fired: 0,
             skipped: 0,
@@ -333,12 +428,20 @@ impl ScriptRun {
         }
     }
 
+    /// The deck the script fires on: the anchor chosen at start, or the deck the v1 script
+    /// already carries.
+    pub fn anchor(&self) -> Option<dj_domain::DeckId> {
+        self.anchor.or(self.script.deck)
+    }
+
     /// The public state, for the snapshot.
     pub fn state(&self) -> dj_domain::ScriptState {
         dj_domain::ScriptState {
             id: self.script.id.clone(),
             name: self.script.name.clone(),
             deck: self.script.deck,
+            kind: Some(self.script.kind.unwrap_or(dj_domain::ScriptKind::Deck)),
+            binding: self.script.binding.clone(),
             phase: self.phase,
             events_total: self.script.events.len(),
             fired: self.fired,
@@ -366,9 +469,14 @@ impl ScriptRun {
     }
 
     /// Start the run: the script becomes running and the first event is due.
-    pub fn start(&mut self) {
+    ///
+    /// The anchor is the deck the events fire on: the caller chooses it for a global or a
+    /// linked script, and leaves it absent for a v1 deck-bound script, whose own deck is the
+    /// anchor.
+    pub fn start(&mut self, anchor: Option<dj_domain::DeckId>) {
         if matches!(self.phase, dj_domain::ScriptPhase::Loaded) {
             self.phase = dj_domain::ScriptPhase::Running;
+            self.anchor = anchor;
             self.next_event = Some(0);
         }
     }
@@ -463,6 +571,8 @@ mod tests {
             id: "test".to_string(),
             name: "test".to_string(),
             deck: Some(dj_domain::DeckId::A),
+            kind: None,
+            binding: None,
             events,
         }
     }
@@ -516,6 +626,84 @@ mod tests {
         let script = parse(value).expect("valid script parses");
         assert_eq!(script.events.len(), 1);
         assert_eq!(script.events[0].actions.len(), 2);
+    }
+
+    #[test]
+    fn a_global_script_parses_without_a_deck() {
+        let value = r#"{"id":"x","name":"X","kind":"global","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        let script = parse(value).expect("valid global script parses");
+        assert_eq!(script.kind, Some(dj_domain::ScriptKind::Global));
+        assert_eq!(script.deck, None);
+        assert_eq!(script.binding, None);
+    }
+
+    #[test]
+    fn a_global_script_refuses_a_deck_or_a_binding() {
+        let with_deck = r#"{"id":"x","name":"X","kind":"global","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        assert!(matches!(
+            parse(with_deck),
+            Err(ScriptError::UnexpectedField("deck"))
+        ));
+        let with_binding = r#"{"id":"x","name":"X","kind":"global","binding":{"fingerprint":"abc"},"events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        assert!(matches!(
+            parse(with_binding),
+            Err(ScriptError::UnexpectedField("binding"))
+        ));
+    }
+
+    #[test]
+    fn a_linked_script_parses_with_a_binding() {
+        let value = r#"{"id":"x","name":"X","kind":"linked","binding":{"fingerprint":"size:head:tail","path":"/music/song.flac"},"events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        let script = parse(value).expect("valid linked script parses");
+        assert_eq!(script.kind, Some(dj_domain::ScriptKind::Linked));
+        let binding = script.binding.expect("binding");
+        assert_eq!(binding.fingerprint, "size:head:tail");
+        assert_eq!(binding.path.as_deref(), Some("/music/song.flac"));
+    }
+
+    #[test]
+    fn a_linked_script_refuses_a_missing_binding_or_a_deck() {
+        let no_binding = r#"{"id":"x","name":"X","kind":"linked","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        assert!(matches!(
+            parse(no_binding),
+            Err(ScriptError::MissingBinding)
+        ));
+        let empty_fingerprint = r#"{"id":"x","name":"X","kind":"linked","binding":{"fingerprint":""},"events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        assert!(matches!(
+            parse(empty_fingerprint),
+            Err(ScriptError::EmptyBindingFingerprint)
+        ));
+        let with_deck = r#"{"id":"x","name":"X","kind":"linked","deck":"A","binding":{"fingerprint":"abc"},"events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        assert!(matches!(
+            parse(with_deck),
+            Err(ScriptError::UnexpectedField("deck"))
+        ));
+    }
+
+    #[test]
+    fn a_deck_bound_script_refuses_a_binding() {
+        let value = r#"{"id":"x","name":"X","deck":"A","binding":{"fingerprint":"abc"},"events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        assert!(matches!(
+            parse(value),
+            Err(ScriptError::UnexpectedField("binding"))
+        ));
+    }
+
+    #[test]
+    fn the_id_must_be_safe_for_a_file_name() {
+        let value = r#"{"id":"a/b","name":"X","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        assert!(matches!(parse(value), Err(ScriptError::UnsafeId(_))));
+        let value = r#"{"id":".hidden","name":"X","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#;
+        assert!(matches!(parse(value), Err(ScriptError::UnsafeId(_))));
+    }
+
+    #[test]
+    fn a_global_action_is_rebased_onto_the_anchor_deck() {
+        let anchor = dj_domain::DeckId::C;
+        assert_eq!(rebase_action("deck_a.play", anchor), "deck_c.play");
+        assert_eq!(rebase_action("deck_a.hotcue_3", anchor), "deck_c.hotcue_3");
+        assert_eq!(rebase_action("master_gain", anchor), "master_gain");
+        assert_eq!(rebase_action("deck_c.play", anchor), "deck_c.play");
     }
 
     #[test]
@@ -676,7 +864,7 @@ mod tests {
     #[test]
     fn run_fires_an_event_that_is_due() {
         let mut run = ScriptRun::new(script(vec![event(Trigger::Now, &["deck_a.play"])]));
-        run.start();
+        run.start(None);
         let ctx = TriggerContext {
             frame: 100,
             source_rate: 48_000,
@@ -699,7 +887,7 @@ mod tests {
     #[test]
     fn run_skips_an_event_that_is_unreachable() {
         let mut run = ScriptRun::new(script(vec![event(Trigger::LoopStart, &["deck_a.play"])]));
-        run.start();
+        run.start(None);
         let ctx = TriggerContext {
             frame: 100,
             source_rate: 48_000,
@@ -724,7 +912,7 @@ mod tests {
             Trigger::AtFrame { frame: 200 },
             &["deck_a.play"],
         )]));
-        run.start();
+        run.start(None);
         let ctx = TriggerContext {
             frame: 100,
             source_rate: 48_000,

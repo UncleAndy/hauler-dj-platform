@@ -43,15 +43,29 @@ impl ScriptRegistry {
         self.entries.push(dj_automation::ScriptRun::new(script));
     }
 
-    /// Start a loaded script. Returns the phase it was in before the start, or `None` when the id is unknown.
-    pub fn start(&mut self, id: &str) -> Option<dj_domain::ScriptPhase> {
+    /// Start a loaded script. The anchor deck is the deck the events fire on: the caller chooses it
+    /// for a global or a linked script, and passes `None` for a v1 deck-bound script, whose own
+    /// deck is the anchor. Returns the phase it was in before the start, or `None` when the id is unknown.
+    pub fn start(
+        &mut self,
+        id: &str,
+        anchor: Option<dj_domain::DeckId>,
+    ) -> Option<dj_domain::ScriptPhase> {
         let entry = self
             .entries
             .iter_mut()
             .find(|entry| entry.script.id == id)?;
         let before = entry.phase;
-        entry.start();
+        entry.start(anchor);
         Some(before)
+    }
+
+    /// The script behind an id, read-only — the caller validates the start against it.
+    pub fn find(&self, id: &str) -> Option<&dj_domain::Script> {
+        self.entries
+            .iter()
+            .find(|entry| entry.script.id == id)
+            .map(|entry| &entry.script)
     }
 
     /// Stop a running script. Returns whether it was running.
@@ -109,6 +123,7 @@ pub mod model_files;
 pub mod model_pool;
 pub mod playlists;
 pub mod plays;
+pub mod scripts_store;
 pub mod stemmodel;
 pub mod stems;
 pub use live::LiveSettings;
@@ -6963,7 +6978,7 @@ pub fn scheduler_wake(
             };
             (
                 entry.script.id.clone(),
-                entry.script.deck,
+                entry.anchor(),
                 Some((event.at.clone(), event.actions.clone())),
             )
         };
@@ -7047,6 +7062,7 @@ pub fn scheduler_wake(
                         state.browser_cursor = String::new();
                         state.browser_open = false;
                         for action in fired {
+                            let action = dj_automation::rebase_action(&action, deck_id);
                             let Some(parsed) = dj_controller_core::Action::parse(&action) else {
                                 continue;
                             };

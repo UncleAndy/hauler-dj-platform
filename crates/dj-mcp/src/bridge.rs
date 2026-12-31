@@ -925,6 +925,11 @@ impl BridgeEngine {
             "script.start" => Ok(DjCommand::Script {
                 op: ScriptOp::Start {
                     id: arg_str(args, "id")?.to_owned(),
+                    deck: args
+                        .get("deck")
+                        .and_then(|value| value.as_str())
+                        .map(parse_deck_text)
+                        .transpose()?,
                 },
             }),
             "script.stop" => Ok(DjCommand::Script {
@@ -1835,7 +1840,11 @@ fn percent_decode(text: &str) -> String {
 
 fn parse_deck(args: &Value, key: &str) -> Result<DeckId, ToolError> {
     let name = arg_str(args, key)?;
-    match name.to_ascii_lowercase().as_str() {
+    parse_deck_text(name)
+}
+
+fn parse_deck_text(text: &str) -> Result<DeckId, ToolError> {
+    match text.to_ascii_lowercase().as_str() {
         "a" => Ok(DeckId::A),
         "b" => Ok(DeckId::B),
         "c" => Ok(DeckId::C),

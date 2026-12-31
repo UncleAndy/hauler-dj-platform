@@ -107,7 +107,7 @@ fn a_due_event_fires_through_the_submission_path() {
         r#"{"id":"now-one","name":"Now one","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#,
     ));
     registry
-        .start("now-one")
+        .start("now-one", None)
         .expect("the now-one script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
@@ -138,7 +138,7 @@ fn a_stop_cancels_the_rest() {
         r#"{"id":"two-events","name":"Two events","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]},{"at":{"type":"at_frame","frame":100000},"do":["deck_a.play"]}]}"#,
     ));
     registry
-        .start("two-events")
+        .start("two-events", None)
         .expect("the two-events script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
@@ -174,7 +174,7 @@ fn an_unreachable_target_is_skipped_not_failed() {
         r#"{"id":"cue-miss","name":"Cue miss","deck":"A","events":[{"at":{"type":"cue","slot":1},"do":["deck_a.play"]}]}"#,
     ));
     registry
-        .start("cue-miss")
+        .start("cue-miss", None)
         .expect("the cue-miss script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
@@ -200,7 +200,9 @@ fn a_script_whose_anchor_is_gone_fails_instead_of_waiting() {
     registry.load(script(
         r#"{"id":"gone","name":"Gone","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#,
     ));
-    registry.start("gone").expect("the gone script loaded");
+    registry
+        .start("gone", None)
+        .expect("the gone script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
     let (submissions, received) = channel();
@@ -221,7 +223,9 @@ fn a_removed_script_never_fires_again() {
     registry.load(script(
         r#"{"id":"gone-quiet","name":"Gone quiet","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#,
     ));
-    registry.start("gone-quiet").expect("the script loaded");
+    registry
+        .start("gone-quiet", None)
+        .expect("the script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
     let (submissions, received) = channel();
@@ -251,7 +255,7 @@ fn the_snapshot_carries_the_script_states() {
     registry.load(script(
         r#"{"id":"snap","name":"Snap","deck":"A","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#,
     ));
-    registry.start("snap").expect("the script loaded");
+    registry.start("snap", None).expect("the script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
     let (submissions, _received) = channel();

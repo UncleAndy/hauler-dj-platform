@@ -294,9 +294,7 @@ fn start_control_server_in_temp_store(
     std::fs::create_dir_all(&store).expect("store dir");
     let config = write_config(
         &dir,
-        &format!(
-            "[mcp]\nmode = \"control\"\nbind = \"127.0.0.1\"\nport = {port}\n{extra_config}"
-        ),
+        &format!("[mcp]\nmode = \"control\"\nbind = \"127.0.0.1\"\nport = {port}\n{extra_config}"),
     );
     let socket = dir.join("engine.sock");
     let _ = std::fs::remove_file(&socket);
@@ -336,10 +334,7 @@ fn assert_refused_by_group(
     group: &str,
 ) -> (u16, serde_json::Value) {
     let (status, json) = call_tool(port, name, args);
-    assert_eq!(
-        status, 400,
-        "a disabled group must refuse: {json}"
-    );
+    assert_eq!(status, 400, "a disabled group must refuse: {json}");
     let message = json["error"]["message"].as_str().expect("message");
     assert!(
         message.contains(group),
@@ -435,7 +430,10 @@ fn an_enabled_import_group_runs_without_opening_another_one() {
     );
     assert_eq!(status, 400, "another group must stay refused: {json}");
     assert!(
-        json["error"]["message"].as_str().unwrap_or("").contains("models"),
+        json["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("models"),
         "the refusal must name the models group: {json}"
     );
 }
@@ -465,7 +463,10 @@ fn an_enabled_analysis_group_runs_without_opening_another_one() {
     );
     assert_eq!(status, 400, "another group must stay refused: {json}");
     assert!(
-        json["error"]["message"].as_str().unwrap_or("").contains("import"),
+        json["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("import"),
         "the refusal must name the import group: {json}"
     );
 }
@@ -496,7 +497,10 @@ fn an_enabled_playlists_group_runs_without_opening_another_one() {
     );
     assert_eq!(status, 400, "another group must stay refused: {json}");
     assert!(
-        json["error"]["message"].as_str().unwrap_or("").contains("deck_metadata"),
+        json["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("deck_metadata"),
         "the refusal must name the deck_metadata group: {json}"
     );
 }
@@ -528,7 +532,10 @@ fn an_enabled_models_group_runs_without_opening_another_one() {
     );
     assert_eq!(status, 400, "another group must stay refused: {json}");
     assert!(
-        json["error"]["message"].as_str().unwrap_or("").contains("import"),
+        json["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("import"),
         "the refusal must name the import group: {json}"
     );
 }
@@ -734,7 +741,7 @@ fn script_state(port: u16, id: &str) -> Option<(String, usize, String)> {
 
 #[test]
 fn scripts_load_and_start_fire_through_the_mcp_surface() {
-    let (_guard, port) = start_control_server("scripts-flow", PORT_BASE + 20, "");
+    let (_guard, port) = start_control_server_in_temp_store("scripts-flow", PORT_BASE + 20, "");
 
     // Load a real track into deck A; the script fires against a live, attached deck.
     let (status, json) = post(
@@ -838,7 +845,7 @@ fn scripts_load_and_start_fire_through_the_mcp_surface() {
 
 #[test]
 fn a_script_with_a_destructive_action_is_refused_by_default() {
-    let (_guard, port) = start_control_server("scripts-gate", PORT_BASE + 21, "");
+    let (_guard, port) = start_control_server_in_temp_store("scripts-gate", PORT_BASE + 21, "");
 
     let (status, json) = post(
         port,
@@ -881,7 +888,7 @@ fn a_script_with_a_destructive_action_is_refused_by_default() {
 
 #[test]
 fn scripts_stop_cancels_the_rest() {
-    let (_guard, port) = start_control_server("scripts-stop", PORT_BASE + 22, "");
+    let (_guard, port) = start_control_server_in_temp_store("scripts-stop", PORT_BASE + 22, "");
 
     // Load a real track into deck A and play it; the script fires against a live deck.
     let (status, json) = post(
@@ -963,7 +970,7 @@ fn scripts_stop_cancels_the_rest() {
 fn a_full_script_registry_refuses_the_new_script() {
     // The engine holds a handful of script tables, not a program: once it is full, a new load is a
     // refusal that names the cap, not a silent overwrite of the oldest script.
-    let (_guard, port) = start_control_server("scripts-full", PORT_BASE + 23, "");
+    let (_guard, port) = start_control_server_in_temp_store("scripts-full", PORT_BASE + 23, "");
 
     for index in 0..32 {
         let (status, json) = post(
@@ -1013,4 +1020,296 @@ fn a_full_script_registry_refuses_the_new_script() {
         !text.contains("\"over\""),
         "the refused script is not listed: {text}"
     );
+}
+
+// --- Persistence: scripts survive a restart (temp store).
+
+/// The store the scripts live in, inside the private data folder.
+fn store_dir(test: &str) -> PathBuf {
+    temp_dir(test)
+        .join("store")
+        .join("hauler-dj")
+        .join("scripts")
+}
+
+/// Like `start_control_server_in_temp_store`, but the caller owns the directory: the restart
+/// test spawns a second engine against the same store.
+fn start_engine_in_store(
+    _test: &str,
+    port: u16,
+    dir: &Path,
+    store: &Path,
+    extra_config: &str,
+) -> (EngineGuard, u16) {
+    let config = write_config(
+        dir,
+        &format!("[mcp]\nmode = \"control\"\nbind = \"127.0.0.1\"\nport = {port}\n{extra_config}"),
+    );
+    let socket = dir.join("engine.sock");
+    let _ = std::fs::remove_file(&socket);
+    let child = Command::new(engine_bin())
+        .arg("--null-sink")
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--config")
+        .arg(&config)
+        .env("HAULER_IDLE_EXIT_MS", "0")
+        .env("XDG_DATA_HOME", store)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("engine spawned");
+    let guard = EngineGuard::new(child, socket);
+    wait_port(port);
+    (guard, port)
+}
+
+#[test]
+fn a_script_persists_and_leaves_the_store_on_remove() {
+    let dir = temp_dir("persist-remove");
+    let store = dir.join("store");
+    let (_guard, port) = start_engine_in_store("persist-remove", PORT_BASE + 25, &dir, &store, "");
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"persist","name":"Persist","kind":"global","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.load: {json}");
+
+    let file = store_dir("persist-remove").join("persist.json");
+    assert!(file.exists(), "the load must leave a file: {file:?}");
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.remove",
+                "arguments": { "id": "persist" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.remove: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.remove: {json}");
+    assert!(
+        !file.exists(),
+        "the remove must take the file with it: {file:?}"
+    );
+}
+
+#[test]
+fn a_script_survives_a_restart() {
+    let dir = temp_dir("restart");
+    let store = dir.join("store");
+
+    // First engine: load the script, then let go of the store.
+    {
+        let (guard, port) = start_engine_in_store("restart", PORT_BASE + 26, &dir, &store, "");
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "tools/call",
+                serde_json::json!({
+                    "name": "script.load",
+                    "arguments": {
+                        "json": r#"{"id":"reborn","name":"Reborn","kind":"global","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                    }
+                }),
+            ),
+        );
+        assert_eq!(status, 200, "script.load: {json}");
+        assert_eq!(json["result"]["isError"], false, "script.load: {json}");
+        drop(guard);
+    }
+
+    // Second engine, same store: the script comes back as Loaded — the owner still has to start it.
+    let (_guard, port) = start_engine_in_store("restart-2", PORT_BASE + 27, &dir, &store, "");
+    wait_for("the script to be listed after the restart", || {
+        script_state(port, "reborn").is_some_and(|(_id, _fired, phase)| phase == "loaded")
+    });
+}
+
+// --- The two kinds of scripts: global (any composition) and linked (one composition).
+
+fn fixture_fingerprint() -> String {
+    let path = fixture_path();
+    let fp = dj_library::fingerprint::of_path(&path).expect("fingerprint of the fixture");
+    fp.key()
+}
+
+#[test]
+fn a_global_script_needs_a_deck_and_fires_on_the_deck_it_is_started_with() {
+    let (_guard, port) = start_control_server_in_temp_store("global-script", PORT_BASE + 28, "");
+
+    // Load the fixture into deck A and start the deck.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "library.load",
+                "arguments": { "deck": "a", "path": fixture_path().display().to_string() }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "library.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "library.load: {json}");
+    wait_for("deck a to become Ready", || {
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "resources/read",
+                serde_json::json!({ "uri": "hauler://decks/a" }),
+            ),
+        );
+        status == 200
+            && json["result"]["contents"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Ready"))
+    });
+
+    // A global script carries no deck of its own.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"global","name":"Global","kind":"global","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.load: {json}");
+
+    // Without a deck the start is refused.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({ "name": "script.start", "arguments": { "id": "global" } }),
+        ),
+    );
+    assert_eq!(status, 200, "script.start: {json}");
+    assert_eq!(
+        json["result"]["isError"], true,
+        "a global script without a deck must be refused: {json}"
+    );
+
+    // With a deck the script fires on it.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.start",
+                "arguments": { "id": "global", "deck": "a" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.start: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.start: {json}");
+    wait_for("the global script to fire", || {
+        script_state(port, "global")
+            .is_some_and(|(_id, fired, phase)| fired == 1 && phase == "done")
+    });
+}
+
+#[test]
+fn a_linked_script_starts_only_on_the_deck_holding_its_track() {
+    let (_guard, port) = start_control_server_in_temp_store("linked-script", PORT_BASE + 29, "");
+
+    // Load the fixture into deck A.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "library.load",
+                "arguments": { "deck": "a", "path": fixture_path().display().to_string() }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "library.load: {json}");
+    wait_for("deck a to become Ready", || {
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "resources/read",
+                serde_json::json!({ "uri": "hauler://decks/a" }),
+            ),
+        );
+        status == 200
+            && json["result"]["contents"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Ready"))
+    });
+
+    // The linked script binds to the fixture's fingerprint.
+    let key = fixture_fingerprint();
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": format!(
+                        r#"{{"id":"linked","name":"Linked","kind":"linked","binding":{{"fingerprint":"{key}"}},"events":[{{"at":{{"type":"now"}},"do":["deck_a.play"]}}]}}"#
+                    )
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.load: {json}");
+
+    // Deck B holds nothing bound to the fixture: the start is refused.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.start",
+                "arguments": { "id": "linked", "deck": "b" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.start on deck b: {json}");
+    assert_eq!(
+        json["result"]["isError"], true,
+        "a deck that does not hold the track must refuse the start: {json}"
+    );
+
+    // Deck A holds the track: the start is accepted.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.start",
+                "arguments": { "id": "linked", "deck": "a" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.start on deck a: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "script.start on deck a: {json}"
+    );
+    wait_for("the linked script to fire", || {
+        script_state(port, "linked")
+            .is_some_and(|(_id, fired, phase)| fired == 1 && phase == "done")
+    });
 }

@@ -1293,12 +1293,19 @@ pub fn control_tools() -> Vec<ToolSpec> {
         spec(
             "script.start",
             "Start a script",
-            "Start a loaded script: its events fire as the deck's play head reaches them.",
+            "Start a loaded script: its events fire as the deck's play head reaches them. A global or a linked script takes a deck argument; a deck-bound (v1) script ignores it unless it differs from its own deck.",
             false,
             json!({
                 "type": "object",
                 "additionalProperties": false,
-                "properties": { "id": {"type": "string"} },
+                "properties": {
+                    "id": {"type": "string"},
+                    "deck": {
+                        "type": "string",
+                        "enum": ["a", "b", "c", "d", "A", "B", "C", "D"],
+                        "description": "Deck a global or linked script fires on."
+                    }
+                },
                 "required": ["id"],
             }),
             None,

@@ -3144,6 +3144,35 @@ pub struct ScriptEvent {
     pub actions: Vec<String>,
 }
 
+/// What kind of script is this: an unbound one that can fire for any composition, one bound to a
+/// specific composition, or the v1 deck-bound one.
+///
+/// `Deck` is not a kind the client must write — a v1 script with no `kind` field means the same
+/// thing — but it is what the snapshot reports, so a client can tell the three apart at a glance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptKind {
+    /// An unbound script: usable for any composition. It fires on the deck it is started with.
+    Global,
+    /// A script bound to one composition: it fires on the deck that holds that composition.
+    Linked,
+    /// The v1 deck-bound script: bound to a single deck.
+    Deck,
+}
+
+/// The binding of a linked script: which composition it belongs to.
+///
+/// The fingerprint is the stable key — content-based, so a rename or a move does not break it.
+/// The path is convenience for the person reading the file: the file the composition came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptBinding {
+    /// The content fingerprint of the composition, as `dj_library` computes it.
+    pub fingerprint: String,
+    /// Where the composition came from, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 /// A loaded script: an ordered list of events and the deck they target.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Script {
@@ -3151,8 +3180,15 @@ pub struct Script {
     pub id: String,
     /// The name a person reports it under.
     pub name: String,
-    /// Which deck the events target. Required: an action with no deck is meaningless.
+    /// Which deck the events target. Required for a deck-bound (v1) script; absent for a global
+    /// or a linked one.
     pub deck: Option<DeckId>,
+    /// The kind of script. Absent means the v1 deck-bound kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ScriptKind>,
+    /// The composition a linked script is bound to. Absent for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<ScriptBinding>,
     /// The events, in the order they fire.
     pub events: Vec<ScriptEvent>,
 }
@@ -3180,9 +3216,15 @@ pub struct ScriptState {
     pub id: String,
     /// The name a person reports it under.
     pub name: String,
-    /// Which deck the events target.
+    /// Which deck the events target, when the script is bound to one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck: Option<DeckId>,
+    /// The kind of the script: global, linked or deck-bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ScriptKind>,
+    /// The composition a linked script is bound to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<ScriptBinding>,
     /// Where the script is in its life.
     pub phase: ScriptPhase,
     /// How many events the script holds.
@@ -3211,6 +3253,9 @@ pub enum ScriptOp {
     Start {
         /// The id of the loaded script.
         id: String,
+        /// The deck a global or linked script fires on. Required for both kinds; checked against
+        /// the stored deck for the v1 deck-bound script, ignored when absent.
+        deck: Option<DeckId>,
     },
     /// Stop a running script.
     Stop {

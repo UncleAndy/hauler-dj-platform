@@ -2676,6 +2676,39 @@ fn run(argv: &[String]) -> Result<(), String> {
     // and the publisher hands the rendered states to every snapshot.
     let script_registry = Arc::new(Mutex::new(dj_engine::ScriptRegistry::default()));
 
+    // The persisted scripts, read back at startup. A restart is not a reason to forget a trigger
+    // table; the scripts come back as Loaded — the owner or the client starts them — and a file
+    // that cannot be used is skipped with a warning, never deleted.
+    {
+        let mut registry = script_registry
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut loaded = 0usize;
+        for outcome in dj_engine::scripts_store::restore() {
+            match outcome {
+                dj_engine::scripts_store::RestoreOutcome::Loaded { script, .. } => {
+                    if loaded >= dj_automation::MAX_SCRIPTS {
+                        dj_engine::log::warn(format!(
+                            "script {} skipped: the engine holds {} scripts",
+                            script.id,
+                            dj_automation::MAX_SCRIPTS
+                        ));
+                        continue;
+                    }
+                    registry.load(script);
+                    loaded += 1;
+                }
+                dj_engine::scripts_store::RestoreOutcome::Skipped { id, reason } => {
+                    dj_engine::log::warn(format!("script {id} skipped during restore: {reason}"));
+                }
+            }
+        }
+        if loaded > 0 {
+            dj_engine::log::info(format!("restored {loaded} script(s) from the store"));
+            cells.set_scripts(registry.states());
+        }
+    }
+
     // The script scheduler: a non-RT thread that wakes, resolves each running script's next event
     // against the deck the script anchors on, and fires it through the ordinary submission path — the
     // same one a pad's press takes. The audio callback never sees a script: it only applies the command
@@ -4592,10 +4625,46 @@ fn serve_client(
                                                     dj_domain::RejectReason::InvalidValue,
                                                 )
                                             } else {
-                                                registry.load(script);
-                                                work.cells.set_scripts(registry.states());
-                                                dj_engine::log::info(format!("script {id} loaded"));
-                                                dj_domain::Ack::applied(command_id, 0)
+                                                // The file is the durable half of the load: the script
+                                                // survives a restart, so it is written before it is
+                                                // loaded, and an unwritable store refuses the load.
+                                                let persist =
+                                                    dj_engine::scripts_store::scripts_dir().map(
+                                                        |dir| {
+                                                            dj_engine::scripts_store::save(
+                                                                &dir, &id, &json,
+                                                            )
+                                                            .map_err(|error| error.to_string())
+                                                        },
+                                                    );
+                                                match persist {
+                                                    None => {
+                                                        dj_engine::log::warn(format!(
+                                                            "script {id} refused: the data directory is unavailable"
+                                                        ));
+                                                        dj_domain::Ack::rejected(
+                                                            command_id,
+                                                            dj_domain::RejectReason::InvalidValue,
+                                                        )
+                                                    }
+                                                    Some(Err(reason)) => {
+                                                        dj_engine::log::warn(format!(
+                                                            "script {id} refused: cannot store it: {reason}"
+                                                        ));
+                                                        dj_domain::Ack::rejected(
+                                                            command_id,
+                                                            dj_domain::RejectReason::InvalidValue,
+                                                        )
+                                                    }
+                                                    Some(Ok(())) => {
+                                                        registry.load(script);
+                                                        work.cells.set_scripts(registry.states());
+                                                        dj_engine::log::info(format!(
+                                                            "script {id} loaded"
+                                                        ));
+                                                        dj_domain::Ack::applied(command_id, 0)
+                                                    }
+                                                }
                                             }
                                         }
                                         Err(error) => {
@@ -4609,12 +4678,116 @@ fn serve_client(
                                         }
                                     }
                                 }
-                                dj_domain::ScriptOp::Start { id } => {
+                                dj_domain::ScriptOp::Start { id, deck } => {
                                     let mut registry = work
                                         .scripts
                                         .lock()
                                         .unwrap_or_else(|error| error.into_inner());
-                                    match registry.start(&id) {
+                                    let Some(script) = registry.find(&id).cloned() else {
+                                        let ack = dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::NotFound,
+                                        );
+                                        if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                            return;
+                                        }
+                                        continue;
+                                    };
+                                    let kind = script.kind.unwrap_or(dj_domain::ScriptKind::Deck);
+                                    let anchor: Option<dj_domain::DeckId> = match kind {
+                                        dj_domain::ScriptKind::Global => match deck {
+                                            Some(anchor_deck) => Some(anchor_deck),
+                                            None => {
+                                                dj_engine::log::warn(format!(
+                                                    "script {id} refused: a global script needs a deck"
+                                                ));
+                                                let ack = dj_domain::Ack::rejected(
+                                                    command_id,
+                                                    dj_domain::RejectReason::InvalidValue,
+                                                );
+                                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                                    return;
+                                                }
+                                                continue;
+                                            }
+                                        },
+                                        dj_domain::ScriptKind::Linked => {
+                                            let Some(anchor_deck) = deck else {
+                                                dj_engine::log::warn(format!(
+                                                    "script {id} refused: a linked script needs a deck"
+                                                ));
+                                                let ack = dj_domain::Ack::rejected(
+                                                    command_id,
+                                                    dj_domain::RejectReason::InvalidValue,
+                                                );
+                                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                                    return;
+                                                }
+                                                continue;
+                                            };
+                                            let Some(binding) = script.binding.as_ref() else {
+                                                dj_engine::log::warn(format!(
+                                                    "script {id} refused: a linked script carries no binding"
+                                                ));
+                                                let ack = dj_domain::Ack::rejected(
+                                                    command_id,
+                                                    dj_domain::RejectReason::InvalidValue,
+                                                );
+                                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                                    return;
+                                                }
+                                                continue;
+                                            };
+                                            let held_path =
+                                                work.paths.lock().ok().and_then(|held| {
+                                                    held.get(anchor_deck.index()).cloned().flatten()
+                                                });
+                                            let verified = held_path
+                                                .as_deref()
+                                                .map(|path| {
+                                                    dj_library::fingerprint::of_path(
+                                                        std::path::Path::new(path),
+                                                    )
+                                                    .map(|fp| fp.key() == binding.fingerprint)
+                                                    .unwrap_or(false)
+                                                })
+                                                .unwrap_or(false);
+                                            if !verified {
+                                                dj_engine::log::warn(format!(
+                                                    "script {id} refused: the deck holds no track bound to {:?}",
+                                                    binding.fingerprint
+                                                ));
+                                                let ack = dj_domain::Ack::rejected(
+                                                    command_id,
+                                                    dj_domain::RejectReason::InvalidValue,
+                                                );
+                                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                                    return;
+                                                }
+                                                continue;
+                                            }
+                                            Some(anchor_deck)
+                                        }
+                                        dj_domain::ScriptKind::Deck => match deck {
+                                            Some(anchor_deck)
+                                                if Some(anchor_deck) != script.deck =>
+                                            {
+                                                dj_engine::log::warn(format!(
+                                                    "script {id} refused: the deck differs from the script's deck"
+                                                ));
+                                                let ack = dj_domain::Ack::rejected(
+                                                    command_id,
+                                                    dj_domain::RejectReason::InvalidValue,
+                                                );
+                                                if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                                    return;
+                                                }
+                                                continue;
+                                            }
+                                            _ => None,
+                                        },
+                                    };
+                                    match registry.start(&id, anchor) {
                                         Some(before) => {
                                             work.cells.set_scripts(registry.states());
                                             if before == dj_domain::ScriptPhase::Running {
@@ -4668,6 +4841,16 @@ fn serve_client(
                                         .lock()
                                         .unwrap_or_else(|error| error.into_inner());
                                     let existed = registry.remove(&id);
+                                    // The file goes first: a restart must not bring back a script the
+                                    // client removed.
+                                    if let Some(dir) = dj_engine::scripts_store::scripts_dir()
+                                        && let Err(error) =
+                                            dj_engine::scripts_store::remove_file(&dir, &id)
+                                    {
+                                        dj_engine::log::warn(format!(
+                                            "script {id} could not be removed from the store: {error}"
+                                        ));
+                                    }
                                     work.cells.set_scripts(registry.states());
                                     if existed {
                                         dj_domain::Ack::applied(command_id, 0)
