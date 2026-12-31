@@ -424,6 +424,42 @@ quantum = 4.0            # доли на квант фазовых расчёт�
 В верхней полосе отдельный блок Ableton Link: официальная кнопка (клик открывает эту секцию настроек),
 наши `MASTER`/`SYNC` и статус (BPM, число пиров).
 
+## MCP-сервер (ADR-0017)
+
+Внешний MCP-сервер состояния и управления: любой MCP-совместимый клиент читает полное состояние
+и управляет приложением через тот же мост `dj-bridge`, что и оболочка. Работает внутри движка, в
+non-RT потоке; аудио-колбэк не меняется.
+
+```toml
+[mcp]
+mode = "off"             # off | read_only | control (off — порт не открывается)
+bind = "127.0.0.1"       # любой IP; не-loopback разрешён, но предупреждается
+port = 8765              # фиксированный порт — клиент должен знать адрес
+require_token = false    # требуем Bearer-токен (строгий профиль: включить)
+check_origin = false     # проверять Origin против allowed_origins (строгий профиль: включить)
+allowed_origins = []     # обязателен непустой, если check_origin = true
+token = ""               # генерируется движком при require_token = true; никогда не отдаётся ресурсам
+[mcp.destructive]
+import = false           # library.import/import_answer/rescan — состав коллекции и индекс
+analysis = false         # analyze_*, create_stems, auto_cues, set_analysis_lock, edit_grid
+playlists = false        # playlist Delete/RemoveRows/RemoveDuplicates/FolderDelete
+deck_metadata = false    # deck.cue_meta, deck.range_point, deck.pad_loop
+models = false           # library.model целиком: download/install/delete
+```
+
+| Ключ | По умолчанию | Что значит |
+|---|---|---|
+| `mcp.mode` | `off` | `off` — порт не открывается; `read_only` — ресурсы и read-only инструменты; `control` — всё, кроме разрушавших согласие `Quit` (не входит в v1) |
+| `mcp.bind` | `127.0.0.1` | адрес прослушивания; любой валидный IP, включая `0.0.0.0` и `::`; запрета нет, но не-loopback предупреждается |
+| `mcp.port` | `8765` | TCP-порт; `0` отклонён |
+| `mcp.require_token` | `false` | если `true` — запросы без верного `Authorization: Bearer` отклоняются (`401`) |
+| `mcp.check_origin` | `false` | если `true` — `Origin` не из `allowed_origins` отклоняется (`403`); запросы без `Origin` допускаются |
+| `mcp.allowed_origins` | `[]` | абсолютные origins (`http://…`/`https://…`), обязателен непустым при `check_origin = true` |
+| `mcp.token` | `""` | Bearer-токен; генерируется движком, если `require_token = true` и файл его не хранит; никогда не отдаётся ресурсам/логам |
+| `mcp.destructive.*` | `false` | разрешение на группу разрушений; `false` — инструменты группы отклоняются ошибкой `DestructiveGroupDisabled` |
+
+Настройки `[mcp]` — after restart, как `[controller]`: живое переключение порта не делается.
+
 ## Чего в настройках нет намеренно
 
 - **Каналов и маршрутов**: они описывают конкретное устройство и живут в профиле устройства
