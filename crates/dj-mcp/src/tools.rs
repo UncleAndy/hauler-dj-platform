@@ -1277,7 +1277,7 @@ pub fn control_tools() -> Vec<ToolSpec> {
         spec(
             "script.load",
             "Load a script",
-            "Load (or replace) a declarative script: an ordered list of trigger -> actions from the shared vocabulary.",
+            "Load (or replace) a declarative script: an ordered list of trigger -> actions from the closed vocabulary. JSON schema: {\"id\",\"name\",\"kind\"?,\"binding\"?,\"deck\"?,\"events\":[{\"at\":{...},\"do\":[...]}]}. Three kinds: \"global\" (no deck, no binding — fires on the deck the start names); \"linked\" (requires \"binding\":{\"fingerprint\":\"<content fingerprint of the track>\",\"path\"?:\"<path>\"} — the fingerprint is in every collection-query row, no deck); absent kind = v1 deck-bound (requires \"deck\":\"a\"|\"b\"|\"c\"|\"d\"). Wire format: {\"at\":{\"type\":\"now\"|\"at_frame\"|\"beat\"|\"bar\"|\"cue\"|\"loop_start\"|\"loop_end\"|\"range_start\"|\"range_stop\", \"frame\"?:N, \"beat\"?:N, \"bar\"?:N, \"slot\"?:1-8}, \"do\":[...]}. Triggers: now, at_frame (frame), beat (beat), bar (bar), cue (slot 1-8), loop_start, loop_end, range_start, range_stop. Do actions are the closed vocabulary (deck_a.play, deck_a.hotcue_3, deck_a.loop, master_gain, crossfader, ...). id: 1-64 chars, letters/digits/./-/_, no leading dot. At most 256 events and 64 KB of JSON. The script survives engine restarts: it is restored as Loaded, not Running.",
             false,
             json!({
                 "type": "object",
@@ -1293,7 +1293,7 @@ pub fn control_tools() -> Vec<ToolSpec> {
         spec(
             "script.start",
             "Start a script",
-            "Start a loaded script: its events fire as the deck's play head reaches them. A global or a linked script takes a deck argument; a deck-bound (v1) script ignores it unless it differs from its own deck.",
+            "Start a loaded script: its events fire as the deck's play head reaches them. For a global or a linked script the \"deck\" argument is required and fixes the anchor deck the events fire on: every deck_a.… action is rebased to that deck, and a linked script is refused unless the deck holds the bound track. A v1 deck-bound script takes no deck argument; if one is given it must match the script's own deck.",
             false,
             json!({
                 "type": "object",
@@ -1328,7 +1328,7 @@ pub fn control_tools() -> Vec<ToolSpec> {
         spec(
             "script.remove",
             "Remove a script",
-            "Remove a script entirely; the engine forgets it.",
+            "Remove a script entirely: the engine forgets it and the file written at load is deleted.",
             false,
             json!({
                 "type": "object",
