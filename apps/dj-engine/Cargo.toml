@@ -14,6 +14,7 @@ default = []
 link = ["dj-link/native"]
 
 [dependencies]
+dj-automation = { path = "../../crates/dj-automation" }
 dj-controller-core = { path = "../../crates/dj-controller-core" }
 dj-paths = { path = "../../crates/dj-paths" }
 dj-sync = { path = "../../crates/dj-sync" }

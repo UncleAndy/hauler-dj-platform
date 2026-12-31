@@ -25,6 +25,71 @@ use dj_sync::{
 };
 
 pub mod auto_cues;
+
+/// The set of scripts the engine holds, in load order.
+///
+/// The command thread adds and removes scripts; the scheduler thread reads and fires them; the publisher is handed
+/// the rendered states. One mutex, one writer per operation — the scripts are a few lines of JSON, not a lock
+/// held through a render block.
+#[derive(Debug, Default)]
+pub struct ScriptRegistry {
+    entries: Vec<dj_automation::ScriptRun>,
+}
+
+impl ScriptRegistry {
+    /// Load a script, replacing any already loaded under the same id.
+    pub fn load(&mut self, script: dj_domain::Script) {
+        self.entries.retain(|entry| entry.script.id != script.id);
+        self.entries.push(dj_automation::ScriptRun::new(script));
+    }
+
+    /// Start a loaded script. Returns the phase it was in before the start, or `None` when the id is unknown.
+    pub fn start(&mut self, id: &str) -> Option<dj_domain::ScriptPhase> {
+        let entry = self.entries.iter_mut().find(|entry| entry.script.id == id)?;
+        let before = entry.phase;
+        entry.start();
+        Some(before)
+    }
+
+    /// Stop a running script. Returns whether it was running.
+    pub fn stop(&mut self, id: &str) -> bool {
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.script.id == id) else {
+            return false;
+        };
+        let was_running = entry.phase == dj_domain::ScriptPhase::Running;
+        entry.stop();
+        was_running
+    }
+
+    /// Remove a script entirely. Returns whether it existed.
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|entry| entry.script.id != id);
+        self.entries.len() != before
+    }
+
+    /// The rendered states, in load order.
+    pub fn states(&self) -> Vec<dj_domain::ScriptState> {
+        self.entries.iter().map(|entry| entry.state()).collect()
+    }
+
+    /// The index and the anchor deck of the running scripts.
+    pub fn running(&self) -> Vec<usize> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                (entry.phase == dj_domain::ScriptPhase::Running).then_some(index)
+            })
+            .collect()
+    }
+
+    /// Borrow one entry mutably by index.
+    pub fn get_mut(&mut self, index: usize) -> Option<&mut dj_automation::ScriptRun> {
+        self.entries.get_mut(index)
+    }
+}
+
 pub mod automix;
 pub mod beatmodel;
 pub mod clap2model;
@@ -633,6 +698,7 @@ pub fn snapshot(
         link: None,
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
+        scripts: Vec::new(),
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
         model: Default::default(),
@@ -1638,6 +1704,11 @@ pub struct StateCells {
     browser: std::sync::Mutex<dj_domain::BrowserState>,
     /// The genres of the collection, with their counts: the answer to the genre question.
     genres: std::sync::Mutex<Vec<dj_domain::GenreCount>>,
+    /// The scripts the engine holds, in load order: the publisher hands a copy to every snapshot.
+    ///
+    /// The writer is the scheduler worker thread and the reader is the publisher, so it is a mutex, not an atomic —
+    /// a vector of states is not one word.
+    scripts: std::sync::Mutex<Vec<dj_domain::ScriptState>>,
     /// The MIDI clock bridge, when the engine started one: every snapshot carries what it sees.
     midi_clock: std::sync::OnceLock<Arc<dj_midi::ClockBridge>>,
     /// The Ableton Link bridge, when the engine started one: every snapshot carries what it sees.
@@ -1648,6 +1719,32 @@ impl Default for StateCells {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// What the scheduler needs to know about one deck: the play head, whether it runs and what it holds.
+///
+/// Published by the audio callback through the cells; read by the scheduler thread off the audio path.
+#[derive(Debug, Clone)]
+pub struct DeckView {
+    /// Where the play head stands, in source frames.
+    pub frame: u64,
+    /// Whether the deck plays.
+    pub playing: bool,
+    /// Whether the deck plays backwards: events only fire on forward playback, so a reverse never
+    /// fires an event — a scratch must not start a avalanche (owner's rule, 03.12).
+    pub reverse: bool,
+    /// Whether a source is attached.
+    pub attached: bool,
+    /// The active loop region, when the deck holds one.
+    pub loop_region: Option<(u64, u64)>,
+    /// The saved range start, when the DJ set one.
+    pub range_start: Option<u64>,
+    /// The saved range stop, when the DJ set one.
+    pub range_stop: Option<u64>,
+    /// The saved hotcue frames, index 0 = slot 1.
+    pub hotcues: [Option<u64>; dj_domain::HOTCUE_SLOTS],
+    /// The deck's tempo ratio: how much the deck's own tempo outruns the file's.
+    pub tempo_ratio: f64,
 }
 
 impl StateCells {
@@ -1752,6 +1849,11 @@ impl StateCells {
             dj_domain::PanelSide::Left => guard.left = deck,
             dj_domain::PanelSide::Right => guard.right = deck,
         }
+    }
+
+    /// The device clock at the moment of publication: the scheduler reads it to place events.
+    pub fn clock(&self) -> u64 {
+        self.clock.load(Ordering::Acquire)
     }
 
     /// Whether the browser is on screen, as the publisher will find it.
@@ -2011,6 +2113,7 @@ impl StateCells {
             panel: std::sync::Mutex::new(dj_domain::PanelDecks::default()),
             browser: std::sync::Mutex::new(dj_domain::BrowserState::default()),
             genres: std::sync::Mutex::new(Vec::new()),
+            scripts: std::sync::Mutex::new(Vec::new()),
             midi_clock: std::sync::OnceLock::new(),
             link: std::sync::OnceLock::new(),
         }
@@ -2031,6 +2134,52 @@ impl StateCells {
         if let Ok(mut slot) = self.genres.lock() {
             *slot = genres;
         }
+    }
+
+    /// Put the scripts where the snapshot publishes them.
+    ///
+    /// The writer is the scheduler worker thread: a snapshot reads the list as it exists, never a partial one.
+    pub fn set_scripts(&self, scripts: Vec<dj_domain::ScriptState>) {
+        if let Ok(mut slot) = self.scripts.lock() {
+            *slot = scripts;
+        }
+    }
+
+    /// Read one deck's state from the cells the audio callback writes.
+    ///
+    /// This is the scheduler's view: the play head, whether the deck runs and what it holds, in the one place the
+    /// deck publishes the fact at all. A deck that is not here answers `None`, so an event whose anchor deck is
+    /// gone is skipped rather than fired against a ghost.
+    pub fn deck_view(&self, index: usize) -> Option<DeckView> {
+        let cells = self.decks.get(index)?;
+        let frame = cells.frame.load(Ordering::Relaxed);
+        let playing = cells.playing.load(Ordering::Relaxed);
+        let reverse = cells.reverse.load(Ordering::Relaxed);
+        let attached = cells.attached.load(Ordering::Relaxed);
+        let loop_start = cells.loop_start.load(Ordering::Relaxed);
+        let loop_end = cells.loop_end.load(Ordering::Relaxed);
+        let loop_region = (loop_start != EMPTY && loop_end != EMPTY && loop_start < loop_end)
+            .then_some((loop_start, loop_end));
+        let range_start = cells.range_start.load(Ordering::Relaxed);
+        let range_start = (range_start != EMPTY).then_some(range_start);
+        let range_stop = cells.range_stop.load(Ordering::Relaxed);
+        let range_stop = (range_stop != EMPTY).then_some(range_stop);
+        let hotcues = std::array::from_fn(|slot| {
+            let value = cells.hotcues[slot].load(Ordering::Relaxed);
+            (value != EMPTY).then_some(value)
+        });
+        let tempo_ratio = f64::from_bits(cells.tempo.load(Ordering::Relaxed));
+        Some(DeckView {
+            frame,
+            playing,
+            reverse,
+            attached,
+            loop_region,
+            range_start,
+            range_stop,
+            hotcues,
+            tempo_ratio,
+        })
     }
 
     /// Give the cells the preview the audio callback moves: the window reads it from the snapshot.
@@ -2734,6 +2883,11 @@ impl StateCells {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone(),
+            scripts: self
+                .scripts
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone(),
             import: self
                 .import
                 .lock()
@@ -3290,6 +3444,16 @@ pub enum Routed {
         /// The edit the DJ made.
         edit: GridEdit,
     },
+    /// Load, start, stop or remove a script.
+    ///
+    /// The registry owns the scripts and the states are published through the cells; the scheduler thread
+    /// reads them and fires the events — nothing about a script reaches the audio path.
+    Script {
+        /// The command being answered.
+        command_id: u64,
+        /// What to do.
+        op: dj_domain::ScriptOp,
+    },
 }
 
 /// The question as the index spells it.
@@ -3490,6 +3654,10 @@ pub fn route(command: &ScheduledCommand) -> Routed {
             deck: *deck,
             path: path.clone(),
             enabled: *enabled,
+        },
+        DjCommand::Script { op } => Routed::Script {
+            command_id: command.id,
+            op: op.clone(),
         },
         _ => Routed::Render,
     }

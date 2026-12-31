@@ -1049,6 +1049,15 @@ pub enum DjCommand {
         /// The edit: which playlist, and what to do with it.
         op: PlaylistOp,
     },
+    /// A script command: load, start, stop or remove a script.
+    ///
+    /// The script is resolved and validated before it is queued: a script that names a deck that is not
+    /// there, an action that is not in the vocabulary, or an event that cannot be reached is refused here,
+    /// not at the next grid line.
+    Script {
+        /// The gesture.
+        op: ScriptOp,
+    },
 }
 
 impl DjCommand {
@@ -1118,7 +1127,10 @@ impl DjCommand {
             | DjCommand::Playlists { .. }
             // A start, a stop and a next are presses: dropping one loses the row the DJ asked for.
             | DjCommand::AutoMix { .. }
-            | DjCommand::Eject { .. } => true,
+            | DjCommand::Eject { .. }
+            // A script load, start, stop or remove is one gesture: dropping it loses the script the DJ
+            // asked for, and the events it will fire.
+            | DjCommand::Script { .. } => true,
             DjCommand::SetTempoRatio { .. }
             | DjCommand::Nudge { .. }
             | DjCommand::SetChannelGain { .. }
@@ -1338,6 +1350,8 @@ pub enum RejectReason {
     Busy,
     /// The command was addressed to an older engine epoch.
     StaleEpoch,
+    /// The named thing does not exist (a script, a collection page, a playlist).
+    NotFound,
 }
 
 /// A recording in progress, as the client needs to see it.
@@ -3078,6 +3092,151 @@ pub struct MidiClockStatus {
     pub error: String,
 }
 
+/// When an event of a script fires.
+///
+/// The grid-carrying targets are resolved against the deck's beat grid, not against a fixed clock, so a script
+/// survives a tempo change: the event means "on bar 8", not "8 seconds from now".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Trigger {
+    /// The deck's play head has reached this source frame (1-based frame number, like every other frame in this crate).
+    AtFrame {
+        /// 1-based source frame.
+        frame: u64,
+    },
+    /// A beat of the beat grid, 1-based: the grid is the track's own measure.
+    Beat {
+        /// 1-based beat number.
+        beat: f64,
+    },
+    /// A bar of the beat grid, 1-based: `beats_per_bar` beats per bar.
+    Bar {
+        /// 1-based bar number.
+        bar: f64,
+    },
+    /// The play head has reached the hotcue at this slot (1-based).
+    Cue {
+        /// The slot, 1..=8.
+        slot: u8,
+    },
+    /// The play head has reached the start of the active loop.
+    LoopStart,
+    /// The play head has reached the end of the active loop.
+    LoopEnd,
+    /// The play head has reached the saved range start.
+    RangeStart,
+    /// The play head has reached the saved range stop.
+    RangeStop,
+    /// The event fires as soon as the script starts.
+    Now,
+}
+
+/// One event of a script: when it fires and what it does.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptEvent {
+    /// When this event fires.
+    pub at: Trigger,
+    /// Action names, from the closed action vocabulary (`deck_a.play`, `deck_a.loop_beats`, …).
+    ///
+    /// Serialized under the wire key `do`, which is the name the plan uses; the Rust field is `actions`
+    /// because `do` is a keyword.
+    #[serde(rename = "do")]
+    pub actions: Vec<String>,
+}
+
+/// A loaded script: an ordered list of events and the deck they target.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Script {
+    /// Stable identifier chosen by the client.
+    pub id: String,
+    /// The name a person reports it under.
+    pub name: String,
+    /// Which deck the events target. Required: an action with no deck is meaningless.
+    pub deck: Option<DeckId>,
+    /// The events, in the order they fire.
+    pub events: Vec<ScriptEvent>,
+}
+
+/// Where a script is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptPhase {
+    /// Loaded and waiting for the start.
+    Loaded,
+    /// Running: events fire as the deck's play head reaches their targets.
+    Running,
+    /// Every event fired or was skipped by design.
+    Done,
+    /// The script failed; `ScriptState::failure` carries the reason.
+    Failed,
+    /// Stopped by a command. The state stays visible.
+    Stopped,
+}
+
+/// What the engine knows about a script, as the shell draws it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptState {
+    /// The stable identifier of the script.
+    pub id: String,
+    /// The name a person reports it under.
+    pub name: String,
+    /// Which deck the events target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck: Option<DeckId>,
+    /// Where the script is in its life.
+    pub phase: ScriptPhase,
+    /// How many events the script holds.
+    pub events_total: usize,
+    /// How many events have fired.
+    pub fired: usize,
+    /// How many events were skipped because the target could not be reached (deck gone, track changed, …).
+    pub skipped: usize,
+    /// The index of the first event not yet fired, while running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_event: Option<usize>,
+    /// Why the script failed, while `phase == Failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+
+/// The commands a script can carry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ScriptOp {
+    /// Load (or replace) a script from its JSON form.
+    Load {
+        /// The script JSON.
+        json: String,
+    },
+    /// Start a loaded script.
+    Start {
+        /// The id of the loaded script.
+        id: String,
+    },
+    /// Stop a running script.
+    Stop {
+        /// The id of the running script.
+        id: String,
+    },
+    /// Remove a script entirely.
+    Remove {
+        /// The id of the script to remove.
+        id: String,
+    },
+}
+
+/// What the deck's position means for a trigger: the target source frame and the device-clock deadline.
+///
+/// This is the pure output of resolving a trigger against the deck's current state; the scheduler turns it into
+/// a `ScheduledCommand` without parsing JSON or the grid inside the audio path.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TriggerTarget {
+    /// The source frame the event fires at, or the current frame when it fires now.
+    pub frame: u64,
+    /// Device-clock sample at which the event becomes effective.
+    pub effective_sample: u64,
+}
+
+
 /// Read-only state published to the UI and controllers (DJP-ARCH-004).
 ///
 /// `revision` grows monotonically and `epoch` changes when the engine restarts, so a
@@ -3251,6 +3410,11 @@ pub struct Snapshot {
     /// both would let the second answer erase the first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub genres: Vec<GenreCount>,
+    /// The scripts the engine holds, in load order: the shell draws one line per script.
+    ///
+    /// Defaulted and skipped when empty, so a client from a build without scripts still reads a snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<ScriptState>,
 }
 
 #[cfg(test)]

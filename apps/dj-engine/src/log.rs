@@ -290,6 +290,7 @@ pub fn command_name(command: &dj_domain::DjCommand) -> Option<&'static str> {
         DjCommand::EditGrid { .. } => Some("EditGrid"),
         DjCommand::Model { .. } => Some("Model"),
         DjCommand::QueryCollection { .. } => Some("QueryCollection"),
+        DjCommand::Script { .. } => Some("Script"),
         _ => None,
     }
 }

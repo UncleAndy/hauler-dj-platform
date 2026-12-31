@@ -260,6 +260,8 @@ impl Engine {
             | DjCommand::SetChannelFader { .. } => {
                 Some(Ack::rejected(command_id, RejectReason::NotSupported))
             }
+            // Scripts are the engine's scheduler's business, not this renderer's.
+            DjCommand::Script { .. } => Some(Ack::rejected(command_id, RejectReason::NotSupported)),
             DjCommand::SetChannelGain { linear_gain, .. } => {
                 if linear_gain.is_finite() {
                     self.gain = linear_gain.clamp(0.0, 4.0);
@@ -371,6 +373,7 @@ impl Engine {
             headphones: dj_domain::HeadphoneLevels::default(),
             fx_sections: Vec::new(),
             fx_catalogue: Vec::new(),
+            scripts: Vec::new(),
             decks: vec![DeckSnapshot {
                 stem_available: [false; 4],
                 stem_selection: [false; 4],

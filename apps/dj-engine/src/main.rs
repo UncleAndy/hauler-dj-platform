@@ -2672,6 +2672,205 @@ fn run(argv: &[String]) -> Result<(), String> {
     // The playlist player's slot: the callback reads it every block, the player's own thread keeps the queue.
     let automix_slot = Arc::new(dj_engine::automix::Slot::new());
 
+    // The scripts the engine holds: the command thread adds and removes them, the scheduler thread fires them,
+    // and the publisher hands the rendered states to every snapshot.
+    let script_registry = Arc::new(Mutex::new(dj_engine::ScriptRegistry::default()));
+
+    // The script scheduler: a non-RT thread that wakes, resolves each running script's next event
+    // against the deck the script anchors on, and fires it through the ordinary submission path — the
+    // same one a pad's press takes. The audio callback never sees a script: it only applies the command
+    // that comes out, clamped to the current clock, exactly as it does for a press.
+    {
+        let script_cells = Arc::clone(&cells);
+        let script_submissions = submissions.clone();
+        let script_grids = Arc::clone(&grids);
+        let script_rates = Arc::clone(&rates);
+        let script_registry = Arc::clone(&script_registry);
+        let stop = Arc::clone(&stop);
+        let rate = rate;
+        std::thread::spawn(move || {
+            let mut last_snapshot = String::new();
+            while !stop.load(Ordering::Relaxed) {
+                let mut wake_at: Option<std::time::Instant> = None;
+                let mut states_changed = false;
+                let running: Vec<usize> = {
+                    let registry = script_registry
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    registry.running()
+                };
+                for index in running {
+                    // Clone what the resolution needs out of the entry without holding the lock across
+                    // the dispatch — the dispatch sends on the submission channel, which is a blocking
+                    // operation the publish thread may wait on.
+                    let (script_id, deck_id, next) = {
+                        let mut registry = script_registry
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        let Some(entry) = registry.get_mut(index) else { continue };
+                        let Some((_at, event)) = entry.next_event() else { continue };
+                        (
+                            entry.script.id.clone(),
+                            entry.script.deck,
+                            Some((event.at.clone(), event.actions.clone())),
+                        )
+                    };
+                    let Some((trigger, _actions)) = next else { continue };
+                    let Some(deck_id) = deck_id else { continue };
+                    let index_deck = deck_id.index();
+                    let Some(view) = script_cells.deck_view(index_deck) else {
+                        // The anchor deck is gone: the script cannot fire honestly, and it does not get
+                        // the benefit of the doubt.
+                        let mut registry = script_registry
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        if let Some(entry) = registry.get_mut(index)
+                            && entry.script.id == script_id
+                        {
+                            entry.fail(format!("grid_or_marker_lost: deck {:?} is not in the engine", deck_id));
+                            states_changed = true;
+                        }
+                        continue;
+                    };
+                    if !view.attached {
+                        // The anchor deck lost its source (ejected): the script cannot fire honestly.
+                        let mut registry = script_registry
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        if let Some(entry) = registry.get_mut(index)
+                            && entry.script.id == script_id
+                        {
+                            entry.fail(format!("grid_or_marker_lost: deck {:?} is not attached", deck_id));
+                            states_changed = true;
+                        }
+                        continue;
+                    }
+                    let grid = script_grids
+                        .lock()
+                        .ok()
+                        .and_then(|grids| grids.get(index_deck).cloned().flatten());
+                    let source_rate = script_rates
+                        .lock()
+                        .ok()
+                        .and_then(|rates| rates.get(index_deck).copied())
+                        .unwrap_or(0);
+                    let clock = script_cells.clock();
+                    let forward = view.playing && view.attached && !view.reverse;
+                    let step = if forward && view.tempo_ratio > 0.0 && source_rate > 0 {
+                        view.tempo_ratio * f64::from(source_rate) / f64::from(rate)
+                    } else {
+                        0.0
+                    };
+                    let ctx = dj_automation::TriggerContext {
+                        frame: view.frame,
+                        source_rate,
+                        output_rate: rate,
+                        clock,
+                        playing: forward,
+                        grid,
+                        hotcues: view.hotcues,
+                        loop_region: view.loop_region,
+                        range_start: view.range_start,
+                        range_stop: view.range_stop,
+                        step,
+                    };
+                    // Decide what the next event means right now.
+                    let target = dj_automation::resolve(&trigger, &ctx);
+                    match target {
+                        Ok(target) => {
+                            if dj_automation::due(&target, clock) {
+                                // Fire it: the same resolve-and-submit path a pad's press takes.
+                                let mut registry = script_registry
+                                    .lock()
+                                    .unwrap_or_else(|error| error.into_inner());
+                                let Some(entry) = registry.get_mut(index) else { continue };
+                                if entry.script.id != script_id { continue; }
+                                if let Some(fired) = entry.fire_due(&ctx) {
+                                    let mut state = script_cells.action_state();
+                                    state.browser_cursor = String::new();
+                                    state.browser_open = false;
+                                    for action in fired {
+                                        let Some(parsed) =
+                                            dj_controller_core::Action::parse(&action)
+                                        else {
+                                            continue;
+                                        };
+                                        let resolved =
+                                            dj_controller_core::resolve(parsed, &state);
+                                        for command in resolved {
+                                            let (reply, _answer) =
+                                                std::sync::mpsc::channel();
+                                            let _ = script_submissions.send(
+                                                dj_engine::Submission {
+                                                    command: dj_engine::scheduled_now(0, command),
+                                                    reply,
+                                                },
+                                            );
+                                        }
+                                    }
+                                    states_changed = true;
+                                }
+                            } else {
+                                // Wait for the deadline: the nearest target among the running scripts.
+                                let deadline = std::time::Instant::now()
+                                    + std::time::Duration::from_nanos(
+                                        ((target.effective_sample - clock) as u64).saturating_mul(1_000_000_000)
+                                            / u64::from(rate),
+                                    );
+                                wake_at = Some(wake_at.map_or(deadline, |current: std::time::Instant| current.min(deadline)));
+                            }
+                        }
+                        Err(dj_automation::Skipped::NotPlaying) => {
+                            // The deck is not moving — a pause, a hold on the platter, a reverse: the
+                            // events wait for the next Play, and the script waits with them. Not an
+                            // accident: the deck is still here and the target is still reachable
+                            // once the deck moves.
+                            let wake = std::time::Instant::now() + std::time::Duration::from_millis(2);
+                            wake_at = Some(wake_at.map_or(wake, |current: std::time::Instant| current.min(wake)));
+                        }
+                        Err(_) => {
+                            // The target is unreachable on this deck (no grid, no cue, no loop, no
+                            // range): record the skip, keep the script alive.
+                            let mut registry = script_registry
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner());
+                            if let Some(entry) = registry.get_mut(index)
+                                && entry.script.id == script_id
+                            {
+                                entry.skip_next();
+                                states_changed = true;
+                            }
+                        }
+                    }
+                }
+                if states_changed {
+                    let registry = script_registry
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    let states = registry.states();
+                    let rendered = serde_json::to_string(&states).unwrap_or_default();
+                    if rendered != last_snapshot {
+                        last_snapshot = rendered;
+                        script_cells.set_scripts(states);
+                    }
+                }
+                // Sleep until the earliest deadline, or a short beat when everything is already due.
+                let wait = match wake_at {
+                    Some(wake) => {
+                        let now = std::time::Instant::now();
+                        if wake > now {
+                            wake - now
+                        } else {
+                            std::time::Duration::from_millis(2)
+                        }
+                    }
+                    None => std::time::Duration::from_millis(2),
+                };
+                std::thread::sleep(wait);
+            }
+        });
+    }
+
     // Client threads: they never touch a deck, only the channel.
     {
         let subscribers = Arc::clone(&subscribers);
@@ -2691,6 +2890,7 @@ fn run(argv: &[String]) -> Result<(), String> {
             published: deck_updates.clone(),
             preview: preview_requests.clone(),
             automix: Arc::clone(&automix_slot),
+            scripts: Arc::clone(&script_registry),
             rate,
         };
         let stop_handle = Arc::clone(&stop);
@@ -4155,6 +4355,8 @@ struct Workers {
     published: Sender<dj_engine::Published>,
     /// What the window asks the preview player to do: play a file, stop, seek, change the volume.
     preview: Sender<dj_domain::PreviewAction>,
+    /// The scripts the command thread adds and removes, shared with the scheduler thread.
+    scripts: Arc<Mutex<dj_engine::ScriptRegistry>>,
 }
 
 /// Files for one collection worker operation: Base, Detailed, or stem creation.
@@ -4509,6 +4711,108 @@ fn serve_client(
                             // graph, which knows no playlists and refuses it with `NotSupported` — and that
                             // refusal is what the shell read, so an edit looked refused while the index took it
                             // (owner's report, 03.12: the add went in and the panel said no).
+                            continue;
+                        }
+                        dj_engine::Routed::Script { command_id, op } => {
+                            // Scripts live in the registry the scheduler thread reads; the command thread
+                            // never fires anything itself. The answer is sent here, not on a worker: a script
+                            // press is one gesture, and the states it changes go out with the next snapshot.
+                            let ack = match op {
+                                dj_domain::ScriptOp::Load { json } => {
+                                    match dj_automation::parse(&json) {
+                                        Ok(script) => {
+                                            let mut registry = work
+                                                .scripts
+                                                .lock()
+                                                .unwrap_or_else(|error| error.into_inner());
+                                            let id = script.id.clone();
+                                            registry.load(script);
+                                            work.cells.set_scripts(registry.states());
+                                            dj_engine::log::info(format!("script {id} loaded"));
+                                            dj_domain::Ack::applied(command_id, 0)
+                                        }
+                                        Err(error) => {
+                                            dj_engine::log::warn(format!("script refused: {error}"));
+                                            dj_domain::Ack::rejected(
+                                                command_id,
+                                                dj_domain::RejectReason::InvalidValue,
+                                            )
+                                        }
+                                    }
+                                }
+                                dj_domain::ScriptOp::Start { id } => {
+                                    let mut registry = work
+                                        .scripts
+                                        .lock()
+                                        .unwrap_or_else(|error| error.into_inner());
+                                    match registry.start(&id) {
+                                        Some(before) => {
+                                            work.cells.set_scripts(registry.states());
+                                            if before == dj_domain::ScriptPhase::Running {
+                                                dj_domain::Ack::applied(command_id, 0)
+                                            } else if matches!(
+                                                before,
+                                                dj_domain::ScriptPhase::Done
+                                                    | dj_domain::ScriptPhase::Failed
+                                                    | dj_domain::ScriptPhase::Stopped
+                                            ) {
+                                                dj_domain::Ack::rejected(
+                                                    command_id,
+                                                    dj_domain::RejectReason::InvalidValue,
+                                                )
+                                            } else {
+                                                dj_domain::Ack::applied(command_id, 0)
+                                            }
+                                        }
+                                        None => dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::NotFound,
+                                        ),
+                                    }
+                                }
+                                dj_domain::ScriptOp::Stop { id } => {
+                                    let mut registry = work
+                                        .scripts
+                                        .lock()
+                                        .unwrap_or_else(|error| error.into_inner());
+                                    let was_running = registry.stop(&id);
+                                    work.cells.set_scripts(registry.states());
+                                    if was_running {
+                                        dj_domain::Ack::applied(command_id, 0)
+                                    } else if registry.states().iter().any(|state| state.id == id) {
+                                        // The script exists but was not running: the stop is a no-op, and a
+                                        // client that asked for it is told why.
+                                        dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::InvalidValue,
+                                        )
+                                    } else {
+                                        dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::NotFound,
+                                        )
+                                    }
+                                }
+                                dj_domain::ScriptOp::Remove { id } => {
+                                    let mut registry = work
+                                        .scripts
+                                        .lock()
+                                        .unwrap_or_else(|error| error.into_inner());
+                                    let existed = registry.remove(&id);
+                                    work.cells.set_scripts(registry.states());
+                                    if existed {
+                                        dj_domain::Ack::applied(command_id, 0)
+                                    } else {
+                                        dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::NotFound,
+                                        )
+                                    }
+                                }
+                            };
+                            if alerts.send(ServerMessage::Ack(ack)).is_err() {
+                                return;
+                            }
                             continue;
                         }
                         dj_engine::Routed::PlaylistPlan {

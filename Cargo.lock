@@ -510,6 +510,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dj-automation"
+version = "0.4.0"
+dependencies = [
+ "dj-controller-core",
+ "dj-domain",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dj-beatmodel"
 version = "0.4.0"
 dependencies = [
@@ -644,6 +654,7 @@ dependencies = [
  "dj-analysis",
  "dj-audio-core",
  "dj-audio-io",
+ "dj-automation",
  "dj-beatmodel",
  "dj-bridge",
  "dj-clap2",
