@@ -1,5 +1,7 @@
 //! Protocol tests: the server answers correctly over HTTP for a fake engine.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -101,19 +103,16 @@ fn settings(mode: McpMode) -> McpSettings {
     }
 }
 
-struct Running {
-    handle: dj_mcp::McpHandle,
-    port: u16,
-}
-
-fn start(mode: McpMode) -> Running {
+fn start(mode: McpMode) -> (dj_mcp::McpHandle, u16) {
     let engine = Arc::new(FakeEngine::new());
     let handle = McpServer::start(&settings(mode), engine, "test", Arc::new(|_| {}))
         .unwrap_or_else(|error| panic!("server failed to start: {error}"));
     let bound = handle.bound().to_owned();
-    let port: u16 = bound.rsplit(':').next().unwrap().parse().unwrap();
-    let _ = &handle;
-    Running { handle, port }
+    let port: u16 = bound
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok())
+        .unwrap_or_else(|| panic!("bound {bound} has no port"));
+    (handle, port)
 }
 
 fn post(port: u16, body: &str, headers: &[(&str, &str)]) -> (u16, serde_json::Value) {
@@ -155,9 +154,9 @@ fn request_json(method: &str, params: serde_json::Value) -> String {
 
 #[test]
 fn discover_lists_capabilities() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let (status, json) = post(
-        running.port,
+        port,
         &request_json("server/discover", serde_json::json!({})),
         &[],
     );
@@ -169,9 +168,9 @@ fn discover_lists_capabilities() {
 
 #[test]
 fn unknown_method_is_not_found() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let (status, json) = post(
-        running.port,
+        port,
         &request_json("bogus/method", serde_json::json!({})),
         &[],
     );
@@ -181,14 +180,14 @@ fn unknown_method_is_not_found() {
 
 #[test]
 fn notification_gets_202_no_body() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let body = serde_json::json!({
         "jsonrpc": "2.0",
         "method": "tools/call",
         "params": { "name": "hauler.state.get" },
     })
     .to_string();
-    let mut stream = TcpStream::connect(("127.0.0.1", running.port)).expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     let mut request = String::from(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n",
     );
@@ -203,16 +202,16 @@ fn notification_gets_202_no_body() {
 
 #[test]
 fn bad_json_gets_400() {
-    let running = start(McpMode::ReadOnly);
-    let (status, json) = post(running.port, "not json at all", &[]);
+    let (_handle, port) = start(McpMode::ReadOnly);
+    let (status, json) = post(port, "not json at all", &[]);
     assert_eq!(status, 400);
     assert_eq!(json["error"]["code"], -32700);
 }
 
 #[test]
 fn non_post_is_refused() {
-    let running = start(McpMode::ReadOnly);
-    let mut stream = TcpStream::connect(("127.0.0.1", running.port)).expect("connect");
+    let (_handle, port) = start(McpMode::ReadOnly);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream
         .write_all(b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
         .expect("write");
@@ -259,9 +258,9 @@ fn missing_token_is_rejected_when_required() {
 
 #[test]
 fn wrong_header_version_is_rejected() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let (status, _json) = post(
-        running.port,
+        port,
         &request_json(
             "server/discover",
             serde_json::json!({ "_meta": { "protocolVersion": "2026-07-28" } }),
@@ -273,9 +272,9 @@ fn wrong_header_version_is_rejected() {
 
 #[test]
 fn meta_beats_absent_header() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let (status, _json) = post(
-        running.port,
+        port,
         &request_json(
             "server/discover",
             serde_json::json!({ "_meta": { "protocolVersion": "2026-01-01" } }),
@@ -287,9 +286,9 @@ fn meta_beats_absent_header() {
 
 #[test]
 fn tools_list_in_readonly_mode_hides_mutating_tools() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let (status, json) = post(
-        running.port,
+        port,
         &request_json("tools/list", serde_json::json!({})),
         &[],
     );
@@ -305,9 +304,9 @@ fn tools_list_in_readonly_mode_hides_mutating_tools() {
 
 #[test]
 fn tools_list_in_control_mode_offers_mutating_tools() {
-    let running = start(McpMode::Control);
+    let (_handle, port) = start(McpMode::Control);
     let (_status, json) = post(
-        running.port,
+        port,
         &request_json("tools/list", serde_json::json!({})),
         &[],
     );
@@ -321,9 +320,9 @@ fn tools_list_in_control_mode_offers_mutating_tools() {
 
 #[test]
 fn resources_list_is_sorted() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let (status, json) = post(
-        running.port,
+        port,
         &request_json("resources/list", serde_json::json!({})),
         &[],
     );
@@ -338,9 +337,9 @@ fn resources_list_is_sorted() {
 
 #[test]
 fn resource_read_round_trips() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let (status, json) = post(
-        running.port,
+        port,
         &request_json(
             "resources/read",
             serde_json::json!({ "uri": "hauler://state" }),
@@ -355,9 +354,9 @@ fn resource_read_round_trips() {
 
 #[test]
 fn resource_read_unknown_uri_is_rejected() {
-    let running = start(McpMode::ReadOnly);
+    let (_handle, port) = start(McpMode::ReadOnly);
     let (status, json) = post(
-        running.port,
+        port,
         &request_json(
             "resources/read",
             serde_json::json!({ "uri": "hauler://nope" }),
@@ -370,9 +369,9 @@ fn resource_read_unknown_uri_is_rejected() {
 
 #[test]
 fn tools_call_is_refused_in_this_phase() {
-    let running = start(McpMode::Control);
+    let (_handle, port) = start(McpMode::Control);
     let (status, json) = post(
-        running.port,
+        port,
         &request_json(
             "tools/call",
             serde_json::json!({ "name": "hauler.deck.enter_sync" }),
@@ -398,9 +397,9 @@ fn off_mode_refuses_to_start() {
 
 #[test]
 fn tools_list_respects_cursor() {
-    let running = start(McpMode::Control);
+    let (_handle, port) = start(McpMode::Control);
     let (_status, json) = post(
-        running.port,
+        port,
         &request_json("tools/list", serde_json::json!({ "limit": 1 })),
         &[],
     );

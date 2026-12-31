@@ -2733,6 +2733,40 @@ fn run(argv: &[String]) -> Result<(), String> {
         }
     }
 
+    // MCP server (ADR-0017): the AI-facing surface. Off by default; when on, the server connects to
+    // this engine as an ordinary client and serves the whole state read-only. A failure here never
+    // takes the engine down — the DJ's sound is not optional.
+    let _mcp_handle: Option<dj_mcp::McpHandle>;
+    if !matches!(defaults.mcp.mode, dj_config::McpMode::Off) {
+        let mcp = defaults.mcp.clone();
+        let settings = defaults.clone();
+        let socket = socket.to_path_buf();
+        match dj_mcp::BridgeEngine::start(&socket, settings) {
+            Ok(engine) => {
+                let engine = std::sync::Arc::new(engine);
+                match dj_mcp::McpServer::start(
+                    &mcp,
+                    engine,
+                    dj_engine::BUILD,
+                    std::sync::Arc::new(|message| dj_engine::log::warn(message)),
+                ) {
+                    Ok(handle) => {
+                        dj_engine::log::info(format!("MCP server on {}", handle.bound()));
+                        _mcp_handle = Some(handle);
+                    }
+                    Err(error) => {
+                        dj_engine::log::error(format!("MCP server: {error}"));
+                        _mcp_handle = None;
+                    }
+                }
+            }
+            Err(error) => {
+                dj_engine::log::error(format!("MCP server: {error}"));
+                _mcp_handle = None;
+            }
+        }
+    }
+
     // Re-measuring a tempo is another full decode, so it gets a thread of its own: the DJ asks for it
     // by hand, and the answer replaces the grid the deck and the file carry (B02).
     {

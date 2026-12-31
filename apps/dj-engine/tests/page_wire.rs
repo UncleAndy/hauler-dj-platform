@@ -39,7 +39,11 @@ fn the_question_reaches_the_index_unchanged() {
     assert_eq!((asked.offset, asked.limit), (40, 20));
     assert_eq!(asked.bpm_min, Some(120.0));
     assert_eq!(asked.bpm_max, Some(128.0));
-    assert_eq!(asked.keys, vec!["8m".to_owned()], "ключ нормализуется при переводе");
+    assert_eq!(
+        asked.keys,
+        vec!["8m".to_owned()],
+        "ключ нормализуется при переводе"
+    );
 }
 
 #[test]

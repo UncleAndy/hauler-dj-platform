@@ -373,6 +373,9 @@ fn a_stopped_walk_still_leaves_its_tracks_in_the_collection() {
             offset: 0,
             limit: 10,
             roots: vec![dir.clone()],
+            bpm_min: None,
+            bpm_max: None,
+            keys: Vec::new(),
         })
         .expect("a page of the collection");
     assert_eq!(

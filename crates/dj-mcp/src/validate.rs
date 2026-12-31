@@ -21,28 +21,26 @@ pub fn validate(schema: &serde_json::Value, args: &serde_json::Value) -> Result<
         }
     }
 
-    if let Some(enums) = schema.get("enum").and_then(serde_json::Value::as_array) {
-        if !enums.iter().any(|candidate| candidate == args) {
-            return Err(format!(
-                "value {} is not one of the allowed choices",
-                kind(args)
-            ));
-        }
+    if let Some(enums) = schema.get("enum").and_then(serde_json::Value::as_array)
+        && !enums.iter().any(|candidate| candidate == args)
+    {
+        return Err(format!(
+            "value {} is not one of the allowed choices",
+            kind(args)
+        ));
     }
 
-    if let Some(minimum) = schema.get("minimum").and_then(serde_json::Value::as_f64) {
-        if let Some(value) = args.as_f64() {
-            if value < minimum {
-                return Err(format!("value {value} is below minimum {minimum}"));
-            }
-        }
+    if let Some(minimum) = schema.get("minimum").and_then(serde_json::Value::as_f64)
+        && let Some(value) = args.as_f64()
+        && value < minimum
+    {
+        return Err(format!("value {value} is below minimum {minimum}"));
     }
-    if let Some(maximum) = schema.get("maximum").and_then(serde_json::Value::as_f64) {
-        if let Some(value) = args.as_f64() {
-            if value > maximum {
-                return Err(format!("value {value} is above maximum {maximum}"));
-            }
-        }
+    if let Some(maximum) = schema.get("maximum").and_then(serde_json::Value::as_f64)
+        && let Some(value) = args.as_f64()
+        && value > maximum
+    {
+        return Err(format!("value {value} is above maximum {maximum}"));
     }
 
     if let Some(object) = args.as_object() {

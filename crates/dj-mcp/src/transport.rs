@@ -77,11 +77,13 @@ pub fn serve(
 }
 
 fn json_header() -> Header {
-    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap()
+    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
+        .unwrap_or_else(|_| panic!("application/json header fits"))
 }
 
 fn text_header(content_type: &str) -> Header {
-    Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).unwrap()
+    Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes())
+        .unwrap_or_else(|_| panic!("content type header fits"))
 }
 
 fn reply_text(status: u16, content_type: &str, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -264,10 +266,10 @@ fn list_page(params: Option<&Value>, default: usize) -> (usize, Option<String>) 
     let mut page_size = default;
     let mut cursor = None;
     if let Some(params) = params {
-        if let Some(limit) = params.get("limit").and_then(Value::as_u64) {
-            if (1..=1_000).contains(&limit) {
-                page_size = limit as usize;
-            }
+        if let Some(limit) = params.get("limit").and_then(Value::as_u64)
+            && (1..=1_000).contains(&limit)
+        {
+            page_size = limit as usize;
         }
         cursor = params
             .get("cursor")

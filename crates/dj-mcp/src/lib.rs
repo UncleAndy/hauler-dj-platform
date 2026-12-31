@@ -5,9 +5,12 @@
 //! [`EnginePort`] trait; the server never reaches the audio graph.
 
 pub mod auth;
+pub mod bridge;
 pub mod protocol;
 pub mod transport;
 pub mod validate;
+
+pub use bridge::BridgeEngine;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -110,18 +113,27 @@ impl McpHandle {
     /// Stop accepting new connections; in-flight requests are allowed to finish.
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(thread) = self.thread.lock().expect("thread slot").take() {
-            let _ = thread.join();
-        }
+        let _ = self.join_thread();
+    }
+}
+
+impl McpHandle {
+    fn join_thread(&mut self) -> bool {
+        let Ok(mut slot) = self.thread.lock() else {
+            return false;
+        };
+        let Some(thread) = slot.take() else {
+            return false;
+        };
+        let _ = thread.join();
+        true
     }
 }
 
 impl Drop for McpHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(thread) = self.thread.lock().expect("thread slot").take() {
-            let _ = thread.join();
-        }
+        let _ = self.join_thread();
     }
 }
 
@@ -140,7 +152,7 @@ impl McpServer {
             ));
         }
         let listener = transport::open_listener(&settings.bind, settings.port)
-            .map_err(|message| McpError::bad_request(message))?;
+            .map_err(McpError::bad_request)?;
         let bound = listener.bound();
         if !transport::is_loopback(&settings.bind) && !settings.require_token {
             warning(

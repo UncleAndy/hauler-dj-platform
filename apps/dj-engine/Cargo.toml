@@ -39,6 +39,7 @@ dj-midi = { path = "../../crates/dj-midi" }
 dj-link = { path = "../../crates/dj-link" }
 dj-mixer = { path = "../../crates/dj-mixer" }
 dj-recording = { path = "../../crates/dj-recording" }
+dj-mcp = { path = "../../crates/dj-mcp" }
 serde_json.workspace = true
 flacenc = { git = "https://github.com/yotarok/flacenc-rs", rev = "f2ebcf85550ce337ceceed7ba25a1e84c034efc1" }
 signal-hook.workspace = true

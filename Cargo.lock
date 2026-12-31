@@ -656,6 +656,7 @@ dependencies = [
  "dj-keymodel",
  "dj-library",
  "dj-link",
+ "dj-mcp",
  "dj-midi",
  "dj-mixer",
  "dj-models",
@@ -789,6 +790,7 @@ dependencies = [
 name = "dj-mcp"
 version = "0.4.0"
 dependencies = [
+ "dj-bridge",
  "dj-config",
  "dj-domain",
  "serde",
