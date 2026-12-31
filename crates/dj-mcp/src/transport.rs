@@ -4,11 +4,12 @@
 //! `application/json`, an optional `MCP-Protocol-Version` header that must agree with `_meta`, and a
 //! hard size cap on the body. GET is refused.
 
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use tiny_http::{Header, Response, Server};
+use tiny_http::{Header, Response, ResponseBox, Server};
 
 use crate::EnginePort;
 use crate::auth::{bearer_match, origin_allowed};
@@ -46,6 +47,14 @@ pub fn open_listener(bind: &str, port: u16) -> Result<Listener, String> {
     Ok(Listener { server, bound })
 }
 
+/// The response a request can get. Most requests get a regular `Response`;
+/// `subscriptions/listen` gets a dedicated SSE stream writer (tiny_http's Response
+/// machinery cannot stream: its chunked encoder only flushes at end-of-body).
+enum Responder {
+    Response(ResponseBox),
+    Sse(SseStream),
+}
+
 /// Run the accept loop until `stop` is set. Never returns.
 pub fn serve(
     listener: Listener,
@@ -69,10 +78,19 @@ pub fn serve(
         let settings = settings.clone();
         let engine = Arc::clone(&engine);
         let build = build.clone();
+        let stop = Arc::clone(&stop);
         std::thread::spawn(move || {
             let mut request = request;
-            let response = handle(&settings, engine.as_ref(), &build, &mut request);
-            let _ = request.respond(response);
+            let responder = handle(&settings, &engine, &build, &stop, &mut request);
+            match responder {
+                Responder::Response(response) => {
+                    let _ = request.respond(response);
+                }
+                Responder::Sse(mut stream) => {
+                    let mut writer = request.into_writer();
+                    let _ = stream.write_to(writer.as_mut());
+                }
+            }
         });
     }
 }
@@ -87,33 +105,30 @@ fn text_header(content_type: &str) -> Header {
         .unwrap_or_else(|_| panic!("content type header fits"))
 }
 
-fn reply_text(status: u16, content_type: &str, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+fn reply_text(status: u16, content_type: &str, body: &str) -> ResponseBox {
     Response::from_string(body.to_string())
         .with_status_code(tiny_http::StatusCode(status))
         .with_header(text_header(content_type))
+        .boxed()
 }
 
-fn reply_json(status: u16, body: &Value) -> Response<std::io::Cursor<Vec<u8>>> {
+fn reply_json(status: u16, body: &Value) -> ResponseBox {
     let text = serde_json::to_string(body)
         .unwrap_or_else(|error| format!("{{\"jsonrpc\":\"2.0\",\"error\":{{\"code\":-32603,\"message\":\"serialize error: {error}\"}}}}"));
     Response::from_string(text)
         .with_status_code(tiny_http::StatusCode(status))
         .with_header(json_header())
+        .boxed()
 }
 
-fn rpc_response(id: Option<Value>, result: Value) -> Response<std::io::Cursor<Vec<u8>>> {
+fn rpc_response(id: Option<Value>, result: Value) -> ResponseBox {
     reply_json(
         200,
         &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
     )
 }
 
-fn rpc_error(
-    status: u16,
-    id: Option<Value>,
-    code: i32,
-    message: &str,
-) -> Response<std::io::Cursor<Vec<u8>>> {
+fn rpc_error(status: u16, id: Option<Value>, code: i32, message: &str) -> ResponseBox {
     reply_json(
         status,
         &json!({
@@ -133,45 +148,46 @@ fn field(headers: &[tiny_http::Header], name: &'static str) -> Option<String> {
 
 fn handle(
     settings: &McpSettings,
-    engine: &dyn EnginePort,
+    engine: &Arc<dyn EnginePort>,
     build: &str,
+    stop: &Arc<AtomicBool>,
     request: &mut tiny_http::Request,
-) -> Response<std::io::Cursor<Vec<u8>>> {
+) -> Responder {
     let method = request.method().as_str().to_string();
     if method != "POST" {
-        return reply_text(405, "text/plain", "method not allowed");
+        return Responder::Response(reply_text(405, "text/plain", "method not allowed"));
     }
     if !request.url().starts_with("/mcp") {
-        return reply_text(404, "text/plain", "no such path");
+        return Responder::Response(reply_text(404, "text/plain", "no such path"));
     }
 
     let mut body = Vec::new();
     let mut reader = request.as_reader();
     if std::io::Read::read_to_end(&mut reader, &mut body).is_err() {
-        return rpc_error(
+        return Responder::Response(rpc_error(
             400,
             None,
             crate::protocol::PARSE_ERROR,
             "cannot read request body",
-        );
+        ));
     }
     if body.len() > MAX_BODY_BYTES {
-        return rpc_error(
+        return Responder::Response(rpc_error(
             413,
             None,
             crate::protocol::PARSE_ERROR,
             "request body too large",
-        );
+        ));
     }
 
     let content_type = field(request.headers(), "content-type").unwrap_or_default();
     if !content_type.to_lowercase().starts_with("application/json") {
-        return rpc_error(
+        return Responder::Response(rpc_error(
             400,
             None,
             crate::protocol::INVALID_REQUEST,
             "Content-Type must be application/json",
-        );
+        ));
     }
 
     let version_header = field(request.headers(), "mcp-protocol-version");
@@ -183,78 +199,83 @@ fn handle(
             .as_deref()
             .is_some_and(|authz| bearer_match(authz, &settings.token));
         if !ok {
-            return rpc_error(
+            return Responder::Response(rpc_error(
                 401,
                 None,
                 crate::protocol::UNAUTHORIZED,
                 "missing or invalid bearer token",
-            );
+            ));
         }
     }
     if settings.check_origin && !origin_allowed(origin.as_deref(), &settings.allowed_origins) {
-        return rpc_error(
+        return Responder::Response(rpc_error(
             403,
             None,
             crate::protocol::FORBIDDEN,
             "origin is not allowed",
-        );
+        ));
     }
 
     let text = String::from_utf8_lossy(&body).to_string();
     let rpc = match parse_request(&text) {
         Ok(request) => request,
         Err(error) => {
-            return rpc_error(400, None, error.code, &error.message);
+            return Responder::Response(rpc_error(400, None, error.code, &error.message));
         }
     };
 
     let meta_version = rpc.meta_protocol_version().map(str::to_owned);
     match (version_header.as_deref(), meta_version.as_deref()) {
         (Some(header), Some(meta)) if header != meta => {
-            return rpc_error(
+            return Responder::Response(rpc_error(
                 400,
                 None,
                 INVALID_PROTOCOL_VERSION,
                 "HeaderMismatch: MCP-Protocol-Version and _meta.protocolVersion differ",
-            );
+            ));
         }
         (Some(header), _) if header != PROTOCOL_VERSION => {
-            return rpc_error(
+            return Responder::Response(rpc_error(
                 400,
                 None,
                 INVALID_PROTOCOL_VERSION,
                 &format!("UnsupportedProtocolVersionError: {header}"),
-            );
+            ));
         }
         (_, Some(meta)) if meta != PROTOCOL_VERSION => {
-            return rpc_error(
+            return Responder::Response(rpc_error(
                 400,
                 None,
                 INVALID_PROTOCOL_VERSION,
                 &format!("UnsupportedProtocolVersionError: {meta}"),
-            );
+            ));
         }
         _ => {}
     }
 
     if rpc.is_notification() {
-        return reply_text(202, "text/plain", "");
+        return Responder::Response(reply_text(202, "text/plain", ""));
     }
 
     let id = rpc.id.clone().unwrap_or(Value::Null);
     match rpc.method.as_str() {
-        "server/discover" => rpc_response(Some(id), crate::protocol::discover(build)),
-        "tools/list" => tools_list(settings, engine, rpc.params.as_ref(), id),
-        "resources/list" => resources_list(engine, rpc.params.as_ref(), id),
-        "resources/templates/list" => resources_templates(id),
-        "resources/read" => resources_read(engine, rpc.params.as_ref(), id),
-        "tools/call" => tools_call(settings, engine, rpc.params.as_ref(), id),
-        _ => rpc_error(
+        "server/discover" => {
+            Responder::Response(rpc_response(Some(id), crate::protocol::discover(build)))
+        }
+        "tools/list" => Responder::Response(tools_list(settings, engine, rpc.params.as_ref(), id)),
+        "resources/list" => Responder::Response(resources_list(engine, rpc.params.as_ref(), id)),
+        "resources/templates/list" => Responder::Response(resources_templates(id)),
+        "resources/read" => Responder::Response(resources_read(engine, rpc.params.as_ref(), id)),
+        "subscriptions/listen" => {
+            subscriptions_listen(engine, rpc.params.as_ref(), id.clone(), Arc::clone(stop))
+        }
+        "tools/call" => Responder::Response(tools_call(settings, engine, rpc.params.as_ref(), id)),
+        _ => Responder::Response(rpc_error(
             200,
             Some(id),
             METHOD_NOT_FOUND,
             &format!("unknown method '{}'", rpc.method),
-        ),
+        )),
     }
 }
 
@@ -296,10 +317,10 @@ fn paginate<T>(
 
 fn tools_list(
     settings: &McpSettings,
-    engine: &dyn EnginePort,
+    engine: &Arc<dyn EnginePort>,
     params: Option<&Value>,
     id: Value,
-) -> Response<std::io::Cursor<Vec<u8>>> {
+) -> ResponseBox {
     let (page_size, cursor) = list_page(params, 500);
     let tools = engine.tools(settings.mode);
     let (page, next) = paginate(tools, cursor, page_size);
@@ -318,11 +339,7 @@ fn tools_list(
     rpc_response(Some(id), json!({ "tools": tools, "nextCursor": next }))
 }
 
-fn resources_list(
-    engine: &dyn EnginePort,
-    params: Option<&Value>,
-    id: Value,
-) -> Response<std::io::Cursor<Vec<u8>>> {
+fn resources_list(engine: &Arc<dyn EnginePort>, params: Option<&Value>, id: Value) -> ResponseBox {
     let (page_size, cursor) = list_page(params, 500);
     let resources = engine.resources();
     let (page, next) = paginate(resources, cursor, page_size);
@@ -345,10 +362,10 @@ fn resources_list(
 
 fn tools_call(
     settings: &McpSettings,
-    engine: &dyn EnginePort,
+    engine: &Arc<dyn EnginePort>,
     params: Option<&Value>,
     id: Value,
-) -> Response<std::io::Cursor<Vec<u8>>> {
+) -> ResponseBox {
     let Some(params) = params else {
         return rpc_error(400, Some(id), INVALID_PARAMS, "missing params");
     };
@@ -419,7 +436,7 @@ fn tools_call(
     }
 }
 
-fn resources_templates(id: Value) -> Response<std::io::Cursor<Vec<u8>>> {
+fn resources_templates(id: Value) -> ResponseBox {
     let templates = vec![
         json!({
             "uriTemplate": "hauler://library/tracks{?search,roots,genres,order,bpm_min,bpm_max,keys,offset,limit}",
@@ -443,11 +460,7 @@ fn resources_templates(id: Value) -> Response<std::io::Cursor<Vec<u8>>> {
     rpc_response(Some(id), json!({ "templates": templates }))
 }
 
-fn resources_read(
-    engine: &dyn EnginePort,
-    params: Option<&Value>,
-    id: Value,
-) -> Response<std::io::Cursor<Vec<u8>>> {
+fn resources_read(engine: &Arc<dyn EnginePort>, params: Option<&Value>, id: Value) -> ResponseBox {
     let Some(params) = params else {
         return rpc_error(400, Some(id), INVALID_PARAMS, "missing params");
     };
@@ -472,4 +485,188 @@ fn resources_read(
         ),
         Err(error) => rpc_error(error.http_status, Some(id), error.code, &error.message),
     }
+}
+
+// ---------------------------------------------------------------------------
+// subscriptions/listen (2026-07-28): an SSE stream of resource-update events.
+//
+// The client posts `subscriptions/listen` with a `notifications` filter; the server answers with
+// a `text/event-stream` body whose frames carry one JSON-RPC message each. The first frame is the
+// acknowledgment (the honored subset of the filter); every following frame is a notification the
+// client opted in to; on shutdown a graceful-closure result frame is written and the stream
+// closes. Because tiny_http cannot stream (its chunked encoder flushes only at end-of-body), the
+// stream is written directly through the request's raw writer instead of a `Response`.
+// ---------------------------------------------------------------------------
+
+/// One resource-update stream. `write_to` writes the acknowledgment first, then one
+/// `notifications/resources/updated` frame per watched URI whenever the snapshot generation moves,
+/// then a graceful-closure JSON-RPC result frame on shutdown, then closes the writer.
+struct SseStream {
+    // private: only used within this module's worker
+    /// The acknowledgment frame, written exactly once at the start of the stream.
+    ack: String,
+    /// The resource URIs to watch, validated against the engine's resource set.
+    watched: Vec<String>,
+    /// The subscription id: the JSON-RPC id of the originating `subscriptions/listen` request.
+    subscription_id: Value,
+    /// The engine, polled for its snapshot generation.
+    engine: Arc<dyn EnginePort>,
+    /// Set when the server is shutting down: the stream ends with a completion result.
+    stop: Arc<AtomicBool>,
+    /// The generation seen when the stream opened (the baseline for update frames).
+    last_generation: u64,
+    /// When the last keepalive comment was written.
+    keepalive_at: Instant,
+    /// Whether the acknowledgment frame has been written.
+    wrote_ack: bool,
+}
+
+impl SseStream {
+    /// Write the whole stream to `writer`: headers, ack, updates, completion — then return.
+    fn write_to(&mut self, writer: &mut dyn Write) -> std::io::Result<()> {
+        writer.write_all(b"HTTP/1.1 200 OK\r\n")?;
+        writer.write_all(b"Content-Type: text/event-stream\r\n")?;
+        writer.write_all(b"Cache-Control: no-cache, no-transform\r\n")?;
+        writer.write_all(b"Connection: keep-alive\r\n")?;
+        writer.write_all(b"X-Accel-Buffering: no\r\n")?;
+        writer.write_all(b"\r\n")?;
+        writer.flush()?;
+
+        loop {
+            if !self.wrote_ack {
+                self.wrote_ack = true;
+                writer.write_all(self.ack.as_bytes())?;
+                writer.flush()?;
+                continue;
+            }
+            if self.stop.load(Ordering::Relaxed) {
+                let event = sse_event(&json!({
+                    "jsonrpc": "2.0",
+                    "id": self.subscription_id,
+                    "result": {
+                        "resultType": "complete",
+                        "_meta": {
+                            "io.modelcontextprotocol/subscriptionId": self.subscription_id,
+                        }
+                    }
+                }));
+                writer.write_all(event.as_bytes())?;
+                writer.flush()?;
+                return Ok(());
+            }
+            let generation = self.engine.snapshot_generation();
+            if generation != self.last_generation {
+                self.last_generation = generation;
+                let mut block = String::new();
+                for uri in &self.watched {
+                    block.push_str(&sse_event(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "notifications/resources/updated",
+                        "params": {
+                            "_meta": {
+                                "io.modelcontextprotocol/subscriptionId": self.subscription_id,
+                            },
+                            "uri": uri,
+                        }
+                    })));
+                }
+                if !block.is_empty() {
+                    writer.write_all(block.as_bytes())?;
+                    writer.flush()?;
+                    continue;
+                }
+                // Nothing watched: fall through to keepalive.
+            }
+            if self.keepalive_at.elapsed() >= Duration::from_secs(15) {
+                self.keepalive_at = Instant::now();
+                writer.write_all(b": ping\r\n\r\n")?;
+                writer.flush()?;
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+/// Serialize one JSON-RPC message as one SSE frame: `event: message` + `data: <json>`.
+fn sse_event(event: &Value) -> String {
+    let data = serde_json::to_string(event).unwrap_or_default();
+    format!("event: message\r\ndata: {data}\r\n\r\n")
+}
+
+/// `subscriptions/listen`: validate the filter, acknowledge the honor list, and stream the events.
+fn subscriptions_listen(
+    engine: &Arc<dyn EnginePort>,
+    params: Option<&Value>,
+    id: Value,
+    stop: Arc<AtomicBool>,
+) -> Responder {
+    let Some(params) = params else {
+        return Responder::Response(rpc_error(400, Some(id), INVALID_PARAMS, "missing params"));
+    };
+    let Some(filter) = params.get("notifications").and_then(Value::as_object) else {
+        return Responder::Response(rpc_error(
+            400,
+            Some(id),
+            INVALID_PARAMS,
+            "missing required 'notifications' filter",
+        ));
+    };
+    let mut watched: Vec<String> = Vec::new();
+    if let Some(subscriptions) = filter.get("resourceSubscriptions") {
+        let Some(array) = subscriptions.as_array() else {
+            return Responder::Response(rpc_error(
+                400,
+                Some(id),
+                INVALID_PARAMS,
+                "notifications.resourceSubscriptions must be an array of resource URIs",
+            ));
+        };
+        for uri in array {
+            let Some(text) = uri.as_str() else {
+                return Responder::Response(rpc_error(
+                    400,
+                    Some(id),
+                    INVALID_PARAMS,
+                    "notifications.resourceSubscriptions must be an array of resource URIs",
+                ));
+            };
+            if text.is_empty() {
+                continue;
+            }
+            if !watched.iter().any(|existing| existing == text) {
+                watched.push(text.to_owned());
+            }
+        }
+    }
+    // The acknowledgment honors only the URIs the engine actually serves; anything else the
+    // client asked for is omitted (and anything it did not ask for stays unhonored).
+    let available: std::collections::HashSet<String> = engine
+        .resources()
+        .iter()
+        .map(|resource| resource.uri.clone())
+        .collect();
+    watched.retain(|uri| available.contains(uri));
+    let ack = sse_event(&json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/subscriptions/acknowledged",
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/subscriptionId": id,
+            },
+            "notifications": {
+                "resourceSubscriptions": watched,
+            }
+        }
+    }));
+    Responder::Sse(SseStream {
+        ack,
+        subscription_id: id,
+        watched,
+        engine: Arc::clone(engine),
+        stop,
+        last_generation: engine.snapshot_generation(),
+        keepalive_at: Instant::now(),
+        wrote_ack: false,
+    })
 }

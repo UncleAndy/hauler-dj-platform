@@ -4,7 +4,11 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::{Duration, Instant};
 
 use dj_config::{McpMode, McpSettings};
 use dj_mcp::{McpServer, Resource, ToolSpec};
@@ -13,10 +17,19 @@ use dj_mcp::{McpServer, Resource, ToolSpec};
 struct FakeEngine {
     resources: Vec<Resource>,
     tools: Vec<ToolSpec>,
+    generation: Arc<AtomicU64>,
 }
 
 impl FakeEngine {
     fn new() -> Self {
+        Self::seeded(Arc::new(AtomicU64::new(0)))
+    }
+
+    fn with_generation(generation: Arc<AtomicU64>) -> Self {
+        Self::seeded(generation)
+    }
+
+    fn seeded(generation: Arc<AtomicU64>) -> Self {
         let read_only = ToolSpec {
             name: "hauler.state.get".to_owned(),
             title: Some("Application state".to_owned()),
@@ -49,6 +62,7 @@ impl FakeEngine {
             annotations: serde_json::json!({ "destructiveHint": true }),
         };
         Self {
+            generation,
             resources: vec![
                 Resource {
                     uri: "hauler://state".to_owned(),
@@ -69,6 +83,10 @@ impl FakeEngine {
 }
 
 impl dj_mcp::EnginePort for FakeEngine {
+    fn snapshot_generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
     fn resources(&self) -> Vec<Resource> {
         let mut resources = self.resources.clone();
         resources.sort_by(|a, b| a.uri.cmp(&b.uri));
@@ -454,4 +472,160 @@ fn tools_list_respects_cursor() {
     assert_eq!(tools.len(), 1);
     let next = json["result"]["nextCursor"].as_str().unwrap().to_owned();
     assert_eq!(next, "1");
+}
+
+/// Read the SSE stream until `needle` appears in the raw body or the timeout passes. Returns the
+/// accumulated raw text (headers + chunked framing included — needles never straddle chunks).
+fn sse_wait_for(stream: &mut TcpStream, needle: &str, timeout: Duration) -> String {
+    let deadline = Instant::now() + timeout;
+    let mut raw = String::new();
+    while Instant::now() < deadline {
+        let mut chunk = [0u8; 1024];
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                raw.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                if raw.contains(needle) {
+                    return raw;
+                }
+            }
+            Err(_) => {
+                if raw.contains(needle) {
+                    return raw;
+                }
+                continue;
+            }
+        }
+    }
+    raw
+}
+
+#[test]
+fn subscriptions_listen_acknowledges_then_streams_updates() {
+    let generation = Arc::new(AtomicU64::new(0));
+    let engine = Arc::new(FakeEngine::with_generation(generation.clone()));
+    let handle = McpServer::start(
+        &settings(McpMode::ReadOnly),
+        engine,
+        "test",
+        Arc::new(|_| {}),
+    )
+    .unwrap_or_else(|error| panic!("server failed to start: {error}"));
+    let bound = handle.bound().to_owned();
+    let port: u16 = bound.rsplit_once(':').unwrap().1.parse().unwrap();
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "subscriptions/listen",
+        "params": {
+            "notifications": {
+                "resourceSubscriptions": ["hauler://state", "hauler://mixer", "hauler://unknown"]
+            }
+        }
+    })
+    .to_string();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    stream.write_all(request.as_bytes()).expect("write");
+
+    let ack = sse_wait_for(
+        &mut stream,
+        "notifications/subscriptions/acknowledged",
+        Duration::from_secs(5),
+    );
+    assert!(
+        ack.contains("subscriptionId\":7"),
+        "acknowledgment echoes the JSON-RPC id as the subscription id: {ack}"
+    );
+    assert!(
+        ack.contains("hauler://state"),
+        "honors hauler://state: {ack}"
+    );
+    assert!(
+        ack.contains("hauler://mixer"),
+        "honors hauler://mixer: {ack}"
+    );
+    assert!(
+        !ack.contains("hauler://unknown"),
+        "drops URIs the engine does not serve: {ack}"
+    );
+
+    generation.fetch_add(1, Ordering::SeqCst);
+    let updates = sse_wait_for(
+        &mut stream,
+        "notifications/resources/updated",
+        Duration::from_secs(5),
+    );
+    assert!(
+        updates.contains("\"uri\":\"hauler://state\""),
+        "updated event carries hauler://state: {updates}"
+    );
+    assert!(
+        updates.contains("\"uri\":\"hauler://mixer\""),
+        "updated event carries hauler://mixer: {updates}"
+    );
+
+    // On shutdown the stream ends gracefully with a completion result.
+    drop(handle);
+    let closure = sse_wait_for(&mut stream, "resultType", Duration::from_secs(5));
+    assert!(
+        closure.contains("resultType"),
+        "graceful closure carries a completion result: {closure}"
+    );
+}
+
+#[test]
+fn subscriptions_listen_without_notifications_filter_is_rejected() {
+    let (_handle, port) = start(McpMode::ReadOnly);
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "subscriptions/listen",
+        "params": {}
+    })
+    .to_string();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    stream.write_all(request.as_bytes()).expect("write");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read");
+    assert!(response.contains(" 400"), "expected 400, got: {response}");
+    assert!(
+        response.contains("notifications"),
+        "the error names the missing filter: {response}"
+    );
+}
+
+#[test]
+fn subscriptions_listen_rejects_a_malformed_subscriptions_array() {
+    let (_handle, port) = start(McpMode::ReadOnly);
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "subscriptions/listen",
+        "params": { "notifications": { "resourceSubscriptions": "hauler://state" } }
+    })
+    .to_string();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    stream.write_all(request.as_bytes()).expect("write");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read");
+    assert!(response.contains(" 400"), "expected 400, got: {response}");
 }

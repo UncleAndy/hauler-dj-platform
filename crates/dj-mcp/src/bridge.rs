@@ -38,6 +38,8 @@ pub struct BridgeEngine {
     reader: Mutex<Option<JoinHandle<()>>>,
     /// A write-side connection to the engine for tool calls. One per server, serialized by mutex.
     tool_connection: Mutex<Option<Connection>>,
+    /// Increased on every snapshot the reader thread stores; the SSE stream polls it.
+    generation: Arc<AtomicU64>,
     /// The next command id for tool calls.
     next_command_id: AtomicU64,
     /// The engine socket the tool connection talks to.
@@ -102,9 +104,11 @@ impl BridgeEngine {
             .map_err(|error| McpError::bad_request(format!("cannot read the engine: {error}")))?;
 
         let snapshots = Arc::new(RwLock::new(None::<Snapshot>));
+        let generation = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = Arc::clone(&stop);
         let snapshots_thread = Arc::clone(&snapshots);
+        let generation_thread = Arc::clone(&generation);
         let reader = std::thread::spawn(move || {
             loop {
                 if stop_thread.load(Ordering::Relaxed) {
@@ -115,6 +119,7 @@ impl BridgeEngine {
                         if let Ok(mut slot) = snapshots_thread.write() {
                             *slot = Some((*snapshot).clone());
                         }
+                        generation_thread.fetch_add(1, Ordering::SeqCst);
                     }
                     Ok(_) => {}
                     Err(_) => std::thread::sleep(Duration::from_millis(50)),
@@ -131,6 +136,7 @@ impl BridgeEngine {
             stop,
             reader: Mutex::new(Some(reader)),
             tool_connection: Mutex::new(None),
+            generation,
             next_command_id: AtomicU64::new(0x1_000_000),
             tool_socket: socket.to_path_buf(),
             audit: crate::audit::AuditLog::new(200),
@@ -200,6 +206,10 @@ fn plain(snapshot: &Snapshot, keys: &[&str]) -> Value {
 }
 
 impl EnginePort for BridgeEngine {
+    fn snapshot_generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
     fn resources(&self) -> Vec<Resource> {
         let mut resources = vec![
             Resource {

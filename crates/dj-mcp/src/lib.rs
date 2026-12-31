@@ -62,6 +62,11 @@ pub trait EnginePort: Send + Sync {
     fn tools(&self, mode: McpMode) -> Vec<ToolSpec>;
     /// Execute one tool with validated arguments.
     fn call_tool(&self, name: &str, args: Value) -> Result<Value, ToolError>;
+    /// A monotonic counter that increases whenever the engine publishes a new snapshot.
+    /// `0` means the engine does not track this (subscriptions then cannot deliver updates).
+    fn snapshot_generation(&self) -> u64 {
+        0
+    }
 }
 
 /// What a tool call can fail with, from the engine's side of the interface.
