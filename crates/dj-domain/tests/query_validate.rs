@@ -18,7 +18,11 @@ fn normalize_key_refuses_everything_else() {
     assert_eq!(normalize_key("13d"), None);
     assert_eq!(normalize_key("0d"), None);
     assert_eq!(normalize_key("8x"), None);
-    assert_eq!(normalize_key("8a"), None, "Camelot spelling is not the stored one");
+    assert_eq!(
+        normalize_key("8a"),
+        None,
+        "Camelot spelling is not the stored one"
+    );
     assert_eq!(normalize_key("12"), None);
 }
 

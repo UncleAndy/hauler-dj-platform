@@ -1583,11 +1583,17 @@ impl Index {
 
         if let Some(min) = query.bpm_min {
             args.push(Value::Real(min));
-            filters.push(format!("tracks.bpm IS NOT NULL AND tracks.bpm >= ?{}", args.len()));
+            filters.push(format!(
+                "tracks.bpm IS NOT NULL AND tracks.bpm >= ?{}",
+                args.len()
+            ));
         }
         if let Some(max) = query.bpm_max {
             args.push(Value::Real(max));
-            filters.push(format!("tracks.bpm IS NOT NULL AND tracks.bpm <= ?{}", args.len()));
+            filters.push(format!(
+                "tracks.bpm IS NOT NULL AND tracks.bpm <= ?{}",
+                args.len()
+            ));
         }
         let keys: Vec<String> = query
             .keys

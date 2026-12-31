@@ -2330,9 +2330,7 @@ impl CollectionQuery {
             if let Some(value) = value
                 && (!value.is_finite() || value <= 0.0)
             {
-                return Err(format!(
-                    "{field} {value} is not a finite positive number"
-                ));
+                return Err(format!("{field} {value} is not a finite positive number"));
             }
         }
         if let (Some(min), Some(max)) = (self.bpm_min, self.bpm_max)
@@ -2342,9 +2340,7 @@ impl CollectionQuery {
         }
         for key in &self.keys {
             if normalize_key(key).is_none() {
-                return Err(format!(
-                    "key '{key}' is not a 1d..12d or 1m..12m key"
-                ));
+                return Err(format!("key '{key}' is not a 1d..12d or 1m..12m key"));
             }
         }
         Ok(())

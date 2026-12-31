@@ -22,6 +22,7 @@ impl FakeEngine {
             title: Some("Application state".to_owned()),
             description: Some("Current state".to_owned()),
             read_only: true,
+            destructive_group: None,
             input_schema: serde_json::json!({ "type": "object" }),
             annotations: serde_json::json!({ "readOnlyHint": true }),
         };
@@ -30,6 +31,7 @@ impl FakeEngine {
             title: None,
             description: None,
             read_only: true,
+            destructive_group: None,
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": { "offset": { "type": "integer" } },
@@ -42,6 +44,7 @@ impl FakeEngine {
             title: Some("Enter sync".to_owned()),
             description: Some("Set the deck's sync point".to_owned()),
             read_only: false,
+            destructive_group: None,
             input_schema: serde_json::json!({ "type": "object" }),
             annotations: serde_json::json!({ "destructiveHint": true }),
         };
@@ -93,7 +96,11 @@ impl dj_mcp::EnginePort for FakeEngine {
         }
     }
 
-    fn call_tool(&self, name: &str, args: serde_json::Value) -> Result<serde_json::Value, dj_mcp::ToolError> {
+    fn call_tool(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, dj_mcp::ToolError> {
         let _ = args;
         match name {
             "hauler.state.get" => Ok(serde_json::json!({ "is_playing": true })),

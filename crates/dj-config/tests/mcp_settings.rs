@@ -35,15 +35,9 @@ fn every_mode_parses_from_the_file() {
         "read_only",
     );
     assert_eq!(config.mcp.mode, McpMode::ReadOnly);
-    let config = ok(
-        Config::from_toml("[mcp]\nmode = \"control\"\n"),
-        "control",
-    );
+    let config = ok(Config::from_toml("[mcp]\nmode = \"control\"\n"), "control");
     assert_eq!(config.mcp.mode, McpMode::Control);
-    let config = ok(
-        Config::from_toml("[mcp]\nmode = \"off\"\n"),
-        "off",
-    );
+    let config = ok(Config::from_toml("[mcp]\nmode = \"off\"\n"), "off");
     assert_eq!(config.mcp.mode, McpMode::Off);
 }
 
@@ -66,10 +60,10 @@ fn an_invalid_bind_and_a_zero_port_are_refused() {
 #[test]
 fn check_origin_requires_at_least_one_absolute_origin() {
     assert!(Config::from_toml("[mcp]\ncheck_origin = true\n").is_err());
-    assert!(Config::from_toml(
-        "[mcp]\ncheck_origin = true\nallowed_origins = [\"app.local\"]\n"
-    )
-    .is_err());
+    assert!(
+        Config::from_toml("[mcp]\ncheck_origin = true\nallowed_origins = [\"app.local\"]\n")
+            .is_err()
+    );
     let config = ok(
         Config::from_toml(
             "[mcp]\ncheck_origin = true\nallowed_origins = [\"http://localhost:8765\", \"https://host.example\"]\n",
@@ -98,9 +92,7 @@ fn a_short_explicit_token_is_refused() {
 #[test]
 fn destructive_groups_come_from_the_file_only_and_default_to_off() {
     let config = ok(
-        Config::from_toml(
-            "[mcp]\nmode = \"control\"\n[mcp.destructive]\nanalysis = true\n",
-        ),
+        Config::from_toml("[mcp]\nmode = \"control\"\n[mcp.destructive]\nanalysis = true\n"),
         "analysis group on",
     );
     assert!(config.mcp.destructive.analysis);
@@ -114,16 +106,16 @@ fn destructive_groups_come_from_the_file_only_and_default_to_off() {
 fn unknown_modes_fields_and_destructive_groups_are_refused() {
     assert!(Config::from_toml("[mcp]\nmode = \"admin\"\n").is_err());
     assert!(Config::from_toml("[mcp]\nsomehow = true\n").is_err());
-    assert!(Config::from_toml(
-        "[mcp]\n[mcp.destructive]\ndelete_everything = true\n"
-    )
-    .is_err());
+    assert!(Config::from_toml("[mcp]\n[mcp.destructive]\ndelete_everything = true\n").is_err());
     assert!(Config::from_toml("[mcp.destructive]\nimport = \"yes\"\n").is_err());
 }
 
 #[test]
 fn a_settings_file_without_mcp_still_loads_with_defaults() {
-    let config = ok(Config::from_toml("[audio]\nsample_rate = 48000\n"), "a file without mcp");
+    let config = ok(
+        Config::from_toml("[audio]\nsample_rate = 48000\n"),
+        "a file without mcp",
+    );
     assert_eq!(config.mcp.mode, McpMode::Off);
     assert_eq!(config.mcp.bind, "127.0.0.1");
 }

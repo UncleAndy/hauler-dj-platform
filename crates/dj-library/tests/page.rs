@@ -54,8 +54,13 @@ fn filled(tag: &str, rows: &[(TrackRow, Vec<String>)]) -> (Index, PathBuf) {
     (index, dir)
 }
 
-
-fn keyed(title: &str, artist: &str, bpm: f64, key: &str, genres: &[&str]) -> (TrackRow, Vec<String>) {
+fn keyed(
+    title: &str,
+    artist: &str,
+    bpm: f64,
+    key: &str,
+    genres: &[&str],
+) -> (TrackRow, Vec<String>) {
     let (mut row, genres) = row(title, artist, bpm, genres);
     row.musical_key = Some(key.to_owned());
     (row, genres)
@@ -241,7 +246,6 @@ fn a_page_belongs_to_the_roots_it_was_asked_for() {
     assert_eq!(page.total, 1, "в ответе только строки своего корня");
     assert_eq!(titles(&page), vec!["A".to_owned()]);
 }
-
 
 #[test]
 fn a_page_is_narrowed_by_bpm_range_and_keys() {

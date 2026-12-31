@@ -12,8 +12,11 @@ use std::time::{Duration, Instant};
 use dj_bridge::{ClientMessage, Connection, ServerMessage};
 use dj_config::Config;
 use dj_domain::{
-    AckStatus, CollectionOrder, CollectionQuery, CollectionSort, DjCommand, PlaylistQuery,
-    ScheduledCommand, Snapshot,
+    Ack, AckStatus, AutoMixOp, CollectionOrder, CollectionQuery, CollectionSort, CrossfaderCurve,
+    CueAction, DeckId, DjCommand, DuplicateAnswer, EqBand, FrameRange, FxKind, FxPatch, GridEdit,
+    ModelOp, PanelSide, PlaylistAdd, PlaylistEnergySegment, PlaylistOp, PlaylistPlanRequest,
+    PlaylistQuery, PointAction, PreviewAction, RangePoint, ScheduledCommand, Snapshot, SourceFrame,
+    SyncMode,
 };
 use serde_json::{Value, json};
 
@@ -39,6 +42,16 @@ pub struct BridgeEngine {
     next_command_id: AtomicU64,
     /// The engine socket the tool connection talks to.
     tool_socket: std::path::PathBuf,
+    /// The bounded journal of calls.
+    audit: crate::audit::AuditLog,
+    /// The hand lease, when a tool engaged the record.
+    hand_lease: Arc<Mutex<Option<HandLease>>>,
+}
+
+/// A hand engagement the server asked for and must release when it goes stale.
+struct HandLease {
+    deck: DeckId,
+    heartbeat_at: Instant,
 }
 
 impl BridgeEngine {
@@ -120,6 +133,8 @@ impl BridgeEngine {
             tool_connection: Mutex::new(None),
             next_command_id: AtomicU64::new(0x1_000_000),
             tool_socket: socket.to_path_buf(),
+            audit: crate::audit::AuditLog::new(200),
+            hand_lease: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -224,6 +239,12 @@ impl EnginePort for BridgeEngine {
                 uri_template: None,
             },
             Resource {
+                uri: "hauler://audit".to_owned(),
+                name: "Tool call journal".to_owned(),
+                mime_type: Some("application/json".to_owned()),
+                uri_template: None,
+            },
+            Resource {
                 uri: "hauler://settings".to_owned(),
                 name: "Settings".to_owned(),
                 mime_type: Some("application/json".to_owned()),
@@ -234,6 +255,35 @@ impl EnginePort for BridgeEngine {
                 name: "One deck".to_owned(),
                 mime_type: Some("application/json".to_owned()),
                 uri_template: Some("hauler://decks/{id}".to_owned()),
+            },
+            Resource {
+                uri: "hauler://library/tracks".to_owned(),
+                name: "Library tracks".to_owned(),
+                mime_type: Some("application/json".to_owned()),
+                uri_template: Some(
+                    "hauler://library/tracks{?search,roots,genres,order,bpm_min,bpm_max,keys,offset,limit}"
+                        .to_owned(),
+                ),
+            },
+            Resource {
+                uri: "hauler://library/genres".to_owned(),
+                name: "Library genres".to_owned(),
+                mime_type: Some("application/json".to_owned()),
+                uri_template: Some("hauler://library/genres{?search,roots,genres}".to_owned()),
+            },
+            Resource {
+                uri: "hauler://library/playlists".to_owned(),
+                name: "Playlist tree".to_owned(),
+                mime_type: Some("application/json".to_owned()),
+                uri_template: None,
+            },
+            Resource {
+                uri: "hauler://library/playlists/{id}".to_owned(),
+                name: "One playlist".to_owned(),
+                mime_type: Some("application/json".to_owned()),
+                uri_template: Some(
+                    "hauler://library/playlists/{id}{?search,offset,limit}".to_owned(),
+                ),
             },
         ];
         resources.sort_by(|a, b| a.uri.cmp(&b.uri));
@@ -324,6 +374,7 @@ impl EnginePort for BridgeEngine {
                 })?;
                 Ok(json!({ "model": snapshot.model }))
             }
+            "hauler://audit" => Ok(self.audit_json()),
             "hauler://settings" => Ok(self.redacted_settings()),
             _ if uri.starts_with("hauler://decks/") => {
                 let id = uri
@@ -364,6 +415,12 @@ impl EnginePort for BridgeEngine {
                     })?;
                 Ok(json!({ "deck": deck }))
             }
+            "hauler://library/tracks" => self.read_library_tracks(uri),
+            "hauler://library/genres" => self.read_library_genres(uri),
+            "hauler://library/playlists" => self.read_library_playlists(uri),
+            _ if uri.starts_with("hauler://library/tracks?") => self.read_library_tracks(uri),
+            _ if uri.starts_with("hauler://library/genres?") => self.read_library_genres(uri),
+            _ if uri.starts_with("hauler://library/playlists/") => self.read_library_playlists(uri),
             _ => Err(McpError::new(
                 crate::protocol::INTERNAL,
                 format!("unknown resource {uri:?}"),
@@ -377,6 +434,34 @@ impl EnginePort for BridgeEngine {
     }
 
     fn call_tool(&self, name: &str, args: Value) -> Result<Value, ToolError> {
+        // The destructive gate, checked before anything is sent.
+        if let Some(group) = self.destructive_group_for(name, &args)
+            && !self.config.mcp.destructive.allows(group)
+        {
+            let message = format!(
+                "destructive group '{group}' is disabled by config — enable it in [mcp.destructive] and restart the engine"
+            );
+            self.record_audit(name, &args, format!("refused: {message}"));
+            return Err(ToolError::destructive_group(group));
+        }
+
+        let result = self.dispatch_tool(name, &args);
+        // The journal: every call is recorded, success and refusal alike.
+        let outcome = match &result {
+            Ok(_) => "applied".to_owned(),
+            Err(ToolError::Engine(message)) => format!("error: {message}"),
+            Err(ToolError::Params(message)) => format!("error: {message}"),
+            Err(ToolError::DestructiveGroup(_)) => unreachable!(),
+            Err(ToolError::UnknownTool(_)) => "unknown".to_owned(),
+        };
+        self.record_audit(name, &args, outcome);
+        result
+    }
+}
+
+impl BridgeEngine {
+    /// Dispatch one tool, after the destructive gate has been checked.
+    fn dispatch_tool(&self, name: &str, args: &Value) -> Result<Value, ToolError> {
         match name {
             "engine.get" => Ok(self.engine_facts()),
             "state.get" => {
@@ -385,14 +470,787 @@ impl EnginePort for BridgeEngine {
                     .ok_or_else(|| ToolError::engine("engine has not published a snapshot yet"))?;
                 Ok(json!({ "snapshot": snapshot }))
             }
-            "library.query_collection" => self.query_collection(&args),
-            "library.query_playlist" => self.query_playlist(&args),
+            "state.audit" => Ok(self.audit_json()),
+            "library.query_collection" => self.query_collection(args),
+            "library.query_playlist" => self.query_playlist(args),
+            _ => self.dispatch_command(name, args),
+        }
+    }
+
+    /// The audit journal, most recent first.
+    fn audit_json(&self) -> Value {
+        let latest = self.audit.latest(50);
+        json!({ "entries": latest.iter().map(|entry| entry.as_json()).collect::<Vec<_>>() })
+    }
+
+    /// Parse the URI query string of a library resource into the same shape the tool takes.
+    fn invalid_resource_params(message: impl Into<String>) -> McpError {
+        McpError::new(crate::protocol::INVALID_PARAMS, message, 400)
+    }
+
+    fn query_resource_args(&self, uri: &str) -> Result<(String, Value), McpError> {
+        let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
+        let mut args = serde_json::Map::new();
+        if !query.is_empty() {
+            for pair in query.split('&') {
+                let Some((key, value)) = pair.split_once('=') else {
+                    continue;
+                };
+                let key = percent_decode(key);
+                let value = percent_decode(value);
+                match key.as_str() {
+                    "order" => {
+                        // "bpm:desc,key:asc" — two columns, one direction each.
+                        let mut order = Vec::new();
+                        for entry in value.split(',') {
+                            let mut parts = entry.split(':');
+                            let Some(column) = parts.next() else { continue };
+                            let ascending = match parts.next() {
+                                Some("desc") => false,
+                                Some("asc") => true,
+                                Some(other) => {
+                                    return Err(Self::invalid_resource_params(format!(
+                                        "unknown sort direction '{other}'"
+                                    )));
+                                }
+                                None => true,
+                            };
+                            order.push(json!({"column": column, "ascending": ascending}));
+                        }
+                        if !order.is_empty() {
+                            args.insert("order".to_owned(), Value::Array(order));
+                        }
+                    }
+                    "genres" => {
+                        args.insert(
+                            "genres".to_owned(),
+                            Value::Array(
+                                value
+                                    .split(',')
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| json!(s))
+                                    .collect(),
+                            ),
+                        );
+                    }
+                    "roots" => {
+                        args.insert(
+                            "roots".to_owned(),
+                            Value::Array(
+                                value
+                                    .split(',')
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| json!(s))
+                                    .collect(),
+                            ),
+                        );
+                    }
+                    "keys" => {
+                        args.insert(
+                            "keys".to_owned(),
+                            Value::Array(
+                                value
+                                    .split(',')
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| json!(s))
+                                    .collect(),
+                            ),
+                        );
+                    }
+                    "genres_only" => {
+                        let on = matches!(value.as_str(), "true" | "1" | "yes");
+                        args.insert("genres_only".to_owned(), json!(on));
+                    }
+                    "bpm_min" => {
+                        let number = value.parse::<f64>().map_err(|_| {
+                            Self::invalid_resource_params("bpm_min must be a number")
+                        })?;
+                        args.insert("bpm_min".to_owned(), json!(number));
+                    }
+                    "bpm_max" => {
+                        let number = value.parse::<f64>().map_err(|_| {
+                            Self::invalid_resource_params("bpm_max must be a number")
+                        })?;
+                        args.insert("bpm_max".to_owned(), json!(number));
+                    }
+                    "offset" => {
+                        let offset = value.parse::<u64>().map_err(|_| {
+                            Self::invalid_resource_params("offset must be an integer")
+                        })?;
+                        args.insert("offset".to_owned(), json!(offset));
+                    }
+                    "limit" => {
+                        let limit = value.parse::<u64>().map_err(|_| {
+                            Self::invalid_resource_params("limit must be an integer")
+                        })?;
+                        args.insert("limit".to_owned(), json!(limit));
+                    }
+                    "search" => {
+                        args.insert("search".to_owned(), json!(value));
+                    }
+                    _ => {
+                        return Err(Self::invalid_resource_params(format!(
+                            "unknown query parameter '{key}'"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok((path.to_owned(), Value::Object(args)))
+    }
+
+    /// Read the library tracks resource from a URI like
+    /// `hauler://library/tracks?search=run&order=bpm:desc&limit=20`.
+    fn read_library_tracks(&self, uri: &str) -> Result<Value, McpError> {
+        let (_path, args) = self.query_resource_args(uri)?;
+        self.query_collection_page(&args).map_err(|error| {
+            Self::invalid_resource_params(match error {
+                ToolError::Params(message) => message,
+                ToolError::Engine(message) => message,
+                other => format!("{other:?}"),
+            })
+        })
+    }
+
+    /// Read the genres face of the collection (the same query with `genres_only = true`).
+    fn read_library_genres(&self, uri: &str) -> Result<Value, McpError> {
+        let (_path, mut args) = self.query_resource_args(uri)?;
+        if let Some(object) = args.as_object_mut() {
+            object.insert("genres_only".to_owned(), json!(true));
+        }
+        self.query_collection_page(&args).map_err(|error| {
+            Self::invalid_resource_params(match error {
+                ToolError::Params(message) => message,
+                ToolError::Engine(message) => message,
+                other => format!("{other:?}"),
+            })
+        })
+    }
+
+    /// Read one playlist's rows (or the playlist tree when the URI carries no id).
+    fn read_library_playlists(&self, uri: &str) -> Result<Value, McpError> {
+        let stripped = uri.trim_start_matches("hauler://library/playlists");
+        let (id_part, query) = match stripped.strip_prefix('/') {
+            Some(rest) => match rest.split_once('?') {
+                Some((id, query)) => (id.to_owned(), query),
+                None => (rest.to_owned(), ""),
+            },
+            None => {
+                if stripped.starts_with('?') {
+                    // The tree carries no query parameters.
+                    return Err(Self::invalid_resource_params(
+                        "the playlist tree carries no query parameters",
+                    ));
+                }
+                (String::new(), "")
+            }
+        };
+
+        if id_part.is_empty() {
+            // The playlist tree: folders and the playlists, in the order the DJ set.
+            let snapshot = self.snapshot().ok_or_else(|| {
+                McpError::new(
+                    crate::protocol::INTERNAL,
+                    "engine has not published a snapshot yet",
+                    503,
+                )
+            })?;
+            let tree = snapshot.playlists.clone().unwrap_or_default();
+            return Ok(json!({
+                "folders": tree.folders,
+                "playlists": tree.playlists,
+            }));
+        }
+
+        let playlist = id_part.parse::<i64>().map_err(|_| {
+            Self::invalid_resource_params(format!(
+                "unknown playlist {id_part:?}; the id must be a number"
+            ))
+        })?;
+        let mut args = serde_json::Map::new();
+        args.insert("playlist".to_owned(), json!(playlist));
+        if !query.is_empty() {
+            for pair in query.split('&') {
+                let Some((key, value)) = pair.split_once('=') else {
+                    continue;
+                };
+                let key = percent_decode(key);
+                let value = percent_decode(value);
+                match key.as_str() {
+                    "search" => {
+                        args.insert("search".to_owned(), json!(value));
+                    }
+                    "offset" => {
+                        let offset = value.parse::<u64>().map_err(|_| {
+                            Self::invalid_resource_params("offset must be an integer")
+                        })?;
+                        args.insert("offset".to_owned(), json!(offset));
+                    }
+                    "limit" => {
+                        let limit = value.parse::<u64>().map_err(|_| {
+                            Self::invalid_resource_params("limit must be an integer")
+                        })?;
+                        args.insert("limit".to_owned(), json!(limit));
+                    }
+                    _ => {
+                        return Err(Self::invalid_resource_params(format!(
+                            "unknown query parameter '{key}'"
+                        )));
+                    }
+                }
+            }
+        }
+        self.query_playlist(&Value::Object(args)).map_err(|error| {
+            Self::invalid_resource_params(match error {
+                ToolError::Params(message) => message,
+                ToolError::Engine(message) => message,
+                other => format!("{other:?}"),
+            })
+        })
+    }
+
+    /// Send one control command and return the ack.
+    fn dispatch_command(&self, name: &str, args: &Value) -> Result<Value, ToolError> {
+        let command = self.build_command(name, args)?;
+        let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
+
+        if name == "deck.hand" {
+            self.refresh_hand_lease(args)?;
+        }
+
+        let ack = self.send_and_wait(id, command)?;
+        Ok(json!({
+            "command_id": id,
+            "ack": format!("{:?}", ack.status),
+        }))
+    }
+
+    /// Build the engine command for a control tool.
+    fn build_command(&self, name: &str, args: &Value) -> Result<DjCommand, ToolError> {
+        match name {
+            "deck.play" => Ok(DjCommand::Play {
+                deck: parse_deck(args, "deck")?,
+                enabled: arg_bool(args, "enabled")?,
+            }),
+            "deck.eject" => Ok(DjCommand::Eject {
+                deck: parse_deck(args, "deck")?,
+            }),
+            "deck.seek" => Ok(DjCommand::SeekFrames {
+                deck: parse_deck(args, "deck")?,
+                frame: SourceFrame(arg_u64(args, "frame")?),
+            }),
+            "deck.beat_jump" => Ok(DjCommand::BeatJump {
+                deck: parse_deck(args, "deck")?,
+                beats: arg_f64(args, "beats")?,
+                quantize: arg_bool_default(args, "quantize", false),
+            }),
+            "deck.loop_beats" => Ok(DjCommand::LoopBeats {
+                deck: parse_deck(args, "deck")?,
+                beats: arg_f64(args, "beats")?,
+            }),
+            "deck.loop_move" => Ok(DjCommand::LoopMove {
+                deck: parse_deck(args, "deck")?,
+                beats: arg_i32(args, "beats")?,
+            }),
+            "deck.loop_press" => Ok(DjCommand::LoopPress {
+                deck: parse_deck(args, "deck")?,
+            }),
+            "deck.reverse" => Ok(DjCommand::SetReverse {
+                deck: parse_deck(args, "deck")?,
+                enabled: arg_bool(args, "enabled")?,
+            }),
+            "deck.slip" => Ok(DjCommand::SetSlip {
+                deck: parse_deck(args, "deck")?,
+                enabled: arg_bool(args, "enabled")?,
+            }),
+            "deck.metronome" => Ok(DjCommand::Metronome {
+                deck: parse_deck(args, "deck")?,
+                enabled: arg_bool(args, "enabled")?,
+            }),
+            "deck.nudge" => Ok(DjCommand::Nudge {
+                deck: parse_deck(args, "deck")?,
+                amount: arg_f64(args, "amount")? as f32,
+            }),
+            "deck.sync" => Ok(DjCommand::Sync {
+                deck: parse_deck(args, "deck")?,
+                mode: match arg_str(args, "mode")? {
+                    "off" => SyncMode::Off,
+                    "tempo" => SyncMode::Tempo,
+                    "beat" => SyncMode::Beat,
+                    other => return Err(ToolError::params(format!("unknown sync mode '{other}'"))),
+                },
+            }),
+            "deck.master" => Ok(DjCommand::Master {
+                deck: parse_deck(args, "deck")?,
+            }),
+            "deck.master_off" => Ok(DjCommand::MasterOff),
+            "deck.hand" => Ok(DjCommand::Hand {
+                deck: parse_deck(args, "deck")?,
+                speed: arg_f64_default(args, "speed", 0.0),
+                held: arg_bool(args, "engaged")?,
+            }),
+            "mixer.channel_gain" => Ok(DjCommand::SetChannelGain {
+                deck: parse_deck(args, "deck")?,
+                linear_gain: arg_f64(args, "linear_gain")? as f32,
+            }),
+            "mixer.channel_fader" => Ok(DjCommand::SetChannelFader {
+                deck: parse_deck(args, "deck")?,
+                position: arg_f64(args, "position")? as f32,
+            }),
+            "mixer.channel_eq" => Ok(DjCommand::SetChannelEq {
+                deck: parse_deck(args, "deck")?,
+                band: match arg_str(args, "band")? {
+                    "low" => EqBand::Low,
+                    "mid" => EqBand::Mid,
+                    "high" => EqBand::High,
+                    other => return Err(ToolError::params(format!("unknown band '{other}'"))),
+                },
+                gain_db: arg_f64(args, "gain_db")? as f32,
+            }),
+            "mixer.channel_cue" => Ok(DjCommand::SetChannelCue {
+                deck: parse_deck(args, "deck")?,
+                on: arg_bool(args, "on")?,
+            }),
+            "mixer.channel_send" => Ok(DjCommand::SetChannelSend {
+                deck: parse_deck(args, "deck")?,
+                section: arg_u8(args, "section")?,
+                level: arg_f64(args, "level")? as f32,
+            }),
+            "mixer.crossfader" => Ok(DjCommand::SetCrossfader {
+                position: arg_f64(args, "position")? as f32,
+            }),
+            "mixer.crossfader_curve" => {
+                let curve = CrossfaderCurve::parse(arg_str(args, "curve")?)
+                    .ok_or_else(|| ToolError::params("unknown crossfader curve"))?;
+                Ok(DjCommand::SetCrossfaderCurve { curve })
+            }
+            "mixer.hamster" => Ok(DjCommand::SetHamster {
+                on: arg_bool(args, "on")?,
+            }),
+            "mixer.master_gain" => Ok(DjCommand::SetMasterGain {
+                linear_gain: arg_f64(args, "linear_gain")? as f32,
+            }),
+            "mixer.cue_gain" => Ok(DjCommand::SetCueGain {
+                linear_gain: arg_f64(args, "linear_gain")? as f32,
+            }),
+            "mixer.cue_mix" => Ok(DjCommand::SetCueMix {
+                mix: arg_f64(args, "mix")? as f32,
+            }),
+            "library.playlists" => self.build_playlist_command(args),
+            "deck.cue_meta" => Ok(DjCommand::SetCueMeta {
+                deck: parse_deck(args, "deck")?,
+                slot: arg_u8(args, "slot")?,
+                label: args.get("label").and_then(Value::as_str).map(str::to_owned),
+                color: args.get("color").and_then(Value::as_str).map(str::to_owned),
+            }),
+            "deck.range_point" => {
+                let point = match arg_str(args, "point")? {
+                    "start" => RangePoint::Start,
+                    "stop" => RangePoint::Stop,
+                    other => return Err(ToolError::params(format!("unknown point '{other}'"))),
+                };
+                let action = match arg_str(args, "action")? {
+                    "set" => PointAction::Set,
+                    "delete" => PointAction::Delete,
+                    "jump" => PointAction::Jump,
+                    other => {
+                        return Err(ToolError::params(format!("unknown point action '{other}'")));
+                    }
+                };
+                let frame = args.get("frame").and_then(Value::as_u64).map(SourceFrame);
+                Ok(DjCommand::SetRangePoint {
+                    deck: parse_deck(args, "deck")?,
+                    point,
+                    action,
+                    frame,
+                })
+            }
+            "deck.pad_loop" => Ok(DjCommand::SetPadLoop {
+                deck: parse_deck(args, "deck")?,
+                slot: arg_u8(args, "slot")?,
+            }),
+            "library.import" => Ok(DjCommand::Import {
+                paths: arg_strings(args, "paths")?,
+                root: arg_str(args, "root")?.to_owned(),
+                parallel: arg_bool_default(args, "parallel", true),
+            }),
+            "library.rescan" => Ok(DjCommand::Rescan {
+                roots: arg_strings(args, "roots")?,
+            }),
+            "library.import_answer" => Ok(DjCommand::ImportAnswer {
+                answer: match arg_str(args, "answer")? {
+                    "skip" => DuplicateAnswer::Skip,
+                    "replace" => DuplicateAnswer::Replace,
+                    "add" => DuplicateAnswer::Add,
+                    "add_marked" => DuplicateAnswer::AddMarked,
+                    other => return Err(ToolError::params(format!("unknown answer '{other}'"))),
+                },
+            }),
+            "library.analyze_track" => Ok(DjCommand::AnalyzeTrack {
+                path: arg_str(args, "path")?.to_owned(),
+            }),
+            "library.analyze_tracks" => Ok(DjCommand::AnalyzeTracks {
+                paths: arg_strings(args, "paths")?,
+                parallel: arg_bool_default(args, "parallel", true),
+            }),
+            "library.analyze_detailed" => Ok(DjCommand::AnalyzeDetailed {
+                paths: arg_strings(args, "paths")?,
+            }),
+            "library.analyze_tempo" => Ok(DjCommand::AnalyzeTempo {
+                deck: parse_deck(args, "deck")?,
+                path: arg_str(args, "path")?.to_owned(),
+            }),
+            "library.set_analysis_lock" => Ok(DjCommand::SetAnalysisLock {
+                deck: parse_deck(args, "deck")?,
+                path: arg_str(args, "path")?.to_owned(),
+                enabled: arg_bool(args, "enabled")?,
+            }),
+            "library.edit_grid" => {
+                let edit_args = args
+                    .get("edit")
+                    .ok_or_else(|| ToolError::params("the 'edit' argument is required"))?;
+                let edit =
+                    if let Some(frames) = edit_args.get("shift_frames").and_then(Value::as_i64) {
+                        GridEdit::Shift { frames }
+                    } else if let Some(bpm) = edit_args.get("tempo_bpm").and_then(Value::as_f64) {
+                        GridEdit::Tempo { bpm }
+                    } else if edit_args.get("double").and_then(Value::as_bool) == Some(true) {
+                        GridEdit::Double
+                    } else if edit_args.get("half").and_then(Value::as_bool) == Some(true) {
+                        GridEdit::Half
+                    } else {
+                        return Err(ToolError::params(
+                            "edit needs one of shift_frames, tempo_bpm, double, half",
+                        ));
+                    };
+                Ok(DjCommand::EditGrid {
+                    deck: parse_deck(args, "deck")?,
+                    path: arg_str(args, "path")?.to_owned(),
+                    edit,
+                })
+            }
+            "library.create_stems" => Ok(DjCommand::CreateStems {
+                paths: arg_strings(args, "paths")?,
+            }),
+            "library.auto_cues" => Ok(DjCommand::AutoCues {
+                paths: arg_strings(args, "paths")?,
+            }),
+            "library.model" => self.build_model_command(args),
+            "deck.cue" => {
+                let deck = parse_deck(args, "deck")?;
+                let slot = arg_u8(args, "slot")?;
+                if slot >= 8 {
+                    return Err(ToolError::params("cue slot must be 0..8"));
+                }
+                let action = match arg_str(args, "action")? {
+                    "set" => CueAction::Set(slot),
+                    "delete" => CueAction::Delete(slot),
+                    "jump" => CueAction::Jump(slot),
+                    other => {
+                        return Err(ToolError::params(format!("unknown cue action '{other}'")));
+                    }
+                };
+                Ok(DjCommand::Cue { deck, action })
+            }
+            "deck.loop" => {
+                let deck = parse_deck(args, "deck")?;
+                let start = args.get("start").and_then(Value::as_u64);
+                let end = args.get("end").and_then(Value::as_u64);
+                let region = match (start, end) {
+                    (None, None) => None,
+                    (Some(start), Some(end)) => {
+                        let frames = FrameRange::new(start, end).ok_or_else(|| {
+                            ToolError::params("an end no later than the start is not a loop")
+                        })?;
+                        Some(frames)
+                    }
+                    _ => {
+                        return Err(ToolError::params(
+                            "start and end are both required, or neither",
+                        ));
+                    }
+                };
+                Ok(DjCommand::SetLoop { deck, region })
+            }
+            "deck.loop_mode" => Ok(DjCommand::SetLoopMode {
+                deck: parse_deck(args, "deck")?,
+                enabled: arg_bool(args, "enabled")?,
+            }),
+            "deck.tempo_ratio" => Ok(DjCommand::SetTempoRatio {
+                deck: parse_deck(args, "deck")?,
+                ratio: arg_f64(args, "ratio")?,
+            }),
+            "library.load" => Ok(DjCommand::Load {
+                deck: parse_deck(args, "deck")?,
+                path: arg_str(args, "path")?.to_owned(),
+            }),
+            "library.import_cancel" => Ok(DjCommand::ImportCancel),
+            "library.analyze_cancel" => Ok(DjCommand::AnalyzeCancel),
+            "library.stem_selection" => {
+                let deck = parse_deck(args, "deck")?;
+                let selection = args
+                    .get("selection")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| ToolError::params("the 'selection' argument is required"))?;
+                if selection.len() != 4 {
+                    return Err(ToolError::params(
+                        "selection is the four playable lanes (vocals, drums, bass, other): exactly 4 booleans",
+                    ));
+                }
+                let mut lanes = [false; 4];
+                for (index, lane) in selection.iter().enumerate() {
+                    lanes[index] = lane.as_bool().ok_or_else(|| {
+                        ToolError::params(format!("selection[{index}] must be a boolean"))
+                    })?;
+                }
+                Ok(DjCommand::SetStemSelection {
+                    deck,
+                    selection: lanes,
+                })
+            }
+            "library.plan_playlist" => Ok(DjCommand::PlanPlaylist {
+                request: parse_plan_request(args)?,
+            }),
+            "library.automix" => self.build_automix_command(args),
+            "preview.play" => {
+                let op = arg_str(args, "op")?;
+                let action = match op {
+                    "start" => PreviewAction::Start {
+                        path: arg_str(args, "path")?.to_owned(),
+                    },
+                    "start_cursor" => PreviewAction::StartCursor,
+                    "play" => PreviewAction::Play,
+                    "stop" => PreviewAction::Stop,
+                    "seek" => PreviewAction::Seek {
+                        position_frames: arg_u64(args, "position_frames")?,
+                    },
+                    "gain" => PreviewAction::Gain {
+                        gain_db: arg_f64(args, "gain_db")? as f32,
+                    },
+                    other => {
+                        return Err(ToolError::params(format!(
+                            "unknown preview operation '{other}'"
+                        )));
+                    }
+                };
+                Ok(DjCommand::Preview(action))
+            }
+            "mixer.record_toggle" => Ok(DjCommand::RecordToggle),
+            "mixer.deck_fx" => Ok(DjCommand::SetDeckFx {
+                deck: parse_deck(args, "deck")?,
+                patch: parse_fx_patch(args)?,
+            }),
+            "mixer.section_slot" => {
+                let section = arg_u8(args, "section")?;
+                if section > 1 {
+                    return Err(ToolError::params("section must be 0 or 1"));
+                }
+                let slot = arg_u8(args, "slot")?;
+                if slot > 3 {
+                    return Err(ToolError::params("slot must be 0..4"));
+                }
+                Ok(DjCommand::SetSectionSlot {
+                    section,
+                    slot,
+                    patch: parse_fx_patch(args)?,
+                })
+            }
+            "ui.action" => Ok(DjCommand::Action {
+                name: arg_str(args, "name")?.to_owned(),
+                browser_cursor: args
+                    .get("cursor")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                browser_open: arg_bool_default(args, "browser_open", false),
+            }),
+            "ui.browser_show" => Ok(DjCommand::BrowserShow {
+                open: arg_bool(args, "open")?,
+            }),
+            "ui.browser_toggle" => Ok(DjCommand::BrowserToggle),
+            "ui.panel_present" => Ok(DjCommand::PanelPresent {
+                present: arg_bool(args, "present")?,
+            }),
+            "ui.panel_deck" => {
+                let side = match arg_str(args, "side")? {
+                    "left" => PanelSide::Left,
+                    "right" => PanelSide::Right,
+                    other => {
+                        return Err(ToolError::params(format!("unknown panel side '{other}'")));
+                    }
+                };
+                Ok(DjCommand::PanelDeck {
+                    side,
+                    deck: parse_deck(args, "deck")?,
+                })
+            }
+            "ui.browser_place_step" => Ok(DjCommand::BrowserPlaceStep {
+                delta: arg_i32(args, "delta")?,
+            }),
+            "ui.browser_place_toggle" => Ok(DjCommand::BrowserPlaceToggle),
+            "ui.browser_cursor" => Ok(DjCommand::BrowserCursor {
+                path: arg_str(args, "path")?.to_owned(),
+            }),
+            "ui.browser_step" => Ok(DjCommand::BrowserStep {
+                delta: arg_i32(args, "delta")?,
+            }),
+            "ui.grid_modes" => Ok(DjCommand::SetGridModes {
+                snap: arg_bool(args, "snap")?,
+                quantize: arg_bool(args, "quantize")?,
+            }),
             _ => Err(ToolError::unknown_tool(name)),
         }
     }
-}
 
-impl BridgeEngine {
+    /// Build the playlist command for `library.playlists`.
+    fn build_playlist_command(&self, args: &Value) -> Result<DjCommand, ToolError> {
+        let op = arg_str(args, "op")?;
+        let op = match op {
+            "create" => PlaylistOp::Create {
+                name: arg_str(args, "name")?.to_owned(),
+                folder: arg_str(args, "folder").unwrap_or_default().to_owned(),
+            },
+            "rename" => PlaylistOp::Rename {
+                playlist: arg_i64(args, "playlist")?,
+                name: arg_str(args, "name")?.to_owned(),
+            },
+            "delete" => PlaylistOp::Delete {
+                playlist: arg_i64(args, "playlist")?,
+            },
+            "move" => PlaylistOp::Move {
+                playlist: arg_i64(args, "playlist")?,
+                folder: arg_str(args, "folder").unwrap_or_default().to_owned(),
+            },
+            "add_tracks" => PlaylistOp::AddTracks {
+                playlist: arg_i64(args, "playlist")?,
+                tracks: arg_strings(args, "fingerprints")?
+                    .into_iter()
+                    .map(|fingerprint| PlaylistAdd {
+                        fingerprint,
+                        path: arg_str(args, "path").unwrap_or_default().to_owned(),
+                    })
+                    .collect(),
+            },
+            "remove_rows" => PlaylistOp::RemoveRows {
+                playlist: arg_i64(args, "playlist")?,
+                positions: arg_usize_array(args, "positions")?,
+            },
+            "reorder" => PlaylistOp::Reorder {
+                playlist: arg_i64(args, "playlist")?,
+                from: arg_usize(args, "from_row")?,
+                to: arg_usize(args, "to_row")?,
+            },
+            "remove_duplicates" => PlaylistOp::RemoveDuplicates {
+                playlist: arg_i64(args, "playlist")?,
+            },
+            "folder_create" => PlaylistOp::FolderCreate {
+                path: arg_str(args, "path")?.to_owned(),
+            },
+            "folder_rename" => PlaylistOp::FolderRename {
+                from: arg_str(args, "from")?.to_owned(),
+                to: arg_str(args, "to")?.to_owned(),
+            },
+            "folder_delete" => PlaylistOp::FolderDelete {
+                path: arg_str(args, "path")?.to_owned(),
+            },
+            other => return Err(ToolError::params(format!("unknown playlist op '{other}'"))),
+        };
+        Ok(DjCommand::Playlists { op })
+    }
+
+    /// Build the model command for `library.model`.
+    fn build_model_command(&self, args: &Value) -> Result<DjCommand, ToolError> {
+        let op = arg_str(args, "op")?;
+        let model = match op {
+            "download" => ModelOp::Download {
+                variant: arg_str(args, "variant")?.to_owned(),
+            },
+            "delete" => ModelOp::Delete {
+                variant: arg_str(args, "variant")?.to_owned(),
+            },
+            "download_asset" => ModelOp::DownloadAsset {
+                id: arg_str(args, "id")?.to_owned(),
+                variant: arg_str(args, "variant")?.to_owned(),
+            },
+            "install_runtime" => ModelOp::InstallRuntime,
+            "delete_runtime" => ModelOp::DeleteRuntime,
+            other => return Err(ToolError::params(format!("unknown model op '{other}'"))),
+        };
+        Ok(DjCommand::Model { op: model })
+    }
+
+    /// Which destructive group the tool carries (or, for library.playlists, the group of the op).
+    fn destructive_group_for(&self, name: &str, args: &Value) -> Option<&'static str> {
+        if name == "library.playlists" {
+            let op = args.get("op").and_then(Value::as_str).unwrap_or("");
+            return match op {
+                "delete" | "remove_rows" | "remove_duplicates" | "folder_delete" => {
+                    Some("playlists")
+                }
+                _ => None,
+            };
+        }
+        crate::tools::tools_for(self.config.mcp.mode)
+            .into_iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.destructive_group)
+    }
+
+    /// Refresh or clear the hand lease.
+    fn refresh_hand_lease(&self, args: &Value) -> Result<(), ToolError> {
+        let engaged = arg_bool(args, "engaged")?;
+        if !engaged {
+            let mut guard = self.hand_lease.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = None;
+            return Ok(());
+        }
+        let deck = parse_deck(args, "deck")?;
+        {
+            let mut guard = self.hand_lease.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(HandLease {
+                deck,
+                heartbeat_at: Instant::now(),
+            });
+        }
+        let lease = self.hand_lease.clone();
+        let socket = self.tool_socket.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            let release = {
+                let mut guard = lease.lock().unwrap_or_else(|e| e.into_inner());
+                match guard.as_ref() {
+                    Some(hand) if hand.heartbeat_at.elapsed() >= Duration::from_secs(2) => {
+                        let deck = hand.deck;
+                        *guard = None;
+                        Some(deck)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(deck) = release
+                && let Ok((mut connection, _welcome)) =
+                    dj_bridge::connect_with_timeout(&socket, Some(Duration::from_secs(10)))
+            {
+                let scheduled = ScheduledCommand {
+                    id: 0,
+                    effective_sample: 0,
+                    command: DjCommand::Hand {
+                        deck,
+                        speed: 0.0,
+                        held: false,
+                    },
+                };
+                let _ = connection.send_client(&dj_bridge::ClientMessage::Command(scheduled));
+            }
+        });
+        Ok(())
+    }
+
+    /// Record the call in the journal. Never fails.
+    fn record_audit(&self, name: &str, args: &Value, outcome: impl Into<String>) {
+        self.audit.record(name, args, outcome);
+    }
+
     /// Facts about the engine itself.
     fn engine_facts(&self) -> Value {
         let snapshot = self.snapshot();
@@ -408,75 +1266,18 @@ impl BridgeEngine {
 
     /// A page of the collection, going through the engine like any other client.
     fn query_collection(&self, args: &Value) -> Result<Value, ToolError> {
+        self.query_collection_page(args)
+    }
+
+    /// The shared collection-page path: parse, validate, send, wait for the page.
+    fn query_collection_page(&self, args: &Value) -> Result<Value, ToolError> {
         let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
-        let mut query = CollectionQuery {
-            id,
-            order: Vec::new(),
-            genres: Vec::new(),
-            search: None,
-            offset: 0,
-            limit: 100,
-            roots: Vec::new(),
-            genres_only: false,
-            bpm_min: None,
-            bpm_max: None,
-            keys: Vec::new(),
-        };
-        if let Some(search) = args.get("search").and_then(Value::as_str) {
-            query.search = Some(search.to_owned());
-        }
-        if let Some(roots) = args.get("roots").and_then(Value::as_array) {
-            query.roots = roots.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-        }
-        if let Some(genres) = args.get("genres").and_then(Value::as_array) {
-            query.genres = genres.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-        }
-        if let Some(genres_only) = args.get("genres_only").and_then(Value::as_bool) {
-            query.genres_only = genres_only;
-        }
-        if let Some(order) = args.get("order").and_then(Value::as_array) {
-            query.order = order
-                .iter()
-                .filter_map(|entry| {
-                    let column = entry.get("column").and_then(Value::as_str)?;
-                    let ascending = entry.get("ascending").and_then(Value::as_bool).unwrap_or(true);
-                    Some(CollectionOrder {
-                        column: match column {
-                            "artist" => CollectionSort::Artist,
-                            "album" => CollectionSort::Album,
-                            "title" => CollectionSort::Title,
-                            "bpm" => CollectionSort::Bpm,
-                            "key" => CollectionSort::Key,
-                            "time" => CollectionSort::Time,
-                            _ => return None,
-                        },
-                        ascending,
-                    })
-                })
-                .collect();
-        }
-        if let Some(bpm_min) = args.get("bpm_min").and_then(Value::as_f64) {
-            query.bpm_min = Some(bpm_min);
-        }
-        if let Some(bpm_max) = args.get("bpm_max").and_then(Value::as_f64) {
-            query.bpm_max = Some(bpm_max);
-        }
-        if let Some(keys) = args.get("keys").and_then(Value::as_array) {
-            query.keys = keys
-                .iter()
-                .filter_map(|key| key.as_str().and_then(dj_domain::normalize_key))
-                .collect();
-        }
-        if let Some(offset) = args.get("offset").and_then(Value::as_u64) {
-            query.offset = offset as usize;
-        }
-        if let Some(limit) = args.get("limit").and_then(Value::as_u64) {
-            query.limit = limit as usize;
-        }
+        let mut query = parse_collection_query(args)?;
+        query.id = id;
         query.validate().map_err(ToolError::params)?;
 
         let genres_only = query.genres_only;
-        self.send_and_wait(id, DjCommand::QueryCollection { query })?;
+        let _ = self.send_and_wait(id, DjCommand::QueryCollection { query })?;
 
         // The answer travels through the shared snapshot: it is set before the ack is sent.
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -508,6 +1309,13 @@ impl BridgeEngine {
         }
     }
 
+    /// The playlist auto-mix gesture: the player is not the window's state.
+    fn build_automix_command(&self, args: &Value) -> Result<DjCommand, ToolError> {
+        Ok(DjCommand::AutoMix {
+            op: parse_automix_op(args)?,
+        })
+    }
+
     /// A page of one playlist.
     fn query_playlist(&self, args: &Value) -> Result<Value, ToolError> {
         let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
@@ -531,7 +1339,7 @@ impl BridgeEngine {
             query.limit = limit as usize;
         }
 
-        self.send_and_wait(id, DjCommand::QueryPlaylist { query })?;
+        let _ = self.send_and_wait(id, DjCommand::QueryPlaylist { query })?;
 
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -555,8 +1363,11 @@ impl BridgeEngine {
     }
 
     /// Send one command to the engine and wait for its ack.
-    fn send_and_wait(&self, id: u64, command: DjCommand) -> Result<(), ToolError> {
-        let mut guard = self.tool_connection.lock().unwrap_or_else(|e| e.into_inner());
+    fn send_and_wait(&self, id: u64, command: DjCommand) -> Result<Ack, ToolError> {
+        let mut guard = self
+            .tool_connection
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if guard.is_none() {
             *guard = Some(self.open_tool_connection()?);
         }
@@ -580,10 +1391,10 @@ impl BridgeEngine {
                 && ack.command_id == id
             {
                 return match ack.status {
-                    AckStatus::Applied { .. } | AckStatus::Accepted => Ok(()),
-                    AckStatus::Rejected(reason) => {
-                        Err(ToolError::engine(format!("the engine rejected the command: {reason:?}")))
-                    }
+                    AckStatus::Applied { .. } | AckStatus::Accepted => Ok(ack),
+                    AckStatus::Rejected(reason) => Err(ToolError::engine(format!(
+                        "the engine rejected the command: {reason:?}"
+                    ))),
                 };
             }
             // Someone else's answer or a snapshot: keep reading.
@@ -605,9 +1416,7 @@ impl BridgeEngine {
                 })?;
         connection
             .set_read_timeout(Duration::from_millis(250))
-            .map_err(|error| {
-                ToolError::engine(format!("cannot read the engine: {error}"))
-            })?;
+            .map_err(|error| ToolError::engine(format!("cannot read the engine: {error}")))?;
         Ok(connection)
     }
 
@@ -615,4 +1424,394 @@ impl BridgeEngine {
     fn socket_path(&self) -> std::path::PathBuf {
         self.tool_socket.clone()
     }
+}
+
+/// Every tool's argument helpers. Params errors, never panics.
+/// Parse the whole effect patch an effect tool carries: a partial patch would make the engine guess.
+fn parse_fx_patch(args: &Value) -> Result<FxPatch, ToolError> {
+    let patch = args
+        .get("patch")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            ToolError::params("the 'patch' argument is required and must be an object")
+        })?;
+    let kind_text = patch
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ToolError::params("patch.kind is required"))?;
+    let kind: FxKind = serde_json::from_value(json!(kind_text))
+        .map_err(|_| ToolError::params(format!("unknown effect kind '{kind_text}'")))?;
+    let amount = patch
+        .get("amount")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| ToolError::params("patch.amount is required"))? as f32;
+    if !amount.is_finite() {
+        return Err(ToolError::params("patch.amount must be finite"));
+    }
+    let enabled = patch
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| ToolError::params("patch.enabled is required"))?;
+    Ok(FxPatch {
+        kind,
+        amount,
+        enabled,
+    })
+}
+
+fn optional_strings(args: &Value, key: &str) -> Result<Vec<String>, ToolError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(text) = item.as_str() else {
+                    return Err(ToolError::params(format!(
+                        "'{key}' must be an array of strings"
+                    )));
+                };
+                out.push(text.to_owned());
+            }
+            Ok(out)
+        }
+        Some(_) => Err(ToolError::params(format!(
+            "'{key}' must be an array of strings"
+        ))),
+    }
+}
+
+fn optional_string(args: &Value, key: &str) -> Result<Option<String>, ToolError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(ToolError::params(format!("'{key}' must be a string"))),
+    }
+}
+
+fn optional_f64(args: &Value, key: &str) -> Result<Option<f64>, ToolError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_f64()
+            .map(Some)
+            .ok_or_else(|| ToolError::params(format!("'{key}' must be a number"))),
+    }
+}
+
+fn parse_energy_segments(args: &Value) -> Result<Vec<PlaylistEnergySegment>, ToolError> {
+    let Some(segments) = args.get("energy_segments").and_then(Value::as_array) else {
+        if args
+            .get("energy_segments")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(ToolError::params("'energy_segments' must be an array"));
+        }
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(segments.len());
+    for (index, segment) in segments.iter().enumerate() {
+        let duration_seconds = segment
+            .get("duration_seconds")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| {
+                ToolError::params(format!(
+                    "energy_segments[{index}].duration_seconds is required"
+                ))
+            })?;
+        let energy = segment
+            .get("energy")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| {
+                ToolError::params(format!("energy_segments[{index}].energy is required"))
+            })? as f32;
+        if !duration_seconds.is_finite() || duration_seconds <= 0.0 {
+            return Err(ToolError::params(format!(
+                "energy_segments[{index}].duration_seconds must be a positive finite number"
+            )));
+        }
+        if !(0.0..=1.0).contains(&energy) {
+            return Err(ToolError::params(format!(
+                "energy_segments[{index}].energy must be 0.0..=1.0"
+            )));
+        }
+        out.push(PlaylistEnergySegment {
+            duration_seconds,
+            energy,
+        });
+    }
+    Ok(out)
+}
+
+/// The playlist preview request: durations are the hard constraints, everything else optional.
+fn parse_plan_request(args: &Value) -> Result<PlaylistPlanRequest, ToolError> {
+    let duration_min = arg_f64(args, "duration_min_seconds")?;
+    let duration_max = arg_f64(args, "duration_max_seconds")?;
+    if !duration_min.is_finite() || duration_min < 0.0 {
+        return Err(ToolError::params(
+            "duration_min_seconds must be a non-negative finite number",
+        ));
+    }
+    if !duration_max.is_finite() || duration_max < 0.0 {
+        return Err(ToolError::params(
+            "duration_max_seconds must be a non-negative finite number",
+        ));
+    }
+    if duration_min > duration_max {
+        return Err(ToolError::params(
+            "duration_min_seconds must not exceed duration_max_seconds",
+        ));
+    }
+    Ok(PlaylistPlanRequest {
+        genres: optional_strings(args, "genres")?,
+        duration_min_seconds: duration_min,
+        duration_max_seconds: duration_max,
+        energy_segments: parse_energy_segments(args)?,
+        start_fingerprint: optional_string(args, "start_fingerprint")?,
+    })
+}
+
+/// The playlist auto-mix gesture.
+fn parse_automix_op(args: &Value) -> Result<AutoMixOp, ToolError> {
+    let op = arg_str(args, "op")?;
+    match op {
+        "stop" => Ok(AutoMixOp::Stop),
+        "next" => Ok(AutoMixOp::Next),
+        "start" => {
+            let playlist = arg_i64(args, "playlist")?;
+            let fade_seconds = optional_f64(args, "fade_seconds")?.unwrap_or(0.0);
+            if !fade_seconds.is_finite() || fade_seconds < 0.0 {
+                return Err(ToolError::params(
+                    "fade_seconds must be a non-negative finite number",
+                ));
+            }
+            let from = match args.get("from") {
+                None | Some(Value::Null) => 0,
+                Some(value) => value
+                    .as_u64()
+                    .map(|value| value as usize)
+                    .ok_or_else(|| ToolError::params("'from' must be a non-negative integer"))?,
+            };
+            let beat_match = arg_bool_default(args, "beat_match", true);
+            let beat_match_percent = arg_f64_default(args, "beat_match_percent", 10.0);
+            if !beat_match_percent.is_finite() || beat_match_percent < 0.0 {
+                return Err(ToolError::params(
+                    "beat_match_percent must be a non-negative finite number",
+                ));
+            }
+            Ok(AutoMixOp::Start {
+                playlist,
+                from,
+                fade_seconds,
+                beat_match,
+                beat_match_percent,
+            })
+        }
+        other => Err(ToolError::params(format!(
+            "unknown auto-mix operation '{other}'"
+        ))),
+    }
+}
+
+/// Parse the arguments of a collection query, shared by the tool and the resource.
+fn parse_collection_query(args: &Value) -> Result<CollectionQuery, ToolError> {
+    let mut query = CollectionQuery {
+        id: 0,
+        order: Vec::new(),
+        genres: Vec::new(),
+        search: None,
+        offset: 0,
+        limit: 100,
+        roots: Vec::new(),
+        genres_only: false,
+        bpm_min: None,
+        bpm_max: None,
+        keys: Vec::new(),
+    };
+    if let Some(search) = args.get("search").and_then(Value::as_str) {
+        query.search = Some(search.to_owned());
+    }
+    if let Some(roots) = args.get("roots").and_then(Value::as_array) {
+        query.roots = roots
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+    }
+    if let Some(genres) = args.get("genres").and_then(Value::as_array) {
+        query.genres = genres
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+    }
+    if let Some(genres_only) = args.get("genres_only").and_then(Value::as_bool) {
+        query.genres_only = genres_only;
+    }
+    if let Some(order) = args.get("order").and_then(Value::as_array) {
+        query.order = order
+            .iter()
+            .filter_map(|entry| {
+                let column = entry.get("column").and_then(Value::as_str)?;
+                let ascending = entry
+                    .get("ascending")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                Some(CollectionOrder {
+                    column: match column {
+                        "artist" => CollectionSort::Artist,
+                        "album" => CollectionSort::Album,
+                        "title" => CollectionSort::Title,
+                        "bpm" => CollectionSort::Bpm,
+                        "key" => CollectionSort::Key,
+                        "time" => CollectionSort::Time,
+                        _ => return None,
+                    },
+                    ascending,
+                })
+            })
+            .collect();
+    }
+    if let Some(bpm_min) = args.get("bpm_min").and_then(Value::as_f64) {
+        query.bpm_min = Some(bpm_min);
+    }
+    if let Some(bpm_max) = args.get("bpm_max").and_then(Value::as_f64) {
+        query.bpm_max = Some(bpm_max);
+    }
+    if let Some(keys) = args.get("keys").and_then(Value::as_array) {
+        query.keys = keys
+            .iter()
+            .filter_map(|key| key.as_str().and_then(dj_domain::normalize_key))
+            .collect();
+    }
+    if let Some(offset) = args.get("offset").and_then(Value::as_u64) {
+        query.offset = offset as usize;
+    }
+    if let Some(limit) = args.get("limit").and_then(Value::as_u64) {
+        query.limit = limit as usize;
+    }
+    Ok(query)
+}
+
+/// Decode a percent-encoded URI component. `+` decodes to a space.
+fn percent_decode(text: &str) -> String {
+    fn hex(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2]))
+        {
+            out.push(high * 16 + low);
+            index += 3;
+            continue;
+        }
+        if bytes[index] == b'+' {
+            out.push(b' ');
+            index += 1;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_deck(args: &Value, key: &str) -> Result<DeckId, ToolError> {
+    let name = arg_str(args, key)?;
+    match name.to_ascii_lowercase().as_str() {
+        "a" => Ok(DeckId::A),
+        "b" => Ok(DeckId::B),
+        "c" => Ok(DeckId::C),
+        "d" => Ok(DeckId::D),
+        other => Err(ToolError::params(format!("unknown deck '{other}'"))),
+    }
+}
+
+fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))
+}
+
+fn arg_bool(args: &Value, key: &str) -> Result<bool, ToolError> {
+    args.get(key)
+        .and_then(Value::as_bool)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))
+}
+
+fn arg_bool_default(args: &Value, key: &str, default: bool) -> bool {
+    args.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn arg_f64(args: &Value, key: &str) -> Result<f64, ToolError> {
+    args.get(key)
+        .and_then(Value::as_f64)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))
+}
+
+fn arg_f64_default(args: &Value, key: &str, default: f64) -> f64 {
+    args.get(key).and_then(Value::as_f64).unwrap_or(default)
+}
+
+fn arg_i32(args: &Value, key: &str) -> Result<i32, ToolError> {
+    args.get(key)
+        .and_then(Value::as_i64)
+        .map(|value| value as i32)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))
+}
+
+fn arg_i64(args: &Value, key: &str) -> Result<i64, ToolError> {
+    args.get(key)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))
+}
+
+fn arg_u64(args: &Value, key: &str) -> Result<u64, ToolError> {
+    args.get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))
+}
+
+fn arg_usize(args: &Value, key: &str) -> Result<usize, ToolError> {
+    arg_u64(args, key).map(|value| value as usize)
+}
+
+fn arg_u8(args: &Value, key: &str) -> Result<u8, ToolError> {
+    args.get(key)
+        .and_then(Value::as_u64)
+        .map(|value| value as u8)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))
+}
+
+fn arg_strings(args: &Value, key: &str) -> Result<Vec<String>, ToolError> {
+    let array = args
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))?;
+    Ok(array
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect())
+}
+
+fn arg_usize_array(args: &Value, key: &str) -> Result<Vec<usize>, ToolError> {
+    let array = args
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| ToolError::params(format!("the '{key}' argument is required")))?;
+    Ok(array
+        .iter()
+        .filter_map(Value::as_u64)
+        .map(|value| value as usize)
+        .collect())
 }

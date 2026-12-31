@@ -4,6 +4,7 @@
 //! Dropping the handle stops accepting new connections. The engine reports what it can do through the
 //! [`EnginePort`] trait; the server never reaches the audio graph.
 
+pub mod audit;
 pub mod auth;
 pub mod bridge;
 pub mod protocol;
@@ -42,6 +43,8 @@ pub struct ToolSpec {
     pub read_only: bool,
     /// JSON Schema for the arguments (`additionalProperties: false`).
     pub input_schema: Value,
+    /// The config group that must be enabled in `[mcp.destructive]` before this tool runs, if any.
+    pub destructive_group: Option<&'static str>,
     /// MCP annotations (readOnlyHint, idempotentHint, destructiveHint).
     pub annotations: Value,
 }
@@ -71,6 +74,8 @@ pub enum ToolError {
     Params(String),
     /// The engine refused the command or the engine could not answer it.
     Engine(String),
+    /// The tool's destructive group is disabled in `[mcp.destructive]`.
+    DestructiveGroup(String),
 }
 
 impl ToolError {
@@ -84,6 +89,10 @@ impl ToolError {
 
     pub fn engine(message: impl Into<String>) -> Self {
         Self::Engine(message.into())
+    }
+
+    pub fn destructive_group(group: impl Into<String>) -> Self {
+        Self::DestructiveGroup(group.into())
     }
 }
 

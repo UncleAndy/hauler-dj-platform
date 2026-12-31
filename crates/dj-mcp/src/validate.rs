@@ -43,6 +43,34 @@ pub fn validate(schema: &serde_json::Value, args: &serde_json::Value) -> Result<
         return Err(format!("value {value} is above maximum {maximum}"));
     }
 
+    if let Some(min_length) = schema.get("minLength").and_then(serde_json::Value::as_u64)
+        && let Some(text) = args.as_str()
+        && (text.chars().count() as u64) < min_length
+    {
+        return Err(format!(
+            "value must be at least {min_length} characters long"
+        ));
+    }
+
+    if let Some(min_items) = schema.get("minItems").and_then(serde_json::Value::as_u64)
+        && let Some(array) = args.as_array()
+        && (array.len() as u64) < min_items
+    {
+        return Err(format!(
+            "the array holds {} items, fewer than the {min_items} required",
+            array.len()
+        ));
+    }
+    if let Some(max_items) = schema.get("maxItems").and_then(serde_json::Value::as_u64)
+        && let Some(array) = args.as_array()
+        && (array.len() as u64) > max_items
+    {
+        return Err(format!(
+            "the array holds {} items, more than the {max_items} allowed",
+            array.len()
+        ));
+    }
+
     if let Some(items) = schema.get("items")
         && let Some(array) = args.as_array()
     {

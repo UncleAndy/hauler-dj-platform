@@ -46,8 +46,27 @@
 
 - Порт в настройках появляется только при `mode != "off"`.
 - Настройки `[mcp]` — after restart, как `[controller]`: живое переключение порта не делается.
-- Разрушительные инструменты не появляются в `tools/list` и отвергаются на `tools/call` ошибкой,
-  пока группа отключена.
+- Разрушительные инструменты **присутствуют** в `tools/list` (с `destructiveHint: true` и именем
+  группы в манифесте), но отвергаются на `tools/call` ошибкой `DestructiveGroupDisabled { group }`,
+  пока группа отключена; попытка одновременно записывается в `audit`.
 - Ошибка `DestructiveGroupDisabled { group }` называет группу, чтобы владелец видел, какую разрешать.
 - MCP не показывает содержимое файлов вне библиотеки и не отдаёт токен. Секреты в ресурсах редактируются
   до `***`.
+
+## Статус реализации (2026-12-31)
+
+Сервер полностью реализован: транспорт, read-only инструменты, все инструменты управления
+(`deck.cue`, `deck.loop`, `deck.loop_mode`, `deck.tempo_ratio`, `library.load`,
+`library.import_cancel`, `library.analyze_cancel`, `library.stem_selection`,
+`library.plan_playlist`, `library.automix`, `preview.play`, `mixer.record_toggle`,
+`mixer.deck_fx`, `mixer.section_slot`, `ui.action`, `ui.browser_show`, `ui.browser_toggle`,
+`ui.panel_present`, `ui.panel_deck`, `ui.browser_place_step`, `ui.browser_place_toggle`,
+`ui.browser_cursor`, `ui.browser_step`, `ui.grid_modes` — в дополнение к уже существовавшим),
+ресурсы: `hauler://library/tracks` (полный контракт запроса: сортировки `order`, жанры, поиск,
+корни, BPM-диапазон, ключи, offset/limit), `hauler://library/genres` (гистограмма жанров),
+`hauler://library/playlists` (дерево папок/плейлистов), `hauler://library/playlists/{id}`
+(строки плейлиста с `search`/`offset`/`limit`). Путь к ресурсу и путь к инструменту идут через
+один разбор аргументов и один запрос к движку.
+
+Не подключены (следующие фазы): скрипты (`script.*`), `subscriptions/listen` SSE для
+`resources/updated`, UI настроек `SettingsMcp.qml`.

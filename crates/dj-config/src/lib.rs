@@ -2202,6 +2202,20 @@ pub struct DestructivePermissions {
     pub models: bool,
 }
 
+impl DestructivePermissions {
+    /// Whether one destructive group is enabled, by the same name the surface speaks.
+    pub fn allows(&self, group: &str) -> bool {
+        match group {
+            "import" => self.import,
+            "analysis" => self.analysis,
+            "playlists" => self.playlists,
+            "deck_metadata" => self.deck_metadata,
+            "models" => self.models,
+            _ => false,
+        }
+    }
+}
+
 /// Which output device the engine should ask for, given the command line and the settings file.
 ///
 /// Three callers say three different things, and the order between them is the whole point:

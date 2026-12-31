@@ -12,11 +12,11 @@ use tiny_http::{Header, Response, Server};
 
 use crate::EnginePort;
 use crate::auth::{bearer_match, origin_allowed};
-use crate::validate;
 use crate::protocol::{
     INVALID_PARAMS, INVALID_PROTOCOL_VERSION, MAX_BODY_BYTES, METHOD_NOT_FOUND, PROTOCOL_VERSION,
     parse_request,
 };
+use crate::validate;
 use dj_config::McpSettings;
 use serde_json::{Value, json};
 
@@ -360,7 +360,10 @@ fn tools_call(
             "missing required string parameter 'name'",
         );
     };
-    let args = params.get("arguments").cloned().unwrap_or(Value::Object(serde_json::Map::new()));
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or(Value::Object(serde_json::Map::new()));
 
     // The tool must be offered in this mode; hidden tools are refused, not listed.
     let offered = engine.tools(settings.mode);
@@ -395,12 +398,9 @@ fn tools_call(
             INVALID_PARAMS,
             &format!("unknown tool '{name}'"),
         ),
-        Err(crate::ToolError::Params(message)) => rpc_error(
-            400,
-            Some(id),
-            INVALID_PARAMS,
-            &message,
-        ),
+        Err(crate::ToolError::Params(message)) => {
+            rpc_error(400, Some(id), INVALID_PARAMS, &message)
+        }
         Err(crate::ToolError::Engine(message)) => rpc_response(
             Some(id),
             json!({
@@ -408,21 +408,35 @@ fn tools_call(
                 "isError": true,
             }),
         ),
+        Err(crate::ToolError::DestructiveGroup(group)) => rpc_error(
+            400,
+            Some(id),
+            INVALID_PARAMS,
+            &format!(
+                "destructive group '{group}' is disabled by config — enable it in [mcp.destructive] and restart the engine"
+            ),
+        ),
     }
 }
 
 fn resources_templates(id: Value) -> Response<std::io::Cursor<Vec<u8>>> {
     let templates = vec![
         json!({
-            "uriTemplate": "hauler://library/tracks{?order,genres,search,roots,offset,limit,bpm_min,bpm_max,keys}",
+            "uriTemplate": "hauler://library/tracks{?search,roots,genres,order,bpm_min,bpm_max,keys,offset,limit}",
             "name": "Library tracks",
             "description": "The collection, with the full query contract (filters, sorting, BPM range and keys).",
             "mimeType": "application/json",
         }),
         json!({
-            "uriTemplate": "hauler://library/playlists/{id}",
+            "uriTemplate": "hauler://library/playlists/{id}{?search,offset,limit}",
             "name": "Playlist rows",
             "description": "One playlist's rows, in the DJ's order; search, offset and limit are accepted.",
+            "mimeType": "application/json",
+        }),
+        json!({
+            "uriTemplate": "hauler://library/genres{?search,roots,genres}",
+            "name": "Library genres",
+            "description": "The playlist-genre histogram: which genres are in the collection and how many of each.",
             "mimeType": "application/json",
         }),
     ];
