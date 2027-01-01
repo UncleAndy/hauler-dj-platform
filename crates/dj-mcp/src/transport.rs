@@ -289,6 +289,10 @@ fn handle(
             Responder::Response(rpc_response(Some(id), crate::protocol::discover(build)))
         }
         "tools/list" => Responder::Response(tools_list(settings, engine, rpc.params.as_ref(), id)),
+        "prompts/list" => {
+            Responder::Response(rpc_response(Some(id), crate::prompts::list_result()))
+        }
+        "prompts/get" => Responder::Response(prompts_get(rpc.params.as_ref(), id)),
         "resources/list" => Responder::Response(resources_list(engine, rpc.params.as_ref(), id)),
         "resources/templates/list" => Responder::Response(resources_templates(id)),
         "resources/read" => Responder::Response(resources_read(engine, rpc.params.as_ref(), id)),
@@ -302,6 +306,29 @@ fn handle(
             METHOD_NOT_FOUND,
             &format!("unknown method '{}'", rpc.method),
         )),
+    }
+}
+
+fn prompts_get(params: Option<&Value>, id: Value) -> ResponseBox {
+    let Some(name) = params
+        .and_then(|params| params.get("name"))
+        .and_then(Value::as_str)
+    else {
+        return rpc_error(
+            200,
+            Some(id),
+            INVALID_PARAMS,
+            "missing required string parameter 'name'",
+        );
+    };
+    match crate::prompts::get_result(name) {
+        Some(result) => rpc_response(Some(id), result),
+        None => rpc_error(
+            200,
+            Some(id),
+            INVALID_PARAMS,
+            &format!("unknown prompt '{name}'"),
+        ),
     }
 }
 

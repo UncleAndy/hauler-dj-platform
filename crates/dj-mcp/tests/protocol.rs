@@ -198,10 +198,82 @@ fn discover_lists_capabilities() {
     let result = json.get("result").expect("result");
     assert_eq!(result["serverInfo"]["name"], "hauler-mcp");
     assert_eq!(result["supportedVersions"][0], "2026-07-28");
+    assert_eq!(result["capabilities"]["prompts"]["listChanged"], false);
     // The 2026-07-28 envelope is mandatory on server/discover.
     assert_eq!(result["cacheScope"], "private");
     assert_eq!(result["resultType"], "complete");
     assert_eq!(result["ttlMs"], 0);
+}
+
+#[test]
+fn prompts_list_exposes_the_script_workflow_prompt_with_required_envelope() {
+    let (_handle, port) = start(McpMode::ReadOnly);
+    let (status, json) = post(
+        port,
+        &request_json("prompts/list", serde_json::json!({})),
+        &[],
+    );
+    assert_eq!(status, 200);
+    let result = json.get("result").expect("result");
+    let prompts = result["prompts"].as_array().expect("prompts");
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0]["name"], "hauler_scripts_workflow");
+    assert_eq!(prompts[0]["title"], "Hauler DJ script workflow");
+    assert_eq!(result["cacheScope"], "private");
+    assert_eq!(result["resultType"], "complete");
+    assert_eq!(result["ttlMs"], 0);
+}
+
+#[test]
+fn prompts_get_returns_the_detailed_script_workflow_guide() {
+    let (_handle, port) = start(McpMode::ReadOnly);
+    let (status, json) = post(
+        port,
+        &request_json(
+            "prompts/get",
+            serde_json::json!({ "name": "hauler_scripts_workflow" }),
+        ),
+        &[],
+    );
+    assert_eq!(status, 200);
+    let result = json.get("result").expect("result");
+    assert_eq!(result["resultType"], "complete");
+    let messages = result["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"]["type"], "text");
+    let guide = messages[0]["content"]["text"].as_str().expect("guide text");
+    for section in [
+        "script.load",
+        "script.start",
+        "script.stop",
+        "script.reset",
+        "script.remove",
+        "linked",
+        "fingerprint",
+        "hauler://scripts",
+        "fired",
+        "skipped",
+        "failed",
+        "не имена действий внутри `events[].do`",
+        "beatjump_forward",
+        "channel_fader_*",
+        "library.analyze_track",
+    ] {
+        assert!(guide.contains(section), "prompt is missing {section:?}");
+    }
+}
+
+#[test]
+fn prompts_get_rejects_an_unknown_prompt_name() {
+    let (_handle, port) = start(McpMode::ReadOnly);
+    let (status, json) = post(
+        port,
+        &request_json("prompts/get", serde_json::json!({ "name": "missing" })),
+        &[],
+    );
+    assert_eq!(status, 200);
+    assert_eq!(json["error"]["code"], -32602);
 }
 
 #[test]

@@ -7,6 +7,7 @@
 pub mod audit;
 pub mod auth;
 pub mod bridge;
+pub mod prompts;
 pub mod protocol;
 pub mod tls;
 pub mod tools;
