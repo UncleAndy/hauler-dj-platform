@@ -17,6 +17,7 @@ use crate::protocol::{
     INVALID_PARAMS, INVALID_PROTOCOL_VERSION, MAX_BODY_BYTES, METHOD_NOT_FOUND, PROTOCOL_VERSION,
     parse_request,
 };
+use crate::tls::TlsIdentity;
 use crate::validate;
 use dj_config::McpSettings;
 use serde_json::{Value, json};
@@ -25,11 +26,17 @@ use serde_json::{Value, json};
 pub struct Listener {
     server: Server,
     bound: String,
+    scheme: &'static str,
 }
 
 impl Listener {
     pub fn bound(&self) -> String {
         self.bound.clone()
+    }
+
+    /// `http` or `https` — the one the handle reports up, and the one the log line uses.
+    pub fn scheme(&self) -> &'static str {
+        self.scheme
     }
 }
 
@@ -40,11 +47,30 @@ pub fn is_loopback(bind: &str) -> bool {
     address.is_loopback()
 }
 
-pub fn open_listener(bind: &str, port: u16) -> Result<Listener, String> {
-    let server = Server::http((bind, port))
-        .map_err(|error| format!("cannot bind {bind}:{port} — {error}"))?;
+/// Open the listener. With a TLS identity the server speaks HTTPS; without one, HTTP.
+pub fn open_listener(bind: &str, port: u16, tls: Option<TlsIdentity>) -> Result<Listener, String> {
+    let (server, scheme) = match tls {
+        Some(identity) => {
+            let config = tiny_http::SslConfig {
+                certificate: identity.certificate,
+                private_key: identity.private_key,
+            };
+            let server = Server::https((bind, port), config)
+                .map_err(|error| format!("cannot bind {bind}:{port} — {error}"))?;
+            (server, "https")
+        }
+        None => {
+            let server = Server::http((bind, port))
+                .map_err(|error| format!("cannot bind {bind}:{port} — {error}"))?;
+            (server, "http")
+        }
+    };
     let bound = server.server_addr().to_string();
-    Ok(Listener { server, bound })
+    Ok(Listener {
+        server,
+        bound,
+        scheme,
+    })
 }
 
 /// The response a request can get. Most requests get a regular `Response`;

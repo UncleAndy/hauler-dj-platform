@@ -12,9 +12,15 @@ dj-bridge = { path = "../dj-bridge" }
 dj-controller-core = { path = "../dj-controller-core" }
 dj-domain = { path = "../dj-domain" }
 dj-config = { path = "../dj-config" }
+dj-paths = { path = "../dj-paths" }
 serde.workspace = true
 serde_json.workspace = true
-tiny_http = "0.12"
+tiny_http = { version = "0.12", features = ["ssl-rustls"] }
+rcgen = "0.14.12"
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2.2"
 
 [lints]
 workspace = true

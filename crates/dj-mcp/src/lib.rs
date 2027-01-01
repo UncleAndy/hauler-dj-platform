@@ -8,6 +8,7 @@ pub mod audit;
 pub mod auth;
 pub mod bridge;
 pub mod protocol;
+pub mod tls;
 pub mod tools;
 pub mod transport;
 pub mod validate;
@@ -143,6 +144,7 @@ pub struct McpServer;
 /// The live server. Dropping or calling `shutdown` on it stops accepting new connections.
 pub struct McpHandle {
     bound: String,
+    scheme: &'static str,
     stop: Arc<AtomicBool>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -151,6 +153,11 @@ impl McpHandle {
     /// The actual bound address and port (the port may differ when the file asked for 0).
     pub fn bound(&self) -> &str {
         &self.bound
+    }
+
+    /// `http` or `https` — the scheme the listener speaks.
+    pub fn scheme(&self) -> &'static str {
+        self.scheme
     }
 
     /// Stop accepting new connections; in-flight requests are allowed to finish.
@@ -194,12 +201,23 @@ impl McpServer {
                 "mcp.mode is off; the server does not start",
             ));
         }
-        let listener = transport::open_listener(&settings.bind, settings.port)
+        let tls = if settings.tls {
+            Some(tls::resolve(settings, &*warning).map_err(McpError::bad_request)?)
+        } else {
+            None
+        };
+        let listener = transport::open_listener(&settings.bind, settings.port, tls)
             .map_err(McpError::bad_request)?;
         let bound = listener.bound();
+        let scheme = listener.scheme();
         if !transport::is_loopback(&settings.bind) && !settings.require_token {
             warning(
                 "mcp: listening on a non-loopback address with no token; the surface is reachable from the network",
+            );
+        }
+        if !transport::is_loopback(&settings.bind) && !settings.tls {
+            warning(
+                "mcp: listening on a non-loopback address over plain HTTP; enable mcp.tls to encrypt the surface",
             );
         }
         let stop = Arc::new(AtomicBool::new(false));
@@ -211,6 +229,7 @@ impl McpServer {
         });
         Ok(McpHandle {
             bound,
+            scheme,
             stop,
             thread: Mutex::new(Some(thread)),
         })

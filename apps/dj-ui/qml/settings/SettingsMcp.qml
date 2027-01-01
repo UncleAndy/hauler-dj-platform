@@ -18,6 +18,9 @@ Item {
     property string bind: ""
     property int port: 8765
     property bool requireToken: false
+    property bool tls: false
+    property string tlsCertPath: ""
+    property string tlsKeyPath: ""
     property bool checkOrigin: false
     property string token: ""
     property string rawOrigins: ""
@@ -55,6 +58,9 @@ Item {
         const portValue = Number(Settings.value("engine:mcp.port"));
         port = isNaN(portValue) || portValue <= 0 ? 8765 : portValue;
         requireToken = Settings.value("engine:mcp.require_token") === true;
+        tls = Settings.value("engine:mcp.tls") === true;
+        tlsCertPath = String(Settings.value("engine:mcp.tls_cert_path"));
+        tlsKeyPath = String(Settings.value("engine:mcp.tls_key_path"));
         checkOrigin = Settings.value("engine:mcp.check_origin") === true;
         token = String(Settings.value("engine:mcp.token"));
         rawOrigins = String(Settings.value("engine:mcp.allowed_origins"));
@@ -181,6 +187,83 @@ Item {
             color: UiSettings.themeWarning
             font.pixelSize: 10
             font.bold: true
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: block.surfaceOn && !block.isLoopback && !block.tls
+            wrapMode: Text.WordWrap
+            text: qsTr("The surface is served over plain HTTP. Enable TLS (HTTPS) before exposing it.")
+            color: UiSettings.themeWarning
+            font.pixelSize: 10
+            font.bold: true
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Label {
+                Layout.preferredWidth: 100
+                text: qsTr("TLS (HTTPS)")
+                color: UiSettings.themeText
+                font.pixelSize: 11
+            }
+            Switch {
+                id: tlsSwitch
+                objectName: "mcpTls"
+                checked: block.tls
+                onToggled: Settings.set("engine:mcp.tls", checked)
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: block.tls
+            spacing: 3
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Leave both empty to serve the engine's own self-signed certificate (generated once and reused across restarts). The key file is written 0600 on Linux.")
+                    color: UiSettings.themeTextDim
+                    font.pixelSize: 9
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.preferredWidth: 100
+                        text: qsTr("Cert file")
+                        color: UiSettings.themeTextDim
+                        font.pixelSize: 10
+                    }
+                    TextField {
+                        id: certField
+                        objectName: "mcpTlsCertPath"
+                        Layout.fillWidth: true
+                        text: block.tlsCertPath
+                        font.pixelSize: 10
+                        placeholderText: "/path/to/cert.pem"
+                        onEditingFinished: Settings.set("engine:mcp.tls_cert_path", text)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.preferredWidth: 100
+                        text: qsTr("Key file")
+                        color: UiSettings.themeTextDim
+                        font.pixelSize: 10
+                    }
+                    TextField {
+                        id: keyField
+                        objectName: "mcpTlsKeyPath"
+                        Layout.fillWidth: true
+                        text: block.tlsKeyPath
+                        font.pixelSize: 10
+                        placeholderText: "/path/to/key.pem"
+                        onEditingFinished: Settings.set("engine:mcp.tls_key_path", text)
+                    }
+                }
+            }
         }
 
         RowLayout {

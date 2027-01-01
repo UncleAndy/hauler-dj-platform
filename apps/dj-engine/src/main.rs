@@ -2897,7 +2897,11 @@ fn run(argv: &[String]) -> Result<(), String> {
                     std::sync::Arc::new(|message| dj_engine::log::warn(message)),
                 ) {
                     Ok(handle) => {
-                        dj_engine::log::info(format!("MCP server on {}", handle.bound()));
+                        dj_engine::log::info(format!(
+                            "MCP server on {}://{}",
+                            handle.scheme(),
+                            handle.bound()
+                        ));
                         _mcp_handle = Some(handle);
                     }
                     Err(error) => {

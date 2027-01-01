@@ -3519,6 +3519,9 @@ int runMcpSectionCheck(QQmlApplicationEngine &engine)
         QStringLiteral("mcpMode"),
         QStringLiteral("mcpBind"),
         QStringLiteral("mcpPort"),
+        QStringLiteral("mcpTls"),
+        QStringLiteral("mcpTlsCertPath"),
+        QStringLiteral("mcpTlsKeyPath"),
         QStringLiteral("mcpRequireToken"),
         QStringLiteral("mcpTokenCopy"),
         QStringLiteral("mcpTokenRegenerate"),
@@ -3569,7 +3572,28 @@ int runMcpSectionCheck(QQmlApplicationEngine &engine)
             return 1;
         }
     }
-    std::fprintf(stderr, "dj-ui: the MCP section holds mode, bind, port, token controls, origins and all five groups, "
+    // The TLS switch is a view of the file too: it answers what the file says.
+    {
+        QQuickItem *tls = named(content, QStringLiteral("mcpTls"));
+        if (tls == nullptr) {
+            std::fprintf(stderr, "dj-ui: the MCP section has no TLS switch\n");
+            return 1;
+        }
+        QVariant storedTls;
+        if (!QMetaObject::invokeMethod(model, "value", Q_RETURN_ARG(QVariant, storedTls),
+                                       Q_ARG(QString, QStringLiteral("engine:mcp.tls")))) {
+            std::fprintf(stderr, "dj-ui: the model refused to answer engine:mcp.tls\n");
+            return 1;
+        }
+        const bool shown = tls->property("checked").toBool();
+        const bool stored = storedTls.toBool();
+        if (shown != stored) {
+            std::fprintf(stderr, "dj-ui: the TLS switch shows %s but the file says %s\n",
+                         shown ? "on" : "off", stored ? "on" : "off");
+            return 1;
+        }
+    }
+    std::fprintf(stderr, "dj-ui: the MCP section holds mode, bind, port, TLS controls, token controls, origins and all five groups, "
                          "every switch in step with the file\n");
 
     if (!press(named(content, QStringLiteral("settingsClose")))) {

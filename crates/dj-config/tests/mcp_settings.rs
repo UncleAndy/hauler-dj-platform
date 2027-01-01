@@ -111,6 +111,39 @@ fn unknown_modes_fields_and_destructive_groups_are_refused() {
 }
 
 #[test]
+fn tls_is_off_by_default_and_the_pem_paths_are_empty() {
+    let config = Config::default();
+    assert!(!config.mcp.tls);
+    assert!(config.mcp.tls_cert_path.is_empty());
+    assert!(config.mcp.tls_key_path.is_empty());
+}
+
+#[test]
+fn tls_parses_from_the_file() {
+    let config = ok(
+        Config::from_toml(
+            "[mcp]\nmode = \"read_only\"\ntls = true\ntls_cert_path = \"/etc/mcp/cert.pem\"\ntls_key_path = \"/etc/mcp/key.pem\"\n",
+        ),
+        "tls with explicit PEM files",
+    );
+    assert!(config.mcp.tls);
+    assert_eq!(config.mcp.tls_cert_path, "/etc/mcp/cert.pem");
+    assert_eq!(config.mcp.tls_key_path, "/etc/mcp/key.pem");
+}
+
+#[test]
+fn a_certificate_without_its_key_the_other_way_is_refused() {
+    assert!(
+        Config::from_toml("[mcp]\ntls = true\ntls_cert_path = \"/etc/mcp/cert.pem\"\n").is_err(),
+        "a certificate without a key is refused"
+    );
+    assert!(
+        Config::from_toml("[mcp]\ntls = true\ntls_key_path = \"/etc/mcp/key.pem\"\n").is_err(),
+        "a key without a certificate is refused"
+    );
+}
+
+#[test]
 fn a_settings_file_without_mcp_still_loads_with_defaults() {
     let config = ok(
         Config::from_toml("[audio]\nsample_rate = 48000\n"),
