@@ -198,6 +198,10 @@ fn discover_lists_capabilities() {
     let result = json.get("result").expect("result");
     assert_eq!(result["serverInfo"]["name"], "hauler-mcp");
     assert_eq!(result["supportedVersions"][0], "2026-07-28");
+    // The 2026-07-28 envelope is mandatory on server/discover.
+    assert_eq!(result["cacheScope"], "private");
+    assert_eq!(result["resultType"], "complete");
+    assert_eq!(result["ttlMs"], 0);
 }
 
 #[test]
@@ -334,6 +338,10 @@ fn tools_list_in_readonly_mode_hides_mutating_tools() {
         .collect();
     assert!(names.contains(&"hauler.state.get"));
     assert!(!names.contains(&"hauler.deck.enter_sync"));
+    // The 2026-07-28 envelope is mandatory on tools/list.
+    assert_eq!(json["result"]["cacheScope"], "private");
+    assert_eq!(json["result"]["resultType"], "complete");
+    assert_eq!(json["result"]["ttlMs"], 0);
 }
 
 #[test]
@@ -367,6 +375,9 @@ fn resources_list_is_sorted() {
         .map(|res| res["uri"].as_str().unwrap())
         .collect();
     assert_eq!(uris, vec!["hauler://mixer", "hauler://state"]);
+    assert_eq!(json["result"]["cacheScope"], "private");
+    assert_eq!(json["result"]["resultType"], "complete");
+    assert_eq!(json["result"]["ttlMs"], 0);
 }
 
 #[test]

@@ -138,5 +138,9 @@ pub fn discover(build: &str) -> Value {
             "resources": {},
         },
         "instructions": "Hauler DJ Platform: read the whole state, then act on it. Resources describe the world, tools change it. mutating tools are offered only in control mode and are filtered by their destructive group.",
+        // 2026-07-28 envelope: server/discover requires cacheScope, resultType and ttlMs.
+        "cacheScope": "private",
+        "resultType": "complete",
+        "ttlMs": 0,
     })
 }

@@ -362,7 +362,17 @@ fn tools_list(
             })
         })
         .collect();
-    rpc_response(Some(id), json!({ "tools": tools, "nextCursor": next }))
+    // 2026-07-28 envelope: tools/list requires cacheScope, resultType and ttlMs.
+    rpc_response(
+        Some(id),
+        json!({
+            "cacheScope": "private",
+            "resultType": "complete",
+            "ttlMs": 0,
+            "tools": tools,
+            "nextCursor": next,
+        }),
+    )
 }
 
 fn resources_list(engine: &Arc<dyn EnginePort>, params: Option<&Value>, id: Value) -> ResponseBox {
@@ -380,9 +390,16 @@ fn resources_list(engine: &Arc<dyn EnginePort>, params: Option<&Value>, id: Valu
             })
         })
         .collect();
+    // 2026-07-28 envelope: resources/list requires the same three fields.
     rpc_response(
         Some(id),
-        json!({ "resources": resources, "nextCursor": next }),
+        json!({
+            "cacheScope": "private",
+            "resultType": "complete",
+            "ttlMs": 0,
+            "resources": resources,
+            "nextCursor": next,
+        }),
     )
 }
 
@@ -483,7 +500,16 @@ fn resources_templates(id: Value) -> ResponseBox {
             "mimeType": "application/json",
         }),
     ];
-    rpc_response(Some(id), json!({ "templates": templates }))
+    // 2026-07-28 envelope: resources/templates/list requires the same three fields.
+    rpc_response(
+        Some(id),
+        json!({
+            "cacheScope": "private",
+            "resultType": "complete",
+            "ttlMs": 0,
+            "templates": templates,
+        }),
+    )
 }
 
 fn resources_read(engine: &Arc<dyn EnginePort>, params: Option<&Value>, id: Value) -> ResponseBox {
