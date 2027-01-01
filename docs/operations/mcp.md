@@ -61,7 +61,7 @@ Read-only; читаются через один разбор аргументо�
 | `hauler://settings` | настройки с редактированными секретами |
 | `hauler://scripts` | состояние скриптов (id, имя, дек, фаза, счётчики) |
 | `hauler://scripts/{id}` | один скрипт |
-| `hauler://library/tracks` | коллекция, полный контракт: `order`, `search`, `roots`, `genres`, `bpm_min`/`bpm_max`, `keys`, `offset`/`limit` |
+| `hauler://library/tracks` | коллекция, полный контракт: `order`, `search`, `roots`, `genres`, `bpm_min`/`bpm_max`, `keys`, `lock`, `offset`/`limit` |
 | `hauler://library/genres` | гистограмма жанров |
 | `hauler://library/playlists` | дерево папок и плейлистов |
 | `hauler://library/playlists/{id}` | строки одного плейлиста (`search`, `offset`, `limit`) |

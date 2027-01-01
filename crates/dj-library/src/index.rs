@@ -1595,6 +1595,10 @@ impl Index {
                 args.len()
             ));
         }
+        if let Some(lock) = query.lock {
+            args.push(Value::Integer(i64::from(lock)));
+            filters.push(format!("tracks.analysis_lock = ?{}", args.len()));
+        }
         let keys: Vec<String> = query
             .keys
             .iter()
@@ -2091,6 +2095,8 @@ pub struct PageQuery {
     pub bpm_max: Option<f64>,
     /// Keys to keep, trimmed and lower-cased by the caller; a track with no musical_key never matches.
     pub keys: Vec<String>,
+    /// Restrict to tracks whose grid lock state matches; `None` keeps every lock state.
+    pub lock: Option<bool>,
 }
 
 /// What the playlist generator orders a Detailed page by.

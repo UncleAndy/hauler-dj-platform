@@ -2316,6 +2316,9 @@ pub struct CollectionQuery {
     /// Comparison is trimmed + lower-cased against the index column.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
+    /// Restrict to tracks whose grid lock state matches this value; `None` keeps every lock state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<bool>,
 }
 
 /// The normal form of a musical key as the record stores it and the MCP surface speaks it:

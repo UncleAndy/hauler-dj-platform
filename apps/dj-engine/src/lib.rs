@@ -3560,6 +3560,7 @@ pub fn page_query(query: &dj_domain::CollectionQuery) -> dj_library::index::Page
         limit: query.limit,
         bpm_min: query.bpm_min,
         bpm_max: query.bpm_max,
+        lock: query.lock,
         keys: query
             .keys
             .iter()

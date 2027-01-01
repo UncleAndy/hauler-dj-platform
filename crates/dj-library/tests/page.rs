@@ -295,3 +295,37 @@ fn a_page_is_narrowed_by_bpm_range_and_keys() {
     assert_eq!(page.total, 1, "ключу 8d — одна строка");
     assert_eq!(titles(&page), vec!["Low".to_owned()]);
 }
+
+#[test]
+fn a_page_can_be_narrowed_to_locked_and_unlocked_tracks() {
+    let mut locked = row("Locked", "Zed", 0.0, &[]).0;
+    locked.analysis_lock = true;
+    let unlocked = row("Unlocked", "Alpha", 0.0, &[]).0;
+    let (index, _dir) = filled("lock-filter", &[(locked, vec![]), (unlocked, vec![])]);
+
+    let page = index
+        .page(&PageQuery {
+            lock: Some(true),
+            ..PageQuery::default()
+        })
+        .expect("page");
+    assert_eq!(page.total, 1, "только залоченный");
+    assert_eq!(titles(&page), vec!["Locked".to_owned()]);
+
+    let page = index
+        .page(&PageQuery {
+            lock: Some(false),
+            ..PageQuery::default()
+        })
+        .expect("page");
+    assert_eq!(page.total, 1, "только незалоченный");
+    assert_eq!(titles(&page), vec!["Unlocked".to_owned()]);
+
+    let page = index
+        .page(&PageQuery {
+            lock: None,
+            ..PageQuery::default()
+        })
+        .expect("page");
+    assert_eq!(page.total, 2, "без фильтра — обе");
+}

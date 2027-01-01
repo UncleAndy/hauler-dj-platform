@@ -118,6 +118,7 @@ fn the_lock_reaches_both_copies_of_the_metadata_and_the_collection()
         bpm_min: None,
         bpm_max: None,
         keys: Vec::new(),
+        lock: None,
     })?;
     assert_eq!(page.rows.len(), 1, "the collection lost the track");
     assert!(page.rows[0].analysis_lock, "the collection lost the lock");

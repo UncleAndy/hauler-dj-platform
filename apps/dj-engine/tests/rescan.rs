@@ -376,6 +376,7 @@ fn a_stopped_walk_still_leaves_its_tracks_in_the_collection() {
             bpm_min: None,
             bpm_max: None,
             keys: Vec::new(),
+            lock: None,
         })
         .expect("a page of the collection");
     assert_eq!(

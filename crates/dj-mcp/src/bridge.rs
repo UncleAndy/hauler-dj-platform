@@ -271,7 +271,7 @@ impl EnginePort for BridgeEngine {
                 name: "Library tracks".to_owned(),
                 mime_type: Some("application/json".to_owned()),
                 uri_template: Some(
-                    "hauler://library/tracks{?search,roots,genres,order,bpm_min,bpm_max,keys,offset,limit}"
+                    "hauler://library/tracks{?search,roots,genres,order,bpm_min,bpm_max,keys,offset,limit,lock}"
                         .to_owned(),
                 ),
             },
@@ -704,6 +704,18 @@ impl BridgeEngine {
                             Self::invalid_resource_params("limit must be an integer")
                         })?;
                         args.insert("limit".to_owned(), json!(limit));
+                    }
+                    "lock" => {
+                        let on = match value.as_str() {
+                            "true" | "1" | "yes" => true,
+                            "false" | "0" | "no" => false,
+                            other => {
+                                return Err(Self::invalid_resource_params(format!(
+                                    "lock must be true or false, not {other:?}"
+                                )));
+                            }
+                        };
+                        args.insert("lock".to_owned(), json!(on));
                     }
                     "search" => {
                         args.insert("search".to_owned(), json!(value));
@@ -1822,6 +1834,7 @@ fn parse_collection_query(args: &Value) -> Result<CollectionQuery, ToolError> {
         bpm_min: None,
         bpm_max: None,
         keys: Vec::new(),
+        lock: None,
     };
     if let Some(search) = args.get("search").and_then(Value::as_str) {
         query.search = Some(search.to_owned());
@@ -1884,6 +1897,9 @@ fn parse_collection_query(args: &Value) -> Result<CollectionQuery, ToolError> {
     }
     if let Some(limit) = args.get("limit").and_then(Value::as_u64) {
         query.limit = limit as usize;
+    }
+    if let Some(lock) = args.get("lock").and_then(Value::as_bool) {
+        query.lock = Some(lock);
     }
     Ok(query)
 }

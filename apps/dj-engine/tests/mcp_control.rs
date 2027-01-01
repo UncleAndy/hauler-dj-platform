@@ -1646,3 +1646,65 @@ fn a_finished_script_can_be_reset_and_run_again() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
+
+#[test]
+fn the_collection_query_can_be_narrowed_to_locked_tracks() {
+    let (_guard, port) = start_control_server_in_temp_store(
+        "lock-query",
+        PORT_BASE + 41,
+        "[mcp.destructive]\nanalysis = true\n",
+    );
+
+    // A private copy: the lock writes beside the file, so the track must not live in the repo.
+    let music = temp_dir("lock-query").join("music");
+    std::fs::create_dir_all(&music).expect("music root");
+    let track = music.join("drums-8s-48000.wav");
+    std::fs::copy(fixture_path(), &track).expect("fixture copied");
+
+    let (status, json) = call_tool(
+        port,
+        "library.set_analysis_lock",
+        serde_json::json!({
+            "deck": "a",
+            "path": track.display().to_string(),
+            "enabled": true
+        }),
+    );
+    assert_eq!(status, 200, "set_analysis_lock: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "set_analysis_lock: {json}"
+    );
+
+    let (status, json) = call_tool(
+        port,
+        "library.query_collection",
+        serde_json::json!({ "lock": true, "limit": 10 }),
+    );
+    assert_eq!(status, 200, "query lock=true: {json}");
+    let text = json["result"]["content"][0]["text"]
+        .as_str()
+        .expect("query text");
+    let answer: serde_json::Value = serde_json::from_str(text).expect("query answer json");
+    let rows = answer["rows"].as_array().expect("rows array");
+    assert!(
+        rows.iter().any(|row| row["analysis_lock"] == true),
+        "the locked track must come back: {text}"
+    );
+
+    let (status, json) = call_tool(
+        port,
+        "library.query_collection",
+        serde_json::json!({ "lock": false, "limit": 10 }),
+    );
+    assert_eq!(status, 200, "query lock=false: {json}");
+    let text = json["result"]["content"][0]["text"]
+        .as_str()
+        .expect("query text");
+    let answer: serde_json::Value = serde_json::from_str(text).expect("query answer json");
+    assert_eq!(
+        answer["total"].as_u64(),
+        Some(0),
+        "nothing is unlocked: {text}"
+    );
+}

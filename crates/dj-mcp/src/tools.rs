@@ -39,6 +39,10 @@ fn query_collection_schema() -> Value {
             "bpm_min": {"type": "number"},
             "bpm_max": {"type": "number"},
             "keys": {"type": "array", "items": {"type": "string"}},
+            "lock": {
+                "type": "boolean",
+                "description": "Restrict to tracks whose beat-grid lock matches: true for locked tracks, false for unlocked. Omit for every track."
+            },
             "offset": {"type": "integer", "minimum": 0},
             "limit": {"type": "integer", "minimum": 1, "maximum": 1000}
         },
@@ -141,7 +145,7 @@ pub fn read_only_tools() -> Vec<ToolSpec> {
         spec(
             "library.query_collection",
             "Query the collection",
-            "A page of the collection: search, roots, genres, genres_only, order (multi-column and direction), bpm_min/bpm_max, keys, offset and limit — the same contract the bridge speaks.",
+            "A page of the collection: search, roots, genres, genres_only, order (multi-column and direction), bpm_min/bpm_max, keys, lock (true for locked tracks, false for unlocked), offset and limit — the same contract the bridge speaks. Rows whose beat grid is locked carry `analysis_lock: true`; unlocked rows omit it.",
             true,
             query_collection_schema(),
             None,

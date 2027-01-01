@@ -27,6 +27,7 @@ fn the_question_reaches_the_index_unchanged() {
         bpm_min: Some(120.0),
         bpm_max: Some(128.0),
         keys: vec!["8M".to_owned()],
+        lock: Some(true),
     };
     let asked = dj_engine::page_query(&query);
     assert_eq!(
@@ -44,6 +45,7 @@ fn the_question_reaches_the_index_unchanged() {
         vec!["8m".to_owned()],
         "ключ нормализуется при переводе"
     );
+    assert_eq!(asked.lock, Some(true), "lock приходит неизменным");
 }
 
 #[test]
