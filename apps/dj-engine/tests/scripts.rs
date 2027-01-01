@@ -13,8 +13,8 @@ use std::sync::mpsc::channel;
 use dj_automation::parse;
 use dj_deck::{Deck, DeckSource};
 use dj_domain::Script;
-use dj_domain::{DeckId, TrackMeta};
-use dj_engine::{ScriptRegistry, StateCells, Submission, scheduler_wake};
+use dj_domain::{DeckId, ScheduledCommand, TrackMeta};
+use dj_engine::{ScriptRegistry, StateCells, scheduler_wake};
 use dj_mixer::Mixer;
 
 const RATE: u32 = 48_000;
@@ -75,19 +75,24 @@ fn script(json: &str) -> Script {
 fn wake(
     registry: &Arc<std::sync::Mutex<ScriptRegistry>>,
     cells: &Arc<StateCells>,
-    submissions: &std::sync::mpsc::Sender<Submission>,
+    commands: &std::sync::mpsc::Sender<ScheduledCommand>,
 ) {
-    let grids = Arc::new(std::sync::Mutex::new(vec![None, None]));
-    let rates = Arc::new(std::sync::Mutex::new(vec![RATE, RATE]));
-    let _ = scheduler_wake(registry, cells, &grids, &rates, submissions, RATE);
+    let grids = Arc::new(std::sync::Mutex::new(vec![None; DeckId::COUNT]));
+    let rates = Arc::new(std::sync::Mutex::new(vec![RATE; DeckId::COUNT]));
+    let _ = scheduler_wake(registry, cells, &grids, &rates, commands, RATE);
 }
 
 fn playing_cells(id: DeckId) -> Arc<StateCells> {
-    let mut deck = deck(id, RATE);
-    assert!(deck.play(), "a deck with a source plays");
-    let mixer = mixer(2);
+    let mut decks = vec![
+        deck(DeckId::A, RATE),
+        deck(DeckId::B, RATE),
+        deck(DeckId::C, RATE),
+        deck(DeckId::D, RATE),
+    ];
+    assert!(decks[id.index()].play(), "a deck with a source plays");
+    let mixer = mixer(DeckId::COUNT);
     let cells = Arc::new(StateCells::new());
-    cells.publish(&[deck], &mixer, 0);
+    cells.publish(&decks, &mixer, 0);
     cells
 }
 
@@ -103,9 +108,9 @@ fn a_due_event_fires_through_the_submission_path() {
         .expect("the now-one script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
-    let (submissions, received) = channel();
+    let (commands, received) = channel();
 
-    wake(&registry, &cells, &submissions);
+    wake(&registry, &cells, &commands);
 
     let command = received.try_recv();
     assert!(
@@ -134,9 +139,9 @@ fn a_stop_cancels_the_rest() {
         .expect("the two-events script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
-    let (submissions, received) = channel();
+    let (commands, received) = channel();
 
-    wake(&registry, &cells, &submissions);
+    wake(&registry, &cells, &commands);
     assert!(received.try_recv().is_ok(), "the first event fired");
     assert!(
         received.try_recv().is_err(),
@@ -149,7 +154,7 @@ fn a_stop_cancels_the_rest() {
     };
     assert!(stopped, "the script was running");
 
-    wake(&registry, &cells, &submissions);
+    wake(&registry, &cells, &commands);
     assert!(received.try_recv().is_err(), "stopped scripts never fire");
 
     let registry = registry.lock().unwrap();
@@ -170,9 +175,9 @@ fn an_unreachable_target_is_skipped_not_failed() {
         .expect("the cue-miss script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
-    let (submissions, received) = channel();
+    let (commands, received) = channel();
 
-    wake(&registry, &cells, &submissions);
+    wake(&registry, &cells, &commands);
 
     assert!(received.try_recv().is_err(), "no event fired");
     let registry = registry.lock().unwrap();
@@ -197,9 +202,9 @@ fn a_script_whose_anchor_is_gone_fails_instead_of_waiting() {
         .expect("the gone script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
-    let (submissions, received) = channel();
+    let (commands, received) = channel();
 
-    wake(&registry, &cells, &submissions);
+    wake(&registry, &cells, &commands);
 
     assert!(received.try_recv().is_err(), "no event fired");
     let registry = registry.lock().unwrap();
@@ -220,9 +225,9 @@ fn a_removed_script_never_fires_again() {
         .expect("the script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
-    let (submissions, received) = channel();
+    let (commands, received) = channel();
 
-    wake(&registry, &cells, &submissions);
+    wake(&registry, &cells, &commands);
     assert!(
         received.try_recv().is_ok(),
         "the now event fired before the remove"
@@ -234,7 +239,7 @@ fn a_removed_script_never_fires_again() {
     };
     assert!(removed, "the script existed");
 
-    wake(&registry, &cells, &submissions);
+    wake(&registry, &cells, &commands);
     assert!(received.try_recv().is_err(), "a removed script never fires");
     let registry = registry.lock().unwrap();
     assert!(registry.states().is_empty(), "the state is gone");
@@ -250,7 +255,7 @@ fn the_snapshot_carries_the_script_states() {
     registry.start("snap", None).expect("the script loaded");
 
     let registry = Arc::new(std::sync::Mutex::new(registry));
-    let (submissions, _received) = channel();
+    let (commands, _received) = channel();
 
     // The publish the scheduler would do: the same one-shot hand-off the engine makes.
     let _ = scheduler_wake(
@@ -258,7 +263,7 @@ fn the_snapshot_carries_the_script_states() {
         &cells,
         &std::sync::Arc::new(std::sync::Mutex::new(vec![None, None])),
         &std::sync::Arc::new(std::sync::Mutex::new(vec![RATE, RATE])),
-        &submissions,
+        &commands,
         RATE,
     );
 
@@ -289,4 +294,60 @@ fn the_snapshot_carries_the_script_states() {
         "the only event fired, so the script is done"
     );
     assert_eq!(state.fired, 1);
+}
+
+#[test]
+fn scheduler_submits_mixer_commands_from_script_events() {
+    let cells = playing_cells(DeckId::A);
+    let mut registry = ScriptRegistry::default();
+    registry.load(script(
+        r#"{"id":"mixer","name":"Mixer","deck":"A","events":[{"at":{"type":"now"},"commands":[{"SetChannelFader":{"deck":"A","position":0.25}},{"SetCrossfader":{"position":0.75}}]}]}"#,
+    ));
+    registry.start("mixer", None).expect("the script loaded");
+
+    let registry = Arc::new(std::sync::Mutex::new(registry));
+    let (commands, received) = channel();
+    wake(&registry, &cells, &commands);
+
+    assert_eq!(
+        received
+            .try_recv()
+            .expect("channel fader submission")
+            .command,
+        dj_domain::DjCommand::SetChannelFader {
+            deck: DeckId::A,
+            position: 0.25,
+        }
+    );
+    assert_eq!(
+        received.try_recv().expect("crossfader submission").command,
+        dj_domain::DjCommand::SetCrossfader { position: 0.75 }
+    );
+}
+
+#[test]
+fn scheduler_rebases_command_targets_to_the_global_script_anchor() {
+    let cells = playing_cells(DeckId::B);
+    let mut registry = ScriptRegistry::default();
+    registry.load(script(
+        r#"{"id":"global-mixer","name":"Global mixer","kind":"global","events":[{"at":{"type":"now"},"commands":[{"SetChannelFader":{"deck":"A","position":0.4}}]}]}"#,
+    ));
+    registry
+        .start("global-mixer", Some(DeckId::B))
+        .expect("the global script loaded");
+
+    let registry = Arc::new(std::sync::Mutex::new(registry));
+    let (commands, received) = channel();
+    wake(&registry, &cells, &commands);
+
+    assert_eq!(
+        received
+            .try_recv()
+            .expect("channel fader submission")
+            .command,
+        dj_domain::DjCommand::SetChannelFader {
+            deck: DeckId::B,
+            position: 0.4,
+        }
+    );
 }

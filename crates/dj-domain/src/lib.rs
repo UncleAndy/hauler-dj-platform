@@ -3136,12 +3136,18 @@ pub enum Trigger {
 pub struct ScriptEvent {
     /// When this event fires.
     pub at: Trigger,
-    /// Action names, from the closed action vocabulary (`deck_a.play`, `deck_a.loop_beats`, …).
+    /// Discrete action names from the controller vocabulary (`deck_a.play`, `deck_a.hotcue_3`, …).
     ///
-    /// Serialized under the wire key `do`, which is the name the plan uses; the Rust field is `actions`
-    /// because `do` is a keyword.
-    #[serde(rename = "do")]
+    /// Serialized under the legacy wire key `do`; it remains supported for saved scripts.
+    #[serde(default, rename = "do", skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<String>,
+    /// Direct engine commands, using the same `DjCommand` variants that MCP control tools submit.
+    ///
+    /// This carries parameters for value-based controls such as faders and gains. Read-only queries and
+    /// nested script commands are refused by `dj_automation` because events have no response channel and
+    /// scripts must remain finite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<DjCommand>,
 }
 
 /// What kind of script is this: an unbound one that can fire for any composition, one bound to a

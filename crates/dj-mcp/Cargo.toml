@@ -8,6 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+dj-automation = { path = "../dj-automation" }
 dj-bridge = { path = "../dj-bridge" }
 dj-controller-core = { path = "../dj-controller-core" }
 dj-domain = { path = "../dj-domain" }

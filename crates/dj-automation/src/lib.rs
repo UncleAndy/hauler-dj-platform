@@ -45,8 +45,12 @@ pub enum ScriptError {
     UnexpectedField(&'static str),
     /// The script holds no events.
     EmptyEvents,
-    /// An event names no action.
+    /// An event names no action or command.
     EmptyActions(usize),
+    /// An action needs a value or direction and cannot be represented by a discrete `do` name.
+    ActionNeedsCommand { event: usize, action: String },
+    /// A read-only or recursive command cannot run as a scheduled event.
+    UnsupportedCommand { event: usize, command: String },
     /// An action is not in the closed vocabulary.
     UnknownAction { event: usize, action: String },
     /// A trigger is out of range.
@@ -80,7 +84,14 @@ impl std::fmt::Display for ScriptError {
             }
             ScriptError::EmptyEvents => write!(f, "the script holds no events"),
             ScriptError::EmptyActions(index) => {
-                write!(f, "event {index} names no action")
+                write!(f, "event {index} names no action or command")
+            }
+            ScriptError::ActionNeedsCommand { event, action } => write!(
+                f,
+                "event {event} action {action:?} needs a value or direction; use a DjCommand in commands"
+            ),
+            ScriptError::UnsupportedCommand { event, command } => {
+                write!(f, "event {event} cannot schedule command {command}")
             }
             ScriptError::UnknownAction { event, action } => {
                 write!(
@@ -167,15 +178,48 @@ pub fn validate(script: &Script) -> Result<(), ScriptError> {
         });
     }
     for (index, event) in script.events.iter().enumerate() {
-        if event.actions.is_empty() {
+        if event.actions.is_empty() && event.commands.is_empty() {
             return Err(ScriptError::EmptyActions(index));
         }
         for action in &event.actions {
-            if dj_controller_core::Action::parse(action).is_none() {
-                return Err(ScriptError::UnknownAction {
+            let parsed = dj_controller_core::Action::parse(action).ok_or_else(|| {
+                ScriptError::UnknownAction {
+                    event: index,
+                    action: action.clone(),
+                }
+            })?;
+            if !parsed.discrete() {
+                return Err(ScriptError::ActionNeedsCommand {
                     event: index,
                     action: action.clone(),
                 });
+            }
+        }
+        for command in &event.commands {
+            match command {
+                dj_domain::DjCommand::QueryCollection { .. }
+                | dj_domain::DjCommand::QueryPlaylist { .. }
+                | dj_domain::DjCommand::Script { .. } => {
+                    return Err(ScriptError::UnsupportedCommand {
+                        event: index,
+                        command: format!("{command:?}"),
+                    });
+                }
+                dj_domain::DjCommand::Action { name, .. } => {
+                    let parsed = dj_controller_core::Action::parse(name).ok_or_else(|| {
+                        ScriptError::UnknownAction {
+                            event: index,
+                            action: name.clone(),
+                        }
+                    })?;
+                    if !parsed.discrete() {
+                        return Err(ScriptError::ActionNeedsCommand {
+                            event: index,
+                            action: name.clone(),
+                        });
+                    }
+                }
+                _ => {}
             }
         }
         validate_trigger(&event.at).map_err(|reason| ScriptError::InvalidTrigger {
@@ -210,6 +254,56 @@ pub fn rebase_action(action: &str, anchor: dj_domain::DeckId) -> String {
         return action.to_string();
     };
     format!("deck_{anchor_letter}{tail}")
+}
+
+/// Rebase a deck-addressed command to the script's anchor deck.
+///
+/// Global and linked scripts follow their selected composition. A direct MCP command contains an explicit deck,
+/// so replace that target with the anchor while preserving every other argument. Global mixer commands without a
+/// deck (for example `SetCrossfader`) remain unchanged.
+#[must_use]
+pub fn rebase_command(
+    mut command: dj_domain::DjCommand,
+    anchor: dj_domain::DeckId,
+) -> dj_domain::DjCommand {
+    use dj_domain::DjCommand;
+    match &mut command {
+        DjCommand::Action { name, .. } => *name = rebase_action(name, anchor),
+        DjCommand::Play { deck, .. }
+        | DjCommand::Load { deck, .. }
+        | DjCommand::AnalyzeTempo { deck, .. }
+        | DjCommand::SetAnalysisLock { deck, .. }
+        | DjCommand::EditGrid { deck, .. }
+        | DjCommand::Eject { deck }
+        | DjCommand::Metronome { deck, .. }
+        | DjCommand::SetLoopMode { deck, .. }
+        | DjCommand::SetPadLoop { deck, .. }
+        | DjCommand::SetCueMeta { deck, .. }
+        | DjCommand::Cue { deck, .. }
+        | DjCommand::SetRangePoint { deck, .. }
+        | DjCommand::SeekFrames { deck, .. }
+        | DjCommand::SetReverse { deck, .. }
+        | DjCommand::SetSlip { deck, .. }
+        | DjCommand::SetStemSelection { deck, .. }
+        | DjCommand::BeatJump { deck, .. }
+        | DjCommand::SetTempoRatio { deck, .. }
+        | DjCommand::Sync { deck, .. }
+        | DjCommand::Master { deck }
+        | DjCommand::Hand { deck, .. }
+        | DjCommand::Nudge { deck, .. }
+        | DjCommand::SetChannelGain { deck, .. }
+        | DjCommand::SetChannelEq { deck, .. }
+        | DjCommand::SetChannelFader { deck, .. }
+        | DjCommand::SetChannelCue { deck, .. }
+        | DjCommand::SetChannelSend { deck, .. }
+        | DjCommand::SetDeckFx { deck, .. }
+        | DjCommand::SetLoop { deck, .. }
+        | DjCommand::LoopBeats { deck, .. }
+        | DjCommand::LoopMove { deck, .. }
+        | DjCommand::LoopPress { deck } => *deck = anchor,
+        _ => {}
+    }
+    command
 }
 
 /// An id is safe in a file name: short, simple, and never a relative path.
@@ -506,14 +600,14 @@ impl ScriptRun {
 
     /// Fire the first event that is due: resolve it and mark it fired, or skip it, or fail it.
     ///
-    /// Returns the actions of the event that fired, in order, or `None` when nothing fired this wake.
-    pub fn fire_due(&mut self, ctx: &TriggerContext) -> Option<Vec<String>> {
+    /// Returns the event that fired, with its actions and commands, or `None` when nothing fired this wake.
+    pub fn fire_due(&mut self, ctx: &TriggerContext) -> Option<dj_domain::ScriptEvent> {
         if self.phase != dj_domain::ScriptPhase::Running {
             return None;
         }
         let (_index, event) = self.next_event()?;
-        let (at, actions) = (event.at.clone(), event.actions.clone());
-        match resolve(&at, ctx) {
+        let event = event.clone();
+        match resolve(&event.at, ctx) {
             Ok(target) => {
                 if target.frame > ctx.frame && target.effective_sample > ctx.clock {
                     // Not due yet: the scheduler will wait for this one.
@@ -521,7 +615,7 @@ impl ScriptRun {
                 }
                 self.fired += 1;
                 self.advance();
-                Some(actions)
+                Some(event)
             }
             Err(_skipped) => {
                 self.skipped += 1;
@@ -574,6 +668,7 @@ mod tests {
         ScriptEvent {
             at: trigger,
             actions: actions.iter().map(|action| action.to_string()).collect(),
+            commands: Vec::new(),
         }
     }
 
@@ -908,7 +1003,10 @@ mod tests {
             step: 1.0,
         };
         let fired = run.fire_due(&ctx);
-        assert_eq!(fired, Some(vec!["deck_a.play".to_string()]));
+        assert_eq!(
+            fired.map(|event| event.actions),
+            Some(vec!["deck_a.play".to_string()])
+        );
         assert_eq!(run.fired, 1);
         assert_eq!(run.phase, dj_domain::ScriptPhase::Done);
     }

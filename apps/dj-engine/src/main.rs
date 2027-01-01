@@ -2714,8 +2714,14 @@ fn run(argv: &[String]) -> Result<(), String> {
     // same one a pad's press takes. The audio callback never sees a script: it only applies the command
     // that comes out, clamped to the current clock, exactly as it does for a press.
     {
+        let (script_commands, script_command_rx) =
+            std::sync::mpsc::channel::<dj_domain::ScheduledCommand>();
+        let script_socket = server.path().to_path_buf();
+        let script_stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            script_command_pump(script_socket, script_command_rx, script_stop);
+        });
         let script_cells = Arc::clone(&cells);
-        let script_submissions = submissions.clone();
         let script_grids = Arc::clone(&grids);
         let script_rates = Arc::clone(&rates);
         let script_registry = Arc::clone(&script_registry);
@@ -2728,7 +2734,7 @@ fn run(argv: &[String]) -> Result<(), String> {
                     &script_cells,
                     &script_grids,
                     &script_rates,
-                    &script_submissions,
+                    &script_commands,
                     rate,
                 );
                 // Sleep until the earliest deadline, or a short beat when everything is already due.
@@ -4276,6 +4282,79 @@ impl Drop for PanelPresence {
     fn drop(&mut self) {
         if self.declared {
             self.cells.set_panel_present(false);
+        }
+    }
+}
+
+fn script_command_pump(
+    socket: PathBuf,
+    commands: Receiver<dj_domain::ScheduledCommand>,
+    stop: Arc<AtomicBool>,
+) {
+    let mut connection = None;
+    let mut next_id = 1_u64;
+    while !stop.load(Ordering::Relaxed) {
+        let mut command = match commands.recv_timeout(Duration::from_millis(250)) {
+            Ok(command) => command,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                connection = None;
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        command.id = next_id;
+        next_id = next_id.wrapping_add(1);
+        if connection.is_none() {
+            match dj_bridge::connect_with_timeout(&socket, Some(Duration::from_secs(10))) {
+                Ok((opened, _welcome)) => {
+                    if let Err(error) = opened.set_read_timeout(Duration::from_secs(30)) {
+                        dj_engine::log::warn(format!(
+                            "script command connection could not set a read timeout: {error}"
+                        ));
+                        continue;
+                    }
+                    connection = Some(opened);
+                }
+                Err(error) => {
+                    dj_engine::log::warn(format!("script command connection failed: {error}"));
+                    continue;
+                }
+            }
+        }
+        let send_result = match connection.as_mut() {
+            Some(connection) => send_script_command(connection, &command),
+            None => continue,
+        };
+        if let Err(error) = send_result {
+            let name = dj_engine::log::command_name(&command.command).unwrap_or("unknown");
+            dj_engine::log::warn(format!(
+                "script command {} ({name}) was not applied: {error}",
+                command.id
+            ));
+            connection = None;
+        }
+    }
+}
+
+fn send_script_command(
+    connection: &mut dj_bridge::Connection,
+    command: &dj_domain::ScheduledCommand,
+) -> Result<(), String> {
+    connection
+        .send_client(&ClientMessage::Command(command.clone()))
+        .map_err(|error| format!("cannot send command: {error}"))?;
+    loop {
+        match connection.recv_server() {
+            Ok(ServerMessage::Ack(ack)) if ack.command_id == command.id => {
+                return match ack.status {
+                    dj_domain::AckStatus::Applied { .. } | dj_domain::AckStatus::Accepted => Ok(()),
+                    dj_domain::AckStatus::Rejected(reason) => {
+                        Err(format!("engine rejected command: {reason:?}"))
+                    }
+                };
+            }
+            Ok(_) => {}
+            Err(error) => return Err(format!("engine command route failed: {error}")),
         }
     }
 }

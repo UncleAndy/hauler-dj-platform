@@ -6995,7 +6995,7 @@ mod browser_toggle_tests {
 }
 
 /// The scheduler's one wake: resolve each running script's next event against the deck it anchors on,
-/// fire it through the ordinary submission path, and report when to wake again.
+/// fire it through the ordinary engine command route, and report when to wake again.
 ///
 /// This is the whole scheduler, minus the thread: the engine's main loop calls it on a timer, and tests
 /// call it directly against a registry with a known deck. The engine never fires an event from the audio
@@ -7009,7 +7009,7 @@ pub fn scheduler_wake(
     cells: &std::sync::Arc<StateCells>,
     grids: &std::sync::Arc<std::sync::Mutex<Vec<Option<dj_domain::BeatGrid>>>>,
     rates: &std::sync::Arc<std::sync::Mutex<Vec<u32>>>,
-    submissions: &std::sync::mpsc::Sender<Submission>,
+    commands: &std::sync::mpsc::Sender<dj_domain::ScheduledCommand>,
     output_rate: u32,
 ) -> WakeReport {
     use std::time::Instant;
@@ -7034,10 +7034,10 @@ pub fn scheduler_wake(
             (
                 entry.script.id.clone(),
                 entry.anchor(),
-                Some((event.at.clone(), event.actions.clone())),
+                Some(event.at.clone()),
             )
         };
-        let Some((trigger, _actions)) = next else {
+        let Some(trigger) = next else {
             continue;
         };
         let Some(deck_id) = deck_id else {
@@ -7116,19 +7116,19 @@ pub fn scheduler_wake(
                         let mut state = cells.action_state();
                         state.browser_cursor = String::new();
                         state.browser_open = false;
-                        for action in fired {
+                        for action in fired.actions {
                             let action = dj_automation::rebase_action(&action, deck_id);
                             let Some(parsed) = dj_controller_core::Action::parse(&action) else {
                                 continue;
                             };
                             let resolved = dj_controller_core::resolve(parsed, &state);
                             for command in resolved {
-                                let (reply, _answer) = std::sync::mpsc::channel();
-                                let _ = submissions.send(Submission {
-                                    command: scheduled_now(0, command),
-                                    reply,
-                                });
+                                let _ = commands.send(scheduled_now(0, command));
                             }
+                        }
+                        for command in fired.commands {
+                            let command = dj_automation::rebase_command(command, deck_id);
+                            let _ = commands.send(scheduled_now(0, command));
                         }
                         states_changed = true;
                     }

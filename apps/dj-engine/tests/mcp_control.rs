@@ -873,6 +873,34 @@ fn scripts_load_and_start_fire_through_the_mcp_surface() {
 }
 
 #[test]
+fn a_script_with_multiple_destructive_command_groups_requires_every_group() {
+    let (_guard, port) = start_control_server_in_temp_store(
+        "scripts-multiple-gates",
+        PORT_BASE + 38,
+        "[mcp.destructive]\ndeck_metadata = true\n",
+    );
+
+    let (status, json) = call_tool(
+        port,
+        "script.load",
+        serde_json::json!({
+            "json": r#"{"id":"multiple-gates","name":"Multiple Gates","deck":"A","events":[{"at":{"type":"now"},"commands":[{"SetPadLoop":{"deck":"A","slot":1}},{"Playlists":{"op":{"Delete":{"playlist":9}}}}]}]}"#
+        }),
+    );
+    assert_eq!(
+        status, 400,
+        "the closed playlists group must refuse the script: {json}"
+    );
+    assert!(
+        json["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("playlists"),
+        "all command groups must be checked, not just the first: {json}"
+    );
+}
+
+#[test]
 fn a_script_with_a_destructive_action_is_refused_by_default() {
     let (_guard, port) = start_control_server_in_temp_store("scripts-gate", PORT_BASE + 21, "");
 
@@ -913,6 +941,64 @@ fn a_script_with_a_destructive_action_is_refused_by_default() {
         json["result"]["isError"], false,
         "a safe script must load: {json}"
     );
+}
+
+#[test]
+fn script_commands_use_the_same_router_as_direct_mcp_calls() {
+    let (_guard, port) =
+        start_control_server_in_temp_store("scripts-route-commands", PORT_BASE + 39, "");
+
+    let (status, json) = call_tool(
+        port,
+        "library.load",
+        serde_json::json!({ "deck": "a", "path": fixture_path().display().to_string() }),
+    );
+    assert_eq!(status, 200, "library.load: {json}");
+    wait_for("deck a to become Ready", || {
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "resources/read",
+                serde_json::json!({ "uri": "hauler://decks/a" }),
+            ),
+        );
+        status == 200
+            && json["result"]["contents"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Ready"))
+    });
+
+    let (status, json) = call_tool(
+        port,
+        "script.load",
+        serde_json::json!({
+            "json": r#"{"id":"route-check","name":"Route check","deck":"A","events":[{"at":{"type":"now"},"commands":[{"BrowserShow":{"open":false}},{"SetCrossfader":{"position":0.75}}]}]}"#
+        }),
+    );
+    assert_eq!(status, 200, "script.load: {json}");
+    let (status, json) = call_tool(
+        port,
+        "script.start",
+        serde_json::json!({ "id": "route-check" }),
+    );
+    assert_eq!(status, 200, "script.start: {json}");
+
+    wait_for("script commands to reach their normal routes", || {
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "resources/read",
+                serde_json::json!({ "uri": "hauler://state" }),
+            ),
+        );
+        let Some(text) = json["result"]["contents"][0]["text"].as_str() else {
+            return false;
+        };
+        let Ok(snapshot) = serde_json::from_str::<serde_json::Value>(text) else {
+            return false;
+        };
+        status == 200 && snapshot["browser"]["open"] == false && snapshot["crossfader"] == 0.75
+    });
 }
 
 #[test]
@@ -1386,7 +1472,7 @@ fn a_script_definition_can_be_read_back() {
             serde_json::json!({
                 "name": "script.load",
                 "arguments": {
-                    "json": r#"{"id":"read-back","name":"Read Back","kind":"global","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                    "json": r#"{"id":"read-back","name":"Read Back","kind":"global","events":[{"at":{"type":"now"},"commands":[{"SetChannelFader":{"deck":"A","position":0.25}},{"SetCrossfader":{"position":0.75}}]}]}"#
                 }
             }),
         ),
@@ -1417,6 +1503,14 @@ fn a_script_definition_can_be_read_back() {
     assert_eq!(
         definition["events"][0]["at"]["type"], "now",
         "script.get: {json}"
+    );
+    assert_eq!(
+        definition["events"][0]["commands"],
+        serde_json::json!([
+            {"SetChannelFader": {"deck": "A", "position": 0.25}},
+            {"SetCrossfader": {"position": 0.75}}
+        ]),
+        "script.get must preserve scheduled fader commands: {json}"
     );
 
     let (status, json) = post(

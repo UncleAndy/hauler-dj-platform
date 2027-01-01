@@ -490,15 +490,16 @@ impl EnginePort for BridgeEngine {
     }
 
     fn call_tool(&self, name: &str, args: Value) -> Result<Value, ToolError> {
-        // The destructive gate, checked before anything is sent.
-        if let Some(group) = self.destructive_group_for(name, &args)
-            && !self.config.mcp.destructive.allows(group)
-        {
-            let message = format!(
-                "destructive group '{group}' is disabled by config — enable it in [mcp.destructive] and restart the engine"
-            );
-            self.record_audit(name, &args, format!("refused: {message}"));
-            return Err(ToolError::destructive_group(group));
+        // The destructive gate, checked before anything is sent. A script may carry commands from
+        // more than one protected group, so every group must be open before the script is accepted.
+        for group in self.destructive_groups_for(name, &args) {
+            if !self.config.mcp.destructive.allows(group) {
+                let message = format!(
+                    "destructive group '{group}' is disabled by config — enable it in [mcp.destructive] and restart the engine"
+                );
+                self.record_audit(name, &args, format!("refused: {message}"));
+                return Err(ToolError::destructive_group(group));
+            }
         }
 
         let result = self.dispatch_tool(name, &args);
@@ -515,29 +516,66 @@ impl EnginePort for BridgeEngine {
     }
 }
 
-/// The destructive group a script would carry, if any.
+/// Protected permission groups required by a script's scheduled commands.
 ///
-/// The shared action vocabulary carries exactly one destructive action: the pad loop, which writes the
-/// loop into the track metadata (the `deck_metadata` group). The names are parsed with the same parser
-/// the press path uses; an unknown name is skipped here and refused by the engine at load.
-fn script_destructive_group(json: &str) -> Option<&'static str> {
-    let value: Value = serde_json::from_str(json).ok()?;
-    let events = value.get("events")?.as_array()?;
-    for event in events {
-        let actions = event.get("do")?.as_array()?;
-        for action in actions {
-            let Some(name) = action.as_str() else {
-                continue;
-            };
-            let Some(parsed) = dj_controller_core::Action::parse(name) else {
-                continue;
-            };
-            if matches!(parsed, dj_controller_core::Action::DeckPadLoop { .. }) {
-                return Some("deck_metadata");
+/// Parse with the same validator the engine uses, then collect every group. A malformed script is
+/// rejected by the engine after this gate; it cannot use an invalid command to request a permission.
+fn script_destructive_groups(json: &str) -> Vec<&'static str> {
+    let Ok(script) = dj_automation::parse(json) else {
+        return Vec::new();
+    };
+    let mut groups = Vec::new();
+    for event in &script.events {
+        for action in &event.actions {
+            if let Some(dj_controller_core::Action::DeckPadLoop { .. }) =
+                dj_controller_core::Action::parse(action)
+            {
+                push_group(&mut groups, "deck_metadata");
+            }
+        }
+        for command in &event.commands {
+            match command {
+                DjCommand::Action { name, .. }
+                    if matches!(
+                        dj_controller_core::Action::parse(name),
+                        Some(dj_controller_core::Action::DeckPadLoop { .. })
+                    ) =>
+                {
+                    push_group(&mut groups, "deck_metadata")
+                }
+                DjCommand::SetPadLoop { .. }
+                | DjCommand::SetCueMeta { .. }
+                | DjCommand::SetRangePoint { .. } => push_group(&mut groups, "deck_metadata"),
+                DjCommand::Import { .. }
+                | DjCommand::Rescan { .. }
+                | DjCommand::ImportAnswer { .. } => push_group(&mut groups, "import"),
+                DjCommand::AnalyzeTempo { .. }
+                | DjCommand::SetAnalysisLock { .. }
+                | DjCommand::EditGrid { .. }
+                | DjCommand::AnalyzeTrack { .. }
+                | DjCommand::AnalyzeTracks { .. }
+                | DjCommand::AnalyzeDetailed { .. }
+                | DjCommand::CreateStems { .. }
+                | DjCommand::AutoCues { .. } => push_group(&mut groups, "analysis"),
+                DjCommand::Playlists {
+                    op:
+                        dj_domain::PlaylistOp::Delete { .. }
+                        | dj_domain::PlaylistOp::RemoveRows { .. }
+                        | dj_domain::PlaylistOp::RemoveDuplicates { .. }
+                        | dj_domain::PlaylistOp::FolderDelete { .. },
+                } => push_group(&mut groups, "playlists"),
+                DjCommand::Model { .. } => push_group(&mut groups, "models"),
+                _ => {}
             }
         }
     }
-    None
+    groups
+}
+
+fn push_group(groups: &mut Vec<&'static str>, group: &'static str) {
+    if !groups.contains(&group) {
+        groups.push(group);
+    }
 }
 
 impl BridgeEngine {
@@ -1296,28 +1334,30 @@ impl BridgeEngine {
         Ok(DjCommand::Model { op: model })
     }
 
-    /// Which destructive group the tool carries (or, for library.playlists, the group of the op).
-    fn destructive_group_for(&self, name: &str, args: &Value) -> Option<&'static str> {
+    /// Destructive groups the tool carries, including every protected operation in a script.
+    fn destructive_groups_for(&self, name: &str, args: &Value) -> Vec<&'static str> {
         if name == "library.playlists" {
             let op = args.get("op").and_then(Value::as_str).unwrap_or("");
             return match op {
                 "delete" | "remove_rows" | "remove_duplicates" | "folder_delete" => {
-                    Some("playlists")
+                    vec!["playlists"]
                 }
-                _ => None,
+                _ => Vec::new(),
             };
         }
         if name == "script.load" {
-            // The script's actions are checked by the same rules as any other destructive tool:
-            // only the pad-loop action writes metadata, so only it is gated — an unknown name is not
-            // the gate's business; the engine refuses the script when it loads.
-            let json = args.get("json").and_then(Value::as_str)?;
-            return script_destructive_group(json);
+            return args
+                .get("json")
+                .and_then(Value::as_str)
+                .map(script_destructive_groups)
+                .unwrap_or_default();
         }
         crate::tools::tools_for(self.config.mcp.mode)
             .into_iter()
             .find(|tool| tool.name == name)
             .and_then(|tool| tool.destructive_group)
+            .into_iter()
+            .collect()
     }
 
     /// Refresh or clear the hand lease.

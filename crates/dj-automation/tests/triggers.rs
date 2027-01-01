@@ -214,3 +214,39 @@ fn a_script_with_no_deck_is_refused() {
         Err(dj_automation::ScriptError::MissingDeck)
     ));
 }
+
+#[test]
+fn scripts_accept_direct_engine_commands() {
+    let script = r#"{"id":"mixer","name":"Mixer","deck":"A","events":[{"at":{"type":"now"},"commands":[{"SetChannelFader":{"deck":"A","position":0.25}},{"SetCrossfader":{"position":0.75}}]}]}"#;
+    let parsed = parse(script).expect("MCP-backed command events parse");
+    assert_eq!(parsed.events[0].actions, Vec::<String>::new());
+    assert_eq!(
+        parsed.events[0].commands,
+        vec![
+            dj_domain::DjCommand::SetChannelFader {
+                deck: dj_domain::DeckId::A,
+                position: 0.25,
+            },
+            dj_domain::DjCommand::SetCrossfader { position: 0.75 },
+        ]
+    );
+}
+
+#[test]
+fn scripts_refuse_read_only_and_recursive_commands() {
+    for command in [
+        r#"{"QueryCollection":{"query":{"id":1}}}"#,
+        r#"{"Script":{"op":{"Get":{"id":"nested"}}}}"#,
+    ] {
+        let script = format!(
+            r#"{{"id":"invalid","name":"Invalid","deck":"A","events":[{{"at":{{"type":"now"}},"commands":[{command}]}}]}}"#
+        );
+        assert!(parse(&script).is_err(), "{command} must not be scheduled");
+    }
+}
+
+#[test]
+fn script_event_requires_an_action_or_command() {
+    let script = r#"{"id":"empty","name":"Empty","deck":"A","events":[{"at":{"type":"now"},"commands":[]}]}"#;
+    assert!(parse(script).is_err(), "empty events must be refused");
+}
