@@ -255,13 +255,15 @@ fn prompts_get_returns_the_detailed_script_workflow_guide() {
         "fired",
         "skipped",
         "failed",
-        "не имена действий внутри `events[].do`",
+        "not the action names inside `events[].do`",
         "beatjump_forward",
         "channel_fader_*",
         "library.analyze_track",
+        "scheduler clears browser context",
     ] {
         assert!(guide.contains(section), "prompt is missing {section:?}");
     }
+    assert!(guide.is_ascii(), "prompt should be written in English");
 }
 
 #[test]

@@ -4,7 +4,7 @@
 
 **Цель:** дать MCP-клиенту выбираемый prompt с точными инструкциями, как агенту подготовить декларативный скрипт Hauler DJ по анализу композиции, передать его движку и следить за выполнением без серии задерживаемых round-trip команд.
 
-**Архитектура:** добавить один статический prompt `hauler_scripts_workflow` через стандартные `prompts/list` и `prompts/get` MCP 2026-07-28. Prompt содержит полный русский сценарий работы и объясняет ограничения реального движка; инструментом исполнения остаются существующие `script.*`, событие исполняет scheduler движка независимо от MCP-клиента. Не вводить отдельную сущность SKILL и не менять контракт действий.
+**Архитектура:** добавить один статический prompt `hauler_scripts_workflow` через стандартные `prompts/list` и `prompts/get` MCP 2026-07-28. Prompt содержит полный англоязычный сценарий в отдельном Markdown-файле, который встраивается через `include_str!`, и объясняет ограничения реального движка; инструментом исполнения остаются существующие `script.*`, событие исполняет scheduler движка независимо от MCP-клиента. Не вводить отдельную сущность SKILL и не менять контракт действий.
 
 **Стек:** Rust, serde_json, текущий MCP Streamable HTTP сервер.
 
@@ -20,7 +20,7 @@
 
 ## Принятые решения
 
-- Имя prompt: `hauler_scripts_workflow`; title: `Hauler DJ script workflow`; без аргументов — инструкции одинаковы для задач по разным композициям.
+- Имя prompt: `hauler_scripts_workflow`; title: `Hauler DJ script workflow`; без аргументов — инструкции одинаковы для задач по разным композициям. Текст prompt пишется по-английски, хранится в `crates/dj-mcp/prompts/hauler_scripts_workflow.md` и эмбеддится через `include_str!`.
 - `prompts/list` выдаёт ровно этот prompt; список статический, capability: `{ "listChanged": false }`.
 - Результат `prompts/list`: `cacheScope = "private"`, `resultType = "complete"`, `ttlMs = 0`.
 - Результат `prompts/get`: `description` и одно текстовое сообщение `role = "user"`, `resultType = "complete"`.
@@ -32,14 +32,14 @@
 
 **Файлы:** `crates/dj-mcp/tests/protocol.rs`, `crates/dj-mcp/src/protocol.rs`, `crates/dj-mcp/src/transport.rs`.
 
-- [x] Добавить тесты: discovery содержит `capabilities.prompts.listChanged = false`; `prompts/list` содержит ровно prompt с принятым name/title/description и полный envelope; `prompts/get` по имени возвращает текст с названными разделами скриптов и `resultType = complete`; неизвестный prompt даёт JSON-RPC invalid params.
+- [x] Добавить тесты: discovery содержит `capabilities.prompts.listChanged = false`; `prompts/list` содержит ровно prompt с принятым name/title/description и полный envelope; `prompts/get` возвращает английский текст скриптового руководства и `resultType = complete`; неизвестный prompt даёт JSON-RPC invalid params.
 - [x] RED-прогон до реализации упал на отсутствующем prompt/capability; после реализации focused protocol tests прошли.
 
 ### 2. Реализация prompt и маршрутов
 
-**Файлы:** создать `crates/dj-mcp/src/prompts.rs`; изменить `crates/dj-mcp/src/lib.rs`, `crates/dj-mcp/src/protocol.rs`, `crates/dj-mcp/src/transport.rs`.
+**Файлы:** создать `crates/dj-mcp/prompts/hauler_scripts_workflow.md` и `crates/dj-mcp/src/prompts.rs`; изменить `crates/dj-mcp/src/lib.rs`, `crates/dj-mcp/src/protocol.rs`, `crates/dj-mcp/src/transport.rs`.
 
-- [x] Вынести статическое описание prompt и полный текст в `prompts.rs`; экспортировать из него функции/значения, нужные `prompts/list` и `prompts/get`, не дублировать содержимое.
+- [x] Вынести описание и metadata в `prompts.rs`; текст хранить в Markdown и встраивать через `include_str!`, не дублировать содержимое.
 - [x] Добавить `prompts` capability в discovery и маршруты `prompts/list`/`prompts/get`; валидировать имя, поддержать MCP `_meta` согласно текущему transport helper, вернуть version-2026-07-28 envelopes.
 - [x] Текст prompt объясняет назначение scheduler, ограничения анализа MCP, `global`/`linked` и fingerprint, anchor-deck, триггеры и координаты, полезные действия и их семантику, действия без параметров/браузерный контекст, проверку JSON, явный старт, мониторинг, статусы, ограничения и destructive gate.
 - [x] `cargo test -p dj-mcp --test protocol -- --test-threads=1` прошёл после реализации.
@@ -50,7 +50,7 @@
 
 - [x] В `docs/operations/mcp.md` объяснены `prompts/list`/`prompts/get`, клиентская поддержка prompts и отсутствие автоустановки SKILL.
 - [x] Этот план связан с планами MCP и persistence/kinds; пункт prompts закрыт, статусная таблица обновлена по результатам прогонов.
-- [x] Форматирование, `cargo test -p dj-mcp`, `cargo clippy -p dj-mcp --all-targets -- -D warnings`, `bash scripts/check-docs.sh` и `bash scripts/check.sh` прошли; полный гейт сообщил `all gates passed (13 steps)`.
+- [x] После перевода prompt в отдельный английский Markdown-файл прошли форматирование, `cargo test -p dj-mcp` (52/52), `cargo clippy -p dj-mcp --all-targets -- -D warnings`, `bash scripts/check-docs.sh` и полный `bash scripts/check.sh` (13/13).
 - [x] Живой запрос к запущенному `dj-engine` вернул `prompts/list` HTTP 200 с `hauler_scripts_workflow` и envelope `complete/private/0`; `prompts/get` вернул текстовое user-сообщение с ожидаемыми скриптовыми инструкциями.
 
 ## Карта проверок
