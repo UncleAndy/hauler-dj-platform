@@ -7024,7 +7024,7 @@ pub fn scheduler_wake(
     for index in running {
         // Clone what the resolution needs out of the entry without holding the lock across the
         // dispatch — the dispatch sends on the submission channel, which is a blocking operation.
-        let (script_id, deck_id, next) = {
+        let (script_id, deck_id, next, rebase_to_anchor) = {
             let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
             let Some(entry) = registry.get_mut(index) else {
                 continue;
@@ -7036,6 +7036,10 @@ pub fn scheduler_wake(
                 entry.script.id.clone(),
                 entry.anchor(),
                 Some(event.at.clone()),
+                matches!(
+                    entry.script.kind,
+                    Some(dj_domain::ScriptKind::Global | dj_domain::ScriptKind::Linked)
+                ),
             )
         };
         let Some(trigger) = next else {
@@ -7118,7 +7122,11 @@ pub fn scheduler_wake(
                         state.browser_cursor = String::new();
                         state.browser_open = false;
                         for action in fired.actions {
-                            let action = dj_automation::rebase_action(&action, deck_id);
+                            let action = if rebase_to_anchor {
+                                dj_automation::rebase_action(&action, deck_id)
+                            } else {
+                                action
+                            };
                             let Some(parsed) = dj_controller_core::Action::parse(&action) else {
                                 continue;
                             };
@@ -7128,7 +7136,11 @@ pub fn scheduler_wake(
                             }
                         }
                         for command in fired.commands {
-                            let command = dj_automation::rebase_command(command, deck_id);
+                            let command = if rebase_to_anchor {
+                                dj_automation::rebase_command(command, deck_id)
+                            } else {
+                                command
+                            };
                             let _ = commands.send(scheduled_now(0, command));
                         }
                         states_changed = true;

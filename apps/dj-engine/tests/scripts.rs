@@ -326,6 +326,77 @@ fn scheduler_submits_mixer_commands_from_script_events() {
 }
 
 #[test]
+fn scheduler_preserves_explicit_targets_in_a_deck_bound_script() {
+    let cells = playing_cells(DeckId::A);
+    let mut registry = ScriptRegistry::default();
+    registry.load(script(
+        r#"{"id":"deck-targets","name":"Deck targets","deck":"A","events":[{"at":{"type":"now"},"do":["deck_b.play"],"commands":[{"SetChannelFader":{"deck":"B","position":0.4}}]}]}"#,
+    ));
+    registry
+        .start("deck-targets", None)
+        .expect("the deck-bound script loaded");
+
+    let registry = Arc::new(std::sync::Mutex::new(registry));
+    let (commands, received) = channel();
+    wake(&registry, &cells, &commands);
+
+    assert_eq!(
+        received.try_recv().expect("deck B play submission").command,
+        dj_domain::DjCommand::Play {
+            deck: DeckId::B,
+            enabled: true,
+        }
+    );
+    assert_eq!(
+        received
+            .try_recv()
+            .expect("deck B fader submission")
+            .command,
+        dj_domain::DjCommand::SetChannelFader {
+            deck: DeckId::B,
+            position: 0.4,
+        }
+    );
+}
+
+#[test]
+fn scheduler_rebases_explicit_targets_in_a_linked_script() {
+    let cells = playing_cells(DeckId::A);
+    let mut registry = ScriptRegistry::default();
+    registry.load(script(
+        r#"{"id":"linked-targets","name":"Linked targets","kind":"linked","binding":{"fingerprint":"test-fingerprint"},"events":[{"at":{"type":"now"},"do":["deck_b.play"],"commands":[{"SetChannelFader":{"deck":"B","position":0.6}}]}]}"#,
+    ));
+    registry
+        .start("linked-targets", Some(DeckId::A))
+        .expect("the linked script loaded");
+
+    let registry = Arc::new(std::sync::Mutex::new(registry));
+    let (commands, received) = channel();
+    wake(&registry, &cells, &commands);
+
+    assert_eq!(
+        received
+            .try_recv()
+            .expect("anchor deck play submission")
+            .command,
+        dj_domain::DjCommand::Play {
+            deck: DeckId::A,
+            enabled: false,
+        }
+    );
+    assert_eq!(
+        received
+            .try_recv()
+            .expect("anchor deck fader submission")
+            .command,
+        dj_domain::DjCommand::SetChannelFader {
+            deck: DeckId::A,
+            position: 0.6,
+        }
+    );
+}
+
+#[test]
 fn scheduler_rebases_command_targets_to_the_global_script_anchor() {
     let cells = playing_cells(DeckId::B);
     let mut registry = ScriptRegistry::default();
