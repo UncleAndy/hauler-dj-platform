@@ -475,6 +475,9 @@ fn tools_call(
         Ok(result) => rpc_response(
             Some(id),
             json!({
+                "cacheScope": "private",
+                "resultType": "complete",
+                "ttlMs": 0,
                 "content": [{"type": "text", "text": result.to_string()}],
                 "isError": false,
             }),
@@ -491,6 +494,9 @@ fn tools_call(
         Err(crate::ToolError::Engine(message)) => rpc_response(
             Some(id),
             json!({
+                "cacheScope": "private",
+                "resultType": "complete",
+                "ttlMs": 0,
                 "content": [{"type": "text", "text": message}],
                 "isError": true,
             }),

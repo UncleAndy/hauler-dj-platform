@@ -500,6 +500,10 @@ fn tools_call_runs_a_mutating_tool_in_control_mode() {
     assert_eq!(status, 200);
     assert_eq!(json["result"]["isError"], false);
     assert_eq!(json["result"]["content"][0]["type"], "text");
+    // 2026-07-28 envelope: every tools/call result carries the same three fields.
+    assert_eq!(json["result"]["resultType"], "complete");
+    assert_eq!(json["result"]["cacheScope"], "private");
+    assert_eq!(json["result"]["ttlMs"], 0);
 }
 
 #[test]
