@@ -79,15 +79,7 @@ fn wake(
 ) {
     let grids = Arc::new(std::sync::Mutex::new(vec![None, None]));
     let rates = Arc::new(std::sync::Mutex::new(vec![RATE, RATE]));
-    let _ = scheduler_wake(
-        registry,
-        cells,
-        &grids,
-        &rates,
-        submissions,
-        RATE,
-        &mut String::new(),
-    );
+    let _ = scheduler_wake(registry, cells, &grids, &rates, submissions, RATE);
 }
 
 fn playing_cells(id: DeckId) -> Arc<StateCells> {
@@ -268,7 +260,6 @@ fn the_snapshot_carries_the_script_states() {
         &std::sync::Arc::new(std::sync::Mutex::new(vec![RATE, RATE])),
         &submissions,
         RATE,
-        &mut String::new(),
     );
 
     let statics = [dj_engine::DeckStatic {

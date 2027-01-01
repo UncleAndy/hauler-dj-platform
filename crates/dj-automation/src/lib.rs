@@ -487,6 +487,17 @@ impl ScriptRun {
         self.next_event = None;
     }
 
+    /// Reset the run to Loaded, ready to start again from the first event: the counters and the
+    /// anchor are forgotten, the definition is kept.
+    pub fn reset(&mut self) {
+        self.phase = dj_domain::ScriptPhase::Loaded;
+        self.anchor = None;
+        self.fired = 0;
+        self.skipped = 0;
+        self.next_event = Some(0);
+        self.failure = None;
+    }
+
     /// Finish the run because every event was handled.
     fn finish(&mut self) {
         self.phase = dj_domain::ScriptPhase::Done;
@@ -704,6 +715,24 @@ mod tests {
         assert_eq!(rebase_action("deck_a.hotcue_3", anchor), "deck_c.hotcue_3");
         assert_eq!(rebase_action("master_gain", anchor), "master_gain");
         assert_eq!(rebase_action("deck_c.play", anchor), "deck_c.play");
+    }
+
+    #[test]
+    fn reset_clears_the_run_and_keeps_the_definition() {
+        let mut run = ScriptRun::new(script(vec![event(Trigger::Now, &["deck_a.play"])]));
+        run.start(None);
+        run.fired = 1;
+        run.skipped = 1;
+        run.failure = Some("boom".to_string());
+        run.anchor = Some(dj_domain::DeckId::B);
+        run.reset();
+        assert_eq!(run.phase, dj_domain::ScriptPhase::Loaded);
+        assert_eq!(run.fired, 0);
+        assert_eq!(run.skipped, 0);
+        assert_eq!(run.failure, None);
+        assert_eq!(run.anchor, None);
+        assert_eq!(run.next_event, Some(0));
+        assert_eq!(run.script.events.len(), 1);
     }
 
     #[test]

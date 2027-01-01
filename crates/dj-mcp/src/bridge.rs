@@ -554,6 +554,7 @@ impl BridgeEngine {
             "state.audit" => Ok(self.audit_json()),
             "library.query_collection" => self.query_collection(args),
             "library.query_playlist" => self.query_playlist(args),
+            "script.get" => self.get_script(args),
             _ => self.dispatch_command(name, args),
         }
     }
@@ -939,6 +940,16 @@ impl BridgeEngine {
             }),
             "script.remove" => Ok(DjCommand::Script {
                 op: ScriptOp::Remove {
+                    id: arg_str(args, "id")?.to_owned(),
+                },
+            }),
+            "script.get" => Ok(DjCommand::Script {
+                op: ScriptOp::Get {
+                    id: arg_str(args, "id")?.to_owned(),
+                },
+            }),
+            "script.reset" => Ok(DjCommand::Script {
+                op: ScriptOp::Reset {
                     id: arg_str(args, "id")?.to_owned(),
                 },
             }),
@@ -1416,6 +1427,38 @@ impl BridgeEngine {
             if Instant::now() > deadline {
                 return Err(ToolError::engine(
                     "the engine answered the query but the page did not arrive in time",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The shared script.get path: send the question, wait for the answer that travels through the snapshot.
+    fn get_script(&self, args: &Value) -> Result<Value, ToolError> {
+        let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
+        let script_id = arg_str(args, "id")?.to_owned();
+        let _ = self.send_and_wait(
+            id,
+            DjCommand::Script {
+                op: ScriptOp::Get {
+                    id: script_id.clone(),
+                },
+            },
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(snapshot) = self.snapshot()
+                && let Some(answer) = snapshot.script_definition
+                && answer.id == id
+            {
+                return Ok(json!({
+                    "id": answer.id,
+                    "script": answer.script,
+                }));
+            }
+            if Instant::now() > deadline {
+                return Err(ToolError::engine(
+                    "the engine answered the query but the script definition did not arrive in time",
                 ));
             }
             std::thread::sleep(Duration::from_millis(50));

@@ -2722,7 +2722,6 @@ fn run(argv: &[String]) -> Result<(), String> {
         let stop = Arc::clone(&stop);
         let rate = rate;
         std::thread::spawn(move || {
-            let mut last_snapshot = String::new();
             while !stop.load(Ordering::Relaxed) {
                 let report = dj_engine::scheduler_wake(
                     &script_registry,
@@ -2731,7 +2730,6 @@ fn run(argv: &[String]) -> Result<(), String> {
                     &script_rates,
                     &script_submissions,
                     rate,
-                    &mut last_snapshot,
                 );
                 // Sleep until the earliest deadline, or a short beat when everything is already due.
                 let wait = match report.wake {
@@ -4833,6 +4831,43 @@ fn serve_client(
                                             command_id,
                                             dj_domain::RejectReason::NotFound,
                                         )
+                                    }
+                                }
+                                dj_domain::ScriptOp::Get { id } => {
+                                    let registry = work
+                                        .scripts
+                                        .lock()
+                                        .unwrap_or_else(|error| error.into_inner());
+                                    match registry.definition(&id) {
+                                        Some(script) => {
+                                            work.cells.set_script_definition(
+                                                dj_domain::ScriptDefinitionResult {
+                                                    id: command_id,
+                                                    script: script.clone(),
+                                                },
+                                            );
+                                            dj_domain::Ack::applied(command_id, 0)
+                                        }
+                                        None => dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::NotFound,
+                                        ),
+                                    }
+                                }
+                                dj_domain::ScriptOp::Reset { id } => {
+                                    let mut registry = work
+                                        .scripts
+                                        .lock()
+                                        .unwrap_or_else(|error| error.into_inner());
+                                    match registry.reset(&id) {
+                                        Some(_) => {
+                                            work.cells.set_scripts(registry.states());
+                                            dj_domain::Ack::applied(command_id, 0)
+                                        }
+                                        None => dj_domain::Ack::rejected(
+                                            command_id,
+                                            dj_domain::RejectReason::NotFound,
+                                        ),
                                     }
                                 }
                                 dj_domain::ScriptOp::Remove { id } => {

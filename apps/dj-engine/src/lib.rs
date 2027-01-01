@@ -78,6 +78,26 @@ impl ScriptRegistry {
         was_running
     }
 
+    /// Reset a script to Loaded, keeping its definition: the events are fresh again. Returns the
+    /// phase the script was in before the reset, or `None` when the id is unknown.
+    pub fn reset(&mut self, id: &str) -> Option<dj_domain::ScriptPhase> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.script.id == id)?;
+        let before = entry.phase;
+        entry.reset();
+        Some(before)
+    }
+
+    /// The script's stored definition, read-only — what an agent gets back through script.get.
+    pub fn definition(&self, id: &str) -> Option<&dj_domain::Script> {
+        self.entries
+            .iter()
+            .find(|entry| entry.script.id == id)
+            .map(|entry| &entry.script)
+    }
+
     /// Remove a script entirely. Returns whether it existed.
     pub fn remove(&mut self, id: &str) -> bool {
         let before = self.entries.len();
@@ -717,6 +737,7 @@ pub fn snapshot(
         fx_sections: Vec::new(),
         fx_catalogue: Vec::new(),
         scripts: Vec::new(),
+        script_definition: None,
         panel: dj_domain::PanelDecks::default(),
         browser: dj_domain::BrowserState::default(),
         model: Default::default(),
@@ -1727,6 +1748,10 @@ pub struct StateCells {
     /// The writer is the scheduler worker thread and the reader is the publisher, so it is a mutex, not an atomic —
     /// a vector of states is not one word.
     scripts: std::sync::Mutex<Vec<dj_domain::ScriptState>>,
+    /// One script.get answer in flight, in the same shape the playlist plans travel.
+    ///
+    /// The queue is small and single-shot: the answer is carried by a snapshot, then let go of.
+    script_definition: std::sync::Mutex<Vec<dj_domain::ScriptDefinitionResult>>,
     /// The MIDI clock bridge, when the engine started one: every snapshot carries what it sees.
     midi_clock: std::sync::OnceLock<Arc<dj_midi::ClockBridge>>,
     /// The Ableton Link bridge, when the engine started one: every snapshot carries what it sees.
@@ -2132,6 +2157,7 @@ impl StateCells {
             browser: std::sync::Mutex::new(dj_domain::BrowserState::default()),
             genres: std::sync::Mutex::new(Vec::new()),
             scripts: std::sync::Mutex::new(Vec::new()),
+            script_definition: std::sync::Mutex::new(Vec::new()),
             midi_clock: std::sync::OnceLock::new(),
             link: std::sync::OnceLock::new(),
         }
@@ -2160,6 +2186,25 @@ impl StateCells {
     pub fn set_scripts(&self, scripts: Vec<dj_domain::ScriptState>) {
         if let Ok(mut slot) = self.scripts.lock() {
             *slot = scripts;
+        }
+    }
+
+    /// Publish one script.get answer. Duplicates are replaced, the queue is capped like the
+    /// collection pages: an answer nobody carried is given up on with a log line, never lost silently.
+    pub fn set_script_definition(&self, result: dj_domain::ScriptDefinitionResult) {
+        if let Ok(mut queue) = self.script_definition.lock() {
+            if let Some(at) = queue.iter().position(|held| held.id == result.id) {
+                queue[at] = result;
+                return;
+            }
+            queue.push(result);
+            while queue.len() > Self::PAGE_QUEUE {
+                let dropped = queue.remove(0);
+                crate::log::error(format!(
+                    "the answer to script.get question {} was never carried by a snapshot and is given up on",
+                    dropped.id
+                ));
+            }
         }
     }
 
@@ -2906,6 +2951,17 @@ impl StateCells {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone(),
+            script_definition: {
+                let mut queue = self
+                    .script_definition
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if queue.is_empty() {
+                    None
+                } else {
+                    Some(queue.remove(0))
+                }
+            },
             import: self
                 .import
                 .lock()
@@ -6955,7 +7011,6 @@ pub fn scheduler_wake(
     rates: &std::sync::Arc<std::sync::Mutex<Vec<u32>>>,
     submissions: &std::sync::mpsc::Sender<Submission>,
     output_rate: u32,
-    last_snapshot: &mut String,
 ) -> WakeReport {
     use std::time::Instant;
 
@@ -7109,12 +7164,7 @@ pub fn scheduler_wake(
     }
     if states_changed {
         let registry = registry.lock().unwrap_or_else(|error| error.into_inner());
-        let states = registry.states();
-        let rendered = serde_json::to_string(&states).unwrap_or_default();
-        if rendered != *last_snapshot {
-            *last_snapshot = rendered;
-            cells.set_scripts(states);
-        }
+        cells.set_scripts(registry.states());
     }
     WakeReport {
         wake: wake_at,

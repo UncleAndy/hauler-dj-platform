@@ -1339,6 +1339,34 @@ pub fn control_tools() -> Vec<ToolSpec> {
             None,
             mutating_hint(None),
         ),
+        spec(
+            "script.get",
+            "Read back a script",
+            "Read the stored definition of a script: the exact JSON it was loaded with (id, kind, binding, events). The same answer after a restart, so the agent can see what it created.",
+            false,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "id": {"type": "string"} },
+                "required": ["id"],
+            }),
+            None,
+            mutating_hint(None),
+        ),
+        spec(
+            "script.reset",
+            "Reset a script",
+            "Reset a script to Loaded, ready to start again from the first event. The definition is kept; the counters are cleared. Works on any script in any phase.",
+            false,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "id": {"type": "string"} },
+                "required": ["id"],
+            }),
+            None,
+            mutating_hint(None),
+        ),
     ]
 }
 

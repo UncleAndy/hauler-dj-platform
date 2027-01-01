@@ -3267,6 +3267,25 @@ pub enum ScriptOp {
         /// The id of the script to remove.
         id: String,
     },
+    /// Read back the stored definition of a script.
+    Get {
+        /// The id of the script to read.
+        id: String,
+    },
+    /// Reset a script to Loaded, ready to start again from the first event.
+    Reset {
+        /// The id of the script to reset.
+        id: String,
+    },
+}
+
+/// The answer to a script.get query: the script's stored definition, under the id of the question.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptDefinitionResult {
+    /// The command id that requested this answer.
+    pub id: u64,
+    /// The script as it is stored: the exact JSON the client wrote, re-serialized.
+    pub script: Script,
 }
 
 /// What the deck's position means for a trigger: the target source frame and the device-clock deadline.
@@ -3459,6 +3478,12 @@ pub struct Snapshot {
     /// Defaulted and skipped when empty, so a client from a build without scripts still reads a snapshot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<ScriptState>,
+    /// One answer to a script.get query, carried once and then let go of.
+    ///
+    /// Holds the script's definition for the bridge to pick up — the query is answered through the
+    /// snapshot, never by a synchronous call back into the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_definition: Option<ScriptDefinitionResult>,
 }
 
 #[cfg(test)]

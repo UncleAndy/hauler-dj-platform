@@ -90,6 +90,38 @@ fn wait_port(port: u16) {
     });
 }
 
+/// Decode the body of an HTTP response. tiny_http chunk-encodes bodies over the 32 KiB default
+/// threshold, so a hand-rolled client that treats the framing bytes as JSON sees garbage.
+fn decode_body(response: &str) -> String {
+    let (head, body) = response.split_once("\r\n\r\n").unwrap_or(("", ""));
+    let chunked = head.lines().any(|line| {
+        line.to_ascii_lowercase()
+            .contains("transfer-encoding: chunked")
+    });
+    if !chunked {
+        return body.to_owned();
+    }
+    let mut text = Vec::new();
+    let mut rest = body.as_bytes();
+    while let Some(relative) = rest.windows(2).position(|window| window == b"\r\n") {
+        let size_line = &rest[..relative];
+        let size = std::str::from_utf8(size_line)
+            .ok()
+            .and_then(|line| usize::from_str_radix(line.trim(), 16).ok())
+            .unwrap_or(0);
+        rest = &rest[relative + 2..];
+        if size == 0 {
+            break;
+        }
+        if rest.len() < size + 2 {
+            break;
+        }
+        text.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
+    String::from_utf8_lossy(&text).into_owned()
+}
+
 fn post(port: u16, body: &str) -> (u16, serde_json::Value) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     let request = format!(
@@ -105,11 +137,8 @@ fn post(port: u16, body: &str) -> (u16, serde_json::Value) {
         .nth(1)
         .and_then(|text| text.parse().ok())
         .unwrap_or(0);
-    let body_text = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body)
-        .unwrap_or("");
-    let json = serde_json::from_str(body_text)
+    let body_text = decode_body(&response);
+    let json = serde_json::from_str(&body_text)
         .unwrap_or_else(|error| panic!("response is not JSON: {error}; body: {body_text}"));
     (status, json)
 }
@@ -1136,6 +1165,36 @@ fn a_script_survives_a_restart() {
     wait_for("the script to be listed after the restart", || {
         script_state(port, "reborn").is_some_and(|(_id, _fired, phase)| phase == "loaded")
     });
+
+    // The agent can read the definition it created back — without keeping the JSON in its own head.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.get",
+                "arguments": { "id": "reborn" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.get after restart: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "script.get after restart: {json}"
+    );
+    let text = json["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let envelope: serde_json::Value =
+        serde_json::from_str(text).expect("the script.get answer is JSON");
+    assert_eq!(
+        envelope["script"]["id"], "reborn",
+        "script.get after restart: {json}"
+    );
+    assert_eq!(
+        envelope["script"]["kind"], "global",
+        "script.get after restart: {json}"
+    );
 }
 
 // --- The two kinds of scripts: global (any composition) and linked (one composition).
@@ -1312,4 +1371,184 @@ fn a_linked_script_starts_only_on_the_deck_holding_its_track() {
         script_state(port, "linked")
             .is_some_and(|(_id, fired, phase)| fired == 1 && phase == "done")
     });
+}
+
+// --- Full control: read back the definition, then re-run a finished script.
+
+#[test]
+fn a_script_definition_can_be_read_back() {
+    let (_guard, port) = start_control_server_in_temp_store("script-get", PORT_BASE + 30, "");
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"read-back","name":"Read Back","kind":"global","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.load: {json}");
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.get",
+                "arguments": { "id": "read-back" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.get: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.get: {json}");
+    let text = json["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let envelope: serde_json::Value =
+        serde_json::from_str(text).expect("the script.get answer is JSON");
+    let definition = &envelope["script"];
+    assert_eq!(definition["id"], "read-back", "script.get: {json}");
+    assert_eq!(definition["kind"], "global", "script.get: {json}");
+    assert_eq!(
+        definition["events"][0]["at"]["type"], "now",
+        "script.get: {json}"
+    );
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.get",
+                "arguments": { "id": "no-such-script" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.get on an unknown id: {json}");
+    assert_eq!(
+        json["result"]["isError"], true,
+        "an unknown id must be refused: {json}"
+    );
+}
+
+#[test]
+fn a_finished_script_can_be_reset_and_run_again() {
+    let (_guard, port) = start_control_server_in_temp_store("script-reset", PORT_BASE + 31, "");
+
+    // A real track into deck A, same as the ordinary flow.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "library.load",
+                "arguments": { "deck": "a", "path": fixture_path().display().to_string() }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "library.load: {json}");
+    assert_eq!(json["result"]["isError"], false, "library.load: {json}");
+    wait_for("deck a to become Ready", || {
+        let (status, json) = post(
+            port,
+            &mcp_body(
+                "resources/read",
+                serde_json::json!({ "uri": "hauler://decks/a" }),
+            ),
+        );
+        status == 200
+            && json["result"]["contents"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Ready"))
+    });
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.load",
+                "arguments": {
+                    "json": r#"{"id":"rerun","name":"Rerun","kind":"global","events":[{"at":{"type":"now"},"do":["deck_a.play"]}]}"#
+                }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.load: {json}");
+
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.start",
+                "arguments": { "id": "rerun", "deck": "a" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.start: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.start: {json}");
+    wait_for("the script to finish", || {
+        script_state(port, "rerun").is_some_and(|(_id, _fired, phase)| phase == "done")
+    });
+
+    // Reset: the script returns to Loaded with the counters cleared.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.reset",
+                "arguments": { "id": "rerun" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.reset: {json}");
+    assert_eq!(json["result"]["isError"], false, "script.reset: {json}");
+    wait_for("the reset to show up in the state", || {
+        script_state(port, "rerun")
+            .is_some_and(|(_id, fired, phase)| fired == 0 && phase == "loaded")
+    });
+
+    // The same script runs again: same id, same definition, fresh counters.
+    let (status, json) = post(
+        port,
+        &mcp_body(
+            "tools/call",
+            serde_json::json!({
+                "name": "script.start",
+                "arguments": { "id": "rerun", "deck": "a" }
+            }),
+        ),
+    );
+    assert_eq!(status, 200, "script.start after reset: {json}");
+    assert_eq!(
+        json["result"]["isError"], false,
+        "script.start after reset: {json}"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut inner = 0;
+    loop {
+        let state = script_state(port, "rerun");
+        inner += 1;
+        if inner % 10 == 0 {
+            eprintln!("poll {inner}: {state:?}");
+        }
+        if state
+            .as_ref()
+            .is_some_and(|(_id, fired, phase)| *fired == 1 && phase == "done")
+        {
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            eprintln!("gave up: last poll {state:?}");
+            panic!("timed out waiting for the script to fire again");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }

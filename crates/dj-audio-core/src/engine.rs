@@ -374,6 +374,7 @@ impl Engine {
             fx_sections: Vec::new(),
             fx_catalogue: Vec::new(),
             scripts: Vec::new(),
+            script_definition: None,
             decks: vec![DeckSnapshot {
                 stem_available: [false; 4],
                 stem_selection: [false; 4],
