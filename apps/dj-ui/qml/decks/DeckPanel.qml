@@ -1105,16 +1105,34 @@ Pane {
                 Layout.fillHeight: true
                 spacing: 4
 
-                // The clock of the deck, centred over the strip: the playhead of the zoomed strip is always its
-                // middle, so the number stands exactly over the line it times. Above the wave, not on it
-                // (owner's correction, 2026-11-20). Elapsed first, then what is left (DJP-DECK-002).
-                Label {
-                    objectName: "clock_" + panel.deckId
+                Item {
                     Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
-                    text: panel.positionLabel() + " / −" + panel.remainingLabel()
-                    color: UiSettings.themeTextDim
-                    font.pixelSize: 11
+                    Layout.preferredHeight: 22
+                    // The clock of the deck, centred over the strip: the playhead of the zoomed strip is always its
+                    // middle, so the number stands exactly over the line it times. Above the wave, not on it
+                    // (owner's correction, 2026-11-20). Elapsed first, then what is left (DJP-DECK-002).
+                    Label {
+                        objectName: "clock_" + panel.deckId
+                        anchors.fill: parent
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: panel.positionLabel() + " / −" + panel.remainingLabel()
+                        color: UiSettings.themeTextDim
+                        font.pixelSize: 11
+                    }
+                    // The "ready" state: it used to sit in the transport row next to the pads. It is a fact
+                    // about the deck, not a control the hand reaches for, so it lives in the clock row,
+                    // pressed to the left edge of the strip — just clear of the pitch control. The other
+                    // states (preparing, cannot play, empty, a refused loop) keep the transport row.
+                    Label {
+                        objectName: "ready_" + panel.deckId
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("ready")
+                        visible: panel.readyNow
+                        color: UiSettings.themeTextDim
+                        font.pixelSize: 10
+                    }
                 }
 
                 // The zoomed strip: what is around the playhead right now.
@@ -1159,8 +1177,12 @@ Pane {
             // Play and Cue are one pair, and a pair of buttons of two widths reads as two sizes of one
             // control. Each takes half of what the two would take together, so the row keeps exactly the
             // room it had and the pair lines up (owner's decision, 14.11).
+            readonly property real controlHeight: 40
+            // Every tall control is constrained to this exact height. Layout.preferredHeight alone can
+            // still be reduced by a sibling's implicit size in a RowLayout, so min/max close that gap.
+            // The pair doubles in height; a width under the height turns both halves square.
             readonly property real pairWidth:
-                Math.round((playButton.implicitWidth + cueButton.implicitWidth) / 2)
+                Math.max(Math.round((playButton.implicitWidth + cueButton.implicitWidth) / 2), controlHeight)
 
             ToggleButton {
                 id: playButton
@@ -1170,6 +1192,9 @@ Pane {
                 text: qsTr("▶ / ⏸")
                 font.pixelSize: 11
                 Layout.preferredWidth: transportRow.pairWidth
+                Layout.preferredHeight: transportRow.controlHeight
+                Layout.minimumHeight: 40
+                Layout.maximumHeight: 40
                 enabled: panel.live
                 // Buttons must not take keyboard focus: Space belongs to the browser, not to
                 // whichever control happened to be focused.
@@ -1187,6 +1212,9 @@ Pane {
                 text: qsTr("Cue")
                 font.pixelSize: 11
                 Layout.preferredWidth: transportRow.pairWidth
+                Layout.preferredHeight: transportRow.controlHeight
+                Layout.minimumHeight: 40
+                Layout.maximumHeight: 40
                 enabled: panel.live
                 focusPolicy: Qt.NoFocus
                 // Where the hand landed: the hold sets the point there and not where the deck has run
@@ -1224,8 +1252,12 @@ Pane {
                 // The button is lit while loop mode is on, and only then: a loop that is merely
                 // remembered has edges on the strip, not a lit button.
                 readonly property bool active: panel.loopModeOn
-                Layout.preferredWidth: loopLabel.implicitWidth + 14
-                Layout.preferredHeight: 22
+                // Twice as tall as the rest of the controls; if the caption's width would be under
+                // the height, the button is square.
+                Layout.preferredWidth: Math.max(loopLabel.implicitWidth + 14, 40)
+                Layout.preferredHeight: 40
+                Layout.minimumHeight: 40
+                Layout.maximumHeight: 40
                 radius: 2
                 color: panel.loopPending || active ? UiSettings.themeAccent : UiSettings.themeRaised
                 border.width: 1
@@ -1252,39 +1284,53 @@ Pane {
                     }
                 }
             }
-            // One button for the strip that holds the loop sizes and the beatjumps: folded there is no
-            // row at all and the wave keeps its height; unfolded the strip takes that height and gives
-            // it back when it folds. The words stay put, the sign carries the state.
-            ToggleButton {
-                objectName: "loopJumpToggle_" + panel.deckId
-                text: qsTr("Loop/Jump") + (panel.stripOpen ? " ▾" : " ▸")
-                font.pixelSize: 10
-                enabled: panel.gridReady
-                opacity: panel.gridReady ? 1.0 : 0.45
-                focusPolicy: Qt.NoFocus
-                lit: panel.stripOpen
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Show the loop sizes and the beatjumps of this deck")
-                onClicked: panel.stripOpen = !panel.stripOpen
-            }
-            ToggleButton {
-                objectName: "stemDisclosure_" + panel.deckId
-                text: qsTr("Stem") + (panel.stemOpen ? " ▾" : " ▸")
-                font.pixelSize: 10
-                enabled: panel.live && panel.stemReady
-                focusPolicy: Qt.NoFocus
-                lit: panel.stemOpen
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Choose the stems of this deck")
-                onClicked: panel.stemOpen = !panel.stemOpen
+            // Loop/Jump and Stem keep the height they had — they are not part of the doubled pair —
+            // but they stack instead of running side by side, so the row keeps its width.
+            // Loop/Jump is the one grid control whose row folds: folded there is no row at all and
+            // the wave keeps its height; unfolded the strip takes that height and gives it back.
+            ColumnLayout {
+                Layout.preferredWidth: Math.max(loopJumpBtn.implicitWidth, stemBtn.implicitWidth)
+                spacing: 2
+
+                ToggleButton {
+                    id: loopJumpBtn
+                    objectName: "loopJumpToggle_" + panel.deckId
+                    text: qsTr("Loop/Jump") + (panel.stripOpen ? " ▾" : " ▸")
+                    font.pixelSize: 10
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 20
+                    enabled: panel.gridReady
+                    opacity: panel.gridReady ? 1.0 : 0.45
+                    focusPolicy: Qt.NoFocus
+                    lit: panel.stripOpen
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Show the loop sizes and the beatjumps of this deck")
+                    onClicked: panel.stripOpen = !panel.stripOpen
+                }
+                ToggleButton {
+                    id: stemBtn
+                    objectName: "stemDisclosure_" + panel.deckId
+                    text: qsTr("Stem") + (panel.stemOpen ? " ▾" : " ▸")
+                    font.pixelSize: 10
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 20
+                    enabled: panel.live && panel.stemReady
+                    focusPolicy: Qt.NoFocus
+                    lit: panel.stemOpen
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Choose the stems of this deck")
+                    onClicked: panel.stemOpen = !panel.stemOpen
+                }
             }
             // Slip wears the same colour as Loop when it is on: a mode has to look like a mode.
             ToggleButton {
                 objectName: "slip_" + panel.deckId
                 text: qsTr("Slip")
                 font.pixelSize: 11
-                width: 52
-                height: 20
+                Layout.preferredWidth: 52
+                Layout.preferredHeight: transportRow.controlHeight
+                Layout.minimumHeight: 40
+                Layout.maximumHeight: 40
                 enabled: panel.live
                 focusPolicy: Qt.NoFocus
                 lit: panel.deck.slip === true
@@ -1299,8 +1345,10 @@ Pane {
                 objectName: "reverse_" + panel.deckId
                 text: qsTr("Rev")
                 font.pixelSize: 11
-                width: 46
-                height: 20
+                Layout.preferredWidth: 46
+                Layout.preferredHeight: transportRow.controlHeight
+                Layout.minimumHeight: 40
+                Layout.maximumHeight: 40
                 enabled: panel.live
                 focusPolicy: Qt.NoFocus
                 lit: panel.deck.reverse === true
@@ -1311,6 +1359,8 @@ Pane {
             }
             Label {
                 objectName: "status_" + panel.deckId
+                // The "ready" state lives in the clock row; the transport row keeps the rest.
+                visible: !panel.readyNow
                 text: panel.statusText()
                 color: panel.deck.load !== undefined && panel.deck.load.Failed !== undefined
                        ? UiSettings.themeDanger : UiSettings.themeTextDim
@@ -1330,8 +1380,11 @@ Pane {
             Rectangle {
                 objectName: "rangestart_" + panel.deckId
                 readonly property var frame: rangePointFrame("start")
-                Layout.preferredWidth: 24
-                Layout.preferredHeight: 20
+                // Twice as tall as the pads around it; 24 px wide would be under the height, so the button is square.
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: transportRow.controlHeight
+                Layout.minimumHeight: 40
+                Layout.maximumHeight: 40
                 radius: 2
                 color: frame !== null ? UiSettings.startPointColor : UiSettings.themeRaised
                 border.width: 1
@@ -1345,7 +1398,7 @@ Pane {
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
-                    color: frame !== null ? "#101010" : UiSettings.themeTextDim
+                    color: parent.frame !== null ? "#101010" : UiSettings.themeTextDim
                 }
 
                 MouseArea {
@@ -1367,8 +1420,11 @@ Pane {
             Rectangle {
                 objectName: "rangestop_" + panel.deckId
                 readonly property var frame: rangePointFrame("stop")
-                Layout.preferredWidth: 24
-                Layout.preferredHeight: 20
+                // Twice as tall as the pads around it; 24 px wide would be under the height, so the button is square.
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: transportRow.controlHeight
+                Layout.minimumHeight: 40
+                Layout.maximumHeight: 40
                 radius: 2
                 color: frame !== null ? UiSettings.stopPointColor : UiSettings.themeRaised
                 border.width: 1
@@ -1382,7 +1438,7 @@ Pane {
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
-                    color: frame !== null ? "#101010" : UiSettings.themeTextDim
+                    color: parent.frame !== null ? "#101010" : UiSettings.themeTextDim
                 }
 
                 MouseArea {
@@ -1413,10 +1469,11 @@ Pane {
                 lit: panel.analysisLock
                 enabled: panel.track !== null
                 font.pixelSize: 11
-                Layout.preferredWidth: 24
-                // The pads stand in this row at 20 px: a lock two pixels shorter was a button of another make
-                // (owner's request, 2026-11-20).
-                Layout.preferredHeight: 20
+                // Twice as tall as before; 24 px wide would be under the height, so the button is square.
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: transportRow.controlHeight
+                Layout.minimumHeight: 40
+                Layout.maximumHeight: 40
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Lock the grid: no measurement and no edit may move it")
                 onClicked: {
@@ -1900,7 +1957,7 @@ Pane {
             text: qsTr("Name…")
             onTriggered: {
                 rename.slot = cueMenu.slot;
-                rename.field.text = panel.hotcueLabel(cueMenu.slot);
+                rename.nameField.text = panel.hotcueLabel(cueMenu.slot);
                 rename.open();
             }
         }
@@ -2005,6 +2062,10 @@ Pane {
     Popup {
         id: rename
         property int slot: 0
+        // Expose the field to the sibling context menu. Child ids are not properties of the Popup,
+        // so `rename.field` otherwise resolves to an undefined value and the menu handler aborts
+        // before opening the dialog.
+        property alias nameField: cueNameField
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
@@ -2019,12 +2080,12 @@ Pane {
                 font.pixelSize: 11
             }
             TextField {
-                id: field
+                id: cueNameField
                 Layout.fillWidth: true
                 font.pixelSize: 11
                 selectByMouse: true
                 onAccepted: {
-                    Bridge.setCueMeta(panel.deckId, rename.slot, field.text, "");
+                    Bridge.setCueMeta(panel.deckId, rename.slot, cueNameField.text, "");
                     rename.close();
                 }
             }
@@ -2042,7 +2103,7 @@ Pane {
                     font.pixelSize: 11
                     focusPolicy: Qt.NoFocus
                     onClicked: {
-                        Bridge.setCueMeta(panel.deckId, rename.slot, field.text, "");
+                        Bridge.setCueMeta(panel.deckId, rename.slot, cueNameField.text, "");
                         rename.close();
                     }
                 }
@@ -2062,9 +2123,17 @@ Pane {
             readonly property var frame: panel.hotcueFrame(pad.index)
             readonly property var loop: panel.padLoop(pad.index)
             readonly property string label: panel.hotcueLabel(pad.index)
+            // Two-word cue names are deliberately split even when the complete name would fit on one line.
+            // This keeps the layout stable and makes both words visible on the two-line cue face.
+            readonly property string displayLabel: {
+                const words = pad.label.trim().split(/\s+/);
+                return words.length === 2 ? words[0] + "\n" + words[1] : pad.label;
+            }
             Layout.fillWidth: true
-            Layout.preferredHeight: 20
-            Layout.minimumWidth: 14
+            Layout.preferredHeight: transportRow.controlHeight
+            Layout.minimumHeight: 40
+            Layout.maximumHeight: 40
+            Layout.minimumWidth: 40
             radius: 2
             // A loop pad is amber and says so with ⟲: the colour is the only thing a glance reads.
             color: pad.loop !== null
@@ -2079,13 +2148,15 @@ Pane {
             Text {
                 anchors.fill: parent
                 anchors.margins: 1
-                text: pad.loop !== null ? "⟲" : (pad.label.length > 0 ? pad.label
+                text: pad.loop !== null ? "⟲" : (pad.label.length > 0 ? pad.displayLabel
                                                                    : String(pad.index + 1))
                 font.pixelSize: 8
                 font.bold: true
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
+                // Cue names may contain several words. Keep each word intact and use the full two-line
+                // face instead of eliding the name at the right edge of the pad.
+                wrapMode: Text.WordWrap
                 // Dark on a lit pad, dim on an empty one: a bright pad with white text is a blank.
                 color: pad.frame !== null || pad.loop !== null ? "#101010" : UiSettings.themeTextDim
             }
@@ -2145,6 +2216,15 @@ Pane {
             Bridge.setRangePoint(panel.deckId, pointName, "set", frame);
         }
     }
+
+    // Whether the deck is ready to play: loaded, not preparing, not failed, no refused loop.
+    // Written with explicit dependencies so the binding is re-evaluated when any of them change —
+    // a bare function call in a binding would not carry its own dependencies.
+    readonly property bool readyNow:
+        panel.loopNotice.length === 0
+        && panel.deck.load !== undefined
+        && panel.deck.load.Loading === undefined
+        && panel.deck.load.Failed === undefined
 
     function statusText() {
         if (panel.loopNotice.length > 0) {
